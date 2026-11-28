@@ -47,6 +47,7 @@ jobs:
           if ($want && $like) $show("manual / website order row (manual_orders)", "SELECT " . implode(", ", $want) . " FROM manual_orders WHERE " . implode(" OR ", array_map(fn($c) => "$c = ? OR $c = ?", $like)) . " LIMIT 5", array_merge(...array_fill(0, count($like), [$raw, "#" . $raw])));
           $show("automatic hand-out of website orders (tms_auto)", "SELECT number, done, why, at FROM tms_auto WHERE number IN (?, ?, ?)", [$raw, "#" . $raw, $dig]);
           $show("allocation (order_allocations)", "SELECT source, order_id, house, order_type, employee_id, is_direct, allocated_by, allocated_at FROM order_allocations WHERE order_id IN (?, ?, ?)", [$raw, "#" . $raw, $dig]);
+          $show("Allocation page changes (manual_alloc_log, kept from 28 Nov night), oldest first", "SELECT l.at, l.by_user, l.what, l.from_emp, l.emp_id, l.order_type, l.is_direct FROM manual_alloc_log l JOIN manual_orders m ON m.manual_order_id = l.manual_order_id WHERE m.mp_no IN (?, ?) OR m.order_no IN (?, ?) ORDER BY l.at", [$raw, "#" . $raw, $raw, "#" . $raw]);
           $show("activity log (bd_log), oldest first", "SELECT at, actor, kind, ref, detail FROM bd_log WHERE ref IN (?, ?, ?) OR detail LIKE ? ORDER BY at LIMIT 40", [$raw, "#" . $raw, $dig, "%" . $raw . "%"]);
           PHP
           php /tmp/oa_check.php "$P" "$O"; rm -f /tmp/oa_check.php
