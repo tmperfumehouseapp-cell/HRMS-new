@@ -1,0 +1,53 @@
+# READ-ONLY: who gave one order to which salesperson, and when (website / manual / Shopify order). Changes nothing.
+# Run by hand: Actions -> "Who assigned an order (read-only)" -> Run workflow -> order number, for example TM11611.
+name: Who assigned an order (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      order:
+        description: 'Order number, for example TM11611'
+        required: true
+        default: 'TM11611'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Who assigned it (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          ORDER_NO: ${{ github.event.inputs.order }}
+        run: |
+          O=$(printf '%s' "$ORDER_NO" | tr -cd 'A-Za-z0-9#-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$O" <<'REMOTE' || true
+          P="$1"; O="$2"
+          cat > /tmp/oa_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; $raw = ltrim($argv[2], "#"); $dig = preg_replace("/\D/", "", $raw);
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $emp = []; try { foreach ($d->query("SELECT employee_id, full_name, employee_code FROM employees") as $r) $emp[(int)$r["employee_id"]] = $r["full_name"] . " (" . $r["employee_code"] . ")"; } catch (Throwable $e) { }
+          $en = function ($id) use ($emp) { $id = (int)$id; return $id ? ($emp[$id] ?? "emp #$id") : "nobody"; };
+          $show = function ($title, $sql, $args) use ($d, $en) { echo "--- $title ---\n"; try { $q = $d->prepare($sql); $q->execute($args); $n = 0; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $n++; foreach ($r as $k => $v) { if ($v === null || $v === "") continue; if ($k === "employee_id") $v .= " = " . $en($v); echo "  $k = " . mb_substr((string)$v, 0, 160) . "\n"; } echo "  ---\n"; } if (!$n) echo "  (nothing)\n"; } catch (Throwable $e) { echo "  n/a: " . substr($e->getMessage(), 0, 140) . "\n"; } };
+          echo "order searched: $raw\n\n";
+          $cols = []; try { foreach ($d->query("SHOW COLUMNS FROM manual_orders") as $c) $cols[] = $c["Field"]; } catch (Throwable $e) { }
+          $want = array_values(array_intersect(["manual_order_id", "order_no", "mp_no", "channel", "house", "order_type", "employee_id", "is_direct", "total", "payment_status", "created_at", "order_date", "created_by", "updated_at", "updated_by", "remarks", "batch"], $cols));
+          $like = array_values(array_intersect(["order_no", "mp_no", "remarks", "batch"], $cols));
+          if ($want && $like) $show("manual / website order row (manual_orders)", "SELECT " . implode(", ", $want) . " FROM manual_orders WHERE " . implode(" OR ", array_map(fn($c) => "$c = ? OR $c = ?", $like)) . " LIMIT 5", array_merge(...array_fill(0, count($like), [$raw, "#" . $raw])));
+          $show("automatic hand-out of website orders (tms_auto)", "SELECT number, done, why, at FROM tms_auto WHERE number IN (?, ?, ?)", [$raw, "#" . $raw, $dig]);
+          $show("allocation (order_allocations)", "SELECT source, order_id, house, order_type, employee_id, is_direct, allocated_by, allocated_at FROM order_allocations WHERE order_id IN (?, ?, ?)", [$raw, "#" . $raw, $dig]);
+          $show("activity log (bd_log), oldest first", "SELECT at, actor, kind, ref, detail FROM bd_log WHERE ref IN (?, ?, ?) OR detail LIKE ? ORDER BY at LIMIT 40", [$raw, "#" . $raw, $dig, "%" . $raw . "%"]);
+          PHP
+          php /tmp/oa_check.php "$P" "$O"; rm -f /tmp/oa_check.php
+          REMOTE
