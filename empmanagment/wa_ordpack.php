@@ -317,6 +317,10 @@ if (!function_exists('wa_ordpack_defs')) {
         }
         try { $res['btn'] = wa_btn_twins($pdo, $wabas, $budget, 4); } catch (Throwable $e) { $res['btn'] = 0; }
         try { if (!function_exists('wab_tick') && is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php'; if (function_exists('wab_tick')) wab_tick($pdo); } catch (Throwable $e) { }   // the daily scoreboard (owner 28 Nov, step 1)
+        /* owner 28 Nov 2026 (night), his explicit order: "the Cold hourly limit from 2,000 to 3,500 and the daily limit to 60,000". Once: the hourly ladder of Cold goes to its top step (3,500 an hour; the ladder still steps DOWN by itself when 8% or more of the latest sends fail) and the daily cap to 60,000. The change is written into the scoreboard (key chg:...) so the 10-day comparison knows when it happened. */
+        try { if ((string)setting_get($pdo, 'wa_cold_boost_2811', '') !== '1') { $__was = [setting_get($pdo, 'wrt_idx_cold', ''), setting_get($pdo, 'wcd_cap', '')]; setting_set($pdo, 'wa_cold_boost_2811', '1'); setting_set($pdo, 'wcd_cap', '60000'); setting_set($pdo, 'wrt_idx_cold', '4');
+            if (!function_exists('wab_tables') && is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php'; if (function_exists('wab_tables') && wab_tables($pdo)) $pdo->prepare("INSERT INTO wa_board_daily (day, k, n, rs, at) VALUES (?, ?, 1, 0, ?) ON DUPLICATE KEY UPDATE at = VALUES(at)")->execute([date('Y-m-d'), 'chg:cold_3500_an_hour_cap_60000_at_' . date('Hi'), date('Y-m-d H:i:s')]);
+            if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Cold: hourly limit set to 3,500 and the daily cap to 60,000 (owner order); before: step ' . $__was[0] . ', cap ' . $__was[1]); } } catch (Throwable $e) { }
         if ($res['made'] && function_exists('wa_log')) wa_log($pdo, 'template', !$res['failed'], 'Order pack: ' . $res['made'] . ' made' . ($res['failed'] ? ' — ' . $res['failed'][0] : ''));
         return $res;
     }
