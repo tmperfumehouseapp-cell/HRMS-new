@@ -492,6 +492,13 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         usort($L, function ($a, $b) { return strcmp($a['src'], $b['src']) ?: $a['id'] <=> $b['id']; });
         echo "ASK BASICCOUNT targets " . count($tgt) . " · still basic " . count($L) . "\n"; foreach (array_chunk($L, 12) as $i => $chk) echo "ASK BASICLIST " . ($i + 1) . " " . json_encode($chk, JSON_UNESCAPED_UNICODE) . "\n";
     } catch (Throwable $e) { echo "ASK BASICCOUNT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 28 Nov (night): "extend Cold into the hours where the delivery ratio is good" - delivery by hour of the day, Module A (sends round the clock) and Cold (its own hours), last 3 days */
+    try { $since = date('Y-m-d H:i:s', time() - 3 * 86400); $H = [];
+        foreach ($pdo->query("SELECT HOUR(sent_at) h, COUNT(*) n, SUM(status = 'failed') f, SUM(status IN ('delivered','read')) d, SUM(status = 'read') r FROM wa_camp_items WHERE sent_at >= '$since' AND id > (SELECT MAX(id) - 350000 FROM wa_camp_items) GROUP BY h ORDER BY h")->fetchAll(PDO::FETCH_NUM) as $r) $H[(int)$r[0]] = [(int)$r[1], round(100 * $r[2] / max(1, $r[1]), 1), round(100 * $r[3] / max(1, $r[1]), 1), round(100 * $r[4] / max(1, $r[1]), 1)];
+        echo "ASK HOURA (Module A by hour: [sent, fail%, delivered%, read%], 3 days) " . json_encode($H) . "\n";
+        $C = []; foreach ($pdo->query("SELECT HOUR(at) h, COUNT(*) n, SUM(ok = 0) f FROM wa_cold_log WHERE at >= '$since' AND id > (SELECT MAX(id) - 150000 FROM wa_cold_log) GROUP BY h ORDER BY h")->fetchAll(PDO::FETCH_NUM) as $r) $C[(int)$r[0]] = [(int)$r[1], round(100 * $r[2] / max(1, $r[1]), 1)];
+        echo "ASK HOURC (Cold by hour: [tries, not-accepted%], 3 days) " . json_encode($C) . "\n";
+    } catch (Throwable $e) { echo "ASK HOURA ERR " . substr($e->getMessage(), 0, 160) . "\n"; }
     echo "ASK V3DBG " . (string)setting_get($pdo, 'wa_rs_v3_dbg', '-') . "\n";
     /* DRY RUN (nothing is deleted): on the full account, engine-made messages (names rs…, tmph_fu_, tmph_new_, tmph_ord_, tmph_style_, util_perfume_, tmph_util_) older than 3 days that are in NO setting / map, were sent by NO module in 30 days and are in no campaign of 30 days */
     try { $full = (string)(function_exists('wa_cfg_val') && wa_cfg_val('WA_WABA_ID') !== '' ? wa_cfg_val('WA_WABA_ID') : (defined('WA_WABA_ID') ? WA_WABA_ID : '1100782895886296')); $maps = ''; foreach (['wl_map', 'wl_tpls', 'wcd_tpls', 'wcd_tpls_m', 'wa_aft_photo_tpls', 'wa_aft_tpls', 'wa_rs_state', 'wa_needphoto', 'wl_extra'] as $__k) $maps .= ':' . (string)setting_get($pdo, $__k, '');
