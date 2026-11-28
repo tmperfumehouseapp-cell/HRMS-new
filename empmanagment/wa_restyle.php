@@ -95,7 +95,9 @@ if (!function_exists('wa_rs_tick')) {
             . "Maximum 600 characters. " . ($btn && $qrOnly ? "Give exactly " . count($btn) . " button texts (quick replies, max 20 characters each, same meaning as the old buttons) in the same order as the old ones: " . json_encode(array_map(function ($b) { return (string)($b['text'] ?? ''); }, $btn), JSON_UNESCAPED_UNICODE) . ". " : "No buttons. ")
             . "Do not copy the old wording; do not invent facts, prices or promises that the old message does not have. Answer only JSON: {\"body\":\"...\",\"buttons\":[\"...\"]}.";
         $j = null; $err2 = '';
-        if (function_exists('brain_prepare_system') && function_exists('brain_claude_call')) {
+        $__hand = null; try { if (!function_exists('wa_rs_hand') && is_file(__DIR__ . '/wa_hand.php')) require_once __DIR__ . '/wa_hand.php'; if (function_exists('wa_rs_hand')) { $__hh = wa_rs_hand(); $__hand = $__hh[(string)$oldId] ?? null; } } catch (Throwable $e) { }   /* owner 28 Nov (night): the old basic messages are written by hand (wa_hand.php), no AI budget needed */
+        if (is_array($__hand)) { $j = ['body' => (string)$__hand['body'], 'buttons' => array_values((array)($__hand['buttons'] ?? []))]; }
+        elseif (function_exists('brain_prepare_system') && function_exists('brain_claude_call')) {
             try { $sys2 = brain_prepare_system('internal', 'whatsapp', $sys . ' Reply with JSON only, no other text.', ['ctx' => false, 'purpose' => 'internal:whatsapp']); $rc = brain_claude_call($sys2, "The old message:\n" . $body, 1800, ['ctx' => false, 'purpose' => 'internal:whatsapp']); $okc = $rc[0] ?? false; $tc = $rc[1] ?? ''; $ec = (string)($rc[2] ?? ($GLOBALS['brain_last_error'] ?? ''));
                 if (!$okc) { $err2 = 'Claude: ' . mb_substr($ec !== '' ? $ec : (string)$tc, 0, 90); if (stripos($ec, 'busy') !== false) return ['why' => $err2, 'retry' => true, 'busy' => true]; } elseif (preg_match('/\{.*\}/s', (string)$tc, $mm)) { $j = json_decode($mm[0], true); if (!is_array($j)) $err2 = 'Claude: answer was not JSON'; } else $err2 = 'Claude: no JSON in the answer'; } catch (Throwable $e) { $err2 = 'Claude: ' . mb_substr($e->getMessage(), 0, 80); }
         } else { $j = brain_ai_json('internal', 'whatsapp', $sys, "The old message:\n" . $body, 1500, ['ctx' => false]); }
@@ -191,6 +193,16 @@ if (!function_exists('wa_rs_tick')) {
                     try { if ((string)setting_get($pdo, 'wa_rs_meta_del', '1') !== '0' && function_exists('wa_api') && function_exists('wa_wabas')) { foreach (wa_wabas($pdo) as $wb) { wa_api('DELETE', '/' . $wb . '/message_templates?name=' . rawurlencode($nm)); } }
                         $pdo->prepare("DELETE FROM wa_tpl_waba WHERE tpl_id = ?")->execute([(int)$r['id']]); $pdo->prepare("DELETE FROM wa_templates WHERE id = ?")->execute([(int)$r['id']]); $del++; $st['purged'] = (int)($st['purged'] ?? 0) + 1; } catch (Throwable $e) { } }
                 setting_set($pdo, 'wa_rs_purge_cur', (string)(count($rows) === 0 ? 0 : $last)); } } catch (Throwable $e) { }
+            /* owner 28 Nov (night): HAND PASS - the messages written by hand in wa_hand.php are made first, 3 a round, with no Claude call: a message with no twin (or whose try was given up) gets a twin that the replace step below swaps in once Meta approved it; a message whose twin is itself basic gets a new version (the second-version path). */
+            try { if (!function_exists('wa_rs_hand') && is_file(__DIR__ . '/wa_hand.php')) require_once __DIR__ . '/wa_hand.php'; $__hn = 0; $__hh = function_exists('wa_rs_hand') ? wa_rs_hand() : [];
+                foreach ($__hh as $old => $__x) { $old = (int)$old; if ($__hn >= 3) break; if (!isset($tg[$old]) || !empty($st['hand'][$old])) continue; $src = (string)$tg[$old]; $p0 = $st['pairs'][$old] ?? null; $stt = (string)($p0['st'] ?? '');
+                    if ($stt === 'making') continue;
+                    try { $to = wa_camp_tpl($pdo, $old, true, 0); } catch (Throwable $e) { $to = null; } if (!$to || empty($to['ok_wabas'])) { $st['hand'][$old] = -1; continue; }
+                    $st['hand'][$old] = time(); $r = wa_rs_make_one($pdo, $old);
+                    if (empty($r['new'])) { $st['hand_why'][$old] = (string)($r['why'] ?? '?'); $st['hand'][$old] = (int)($st['hand_try'][$old] = (int)($st['hand_try'][$old] ?? 0) + 1) >= 3 ? -2 : 0; if (!empty($r['busy'])) break; continue; }
+                    if (is_array($p0) && !empty($p0['new']) && in_array($stt, ['made', 'replaced'], true)) { $st['pairs'][$old]['v2'] = (int)$r['new']; unset($st['pairs'][$old]['v2fail']); } else { $st['pairs'][$old] = ['new' => (int)$r['new'], 'src' => $src, 'st' => 'made', 'at' => time(), 'hand' => 1]; }
+                    $__hn++; $o['made']++; wa_rs_save($pdo, $st); }
+                if ($__hn) wa_rs_save($pdo, $st); } catch (Throwable $e) { }
             // 2) make: two old messages without a twin
             foreach ($tg as $old => $src) {
                 if ($o['made'] >= 2 || (int)$st['n'] >= 900) break; if (isset($st['pairs'][$old])) continue; if ((int)($st['next'][$old] ?? 0) > time()) continue;

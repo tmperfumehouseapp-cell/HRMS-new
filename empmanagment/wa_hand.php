@@ -1,155 +1,508 @@
 <?php
-/**
- * WhatsApp hand-over (loaded by wa_more.php).  Part of the HRMS WhatsApp section.
- *
- *   A customer who is ready to pay must never wait.  This file
- *     - spots such a chat ("HOT"): the customer asks for UPI / QR / payment link / says "order kar do" ... (wa_hot_scan, runs every tick),
- *     - gives it to the best present salesperson at once and opens the "call this customer now" alert,
- *     - lets the salesperson Accept the alert, set "Remind me" (30 min / 1 h / 3 h / tomorrow), send a payment link and press "Order placed",
- *     - finds the next present salesperson when the first one does not react (wa_next_person, used by wa_callnow_scan).
- *
- *   Actions (all need a login; a salesperson can only touch the chats assigned to them, an admin any chat):
- *     wa.accept         POST {phone}                 "I am on it" - closes the call-now alert and stamps accepted_at
- *     wa.remind         POST {phone, mins}           remind me about this chat in N minutes (5 - 2880)
- *     wa.remind_done    POST {phone}                 the reminder was seen
- *     wa.hand_mark      POST {phone, what}           what = 'paid' (order placed: clears HOT + reminder) | 'link' (payment link sent)
- *     wa.paylink_make   POST {phone}                 {url} - a ready payment link when the setting wa_paylink_tpl is filled in, else an empty url (the person pastes one)
- *
- *   Columns used (created by wa_more_tables): wa_contacts.hot, hot_at, hot_why, remind_at, pay_at, accepted_at, callnow, callnow_at, reassigns.
- *   Everything here is defensive: a failure never breaks the chat screens, it is only written to the WhatsApp log.
- */
-
-if (!function_exists('wa_hot_intent')) {
-
-/** Does this customer message say "I want to pay / order now"?  Returns a short reason or '' (not hot). Hindi / Hinglish / English. */
-function wa_hot_intent(string $text): string
+/* Owner 28 Nov 2026 (night): "write the old 76 messages yourself" - hand-written new-style versions (order pattern, spacing, emoji, season / curiosity hook, one clear question; utility ones without any deal word) of the messages that were still basic. wa_rs_make_one() takes the text from here before it ever calls Claude, so the AI budget does not block them. Same checks apply afterwards (variables, dull, deal words for utility, two buttons for marketing). */
+if (!function_exists('wa_rs_hand')) {
+    function wa_rs_hand(): array
+    {
+        static $h = null; if ($h === null) $h = json_decode(<<<'JSON'
 {
-    $t = mb_strtolower(trim($text)); if ($t === '' || mb_strlen($t) > 600) return '';
-    // a question about a payment problem or an old order is not a new sale
-    if (preg_match('/(refund|return|cancel|not received|nahi mila|nahi aaya|tracking|where is my|kab aayega|delivery kab)/u', $t)) return '';
-    $map = [
-        'asked for UPI / QR'        => '/(\bupi\b|\bqr\b|gpay|google ?pay|phone ?pe|paytm|scanner|scan kar)/u',
-        'asked how to pay'          => '/(payment (link|kar|karna|karu|karta|karti|details?|option|kaise|how)|pay (kar|karna|karu|karta|karti|kaise|how|now)|paise (bhej|send|kaha|kahan)|how (do|can|to) i pay|send (me )?(the )?(payment|link|qr|upi)|link (bhej|send|de do|do)|bank (detail|account)|account number|ifsc)/u',
-        'wants to order now'        => '/(order (kar|karna|karu|karo|de do|dena|confirm|place)|i (want|wanna|would like) to (order|buy|book)|(place|confirm|book) (the |my )?order|confirm (kar|karo|karna)|book (kar|karo|karna)|le ?(lunga|lungi|lenge|leta|leti)|kar do order|ready to (buy|pay|order)|buy now|abhi (order|pay|le))/u',
-        'agreed to buy (COD / deal)' => '/(\bcod\b.{0,20}(ok|chalega|theek|kar do|confirm)|(ok|theek hai|done|deal|final)\W{0,6}(kar do|karo|send|bhejo|confirm|order))/u',
-    ];
-    foreach ($map as $why => $re) if (preg_match($re, $t)) return $why;
-    return '';
+"4001": {
+"body": "Hi {{1}} ji 👋\n\nWinter ki *nayi* khushboo aa gayi hai ❄️🔥\n\nKaunsa perfume ya kitni bottle chahiye ? 🤔\n\nRate aur stock abhi bata dete hain ✅\n\nOrder bana dein ? 👇",
+"buttons": [
+"Rate bhejiye"
+]
+},
+"4002": {
+"body": "Hello {{1}} ji 😍\n\n20 ml, 50 ml ya 100 ml - kaunsa size pasand hai ? 🤔\n\nWinter ke liye *khaas* size chuniye 🔥\n\nBas ek tap karke bataiye, order hum bana denge ✅",
+"buttons": [
+"50 ml dikhaiye",
+"100 ml dikhaiye"
+]
+},
+"4003": {
+"body": "Namaste {{1}} ji 🙏\n\nEk chhota sa sawal 🤔\n\nMen, women ya unisex - kaunsi *khaas* khushboo chahiye ? 😍\n\nBas likh dijiye, hum aapke liye options bhej denge ✨\n\nYa seedha order karna ho to button dabaiye 👇",
+"buttons": [
+"Men",
+"Women",
+"Unisex"
+]
+},
+"4004": {
+"body": "Hi {{1}} ji 😊\n\nAapke liye ek *khaas* perfume pick karke rakha hai 👀\n\nKya aap dekhna chahenge ?\n\nBas neeche button dabaiye 👇",
+"buttons": [
+"Haan, dikhaiye"
+]
+},
+"4005": {
+"body": "Hi {{1}} ji 🎁\n\nWinter aur shaadi season me *gift perfume* sabse zyada pasand hota hai 😍\n\nKiske liye gift chahiye aur budget kitna hai ? 🤔\n\nHum usi hisaab se khaas options bhej denge ✨",
+"buttons": [
+"Gift ke liye"
+]
+},
+"4006": {
+"body": "Namaste {{1}} ji 🙏\n\nAapka order banane me bas ek chhoti si detail chahiye ✨\n\n*Is baar kaunsa naya perfume aur kitni bottle ?* 🤔\n\nBaaki sab hum sambhal lenge 👇",
+"buttons": [
+"Order banana hai"
+]
+},
+"4007": {
+"body": "Hello {{1}} ji 👋\n\nPerfume ki khushboo ya quality dekhni hai ? 🔥\n\nHum real customer ratings aur *nayi* collection ki details bhej dete hain 🤩\n\nKaunsa perfume dekhna chahenge ? 👇",
+"buttons": [
+"Details bhejiye"
+]
+},
+"4008": {
+"body": "Hi {{1}} ji 😍\n\nWinter me kaunsi *nayi* khushboo try karni hai ? ❄️\n\nHum aapke liye *khaas* options ready rakhte hain 🔥\n\nAbhi order bana dein ? 👇",
+"buttons": [
+"Haan, dikhaiye",
+"Baad mein"
+]
+},
+"3393": {
+"body": "Hi {{1}} ji 😊\n\nAapke sawal ka jawab mil gaya ? ✅\n\nWinter ke liye koi *naya* perfume bhi dekhna ho to bataiye 👀\n\nButton dabaiye 👇",
+"buttons": [
+"Naya perfume dekhna"
+]
+},
+"4626": {
+"body": "Hi {{1}} ji 😊\n\nAapki request humare paas abhi bhi safe hai ✅\n\nPerfume ya size badalna ho to bataiye, *naya* combo bhi dikha dete hain 🔥\n\nOrder bana dein ? 👇",
+"buttons": [
+"Perfume badalna hai"
+]
+},
+"3383": {
+"body": "Namaste {{1}} ji 🙏\n\nAapne humse baat ki thi, yaad hai ? 😊\n\n*Kaunsa perfume dekh rahe the ?* 👀\n\nNaam bata dijiye, khaas details turant bhej dete hain ✨",
+"buttons": [
+"Perfume batana hai"
+]
+},
+"3900": {
+"body": "Namaste {{1}} ji 🙏\n\nYe dekhiye, hamare kuch *khaas* perfumes ki photo 😍\n\nKaunsa pasand aaya ? 🤔\n\nBataiye, uski details aur price bhej dete hain 🔥",
+"buttons": [
+"Details chahiye"
+]
+},
+"4135": {
+"body": "Hi {{1}} ji 😊\n\nKhushboo pasand batayiye 👃\n\nFresh, sweet ya strong - kaunsi chahiye ? 🤔\n\nHum aapke liye 1-2 *khaas* perfume pick kar dete hain ✨",
+"buttons": [
+"Pasand batata hoon"
+]
+},
+"4147": {
+"body": "Hi {{1}} ji 😍\n\nPehle ek perfume 20 ml me try karna chahenge ? 🔥\n\nWinter ke liye sahi *naya* naam hum suggest kar dete hain ✨\n\nShuru karein ? 👇",
+"buttons": [
+"20 ml try karunga"
+]
+},
+"3371": {
+"body": "Namaste {{1}} ji 🙏\n\nAapka perfume order bas confirm hone ki raah dekh raha hai ⏳\n\nAddress ya payment me koi dikkat ho to bataiye 😊\n\nAbhi order confirm karwa dein ? 👇",
+"buttons": [
+"Order confirm karo"
+]
+},
+"3389": {
+"body": "Namaste {{1}} ji 🙏\n\nBas ek step bacha hai ✨\n\n*Address aur pincode* bhej dijiye 📍\n\nUske baad hum abhi order confirm kar dete hain ✅",
+"buttons": [
+"Address bhejna hai"
+]
+},
+"3372": {
+"body": "Hi {{1}} ji 😊\n\nAapka perfume aapke naam se ready rakha hai 🎁\n\nAddress bhej dein ya *COD* select karein ? 🤔\n\nParcel khol kar dekhiye, phir payment kijiye ✅",
+"buttons": [
+"COD se bhejiye"
+]
+},
+"3374": {
+"body": "Hi {{1}} ji 🙏\n\nOrder me koi dikkat aa rahi hai ? 🤔\n\nBata dijiye, hum seedha solve kar dete hain ✅\n\nPhir abhi order confirm kar dete hain 😊",
+"buttons": [
+"Baat karni hai"
+]
+},
+"4545": {
+"body": "Namaste {{1}} ji 🙏\n\nRate poochne ke liye shukriya 😊\n\n*Rate perfume aur size ke hisaab se alag hota hai* ✨\n\nBas bataiye kaunsa perfume dekh rahe the 👀 - hum khaas rate bhej dete hain 🔥",
+"buttons": [
+"Perfume ka naam bata"
+]
+},
+"3901": {
+"body": "Namaste {{1}} ji 🙏\n\nAapne rate poochha tha - ye dekhiye hamare perfumes ki photo 😍\n\n*Kaunsa pasand aaya ?* 🤔\n\nBataiye, uski kimat turant bhej dete hain ✨",
+"buttons": [
+"Kimat batao"
+]
+},
+"16878": {
+"body": "Hi {{1}} ji 🔥\n\nAakhri baar pooch rahe hain 🙏\n\n{{2}}\n\nYe rate aapke naam lock kar dein ? 🔒\n\nAaj hi haan likhiye, order hum bana denge ✅",
+"buttons": [
+"Rate lock kar do"
+]
+},
+"10766": {
+"body": "Hi {{1}} ji 😳\n\nAapke liye {{2}} ?\n\nKya sach me ? 👀 Haan ji ! 🔥\n\nApna combo chuniye ✨\n\nKaunsi khushboo chahiye - men, women ya unisex ?",
+"buttons": [
+"Mujhe chahiye"
+]
+},
+"13584": {
+"body": "Hi {{1}} ji 👋\n\nEk sawal 🤔\n\n{{2}} - is rate par aapka order bana dein ? 🔥\n\nCOD available hai, parcel khol kar check karke payment kijiye ✅\n\nBas perfumes ke naam bataiye, combo ready ✨",
+"buttons": [
+"Mera combo banao"
+]
+},
+"16861": {
+"body": "Hi {{1}} ji 😳\n\nAapke liye {{2}} ?\n\nKya sach me ? 👀 Haan ji ! 🔥\n\nApni pasand ka combo chuniye ✨\n\nMen, women ya unisex - kaunsi khushboo chahiye ?",
+"buttons": [
+"Rate pakka karo"
+]
+},
+"16868": {
+"body": "Hi {{1}} ji 👋\n\nEk sawal 🤔\n\n{{2}} - is rate par aapka order bana dein ? 🔥\n\nCOD available hai, parcel khol kar check karke payment kijiye ✅\n\nPerfumes ke naam bataiye, abhi order bana dete hain ✨",
+"buttons": [
+"Combo bana do"
+]
+},
+"16876": {
+"body": "Hi {{1}} ji 👋\n\nEk chhota sa sawal 🤔\n\nAapke liye {{2}} - chalega ? 🔥\n\nAaj hi order karenge to dispatch ki taiyari abhi shuru ✅\n\nOrder bana dein ?",
+"buttons": [
+"Ji haan, bana do"
+]
+},
+"4594": {
+"body": "Hello {{1}} ji 🙏\n\nTM Perfume House se bol rahe hain 😊\n\nPichhli baar aapne humse perfume liya tha, shukriya ❤️\n\n*Is baar kaunsi nayi khushboo try karni hai ?* 👀\n\nWinter ka khaas collection ready hai 🔥",
+"buttons": [
+"Nayi khushboo bataye"
+]
+},
+"3903": {
+"body": "Namaste {{1}} ji 🙏\n\nPichhli baar aapne humse perfume liya tha, shukriya ❤️\n\nYe dekhiye hamare *nayi* collection ki photo 😍\n\nIs baar kaunsi khushboo chahiye ? 🤔",
+"buttons": [
+"Nayi khushboo dekhni"
+]
+},
+"4009": {
+"body": "Namaste {{1}} ji 🙏\n\nAapne pehle perfume ke baare me poochha tha 😊\n\nFresh ya sweet - kis khushboo ki family pasand hai ? 🤔\n\nHum aapke liye *khaas* option dhoondh dete hain ✨",
+"buttons": [
+"Khushboo batana hai"
+]
+},
+"3905": {
+"body": "Hi {{1}} ji 😊\n\nAapki perfume request ke liye hamari team ne *khaas* details taiyaar ki hain 👀\n\nDekhna chahenge ? 👇",
+"buttons": [
+"Details dekhni hain"
+]
+},
+"3906": {
+"body": "Namaste {{1}} ji 🙏\n\nAapne hamare perfumes ke baare me poochha tha 😊\n\n*Perfume ka naam ya size* bata dijiye ✨\n\nHum aapke liye khaas jawab bhej dete hain 👇",
+"buttons": [
+"Naam bata raha hoon"
+]
+},
+"3907": {
+"body": "Hi {{1}} ji 😊\n\nAapki perfume enquiry ki details bhejne ke liye bas ek reply chahiye ✨\n\n*Kaunsa perfume pasand hai ?* 🤔\n\nNaam bataiye, khaas details abhi bhej dete hain 👇",
+"buttons": [
+"Reply kar raha hoon"
+]
+},
+"3909": {
+"body": "Hi {{1}} ji 😊\n\nAapne jo perfume dekha tha, uski jaankari bhejni baaki hai 👀\n\n*Naam ya photo* bhej dijiye ✨\n\nHum khaas details abhi bhej dete hain 📸",
+"buttons": [
+"Photo bhejta hoon"
+]
+},
+"3910": {
+"body": "Namaste {{1}} ji 🙏\n\nAapki enquiry ke hisaab se hum *khaas* perfume suggest kar sakte hain 😍\n\nKaisi khushboo pasand hai - fresh, sweet ya woody ? 🤔\n\nWinter combo bhi dikha dete hain 🔥",
+"buttons": [
+"Khushboo batata hoon"
+]
+},
+"3911": {
+"body": "Hi {{1}} ji 😊\n\nAapki perfume request abhi open hai ✅\n\nJaankari ya order ke liye bas reply kijiye 👇\n\nHum khaas options abhi bhej dete hain ✨",
+"buttons": [
+"Order dena hai"
+]
+},
+"3375": {
+"body": "Namaste {{1}} ji 🙏\n\nSize ke baare me poochha tha 🤔\n\n*20 ml, 50 ml ya 100 ml* - kaunsa size lena hai ? 🔥\n\nHum size aur rate ka farak dikha dete hain, abhi order bana dein ? 👇",
+"buttons": [
+"Size ka farak batao"
+]
+},
+"3366": {
+"body": "Hi {{1}} ji 😊\n\nPehli baar le rahe hain to *20 ml* se shuru kijiye ✨\n\nPasand aaye to bada size baad me 😍\n\n20 ml ke naye options dekhna chahenge ? 👇",
+"buttons": [
+"20 ml ke options"
+]
+},
+"153": {
+"body": "Hello 😊\n\nAbhi tak confirmation nahi aaya, koi issue hai ? 🤔\n\nBata dijiye, hum solve kar denge ✅\n\nAaj order confirm karenge to meri taraf se *khaas surprise* bhi rahega 🎁",
+"buttons": [
+"Ok i want to order"
+]
+},
+"31": {
+"body": "🏴‍☠️ Tmperfumehouse ka *naya* milestone ! 🎉\n\n🧴 380+ fragrances\n🏷️ 92+ brands\n⭐ 7,000+ Google reviews\n\nSab aapki wajah se 🙌\n\nKoi perfume jo aap hamesha se chahte the ? 💭\n\nBataiye, hum use *25% oil concentration* me recreate karenge ✨\n\n🎁 Reply karke apni pasand batayiye",
+"buttons": [
+"I have one in mind",
+"Show me crazy offers"
+]
+},
+"386": {
+"body": "Hi {{1}} ji 👋\n\nAapki perfume enquiry ke baad aapke liye *khaas* selection ready hai 😍\n\nKya dekhna chahenge ? 🤔\n\nNeeche button dabaiye 👇",
+"buttons": [
+"Haan, dikhaiye",
+"Naya collection"
+]
+},
+"5361": {
+"body": "Hi {{1}} 😊\n\nAapka order abhi confirm nahi hua, koi baat nahi 🙏\n\nAapke liye ek *khaas* detail ready hai 👀\n\n*Payment ki details* chahiye ? 🤔\n\nAaj hi confirm karwa dein ? Bas haan likh dijiye 👇",
+"buttons": []
+},
+"401": {
+"body": "Hi {{1}} 😊\n\nAapne {{2}} ko humse baat ki thi, yaad hai ? 👀\n\nAapke perfume ka *khaas* selection ready hai ✨\n\nDekhna chahenge ? 👇",
+"buttons": [
+"Haan, dikhaiye",
+"Abhi nahi"
+]
+},
+"398": {
+"body": "Hi {{1}} 😊\n\nAapne {{3}} ko {{2}} ke baare me poochha tha 🤔\n\nAbhi bhi chahiye ? Hum *khaas* details bhej dete hain ✨\n\nButton dabaiye 👇",
+"buttons": [
+"Haan, chahiye",
+"Abhi nahi"
+]
+},
+"402": {
+"body": "Hi {{1}} 😊\n\nAapka {{2}} aapke area me kitne din me pahunchega, dekhna hai ? 🚚\n\nBas apna *pincode* bhej dijiye 📍\n\nHum turant bata dete hain ✨",
+"buttons": [
+"Pincode bhejta hoon",
+"Abhi nahi"
+]
+},
+"400": {
+"body": "Hi {{1}} 😊\n\nAapne {{3}} ko {{2}} ke baare me poochha tha 👀\n\n*Kaunsa size chahiye - 20, 50 ya 100 ml ?* 🤔\n\nSize bataiye, hum khaas details bhej dete hain ✨",
+"buttons": [
+"Size bata raha hoon",
+"Abhi nahi"
+]
+},
+"3193": {
+"body": "Hi {{1}} 😊\n\nAapke liye perfumes ka *naya* collection ready hai 🔥\n\nKaunsi khushboo dekhni hai - fresh, sweet ya woody ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"Naya collection",
+"Khushboo batana"
+]
+},
+"3085": {
+"body": "Hello {{1}} 🌸\n\nAapka perfume kaisa laga ? 😍\n\nWinter ke liye koi *naya* perfume bhi dekhna ho to bataiye ❄️\n\nButton dabaiye 👇",
+"buttons": [
+"Bahut badhiya",
+"Naya dekhna hai"
+]
+},
+"3155": {
+"body": "Hi {{1}} 😊\n\nAapke perfume ki khushboo kitni der tak tikti hai ? ✨\n\nBataiye, hum aapke liye *khaas* long-lasting perfume pick karte hain 🔥",
+"buttons": [
+"Bahut der tak",
+"Thodi kam"
+]
+},
+"3069": {
+"body": "Hello {{1}} 🌸\n\nAapko hamara perfume kaisa laga ? 😍\n\nEk tap me bataiye, agli baar ke liye *naya* perfume pick karte hain ✨",
+"buttons": [
+"Bahut badhiya",
+"Thoda alag"
+]
+},
+"3068": {
+"body": "Hi {{1}} 😊\n\nTM Perfume House se shopping ka experience kaisa raha ? 🌸\n\nEk tap me bataiye - agle *khaas* perfume ke liye hum yaad rakhenge 👇",
+"buttons": [
+"Bahut badhiya",
+"Aur behtar ho sakta"
+]
+},
+"3088": {
+"body": "Hi {{1}} 😊\n\nAapko perfume chunne me madad chahiye ? 🤔\n\nWinter ke liye *khaas* khushboo hum suggest kar dete hain ❄️\n\nButton dabaiye 👇",
+"buttons": [
+"Haan, madad chahiye",
+"Abhi nahi"
+]
+},
+"974": {
+"body": "Hi {{1}} 🎁\n\nGift ke liye perfume dekh rahe hain ? 😍\n\nShaadi aur winter season me *gift combo* sabse zyada pasand hota hai 🔥\n\nBudget bataiye, hum options bhej dete hain 👇",
+"buttons": [
+"Yes, a gift",
+"Not now"
+]
+},
+"3087": {
+"body": "Hi {{1}} 🎁\n\nKisi ko gift dena hai ? 😊\n\nHum aapke liye *khaas* gift perfume pick kar dete hain ✨\n\nButton dabaiye 👇",
+"buttons": [
+"Gift chahiye",
+"Abhi nahi"
+]
+},
+"3194": {
+"body": "Hello {{1}} 🎁\n\nShaadi ya winter me gift perfume dena hai ? 🤔\n\nBataiye, hum *khaas* suggestion bhej dete hain 😍",
+"buttons": [
+"Gift suggest karo",
+"Abhi nahi"
+]
+},
+"3083": {
+"body": "Hello {{1}} 😊\n\nAapko kaunsa perfume aur kaunsa size chahiye ? 🤔\n\nBata dijiye, hum aapke liye *khaas* option dhoondh dete hain ✨",
+"buttons": [
+"Naam bata raha hoon",
+"Abhi nahi"
+]
+},
+"3084": {
+"body": "Hi {{1}} 😊\n\nBottle chunne me madad chahiye ? 🤔\n\nWinter ke liye *naya* perfume bhi dekhna ho to bataiye 🔥\n\nButton dabaiye 👇",
+"buttons": [
+"Haan, madad chahiye",
+"Abhi nahi"
+]
+},
+"5256": {
+"body": "Hi {{1}} 😊\n\nAapki pasand ka *khaas* perfume ready hai 👀\n\nKaunsa size dekhna hai - 20, 50 ya 100 ml ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"20-50 ml dikhaiye",
+"100 ml dikhaiye"
+]
+},
+"4292": {
+"body": "Hi {{1}} 😍\n\nWinter ki *nayi* khushboo ka reminder 🔔\n\nPerfume ya order me madad chahiye ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"I need help",
+"Not now"
+]
+},
+"4293": {
+"body": "Hello {{1}} 👋\n\nWinter me kaunsa *naya* perfume lena hai ? 🤔\n\nHumse chat kijiye, hum abhi order bana dete hain 🔥",
+"buttons": [
+"Chat with us",
+"Not now"
+]
+},
+"4291": {
+"body": "Hello {{1}} 😍\n\nAgla *khaas* perfume kaunsa lena hai ? 🤔\n\nWinter aur shaadi ke liye options ready hain ✨\n\nChunne me madad karein ? 👇",
+"buttons": [
+"Yes, please",
+"Not now"
+]
+},
+"4290": {
+"body": "Hi {{1}} 😊\n\nAapke liye winter ka *khaas* perfume ready hai ❄️\n\nKaunsi khushboo chahiye ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"Perfume help",
+"Not now"
+]
+},
+"3070": {
+"body": "Hi {{1}} 🙏\n\nAapki koi *khaas* request hai ? 🤔\n\nOrder me badlav, delivery ya naya perfume - jo bhi ho, bataiye 😊\n\nButton dabaiye 👇",
+"buttons": [
+"I have a request",
+"No request"
+]
+},
+"3091": {
+"body": "Hi {{1}} 😊\n\nAapko order, delivery ya perfume ke baare me kuch poochhna hai ? 🤔\n\nButton dabaiye, hum *khaas* dhyan se jawab denge ✨",
+"buttons": [
+"Order poochna hai",
+"Perfume poochna hai"
+]
+},
+"3071": {
+"body": "Hello {{1}} 🙏\n\nReturn, replacement ya invoice - koi *khaas* request ho to bataiye 📩\n\nHum seedha dekhna shuru kar dete hain ✅",
+"buttons": [
+"Request bhejna hai",
+"Abhi nahi"
+]
+},
+"970": {
+"body": "Hi {{1}} 🌸\n\nTM Perfume House se pichhli baar perfume lene ke liye shukriya 😍\n\n*Naya perfume dekhna* chahenge ? ✨",
+"buttons": [
+"Haan, dikhaiye",
+"Abhi nahi"
+]
+},
+"3090": {
+"body": "Hello {{1}} 😊\n\nAapko order, delivery ya perfume chunne me kuch chahiye ? 🤔\n\nWinter ke liye *khaas* perfume bhi bata dete hain ❄️",
+"buttons": [
+"Order me madad",
+"Perfume chunna hai"
+]
+},
+"3055": {
+"body": "Hi {{1}} 🌸\n\nAap TM Perfume House ke *khaas* customer hain 😍\n\nAgla perfume kaunsa lena hai ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"Naya perfume chahiye",
+"Abhi nahi"
+]
+},
+"3062": {
+"body": "Hi {{1}} 😊\n\nTM Perfume House ke *khaas* customer ke liye ek sawal 🤔\n\nWinter me kaunsi khushboo try karni hai ? ❄️\n\nButton dabaiye 👇",
+"buttons": [
+"Fresh khushboo",
+"Warm khushboo"
+]
+},
+"3089": {
+"body": "Hi {{1}} 😊\n\nAapki details humare paas safe hain ✅\n\nAgla *naya* perfume kaunsa dekhna hai ? 🤔\n\nButton dabaiye 👇",
+"buttons": [
+"Naya dekhna hai",
+"Abhi nahi"
+]
+},
+"3056": {
+"body": "Hello {{1}} 🌸\n\nTM Perfume House team ka ek chhota sa sawal 🤔\n\nAapko winter ke liye *khaas* perfume chahiye ya order me madad ? 👇",
+"buttons": [
+"Perfume chahiye",
+"Order me madad"
+]
+},
+"3082": {
+"body": "Hi {{1}} 😍\n\nAapne TM Perfume House se perfume liya, mubarak ho ! 🎉\n\nKhushboo kaisi lagi ? 🤔\n\nAgla *naya* perfume bhi pick kar dete hain ✨",
+"buttons": [
+"Bahut badhiya",
+"Thodi alag"
+]
+},
+"404": {
+"body": "Hello {{1}} 🌸\n\nAapke order {{2}} ({{3}}) ka perfume kaisa lagta hai ? 😍\n\nBataiye, agla *khaas* perfume hum pick kar dete hain ✨",
+"buttons": [
+"Bahut badhiya",
+"Aur behtar chahiye"
+]
+},
+"403": {
+"body": "Hi {{1}} 😊\n\nOrder {{2}} ({{3}}) sahi condition me pahuncha ? 📦\n\nBataiye, uske baad *naya* perfume bhi dekhiye 🔥",
+"buttons": [
+"Haan, sab badhiya",
+"Madad chahiye"
+]
+},
+"3066": {
+"body": "Hello {{1}} 🌸\n\nOrder {{2}} ({{3}}) ka perfume kaisa laga ? 😍\n\nApna experience batayiye, agla *khaas* perfume hum pick karenge ✨",
+"buttons": [
+"Bahut badhiya",
+"Thoda alag"
+]
+},
+"4301": {
+"body": "Hello {{1}} 🌸\n\nOrder {{2}} ({{3}}) ka perfume kaisa laga ? 😍\n\nButton se batayiye, agla *naya* perfume pick karenge ✨",
+"buttons": [
+"Bahut badhiya",
+"Thoda alag"
+]
+},
+"4314": {
+"body": "Hello {{1}} 🌸\n\nOrder {{2}} ({{3}}) ka perfume aapko kaisa laga ? 🤔\n\nApna experience button se batayein 👇\n\nAgla *khaas* perfume hum pick karenge ✨",
+"buttons": [
+"Bahut badhiya",
+"Thoda alag"
+]
 }
-
-/** The next salesperson who is present and not full, other than $except. Returns ['emp_id', 'name', 'why'] or null. */
-function wa_next_person(PDO $pdo, int $except = 0, int $numId = 0): ?array
-{
-    try {
-        foreach (wa_people($pdo, $numId) as $p) {
-            if ((int)$p['emp_id'] === $except) continue;
-            if (!empty($p['present']) && empty($p['full'])) return ['emp_id' => (int)$p['emp_id'], 'name' => (string)$p['name'], 'why' => (string)($p['why'] ?? '')];
-        }
-    } catch (Throwable $e) { }
-    return null;
 }
-
-/** Marks one chat HOT, gives it to a person when nobody has it, opens the call-now alert and pushes. Returns true when the chat was newly flagged. */
-function wa_hot_flag(PDO $pdo, array $c, string $why): bool
-{
-    $key = (string)$c['phone']; $now = date('Y-m-d H:i:s');
-    if ((int)($c['cx_id'] ?? 0) > 0 || (string)($c['tag'] ?? '') === 'complaint') return false;   // 🎫 a complaint is never marked HOT (owner, 22 Nov): the Complaint team answers it, not a salesperson
-    $u = $pdo->prepare("UPDATE wa_contacts SET hot = 1, hot_at = ?, hot_why = ? WHERE phone = ? AND hot = 0");
-    $u->execute([$now, mb_substr($why, 0, 40), $key]); if ($u->rowCount() < 1) return false;
-    $emp = (int)$c['assigned_emp']; $names = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : [];
-    $cu = trim((string)($c['name'] ?? '')) !== '' ? (string)$c['name'] : '+91 ' . $key;
-    wa_event($pdo, $key, '🔥 HOT — ' . $why . '. A person must reply now.');
-    if ($emp <= 0 && (int)($c['cx_id'] ?? 0) > 0) { /* a complaint chat with nobody on its desk yet: the Complaint team gets it, never a salesperson */ }
-    elseif ($emp <= 0 && function_exists('wa_manual_assign') && wa_manual_assign($pdo)) { /* manual assignment only: it stays in Waiting / Requests with the HOT mark until somebody gives or takes it */ }
-    elseif ($emp <= 0) {   // nobody has it: the best present person gets it right now (this also opens the call-now alert)
-        $pick = null; foreach (wa_people($pdo, (int)($c['last_number_id'] ?? 0)) as $p) if (!empty($p['present'])) { if (empty($p['full'])) { $pick = $p; break; } if (!$pick) $pick = $p; }
-        if ($pick) { wa_assign_to($pdo, $key, (int)$pick['emp_id'], 0, 'auto'); $emp = (int)$pick['emp_id']; }
-    } else {           // somebody has it: make sure the alert is open for them
-        $pdo->prepare("UPDATE wa_contacts SET callnow = 1, callnow_at = ?, accepted_at = NULL WHERE phone = ?")->execute([$now, $key]);
-    }
-    if (function_exists('ct_push')) {
-        try {
-            if ($emp > 0) ct_push($pdo, [$emp], '🔥 Customer wants to pay', $cu . ' — ' . $why . '. Reply or call now.', '/my_chats.html?phone=' . $key, 'wa-hot-' . $key);
-            else {
-                $al = function_exists('wa_team_cfg') ? wa_team_cfg($pdo)['alert_emps'] : [];
-                if ($al) ct_push($pdo, $al, '🔥 HOT chat — nobody is free', $cu . ' wants to pay and no salesperson is present.', '/whatsapp.html#chats', 'wa-hot-' . $key);
-            }
-        } catch (Throwable $e) { }
-    }
-    return true;
-}
-
-/** Looks at the customer's newest messages of open chats that are not HOT yet.  Returns how many chats were flagged now. */
-function wa_hot_scan(PDO $pdo): int
-{
-    $since = date('Y-m-d H:i:s', time() - 2 * 86400); $n = 0;
-    $q = $pdo->prepare("SELECT COALESCE(MIN(id), 0) FROM wa_messages WHERE ts >= ?"); $q->execute([$since]); $minId = (int)$q->fetchColumn();   // newest messages only: walks the id index backwards, never the whole table
-    $st = $pdo->prepare("SELECT m.phone, m.body, m.id FROM (SELECT phone, body, id, ts FROM wa_messages WHERE id >= ? AND dir = 'in' AND body IS NOT NULL AND body != '' ORDER BY id DESC LIMIT 1500) m JOIN wa_contacts c ON c.phone = m.phone
-        WHERE c.hot = 0 AND c.status = 'open' AND c.optout = 0 AND (c.hot_at IS NULL OR m.ts > c.hot_at)
-        ORDER BY m.id DESC LIMIT 600");
-    $st->execute([$minId]); $seen = [];
-    foreach ($st->fetchAll() as $m) {
-        $p = (string)$m['phone']; if (isset($seen[$p])) continue;
-        $why = wa_hot_intent((string)$m['body']); if ($why === '') continue;
-        $seen[$p] = 1; $c = wa_contact($pdo, $p); if (!$c) continue;
-        if (wa_hot_flag($pdo, $c, $why)) $n++;
-        if ($n >= 25) break;
-    }
-    return $n;
-}
-
-/** Clears the HOT flag, alert and reminder of a chat. */
-function wa_hot_clear(PDO $pdo, string $key, bool $keepPay = true): void
-{
-    $pdo->prepare("UPDATE wa_contacts SET hot = 0, remind_at = NULL, callnow = IF(callnow IN (1, 2), 9, callnow)" . ($keepPay ? '' : ', pay_at = NULL') . " WHERE phone = ?")->execute([$key]);
-}
-
-}   // function_exists guard
-
-// ---------------------------------------------------------------------------------------------------------------- actions
-$__wh = (string)($action ?? ($_GET['action'] ?? ''));
-if (in_array($__wh, ['wa.accept', 'wa.remind', 'wa.remind_done', 'wa.hand_mark', 'wa.paylink_make'], true)) {
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
-    $auth = require_auth();
-    if (!wa_tables($pdo) || !wa_more_tables($pdo)) json_response(['error' => 'WhatsApp storage is not available — check database permissions.'], 500);
-    $in = json_input(); $key = wa_key($in['phone'] ?? ''); $c = $key !== '' ? wa_contact($pdo, $key) : null;
-    if (!$c) json_response(['error' => 'Chat not found.'], 404);
-    if (!wa_can_chat($pdo, $auth, $c)) json_response(['error' => 'This chat is assigned to someone else.'], 403);
-    $me = (int)($auth['employee_id'] ?? 0); $nm = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : []; $who = $me > 0 ? ($nm[$me] ?? 'Someone') : 'Admin';
-    $now = date('Y-m-d H:i:s');
-    switch ($__wh) {
-        case 'wa.accept': {
-            $pdo->prepare("UPDATE wa_contacts SET accepted_at = ?, callnow = IF(callnow IN (1, 2), 9, callnow) WHERE phone = ?")->execute([$now, $key]);
-            wa_event($pdo, $key, $who . ' accepted this chat');
-            json_response(['ok' => true]);
-        }
-        case 'wa.remind': {
-            $m = max(5, min(2880, (int)($in['mins'] ?? 60)));
-            $at = date('Y-m-d H:i:s', time() + $m * 60);
-            $pdo->prepare("UPDATE wa_contacts SET remind_at = ? WHERE phone = ?")->execute([$at, $key]);
-            wa_event($pdo, $key, $who . ' set a reminder for ' . date('H:i', strtotime($at)) . ($m >= 1440 ? ' (tomorrow)' : ''));
-            json_response(['ok' => true, 'remind_at' => $at]);
-        }
-        case 'wa.remind_done': {
-            $pdo->prepare("UPDATE wa_contacts SET remind_at = NULL WHERE phone = ?")->execute([$key]);
-            json_response(['ok' => true]);
-        }
-        case 'wa.hand_mark': {
-            $what = (string)($in['what'] ?? '');
-            if ($what === 'paid') {
-                wa_hot_clear($pdo, $key); wa_event($pdo, $key, '✅ Order placed — marked by ' . $who);
-                if (function_exists('wq_need_close')) wq_need_close($pdo, $key);   // the chat leaves the Needs you now card for everyone
-            } elseif ($what === 'link') {
-                $pdo->prepare("UPDATE wa_contacts SET pay_at = ?, hot = 0, callnow = IF(callnow IN (1, 2), 9, callnow) WHERE phone = ?")->execute([$now, $key]);
-                wa_event($pdo, $key, '💳 Payment link sent by ' . $who);
-            } else json_response(['error' => 'Unknown hand-over action.'], 422);
-            json_response(['ok' => true]);
-        }
-        case 'wa.paylink_make': {
-            // Optional: Setup → the payment page of the own website, e.g. https://tmperfumehouse.com/pay?p={phone}. Empty = the person pastes a link.
-            $tpl = trim((string)setting_get($pdo, 'wa_paylink_tpl', ''));
-            $url = ($tpl !== '' && preg_match('~^https://~i', $tpl)) ? str_replace('{phone}', rawurlencode($key), $tpl) : '';
-            json_response(['ok' => true, 'url' => $url]);
-        }
+JSON
+, true) ?: [];
+        return $h;
     }
 }
