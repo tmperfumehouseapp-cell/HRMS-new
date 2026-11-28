@@ -275,6 +275,7 @@ if (!function_exists('wcd_tick')) {
             else { $lg->execute([$ph, date('Y-m-d H:i:s'), $tid, 0, mb_substr($why, 0, 150), '', $n + 1]); $push->execute([date('Y-m-d H:i:s', $now + 1800), $ph]); $o['waiting']++; try { setting_set($pdo, 'wcd_dbg', json_encode(['at' => date('H:i:s'), 'tid' => $tid, 'tried' => $__tried, 'why' => mb_substr($why, 0, 160)])); } catch (Throwable $e) { } if ($__tried >= 12) break; }
         }
         try { setting_set($pdo, 'wcd_bad', json_encode($badc)); } catch (Throwable $e) { }
+        try { if ($o['sent'] > 0) { $__el = microtime(true) - $t0; setting_set($pdo, 'wcd_speed_' . $__sh, json_encode(['at' => date('H:i:s'), 'sent' => $o['sent'], 'secs' => round($__el, 1), 'per_send' => round($__el / $o['sent'], 2), 'room' => $__room, 'waiting' => $o['waiting']])); } } catch (Throwable $e) { }   /* owner 28 Nov (night): how long a send really takes, per shard (diag COLDSPEED) */
         try { wrt_add($pdo, 'cold', (int)$o['sent']); } catch (Throwable $e) { }   // the hour's meter
         try { setting_set($pdo, 'wcd_last_res', json_encode(['at' => date('H:i:s'), 'sent' => $o['sent'], 'waiting' => $o['waiting'], 'left' => $o['left'], 'today' => $today + $o['sent']])); } catch (Throwable $e) { }
         return $o;
