@@ -1,0 +1,73 @@
+# READ-ONLY: who pressed "allocate" on the Allocation page in a time window. Reads the web server's request log (time, address, device)
+# for action=allocation.set, the other screens the same device opened around it, and which HRMS logins used that address (TMPH log).
+# Also shows a salesperson's login role and whether that role may allocate. Changes nothing.
+name: Who allocated in a time window (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      win:
+        description: 'IST windows, from_to joined by comma, e.g. 2026-11-27T08:30_2026-11-27T09:30,2026-11-28T22:30_2026-11-29T00:10'
+        required: true
+        default: '2026-11-27T08:30_2026-11-27T09:30,2026-11-28T22:30_2026-11-29T00:10'
+      emp:
+        description: 'Employee id to check (role / may allocate)'
+        required: true
+        default: '209'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Who allocated (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WIN: ${{ github.event.inputs.win }}
+          EMP: ${{ github.event.inputs.emp }}
+        run: |
+          W=$(printf '%s' "$WIN" | tr -cd '0-9T:_,-'); E=$(printf '%s' "$EMP" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$W" "$E" <<'REMOTE' || true
+          P="$1"; W="$2"; E="$3"
+          cat > /tmp/aw_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $emp = (int)$argv[3]; $wins = [];
+          foreach (explode(",", $argv[2]) as $w) { $p = explode("_", $w); if (count($p) === 2) $wins[] = [strtotime(str_replace("T", " ", $p[0])), strtotime(str_replace("T", " ", $p[1]))]; }
+          $names = []; try { foreach ($d->query("SELECT u.user_id, u.username, u.role, e.full_name FROM users u LEFT JOIN employees e ON e.employee_id = u.employee_id") as $r) $names[(int)$r["user_id"]] = $r["username"] . " / " . ($r["full_name"] ?: "-") . " [" . $r["role"] . "]"; } catch (Throwable $e) { echo "users n/a\n"; }
+          echo "--- login of employee $emp and whether the role may allocate ---\n";
+          try { $q = $d->prepare("SELECT user_id, username, role FROM users WHERE employee_id = ?"); $q->execute([$emp]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  login " . $r["username"] . " role=" . $r["role"] . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          try { foreach ($d->query("SELECT role_name, permissions FROM roles") as $r) { $has = stripos((string)$r["permissions"], "\"allocation\"") !== false || preg_match("/(^|,)\s*allocation\s*(,|$)/", (string)$r["permissions"]); $c = $d->prepare("SELECT COUNT(*) FROM users WHERE LOWER(TRIM(role)) = LOWER(TRIM(?))"); $c->execute([$r["role_name"]]); echo "  role " . $r["role_name"] . ": Order Allocation " . ($has ? "YES" : "no") . " · logins " . $c->fetchColumn() . "\n"; } } catch (Throwable $e) { echo "  roles n/a: " . $e->getMessage() . "\n"; }
+          $ipUsers = function ($ip) use ($d, $names) { try { $q = $d->prepare("SELECT user_id, COUNT(*) n, MAX(created_at) last FROM tmph_log WHERE ip = ? GROUP BY user_id"); $q->execute([$ip]); $o = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[] = ($names[(int)$r["user_id"]] ?? "user #" . $r["user_id"]) . " (" . $r["n"] . "x, last " . $r["last"] . ")"; return $o ? implode("; ", $o) : "no TMPH use from this address"; } catch (Throwable $e) { return "tmph_log n/a"; } };
+          $files = []; foreach (["/var/log/nginx/*access*", "/var/log/apache2/*access*", "/var/log/httpd/*access*", "/usr/local/lsws/logs/access*", getenv("HOME") . "/logs/*", dirname(rtrim($argv[1], "/")) . "/logs/*", rtrim($argv[1], "/") . "/../logs/*", "/var/log/nginx/*", "/var/log/apache2/*"] as $g) foreach ((array)glob($g) as $f) if (is_file($f)) $files[realpath($f)] = 1;
+          echo "\n--- request logs found ---\n"; foreach (array_keys($files) as $f) echo "  " . $f . " " . (is_readable($f) ? "readable" : "NOT readable") . " " . round(filesize($f) / 1048576, 1) . " MB\n"; if (!$files) echo "  none found\n";
+          $pad = 1200; $hits = []; $around = [];
+          foreach (array_keys($files) as $f) { if (!is_readable($f) || preg_match("/error/i", $f)) continue; $h = substr($f, -3) === ".gz" ? @gzopen($f, "r") : @fopen($f, "r"); if (!$h) continue;
+            while (($ln = (substr($f, -3) === ".gz" ? gzgets($h, 65536) : fgets($h, 65536))) !== false) {
+              if (strpos($ln, "/Nov/2026:") === false) continue;
+              if (!preg_match("#^(\S+) \S+ \S+ \[([^\]]+)\] \"(\S+) (\S+)[^\"]*\" (\d{3}) \S+(?: \"([^\"]*)\" \"([^\"]*)\")?#", $ln, $m)) continue;
+              $dt = DateTime::createFromFormat("d/M/Y:H:i:s O", $m[2]); if (!$dt) continue; $t = $dt->getTimestamp(); $in = false; $core = false;
+              foreach ($wins as $w) { if ($t >= $w[0] - $pad && $t <= $w[1] + $pad) $in = true; if ($t >= $w[0] && $t <= $w[1]) $core = true; } if (!$in) continue;
+              $act = preg_match("/[?&]action=([a-z0-9_.]+)/i", $m[4], $a) ? $a[1] : ""; $ua = $m[7] ?? ""; $key = $m[1] . " | " . substr($ua, 0, 110);
+              if ($act !== "") $around[$key][$act] = ($around[$key][$act] ?? 0) + 1;
+              if ($core && $act === "allocation.set") $hits[] = [$t, $m[1], $ua, $m[3], $m[5], $key, basename($f)];
+            } substr($f, -3) === ".gz" ? gzclose($h) : fclose($h); }
+          usort($hits, fn($a, $b) => $a[0] <=> $b[0]);
+          echo "\n--- allocation.set presses in the windows (IST) ---\n"; if (!$hits) echo "  none found in the readable logs\n";
+          foreach ($hits as $x) { echo "  " . date("d M H:i:s", $x[0]) . " · " . $x[3] . " " . $x[4] . " · address " . $x[1] . " · device " . substr($x[2], 0, 110) . "\n";
+            echo "     same device +-20 min opened: "; $ac = $around[$x[5]] ?? []; arsort($ac); echo implode(", ", array_map(fn($k) => "$k(" . $ac[$k] . ")", array_slice(array_keys($ac), 0, 14))) . "\n";
+            echo "     HRMS logins that used this address for TMPH: " . $ipUsers($x[1]) . "\n"; }
+          PHP
+          php /tmp/aw_check.php "$P" "$W" "$E"; rm -f /tmp/aw_check.php
+          REMOTE
