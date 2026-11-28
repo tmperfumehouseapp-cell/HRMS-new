@@ -450,6 +450,10 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         $R['scaled to the 8.5 lakh: truly new'] = $R['sample'] ? (int)round($R['never messaged by any module (truly new)'] * 200) : 0; $R['scaled: messaged by a module, never wrote'] = $R['sample'] ? (int)round($R['messaged by at least one module'] * 200) : 0;
         echo "ASK TRULYNEW " . json_encode($R, JSON_UNESCAPED_UNICODE) . " · " . round(microtime(true) - $tN, 1) . " s\n";
     } catch (Throwable $e) { echo "ASK TRULYNEW ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 28 Nov: the daily scoreboard (step 1 of the 10-day plan) - the last 10 days */
+    try { if (!function_exists('wab_read') && is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php'; $tb = function_exists('wab_tables') ? wab_tables($pdo) : false; $rowsB = $tb ? wab_rows(wab_read($pdo, 10)) : [];
+        echo "ASK BOARD days " . count($rowsB) . " · fill " . setting_get($pdo, 'wa_board_fill', '-') . " · last run " . ((int)setting_get($pdo, 'wa_board_at', '0') ? date('H:i', (int)setting_get($pdo, 'wa_board_at', '0')) : '-') . " " . json_encode($rowsB, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK BOARD ERR " . substr($e->getMessage(), 0, 150) . "\n"; }
     echo "ASK V3DBG " . (string)setting_get($pdo, 'wa_rs_v3_dbg', '-') . "\n";
     /* DRY RUN (nothing is deleted): on the full account, engine-made messages (names rs…, tmph_fu_, tmph_new_, tmph_ord_, tmph_style_, util_perfume_, tmph_util_) older than 3 days that are in NO setting / map, were sent by NO module in 30 days and are in no campaign of 30 days */
     try { $full = (string)(function_exists('wa_cfg_val') && wa_cfg_val('WA_WABA_ID') !== '' ? wa_cfg_val('WA_WABA_ID') : (defined('WA_WABA_ID') ? WA_WABA_ID : '1100782895886296')); $maps = ''; foreach (['wl_map', 'wl_tpls', 'wcd_tpls', 'wcd_tpls_m', 'wa_aft_photo_tpls', 'wa_aft_tpls', 'wa_rs_state', 'wa_needphoto', 'wl_extra'] as $__k) $maps .= ':' . (string)setting_get($pdo, $__k, '');

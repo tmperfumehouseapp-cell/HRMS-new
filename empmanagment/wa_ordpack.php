@@ -316,6 +316,7 @@ if (!function_exists('wa_ordpack_defs')) {
             foreach ($wabas as $w) { if (function_exists('wa_tpl_try_create')) { [$ok, $why] = wa_tpl_try_create($pdo, $r, $w, $budget); if (!$ok) $res['failed'][] = $name . ' → ' . $why; } }
         }
         try { $res['btn'] = wa_btn_twins($pdo, $wabas, $budget, 4); } catch (Throwable $e) { $res['btn'] = 0; }
+        try { if (!function_exists('wab_tick') && is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php'; if (function_exists('wab_tick')) wab_tick($pdo); } catch (Throwable $e) { }   // the daily scoreboard (owner 28 Nov, step 1)
         if ($res['made'] && function_exists('wa_log')) wa_log($pdo, 'template', !$res['failed'], 'Order pack: ' . $res['made'] . ' made' . ($res['failed'] ? ' — ' . $res['failed'][0] : ''));
         return $res;
     }
