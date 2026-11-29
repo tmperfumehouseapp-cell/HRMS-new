@@ -263,12 +263,14 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
     static $last = 0; if (!$force && time() - $last < 30) return; $last = time();
     if (!$force) { try { if ((int)setting_get($pdo, 'wsimp_sweep_at', '0') > time() - 20) return; setting_set($pdo, 'wsimp_sweep_at', (string)time()); } catch (Throwable $e) { } }   // once per 20 s for the whole server (the Requests / chat lists of every salesperson call it too)
     try { if (!wsimp_table($pdo)) return; $now = time();
+        $relBefore = (int)setting_get($pdo, 'wsimp_release_before', '0');
         $cq = $pdo->prepare("SELECT assigned_emp, last_in_at, last_out_at FROM wa_contacts WHERE phone = ?");   // no JOIN: this table and wa_contacts / wa_messages have different collations on the live server (a JOIN on phone fails there)
         foreach ($pdo->query("SELECT id, phone, stage, started_at, updated_at, lane, msg_id FROM wa_simple_log WHERE reserved = 1 LIMIT 80")->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $cq->execute([(string)$r['phone']]); $r += ($cq->fetch(PDO::FETCH_ASSOC) ?: ['assigned_emp' => 0, 'last_in_at' => null, 'last_out_at' => null]);
             $ph = (string)$r['phone']; $age = $now - strtotime((string)$r['updated_at']); $st = (string)$r['stage']; $lane = (int)$r['lane'] === 1;
             $li = (string)($r['last_in_at'] ?? ''); $lo = (string)($r['last_out_at'] ?? ''); $waits = $li !== '' && ($lo === '' || $lo < $li) && $now - strtotime($li) > 180;   // his message has waited 3+ minutes for any answer (a photo the bot cannot read, a stuck AI, a flow)
             if ((int)$r['assigned_emp'] > 0) wsimp_release($pdo, $ph, 'a person took the chat', false);
+            elseif ($relBefore > 0 && strtotime((string)$r['started_at']) < $relBefore && $st !== 'ordered') wsimp_release($pdo, $ph, 'the owner gave the bot\'s chats back to the salespeople', true);   // owner, 30 Nov 01:20: "give the 12 chats to the salespeople now" (setting wsimp_release_before = a time: every chat kept before it goes to a salesperson through Auto assign)
             elseif (in_array($st, ['handoff', 'expired'], true)) wsimp_release($pdo, $ph, 'handed over', true);
             elseif ($waits && $st !== 'ordered') wsimp_release($pdo, $ph, 'his message waited 3 minutes for an answer', true);
             elseif ($lane && $st === 'reserved' && !wsimp_lane_buyer_row($pdo, $ph, (int)($r['msg_id'] ?? 0))) wsimp_release($pdo, $ph, 'only feedback, not a buying chat: back to the salespeople', true);   // owner, 29 Nov: "if it is only feedback and no order will come, give it back to the salesperson"
