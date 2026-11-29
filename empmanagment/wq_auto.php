@@ -229,6 +229,10 @@ function waa_dbg0(): array { return ['scanned' => 0, 'no_contact' => 0, 'held' =
 function waa_give_now(PDO $pdo, string $phone): void
 {
     try {
+        if (function_exists('wsimp_reserve_check')) {   // 🤖 the bot's sales lane decides FIRST, whatever the query mode (live 29 Nov 19:16-19:23: in open-market mode this returned before the lane check and 38 new chats went straight from Requests to salespeople, none to the bot)
+            $c0 = $pdo->prepare("SELECT assigned_emp, last_in_at, status, optout, cx_id, tag FROM wa_contacts WHERE phone = ?"); $c0->execute([$phone]); $x0 = $c0->fetch(PDO::FETCH_ASSOC);
+            if ($x0 && (int)$x0['assigned_emp'] <= 0 && (string)$x0['status'] === 'open' && (int)$x0['optout'] !== 1 && (int)($x0['cx_id'] ?? 0) <= 0 && (string)($x0['tag'] ?? '') !== 'complaint' && wsimp_reserve_check($pdo, $phone, (string)$x0['last_in_at'])) return;
+        }
         if (!waa_tables($pdo) || !waa_engine_on($pdo)) return; $now = time();
         $q = $pdo->prepare("SELECT id, phone, src, opened_at, emp_id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); $r = $q->fetch(PDO::FETCH_ASSOC);
         if (!$r || !in_array((string)$r['src'], ['query', 'campaign', 'community', ''], true)) return;   // the chat itself decides (assigned / open / written in the last 24 h are checked in waa_give_one); an old query row or a stale owner on the row no longer blocks
