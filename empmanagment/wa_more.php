@@ -720,6 +720,7 @@ require_once __DIR__ . '/wa_drip.php';   // 🔁 7-Day Drip: a pre-made message 
 require_once __DIR__ . '/wa_line.php';   // 🧵 Lineup: the 7-day follow-up by topic (replaces the 7-Day Drip when started; wa.line_*) - AFTER wa_drip.php (uses wd_send), BEFORE wa_seg.php
 require_once __DIR__ . '/wa_after.php';   // 🛍 After-Order plan: delivered customers get a 365-day ladder (care, soft offers, reorder); runs from wa.cron_send
 require_once __DIR__ . '/wso.php';        // 🛒 Website order from a chat: the website's Create order + payment link, sent in the chat (wso.*) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_simple.php')) require_once __DIR__ . '/wa_simple.php';   // 🤖 Simple orders pilot: the bot sends the checkout link itself in simple chats (wa.simple_*) - AFTER wso.php
 require_once __DIR__ . '/wmo.php';        // 🧾 Manual order from a chat: QR / UPI payment first, customer address link, the order lands in Orders + Dispatch (wmo.*) - BEFORE wa_seg.php
 if (is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php';   // 📅 the occasion calendar (functions only; used by Needed photos, the Cold funnel, After-Order, the order pack and the offer)
 if (is_file(__DIR__ . '/wa_needphoto.php')) require_once __DIR__ . '/wa_needphoto.php';   // 📷 Needed photos on top of the Campaigns page (wa.need_photos, wa.need_photo_add) - BEFORE wa_seg.php

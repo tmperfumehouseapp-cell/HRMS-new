@@ -1877,6 +1877,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
             }
         }
         if (wag_addon_handle($pdo, $c, $key, $m)) { $o['sent']++; continue; }   // the answer to the add-on offer is handled by code, not by the AI
+        if (!$__cover && function_exists('wsimp_try')) { $__sp = wsimp_try($pdo, $c, $key, $m, (bool)$__order); if ($__sp === 1) { $o['sent']++; continue; } if ($__sp === 2) { $o['handoff']++; continue; } }   // 🤖 Simple orders pilot (wa_simple.php, owner 29 Nov): a simple chat gets the cart at the chart price and, on ✅, the checkout link from the bot
         $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'out' AND who = 'bot' AND ts >= ?"); $q->execute([$key, date('Y-m-d 00:00:00')]); if ((int)$q->fetchColumn() >= $cfg['bot_max_day']) continue;
         if ($__stuck && true) wag_meta_put($pdo, 'stuck:' . $key, (string)$c['last_in_at']);   // one extra try per customer message
         if (!$__stuck && wag_neg_skip($pdo, 'bgn:' . $key, (int)$m['id'])) continue;   // already tried for this message
