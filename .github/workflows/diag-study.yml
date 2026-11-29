@@ -56,34 +56,39 @@ jobs:
           foreach ($web as $k => $t) if (!isset($O[$k]) || $t < $O[$k]['t'] - 600) $O[$k] = ['t' => $t, 'src' => 'website', 'ty' => '', 'ps' => '', 'ch' => '', 'e' => 0];
           echo "now " . date('Y-m-d H:i:s') . " · orders since " . substr($since, 0, 16) . " (one per customer): " . count($O) . " (manual " . count(array_filter($O, function ($o) { return $o['src'] === 'manual'; })) . ", website " . count(array_filter($O, function ($o) { return $o['src'] === 'website'; })) . ")\n";
           $ty = []; foreach ($O as $o) if ($o['src'] === 'manual') { $x = $o['ty'] . ' · ' . ($o['ch'] ?: '-') . ' · ' . ($o['ps'] ?: '-'); $ty[$x] = ($ty[$x] ?? 0) + 1; } arsort($ty); echo "manual orders by type · channel · payment status: " . json_encode(array_slice($ty, 0, 14), JSON_UNESCAPED_UNICODE) . "\n";
-          $mq = $d->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone LIKE ? AND ts >= ? AND ts <= ? ORDER BY id LIMIT 400");
+          $mq = $d->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone IN (?, ?, ?) AND ts >= ? AND ts <= ? ORDER BY id LIMIT 400");
+          $__ks = array_keys($O); shuffle($__ks); $__O2 = []; foreach ($__ks as $__k) $__O2[$__k] = $O[$__k]; $O = $__O2;   // a random sample of the orders (time limit)
           $S = ['chats with a salesperson' => 0, 'way: checkout link' => 0, 'way: details form / asked address (no link)' => 0, 'way: both' => 0, 'way: neither seen' => 0,
                 'LINK chats: address came in chat BEFORE the first link' => 0, 'LINK chats: address came only after the link' => 0, 'LINK chats: no address in chat' => 0,
                 'FORM chats: address came in chat' => 0, 'FORM chats: payment link sent' => 0, 'FORM chats: photo from him (payment screenshot?) after the form' => 0,
                 'order came via website' => 0, 'order made by hand (manual)' => 0];
-          $withLink = []; $afterOrd = []; $atAddr = []; $n = 0;
-          foreach ($O as $k => $o) { if (microtime(true) - $T0 > 220) { echo "(stopped early for time after $n orders)\n"; break; }
-              $mq->execute(['%' . $k, date('Y-m-d H:i:s', $o['t'] - 3 * 86400), date('Y-m-d H:i:s', $o['t'] + 3 * 3600)]); $ms = $mq->fetchAll(); $n++;
+          $withLink = []; $afterOrd = []; $atAddr = []; $formT = []; $payT = []; $afterShot = []; $n = 0;
+          foreach ($O as $k => $o) { if (microtime(true) - $T0 > 225 || $n >= 700) { echo "(stopped early for time after $n orders)\n"; break; }
+              $mq->execute([$k, '91' . $k, '+91' . $k, date('Y-m-d H:i:s', $o['t'] - 3 * 86400), date('Y-m-d H:i:s', $o['t'] + 3 * 3600)]); $ms = $mq->fetchAll(); $n++;
               $person = false; foreach ($ms as $m) if ($m['dir'] === 'out' && in_array($m['who'], ['emp', 'person', 'phone'], true)) { $person = true; break; } if (!$person) continue;
-              $S['chats with a salesperson']++; $fl = null; $ff = null; $fa = null; $pl = false; $shot = false; $got = []; $ga = [];
+              $S['chats with a salesperson']++; $fl = null; $ff = null; $fa = null; $pl = false; $shot = false; $got = []; $ga = []; $tShot = null; $gs = [];
               foreach ($ms as $i => $m) { $t = strtotime($m['ts']); $b = (string)$m['body']; $us = $m['dir'] === 'out' && in_array($m['who'], ['emp', 'person', 'phone'], true);
-                  if ($m['dir'] === 'in') { if ($fa === null && $isAddr($b) && $t <= $o['t'] + 600) $fa = $t; if ($ff !== null && $t > $ff && $t <= $o['t'] + 600 && $m['mtype'] === 'image') $shot = true; continue; }
+                  if ($m['dir'] === 'in') { if ($fa === null && $isAddr($b) && $t <= $o['t'] + 600) $fa = $t; if ($ff !== null && $t > $ff && $t <= $o['t'] + 600 && $m['mtype'] === 'image') { $shot = true; if ($tShot === null) $tShot = $t; } continue; }
                   if (!$us) continue;
                   if ($fl === null && $isLink($b) && $t <= $o['t'] + 600) { $fl = $t; $withLink[$mask($b)][$k] = 1; }
-                  if ($ff === null && $isForm($b) && $t <= $o['t'] + 600) $ff = $t;
-                  if ($isPayLink($b) && $t <= $o['t'] + 600) $pl = true;
+                  if ($ff === null && $isForm($b) && $t <= $o['t'] + 600) { $ff = $t; $formT[$mask($b, 240)][$k] = 1; }
+                  if ($isPayLink($b) && $t <= $o['t'] + 600) { if (!$pl) $payT[$mask($b, 240)][$k] = 1; $pl = true; }
+                  if ($tShot !== null && $t > $tShot && $t <= $tShot + 3600 && count($gs) < 2 && $m['mtype'] === 'text') $gs[] = $mask($b, 240);
                   if ($fa !== null && $t > $fa && $t <= $fa + 1800 && count($ga) < 2 && $m['mtype'] === 'text') $ga[] = $mask($b);
                   if ($t >= $o['t'] - 120 && $t <= $o['t'] + 3 * 3600 && count($got) < 2 && $m['mtype'] === 'text') $got[] = $mask($b); }
-              foreach ($got as $g) $afterOrd[$g][$k] = 1; foreach ($ga as $g) $atAddr[$g][$k] = 1;
+              foreach ($got as $g) $afterOrd[$g][$k] = 1; foreach ($gs as $g) $afterShot[$g][$k] = 1; foreach ($ga as $g) $atAddr[$g][$k] = 1;
               if ($fl !== null && $ff !== null) $S['way: both']++; elseif ($fl !== null) $S['way: checkout link']++; elseif ($ff !== null) $S['way: details form / asked address (no link)']++; else $S['way: neither seen']++;
               if ($fl !== null) { if ($fa !== null && $fa < $fl) $S['LINK chats: address came in chat BEFORE the first link']++; elseif ($fa !== null) $S['LINK chats: address came only after the link']++; else $S['LINK chats: no address in chat']++; }
               if ($fl === null && $ff !== null) { if ($fa !== null) $S['FORM chats: address came in chat']++; if ($pl) $S['FORM chats: payment link sent']++; if ($shot) $S['FORM chats: photo from him (payment screenshot?) after the form']++; }
               if ($o['src'] === 'website') $S['order came via website']++; else $S['order made by hand (manual)']++; }
           echo json_encode($S, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n";
           $top = function ($A, $min, $lim) { $o = []; foreach ($A as $t => $ks) if (count($ks) >= $min && $t !== '' && $t !== '[address text]') $o[$t] = count($ks); arsort($o); return array_slice($o, 0, $lim, true); };
-          echo "\n=== the salesperson's message WITH the checkout link (used in 6+ chats) ===\n"; foreach ($top($withLink, 6, 10) as $t => $c) echo "  [$c chats] $t\n";
-          echo "\n=== the salesperson's next messages right after HE SENT HIS ADDRESS (6+ chats) ===\n"; foreach ($top($atAddr, 6, 12) as $t => $c) echo "  [$c chats] $t\n";
-          echo "\n=== the salesperson's messages from 2 min before to 3 h after the ORDER came in (6+ chats) ===\n"; foreach ($top($afterOrd, 6, 14) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's DETAILS FORM / address ask (5+ chats) ===\n"; foreach ($top($formT, 5, 8) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's PAYMENT LINK message (5+ chats) ===\n"; foreach ($top($payT, 5, 8) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's next messages after HIS PAYMENT PHOTO (5+ chats) ===\n"; foreach ($top($afterShot, 5, 10) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's message WITH the checkout link (5+ chats) ===\n"; foreach ($top($withLink, 5, 8) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's next messages right after HE SENT HIS ADDRESS (6+ chats) ===\n"; foreach ($top($atAddr, 5, 10) as $t => $c) echo "  [$c chats] $t\n";
+          echo "\n=== the salesperson's messages from 2 min before to 3 h after the ORDER came in (6+ chats) ===\n"; foreach ($top($afterOrd, 5, 12) as $t => $c) echo "  [$c chats] $t\n";
           echo "read in " . round(microtime(true) - $T0) . " s\n";
           PHP
           timeout 250 php /tmp/addr_chk.php "$P"; rm -f /tmp/addr_chk.php
