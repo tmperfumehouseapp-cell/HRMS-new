@@ -1217,7 +1217,13 @@ function fup_jaimin_open(PDO $pdo, string $today): int
     try { $q = $pdo->prepare("SELECT COUNT(*) FROM fu_jaimin j LEFT JOIN fu_sections s ON s.id = j.section_id WHERE j.day BETWEEN ? AND ? AND TRIM(COALESCE(j.txt, '')) <> '' AND TRIM(COALESCE(j.r_txt, '')) = '' AND (j.section_id = 0 OR s.active = 1)"); $q->execute([date('Y-m-d', strtotime($today . ' -6 day')), $today]); return (int)$q->fetchColumn(); } catch (Throwable $e) { return 0; }
 }
 /** The day whose update is DUE for this topic right now: today, or (a topic "about the day before", like yesterday's sale, filled the next morning) yesterday. */
-function fup_due_day(array $t, string $today): string { return !empty($t['lag']) ? date('Y-m-d', strtotime($today . ' -1 day')) : $today; }
+/** 🌴 SUNDAY = the weekly holiday (owner 29 Nov): nothing is asked for a Sunday. An update can still be written for it (optional), but an empty Sunday is never "missing",
+ *  never red, never counted in "no update for N days", and never blocks the punch-out. */
+function fup_off_day(string $d): bool { $t = strtotime($d); return $t !== false && date('w', $t) === '0'; }
+/** Working days in (from, to] — the Sundays left out. */
+function fup_work_gap(string $from, string $to): int { $n = 0; $a = strtotime($from); $b = strtotime($to); if ($a === false || $b === false) return 0; for ($x = $a + 86400; $x <= $b && $n < 400; $x += 86400) if (date('w', $x) !== '0') $n++; return $n; }
+/** The day whose update is due: today, or (a topic filled the next day) the working day before — on Monday that is SATURDAY, not the Sunday off. */
+function fup_due_day(array $t, string $today): string { if (empty($t['lag'])) return $today; $d = date('Y-m-d', strtotime($today . ' -1 day')); if (fup_off_day($d)) $d = date('Y-m-d', strtotime($d . ' -1 day')); return $d; }
 /** The first day this topic can be asked for: the day it was made (a topic about the day before: the day before that, since yesterday is exactly what it is for). */
 function fup_start_day(array $t): string { $c = substr((string)$t['created_at'], 0, 10); return ($c !== '' && !empty($t['lag'])) ? date('Y-m-d', strtotime($c . ' -1 day')) : $c; }
 /* ============================== the owner's own fields on a topic ==============================
@@ -1307,8 +1313,9 @@ function fup_checks(array $topics, array $ups, array $names, string $today): arr
             elseif ($left <= 2) $out[] = ['amber', $id, $t['title'] . ': deadline ' . ($left === 0 ? 'is today' : 'in ' . $left . ' day' . ($left === 1 ? '' : 's')), 'due', $who, $left];
         }
         if ((int)$t['assignee_emp'] <= 0 && ((string)$t['source'] === '' || !empty($t['need_text']))) { $out[] = ['amber', $id, $t['title'] . ': not given to anyone yet', 'nobody', '', 0]; continue; }
-        $dd = fup_due_day($t, $today); $dn = $dd === $today ? 'today' : 'yesterday'; $created = fup_start_day($t);
+        $dd = fup_due_day($t, $today); $dn = $dd === $today ? 'today' : ($dd === date('Y-m-d', strtotime($today . ' -1 day')) ? 'yesterday' : date('l', strtotime($dd))); $created = fup_start_day($t);
         if ($created !== '' && $dd < $created) continue;   // the topic did not exist on the day that is due: nothing can be missing yet
+        if (fup_off_day($today) || fup_off_day($dd)) continue;      // 🌴 Sunday: nothing is due (an update written anyway is welcome)
         $ut = $u[$dd] ?? null;
         if (fup_has_text($ut) && ($ut['q'] ?? '') !== '' && !fup_covered($ut, $t)) { $out[] = ['amber', $id, $t['title'] . ': the update is not clear and Claude\'s question is not answered (' . $who . ')', 'empty', $who, 1]; continue; }
         if (fup_has_text($ut) && in_array((string)($ut['ai'] ?? ''), ['vague', 'no_progress', 'mismatch'], true) && (string)($ut['ai_note'] ?? '') !== '') $out[] = [(string)$ut['ai'] === 'mismatch' ? 'red' : 'amber', $id, $t['title'] . ': Claude — ' . $ut['ai_note'] . ' (' . $who . ')', 'ai', $who, 0];
@@ -1316,7 +1323,7 @@ function fup_checks(array $topics, array $ups, array $names, string $today): arr
         if ($miss && (fup_has_text($ut) || array_filter((array)($ut['f'] ?? []), 'fup_fval_set'))) { $out[] = ['amber', $id, $t['title'] . ': not complete, still to fill: ' . implode(', ', array_slice($miss, 0, 4)) . ' (' . $who . ')', 'empty', $who, 1]; continue; }
         if (!fup_covered($ut, $t)) {
             $since = $last !== '' ? $last : ($created !== '' ? $created : $dd);
-            $gap = (int)round((strtotime($dd) - strtotime($since)) / 86400);
+            $gap = fup_work_gap($since, $dd);      // Sundays do not count
             if ($gap >= 2) $out[] = ['red', $id, $t['title'] . ': no update for ' . $gap . ' days (' . $who . ')', 'empty', $who, $gap];
             else $out[] = ['amber', $id, $t['title'] . ': no update for ' . $dn . ' yet (' . $who . ')', 'empty', $who, max(1, $gap)];
         } else {
@@ -1372,7 +1379,7 @@ function fup_mine(PDO $pdo, array $w): array
         $ups = fup_updates($pdo, array_column($rows, 'id'), date('Y-m-d', strtotime($today . ' -2 day')), $today); $src = fup_sources();
         foreach ($rows as $t) {
             $dd = fup_due_day($t, $today); $created = fup_start_day($t);
-            $u = $ups[(int)$t['id']][$dd] ?? null; $y = $ups[(int)$t['id']][date('Y-m-d', strtotime($dd . ' -1 day'))] ?? null; $done = fup_person_done($u, $t) || ($created !== '' && $dd < $created); if (!$done) $due++;
+            $u = $ups[(int)$t['id']][$dd] ?? null; $y = $ups[(int)$t['id']][date('Y-m-d', strtotime($dd . ' -1 day'))] ?? null; $done = fup_person_done($u, $t) || ($created !== '' && $dd < $created) || fup_off_day($today) || fup_off_day($dd); if (!$done) $due++;      // 🌴 Sunday: nothing due, no punch-out lock
             $out[] = ['id' => (int)$t['id'], 'section_id' => (int)$s['id'], 'section' => (string)$s['name'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                 'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                 'note' => (string)$t['note'], 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'today' => $u, 'yesterday' => $y, 'done_today' => $done, 'missing' => ($done && $u !== null && !fup_covered($u, $t)) ? array_slice(fup_fields_missing($t, ['f' => (array)($u['f'] ?? [])]), 0, 4) : [], 'day' => $dd, 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'nums' => fup_nums($t, $u), 'fields' => count(fup_fields($t)), 'missing' => fup_fields_missing($t, $u ?: ['f' => []])];

@@ -172,6 +172,8 @@ guardPage(); renderSidebar('followup');
   const fset = (v) => (v && typeof v === 'object' ? !!v.f : String(v == null ? '' : v).trim() !== '');
   const missing = (t, u) => t.fields.filter((f) => f.req && !fset(u && u.f ? u.f[f.k] : null));
   // Claude's check NEVER takes a saved update back: what the person saved counts as filled, whatever Claude thinks of it (his note is for the owner only)
+  // 🌴 Sunday is the weekly holiday: nothing is asked for it (an update can still be written, optional)
+  const offDay = (d) => { try { return new Date(d + 'T00:00:00').getDay() === 0; } catch (e) { return false; } };
   const covered = (t, d) => { const u = t.updates[d]; if (!u) return false; if (t.fields.some((f) => f.req)) return !missing(t, u).length && (!t.need_text || !!u.text);
     return !!(u.text || (!t.need_text && t.source && u.val != null)); };
   const fileUrl = (t, d, k, i) => api.buildUrl('fup.file', { topic_id: t.id, day: d, key: k, i: i || 0, token: api.token() });
@@ -253,7 +255,8 @@ guardPage(); renderSidebar('followup');
     let h = numTxt(t, u) + fvals(t, d, u);
     if (u && u.pct != null) h += '<div class="fu-bar"><i style="width:' + u.pct + '%"></i></div><div class="fu-by">' + u.pct + '% done</div>';
     if (u && u.text) h += '<div class="fu-txt">' + esc(u.text) + '</div><div class="fu-by">' + esc(u.by || '') + '</div>' + aiLine(u);
-    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : 'yesterday') + '’s update' : 'No update yet') + '</div>';
+    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d) && (offDay(d) || offDay(D.today))) h += '<div class="fu-sub" style="color:#0f766e;font-weight:700">🌴 Sunday holiday · optional' + (w ? ' — write only if you want' : '') + '</div>';
+    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : (d === D.days[1] ? 'yesterday' : new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long' }))) + '’s update' : 'No update yet') + '</div>';
     else if (w && d === t.due_day && t.status !== 'done') h += '<div class="fu-by">+ add a note</div>';
     else if (!h) h = '<span class="fu-none">—</span>';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && h.indexOf('fu-miss') < 0 && !t.fields.some((f) => f.req) && false) h += '';
@@ -276,7 +279,7 @@ guardPage(); renderSidebar('followup');
     if (JV && JD) { $('root').innerHTML = h + jView(); bind(); return; }
     if (ALL && s) { $('root').innerHTML = h + allView(); bind(); return; }
     if (!s) { $('root').innerHTML = h + '<div class="bd-empty"><b>Nothing here for you yet</b>' + (D.manager ? 'Make the first section with “＋ New section”.' : 'When a topic or a section is given to you, it shows here and on My Day.') + '</div>'; bind(); return; }
-    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created).length, red = D.checks.filter((c) => c.level === 'red').length;
+    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today)).length, red = D.checks.filter((c) => c.level === 'red').length;
     h += '<div class="fu-card"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
@@ -345,7 +348,7 @@ guardPage(); renderSidebar('followup');
     let h = '<div style="display:flex;justify-content:flex-end;margin:0 0 8px"><select class="bd-in" id="daysAll" style="width:auto;padding:7px 10px;font-size:13px">' + [3, 7, 14].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + (DAYS !== 3 && DAYS !== 7 && DAYS !== 14 ? '<option selected value="' + DAYS + '">Last ' + DAYS + ' days</option>' : '') + '</select></div>';
     D.all.forEach((a) => {
       const sc = D.sections.find((x) => x.id === a.id); if (!sc) return; OWN_NOW = !!sc.own;
-      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created)).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
+      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today))).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
       const boss = bp ? '<span class="fu-bossline">Boss: <b>' + esc(bp.name) + '</b>' + (bp.title ? ' · ' + esc(bp.title) : '') + '</span>' + callBtns(sc.owner_emp)
         : (sc.owner_dept ? '<span class="fu-bossline">Given to: <b>' + esc(sc.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>');
       h += '<div class="fu-card fu-sec"><div class="fu-head"><div><h2><a href="#" data-jump="' + a.id + '||" style="color:inherit;text-decoration:none">' + esc(sc.name) + '</a></h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + boss + '</div></div><span class="sp"></span>'
