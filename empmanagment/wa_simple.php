@@ -489,13 +489,13 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
 function wsimp_lane_fu_note(int $step): string
 {
     $s = max(1, min(5, $step));
-    return " LANE FOLLOW-UP " . $s . " OF 5 (our salespeople's rhythm: about 15 min, 45 min, 3 h, 8 h and the next day): he went silent after our last message. Write ONE short follow-up (2-5 lines) the way our best salespeople do; never repeat or rephrase our last message — "
+    return " LANE FOLLOW-UP " . $s . " OF 5 (our salespeople's rhythm: about 15 min, 45 min and 2 h; then a salesperson takes the chat on): he went silent after our last message. Write ONE short follow-up (2-5 lines) the way our best salespeople do; never repeat or rephrase our last message — "
         . ($s <= 2 ? "PICK FOR HIM like they do ('Ye 5 kar du 2750/- me'): if he has not named perfumes, choose them yourself for HIS COMBO (7b) from the list above (men / women as he said) and write 'Sir aapke liye ye … best rahenge: 1. … 2. … = <his combo price> (offer price). Done kar du sir?'; if he named them, his combo with its price and 'Done kar du sir?'. Never ask him again which perfumes he wants"
         : "a SPECIAL PRICE for him: HIS COMBO (7b) ONE chart column lower than the last price we gave (never under the final best price), say it is a special price only for him, and ask 'Kar du order sir?'")
         . ". Never a bigger combo than his. No CART line in a follow-up.";
 }
 /** The lane's follow-up ladder (seconds after his last message): our salespeople follow up 3-5 times a day, not 10 times (live 29 Nov: the bot sent 4-5 follow-ups in 20 minutes). */
-function wsimp_lane_steps(): array { return [900, 2700, 10800, 28800, 64800]; }
+function wsimp_lane_steps(): array { return [900, 2700, 7200, 28800, 64800]; }   // 15 min, 45 min, 2 h special price (before the owner's 3 h hand-over, 30 Nov 01:55), 8 h, next day (only when no hand-over time is set)
 /** A lane chat whose ladder state says "all sent" while the new 5-step ladder cannot be finished yet (its last step is at 18 h of silence) comes from
  *  the OLD 10-step ladder (live 00:52: 10 of the 12 kept chats - the 23:20 burst - would get no follow-up again). It continues on the new ladder where
  *  the time since his last message puts it: the steps already due count as sent (nothing goes at once), the next one comes at its time. Silent 18 h+ and
