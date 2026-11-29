@@ -106,7 +106,8 @@ function learn_limit_violations(PDO $pdo, string $reply): array
         $re = learn_label_re((string)$r['label']); $hit = $re && preg_match($re, $reply);
         if (!empty($r['never']) && $hit) { $out[] = 'offers ' . $r['label'] . ' which you said to never sell'; continue; }
         if (!$hit) continue;
-        if (($r['lowest'] ?? null) !== null) foreach ($amts as $a) if ($a >= 20 && $a < (float)$r['lowest']) { $out[] = 'quotes Rs ' . rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.') . ' for ' . $r['label'] . ', below your lowest price Rs ' . rtrim(rtrim(number_format((float)$r['lowest'], 2, '.', ''), '0'), '.'); }
+        $__low = $r['lowest'] ?? null; if ($__low !== null && !empty($GLOBALS['wsimp_lane_deep']) && function_exists('wsimp_floor_price') && preg_match('/^\s*(\d{2,3})\s*ml\s*$/i', (string)$r['label'], $__lm)) { $__fp = wsimp_floor_price($pdo, (int)$__lm[1]); if ($__fp) $__low = min((float)$__low, (float)$__fp); }   // 🤖 sales lane: the owner's 2.8% floor (29 Nov)
+        if ($__low !== null) foreach ($amts as $a) if ($a >= 20 && $a < (float)$__low) { $out[] = 'quotes Rs ' . rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.') . ' for ' . $r['label'] . ', below your lowest price Rs ' . rtrim(rtrim(number_format((float)$__low, 2, '.', ''), '0'), '.'); }
     }
     $maxPct = null; foreach ($A['rows'] as $r) if (($r['max_pct'] ?? null) !== null) $maxPct = $maxPct === null ? (float)$r['max_pct'] : max($maxPct, (float)$r['max_pct']);
     if ($maxPct !== null && preg_match_all('/(\d+(?:\.\d+)?)\s*%/u', $reply, $m)) foreach ($m[1] as $p) if ((float)$p > $maxPct) $out[] = 'promises ' . $p . '% off, above your maximum ' . rtrim(rtrim(number_format($maxPct, 2, '.', ''), '0'), '.') . '%';
