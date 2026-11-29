@@ -49,6 +49,10 @@ jobs:
                   foreach ($ord[$p] ?? [] as $t) if ($t >= strtotime($r['started_at']) - 600) { $S['ordered']++; break; } }
               echo "$lbl: new queries $nq · " . json_encode($S, JSON_UNESCAPED_UNICODE) . "\n"; }
           echo "kept by the bot right now (any start time): " . (int)$d->query("SELECT COUNT(*) FROM wa_simple_log WHERE lane = 1 AND reserved = 1")->fetchColumn() . "\n";
+          // why 0 since 01:36: the 25 % draw for each new query (the same sum the lane uses), and the lane's own log lines (numbers removed)
+          $q = $d->query("SELECT q.phone, q.opened_at FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= '2026-11-30 01:36:00' AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') ORDER BY q.id")->fetchAll();
+          foreach ($q as $i => $r) { $p = $key($r['phone']); $day = date('Y-m-d', strtotime($r['opened_at'])); echo "  query #" . ($i + 1) . " at " . substr($r['opened_at'], 11, 5) . " · 25 % draw: " . ((crc32($p . '|' . $day) % 100) < 25 ? 'bot' : 'salesperson') . "\n"; }
+          $lg = []; foreach ($d->query("SELECT ok, LEFT(info, 120) i FROM wa_log WHERE at >= '2026-11-30 01:36:00' AND (info LIKE '%lane%' OR info LIKE '%reserve%' OR info LIKE '%simple%')")->fetchAll() as $x) { $k = $x['ok'] . ' ' . preg_replace('/\d{4,}/', '#', (string)$x['i']); $lg[$k] = ($lg[$k] ?? 0) + 1; } echo "lane log lines since 01:36: " . json_encode($lg, JSON_UNESCAPED_UNICODE) . "\n";
           PHP
           timeout 60 php /tmp/now_chk.php "$P"; rm -f /tmp/now_chk.php
           REMOTE
