@@ -1881,6 +1881,7 @@ if (strpos($__wqa, 'wq.') === 0 && in_array($__wqa, ['wq.board', 'wq.mine', 'wq.
         case 'wq.assign': {
             $needPost(); $needAdmin(); $k = $phoneIn(); $emp = max(0, (int)($in['emp_id'] ?? 0)); if ($k === '' || !wa_contact($pdo, $k)) json_response(['error' => 'Chat not found.'], 404);
             if ($emp > 0 && !isset($names[$emp])) json_response(['error' => 'That person was not found.'], 422);
+            if ($emp > 0 && function_exists('wsimp_is_reserved') && wsimp_is_reserved($pdo, $k)) json_response(['error' => '🤖 The bot is selling in this chat (Sales lane). It comes back to the team by itself the moment a person is needed.', 'bot_lane' => 1], 423);
             wa_assign_to($pdo, $k, $emp, $me, 'manual'); wq_clear_attention($pdo, $k, $me, 'Assigned by an admin'); json_response(['ok' => true, 'cleared' => true]);
         }
         case 'wq.on_duty': {
