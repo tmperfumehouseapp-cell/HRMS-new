@@ -41,7 +41,7 @@
   const root = document.getElementById('root');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rs = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
-  const STAGE = { reserved: ['🔒 Bot એ ચેટ રાખી, cart બને છે', 'warn'], asked: ['🛒 Cart બતાવ્યું, જવાબની રાહ', 'warn'], addon: ['➕ એક વધુ પરફ્યુમ પૂછ્યું', 'warn'], change: ['✏️ ફેરફાર પૂછ્યો', 'warn'], link: ['🔗 લિંક મોકલી', ''], ordered: ['✅ ઓર્ડર થયો', 'on'], expired: ['⌛ લિંકનો સમય પૂરો', ''], handoff: ['👤 વ્યક્તિને સોંપ્યું', 'off'] };
+  const STAGE = { reserved: ['🤖 Bot વાત કરી રહ્યો છે', 'warn'], asked: ['🛒 Cart બતાવ્યું, જવાબની રાહ', 'warn'], addon: ['➕ એક વધુ પરફ્યુમ પૂછ્યું', 'warn'], change: ['✏️ ફેરફાર પૂછ્યો', 'warn'], link: ['🔗 લિંક મોકલી', ''], ordered: ['✅ ઓર્ડર થયો', 'on'], expired: ['⌛ લિંકનો સમય પૂરો', ''], handoff: ['👤 વ્યક્તિને સોંપ્યું', 'off'] };
   const GATE = { '': ['ચાલુ: સરળ ચેટની રાહ જુએ છે', 'on'], 'switched off': ['બંધ છે', 'off'], 'outside the pilot hours': ['ચાલુ, પણ અત્યારે pilot નો સમય નથી', 'warn'], 'target reached': ['લક્ષ્ય પૂરું: જેટલા ઓર્ડર જોઈતા હતા તેટલા થઈ ગયા', 'on'], 'link limit reached': ['લિંકની મર્યાદા પૂરી થઈ', 'warn'] };
   const when = (s) => { const d = new Date(String(s || '').replace(' ', 'T')); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
   let D = null, busy = false;
@@ -56,7 +56,16 @@
   }
   function draw() {
     const c = D.cfg, n = D.counts, g = GATE[D.gate] || [D.gate, 'warn'];
-    let h = '<div class="card"><div class="st"><span class="chip ' + (c.on ? 'on' : 'off') + '">' + (c.on ? 'ચાલુ' : 'બંધ') + '</span><span class="chip ' + g[1] + '">' + esc(g[0]) + '</span>'
+    const L = D.lane || { today: {}, days3: {}, team: {} }, lt = L.today || {}, tm = L.team || {}, lg = L.last_grow || null;
+    let h = '<div class="card"><b>🤖 Sales lane: bot salesperson ની જેમ પોતે વેચે છે</b><div class="note">દરરોજ ' + c.lane_day + ' નવી ક્વેરી bot પોતાની પાસે રાખે છે. Salesperson ને તે દેખાતી નથી. Bot salesperson ની શૈલીમાં જવાબ આપે છે અને પોતે cart તથા checkout લિંક મોકલે છે. જો bot નો ratio અને ticket team જેટલા સારા આવે, તો દરરોજ +5 ક્વેરી આપમેળે વધે છે.</div><div class="tiles">'
+      + '<div class="tile"><b>' + (lt.kept || 0) + ' / ' + c.lane_day + '</b><span>આજે bot પાસે આવેલી ક્વેરી</span></div>'
+      + '<div class="tile"><b>' + (lt.orders || 0) + '</b><span>આજે bot ના ઓર્ડર (' + rs(lt.revenue || 0) + ')</span></div>'
+      + '<div class="tile"><b>' + (L.ratio3 == null ? '—' : L.ratio3 + '%') + '</b><span>Bot નો ratio (3 દિવસ)</span></div>'
+      + '<div class="tile"><b>' + (tm.ratio == null ? '—' : tm.ratio + '%') + '</b><span>Team નો ratio (આજે)</span></div>'
+      + '<div class="tile"><b>' + (L.ticket3 ? rs(L.ticket3) : '—') + '</b><span>Bot નું સરેરાશ ticket</span></div>'
+      + '<div class="tile"><b>' + (tm.ticket ? rs(tm.ticket) : '—') + '</b><span>Team નું સરેરાશ ticket</span></div></div>'
+      + (lg ? '<div class="note">છેલ્લી સરખામણી ' + esc(lg.day) + ': bot ' + lg.bot_ratio + '% / ' + rs(lg.bot_ticket) + ', team ' + (lg.team_ratio == null ? '—' : lg.team_ratio + '%') + ' / ' + rs(lg.team_ticket || 0) + ' → દરરોજની ક્વેરી ' + lg.quota_before + ' → ' + lg.quota + (lg.why ? ' (' + esc(lg.why) + ')' : '') + '</div>' : '') + '</div>';
+    h += '<div class="card"><div class="st"><span class="chip ' + (c.on ? 'on' : 'off') + '">' + (c.on ? 'ચાલુ' : 'બંધ') + '</span><span class="chip ' + g[1] + '">' + esc(g[0]) + '</span>'
       + (D.web ? '' : '<span class="chip off">વેબસાઇટ કનેક્શન તૈયાર નથી (Website orders → Connection)</span>') + '</div>';
     if (D.done_at) h += '<div class="note">Pilot જાતે બંધ થયું: ' + esc(when(D.done_at)) + '</div>';
     h += '<div class="tiles">'
@@ -76,6 +85,8 @@
       + '<label>Ticket size (₹): આનાથી ઓછું હોય તો bot "એક વધુ" ઓફર કરે<input type="number" id="fF" min="0" max="20000" step="50" value="' + c.floor + '"></label>'
       + '<label>શરૂ (કલાક, 0-23)<input type="number" id="fH1" min="0" max="23" value="' + c.h_from + '"></label>'
       + '<label>બંધ (કલાક, 1-24)<input type="number" id="fH2" min="1" max="24" value="' + c.h_to + '"></label>'
+      + '<label class="sw"><input type="checkbox" id="fLn"' + (c.lane_on ? ' checked' : '') + '> 🤖 Sales lane ચાલુ</label>'
+      + '<label>🤖 Bot દરરોજ કેટલી નવી ક્વેરી રાખે<input type="number" id="fLd" min="0" max="500" value="' + c.lane_day + '"></label>'
       + '<label class="sw"><input type="checkbox" id="fR"' + (c.res_on ? ' checked' : '') + '> 🔒 Trial: સરળ નવી ચેટ bot પોતાની પાસે રાખે</label>'
       + '<label>🔒 વધુમાં વધુ કેટલી ચેટ રાખે<input type="number" id="fRM" min="0" max="200" value="' + c.res_max + '"></label>'
       + '<label>🔒 કેટલા ઓર્ડર પછી trial થોભે<input type="number" id="fRO" min="1" max="100" value="' + c.res_orders + '"></label>'
@@ -85,7 +96,7 @@
     if (!D.rows.length) h += '<div class="empty">હજી કોઈ ચેટ નથી. સરળ ચેટ આવશે એટલે અહીં દેખાશે.</div>';
     D.rows.forEach((r) => {
       const s = STAGE[r.stage] || [r.stage, ''];
-      h += '<div class="row"><div class="m"><div class="nm">' + esc(r.name || ('+91 ' + r.phone)) + ' <span class="chip ' + s[1] + '">' + esc(s[0]) + '</span>' + (r.kept === 1 ? ' <span class="chip">🔒 bot પાસે</span>' : r.kept === 2 ? ' <span class="chip">🔓 bot એ છોડી</span>' : '') + '</div>'
+      h += '<div class="row"><div class="m"><div class="nm">' + esc(r.name || ('+91 ' + r.phone)) + ' <span class="chip ' + s[1] + '">' + esc(s[0]) + '</span>' + (r.lane === 1 ? ' <span class="chip">🤖 lane</span>' : '') + (r.kept === 1 ? ' <span class="chip">🔒 bot પાસે</span>' : r.kept === 2 ? ' <span class="chip">🔓 bot એ છોડી</span>' : '') + '</div>'
         + '<div class="meta">' + esc(when(r.started)) + (r.updated !== r.started ? ' · છેલ્લે ' + esc(when(r.updated)) : '') + (r.ml ? ' · ' + r.ml + ' ml' : '') + '</div>'
         + (r.items.length ? '<div class="it">' + r.items.map(esc).join('<br>') + '</div>' : '')
         + (r.upsell ? '<div class="meta">➕ "એક વધુ" ઓફર: ' + rs(r.upsell) + '</div>' : '')
@@ -105,7 +116,7 @@
       const on = document.getElementById('fOn').checked;
       if (on && !D.cfg.on && !confirm('Pilot ચાલુ કરવું છે? સરળ ચેટમાં bot જાતે cart અને checkout લિંક મોકલશે.')) return;
       busy = true;
-      try { await api.post('wa.simple_cfg', { on, target: v('fT'), max_links: v('fL'), floor: v('fF'), h_from: v('fH1'), h_to: v('fH2'), res_on: document.getElementById('fR').checked, res_max: v('fRM'), res_orders: v('fRO') }); await load(true); alert('સેવ થયું ✅'); }
+      try { await api.post('wa.simple_cfg', { on, target: v('fT'), max_links: v('fL'), floor: v('fF'), h_from: v('fH1'), h_to: v('fH2'), res_on: document.getElementById('fR').checked, res_max: v('fRM'), res_orders: v('fRO'), lane_on: document.getElementById('fLn').checked, lane_day: v('fLd') }); await load(true); alert('સેવ થયું ✅'); }
       catch (er) { alert(er.message || 'સેવ ન થયું.'); }
       busy = false;
     }
