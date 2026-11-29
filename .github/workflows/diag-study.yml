@@ -35,40 +35,20 @@ jobs:
           P="$1"; S="$(printf '%s' "$2" | tr '_' ' ')"
           cat > /tmp/v5a.php <<'PHP'
           <?php
-          /* READ-ONLY: what do SALESPEOPLE get from the same kind of chats the bot's lane keeps? Counts only (no phone numbers, names or text).
-             Group A: customers who replied today to our "Aapki pichhli request ... Kaunsa size dekhna hai?" / "purani khushboo" / Black Friday templates (button taps).
-             Group B: customers who typed a new question today with no message between us in the 24 h before (fresh typed queries).
-             For each: handled by a salesperson (assigned now) vs kept by the bot; ordered (website or manual order on the same number after the reply) within 2 h / 6 h / so far. */
-          set_time_limit(200); date_default_timezone_set('Asia/Kolkata');
+          /* READ-ONLY: lane rows of today whose customer has an order after the keep: the row's state and who held the chat. Counts / states only. */
+          set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
           $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          $day = date('Y-m-d 00:00:00'); $from2 = date('Y-m-d H:i:s', time() - 2 * 86400); $mx = (int)$d->query("SELECT MAX(id) FROM wa_messages")->fetchColumn();
-          $ord = []; foreach ($d->query("SELECT phone, created_at t FROM shop_orders WHERE created_at >= '" . $from2 . "'")->fetchAll() as $o) $ord[$key($o['phone'])][] = strtotime($o['t']);
-          try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '" . $from2 . "'")->fetchAll() as $o) $ord[$key($o['phone'])][] = strtotime($o['t']); } catch (Throwable $e) { }
-          $lane = []; foreach ($d->query("SELECT phone FROM wa_simple_log WHERE lane = 1 AND started_at >= '" . $day . "'")->fetchAll(PDO::FETCH_COLUMN) as $p) $lane[(string)$p] = 1;
-          $asg = $d->prepare("SELECT assigned_emp FROM wa_contacts WHERE phone = ?");
-          $tpl = $d->prepare("SELECT id, ts FROM wa_messages WHERE id > ? AND dir = 'out' AND ts >= ? AND (body LIKE '%pichhli request par hum aapko size%' OR body LIKE '%purani khushboo khatam%' OR body LIKE '%Black Friday week chal raha%') ORDER BY id");
-          $tpl->execute([$mx - 600000, $day]); $tp = [];
-          foreach ($tpl->fetchAll() as $r) $tp[] = $r;
-          $byPh = []; $q = $d->prepare("SELECT phone FROM wa_messages WHERE id = ?");
-          $rep = $d->prepare("SELECT MIN(ts) FROM wa_messages WHERE phone = ? AND dir = 'in' AND id > ? AND ts <= DATE_ADD(?, INTERVAL 12 HOUR)");
-          $res = ['A_sales' => [0, 0, 0, 0], 'A_bot' => [0, 0, 0, 0], 'B_sales' => [0, 0, 0, 0], 'B_bot' => [0, 0, 0, 0]];   // [chats, ordered in 2 h, in 6 h, so far]
-          $count = function ($g, $ph, $t) use (&$res, $ord, $key) { $res[$g][0]++; $hit = [0, 0, 0]; foreach (($ord[$key($ph)] ?? []) as $x) if ($x >= $t - 60) { $dt = $x - $t; if ($dt <= 7200) $hit[0] = 1; if ($dt <= 21600) $hit[1] = 1; $hit[2] = 1; } $res[$g][1] += $hit[0]; $res[$g][2] += $hit[1]; $res[$g][3] += $hit[2]; };
-          $seen = []; $T0 = microtime(true);
-          foreach ($tp as $r) { if (microtime(true) - $T0 > 120) break; $q->execute([(int)$r['id']]); $ph = (string)$q->fetchColumn(); if ($ph === '' || isset($seen[$ph])) continue;
-              $rep->execute([$ph, (int)$r['id'], $r['ts']]); $rt = (string)$rep->fetchColumn(); if ($rt === '') continue; $seen[$ph] = 1;
-              $asg->execute([$ph]); $em = (int)$asg->fetchColumn(); if (isset($lane[$ph])) $count('A_bot', $ph, strtotime($rt)); elseif ($em > 0) $count('A_sales', $ph, strtotime($rt)); }
-          // group B: typed first messages today (no message between us in the 24 h before)
-          $st = $d->prepare("SELECT id, phone, ts FROM wa_messages WHERE id > ? AND dir = 'in' AND mtype = 'text' AND ts >= ? ORDER BY id"); $st->execute([$mx - 600000, $day]);
-          $prev = $d->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND id < ? AND ts >= ? AND dir IN ('in','out') AND who NOT IN ('campaign','followup','template','offer','auto')");
-          $seenB = [];
-          foreach ($st->fetchAll() as $r) { if (microtime(true) - $T0 > 180) break; $ph = (string)$r['phone']; if (isset($seenB[$ph]) || isset($seen[$ph])) continue; $seenB[$ph] = 1;
-              $prev->execute([$ph, (int)$r['id'], date('Y-m-d H:i:s', strtotime($r['ts']) - 86400)]); if ((int)$prev->fetchColumn() > 0) continue;
-              $asg->execute([$ph]); $em = (int)$asg->fetchColumn(); if (isset($lane[$ph])) $count('B_bot', $ph, strtotime($r['ts'])); elseif ($em > 0) $count('B_sales', $ph, strtotime($r['ts'])); }
-          echo "now " . date('Y-m-d H:i:s') . " · read in " . round(microtime(true) - $T0) . " s\n";
-          foreach ($res as $g => $v) echo "$g: chats {$v[0]} · ordered within 2 h {$v[1]} · within 6 h {$v[2]} · so far today {$v[3]}" . ($v[0] ? ' (' . round(100 * $v[3] / $v[0], 1) . '%)' : '') . "\n";
+          $ord = []; foreach ($d->query("SELECT phone, created_at t, total_price tp FROM shop_orders WHERE created_at >= CURDATE()")->fetchAll() as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), 'website', (int)$o['tp']];
+          try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= CURDATE()")->fetchAll() as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), 'manual', 0]; } catch (Throwable $e) { }
+          $asg = $d->prepare("SELECT how, by_emp > 0 p, at FROM wa_assign_log WHERE phone = ? AND at >= ? ORDER BY id LIMIT 1");
+          foreach ($d->query("SELECT id, phone, started_at, released_at, stage, reserved, why FROM wa_simple_log WHERE lane = 1 AND started_at >= CURDATE() ORDER BY id")->fetchAll() as $r) {
+              foreach (($ord[$key($r['phone'])] ?? []) as $o) { if ($o[0] < strtotime($r['started_at']) - 60) continue;
+                  $asg->execute([$r['phone'], $r['started_at']]); $a = $asg->fetch();
+                  echo "lane row kept " . substr($r['started_at'], 11, 5) . " · stage " . $r['stage'] . " · kept " . $r['reserved'] . " · why: " . ($r['why'] ?: '-') . " · order " . $o[1] . " at " . date('H:i', $o[0]) . ($o[2] ? ' Rs ' . $o[2] : '') . " · chat given: " . ($a ? $a['how'] . ($a['p'] ? ' by a person' : ' by the system') . ' at ' . substr($a['at'], 11, 5) : 'never') . "\n"; break; } }
+          echo "done\n";
           PHP
-          timeout 220 php /tmp/v5a.php "$P" "$S"; rm -f /tmp/v5a.php
+          timeout 60 php /tmp/v5a.php "$P" "$S"; rm -f /tmp/v5a.php
           REMOTE
