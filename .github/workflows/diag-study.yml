@@ -40,7 +40,7 @@ jobs:
           require $argv[1] . 'empmanagment/config.php'; $since = $argv[2] ?? '2026-11-29 18:40:00';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          echo "now " . date('Y-m-d H:i:s') . " · db now " . $d->query("SELECT NOW()")->fetchColumn() . "\n";
+          echo "now " . date('Y-m-d H:i:s') . " · db now " . $d->query("SELECT NOW()")->fetchColumn() . " · Requests fix live: " . (strpos((string)@file_get_contents($argv[1] . 'empmanagment/wa.php'), 'function wa_simple_ensure') !== false && strpos((string)@file_get_contents($argv[1] . 'empmanagment/wa_more.php'), 'wa_simple_ensure();') !== false ? 'yes' : 'NO') . "\n";
           $rows = $d->query("SELECT id, phone, started_at, released_at, why FROM wa_simple_log WHERE lane = 1 AND started_at >= '" . preg_replace('/[^0-9: -]/', '', $since) . "' ORDER BY id")->fetchAll();
           $al = $d->prepare("SELECT how, by_emp, to_emp, from_emp, at FROM wa_assign_log WHERE phone = ? AND at >= ? ORDER BY id LIMIT 3");
           $pre = $d->prepare("SELECT how, at FROM wa_assign_log WHERE phone = ? AND at < ? AND at >= ? ORDER BY id DESC LIMIT 1");
