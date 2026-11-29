@@ -1059,9 +1059,22 @@ try {
             break;
         }
 
+        case 'st_flyer.check': {          // 🎁 Billing: the flyer code the customer shows (RI-3210)
+            require_auth(); require_once __DIR__ . '/store_flyer.php'; json_response(sfl_check($pdo, (string)(json_input()['code'] ?? '')));
+            break;
+        }
+        case 'st_flyer.info': {           // 🎁 the WhatsApp link for the counter QR + counts
+            require_auth(); require_once __DIR__ . '/store_flyer.php'; if (!function_exists('sw_number')) require_once __DIR__ . '/store_wa.php';
+            $num = sw_number($pdo); $ph = $num ? preg_replace('/\D/', '', (string)($num['display'] ?? '')) : ''; if (strlen($ph) === 10) $ph = '91' . $ph;
+            json_response(['phone' => $ph, 'link' => $ph !== '' ? 'https://wa.me/' . $ph . '?text=' . rawurlencode('FREE20') : '', 'counts' => sfl_counts($pdo), 'days' => sfl_days($pdo)]);
+            break;
+        }
         case 'st_bill.create': {
             $auth = require_auth();
             $in = json_input();
+            // 🎁 a flyer code: ONE 20 ml bottle, ₹0, the customer from the code
+            $flyer = null; if (trim((string)($in['flyer_code'] ?? '')) !== '') { require_once __DIR__ . '/store_flyer.php'; $fc = sfl_check($pdo, (string)$in['flyer_code']); if (empty($fc['ok'])) json_response(['error' => $fc['error']], 400); $flyer = $fc['claim'];
+                if (trim((string)($in['customer_name'] ?? '')) === '' && empty($in['people'])) { $in['customer_name'] = $flyer['name']; $in['customer_phone'] = $flyer['phone']; } }
             $empId = (int)($in['emp_id'] ?? 0);
             $en = $pdo->prepare("SELECT full_name FROM employees WHERE employee_id = ? AND status != 'ex'");
             $en->execute([$empId]);
@@ -1076,7 +1089,8 @@ try {
                 if (count($people) >= 8) break; if (!is_array($x)) continue;
                 $people[] = ['name' => mb_substr(trim((string)($x['name'] ?? '')), 0, 120), 'phone' => st_phone_clean($x['phone'] ?? ''), 'raw' => trim((string)($x['phone'] ?? '')), 'declined' => empty($x['declined']) ? 0 : 1, 'reason' => mb_substr(trim((string)($x['reason'] ?? '')), 0, 60), 'bday' => (preg_match('/^(\d\d)-(\d\d)$/', (string)($x['bday'] ?? ''), $bm) && checkdate((int)$bm[1], (int)$bm[2], 2000)) ? $bm[0] : ''];
             }
-            if (!$people && ($name !== '' || $phone !== '')) $people[] = ['name' => $name, 'phone' => st_phone_clean($phone), 'raw' => $phone, 'declined' => 0, 'reason' => '', 'bday' => ''];      // an older screen sends one customer the old way
+            if (!$people && ($name !== '' || $phone !== '')) $people[] = ['name' => $name, 'phone' => st_phone_clean($phone), 'raw' => $phone, 'declined' => 0, 'reason' => '', 'bday' => ''];
+            if ($flyer && !array_filter($people, fn($pp) => (string)($pp['phone'] ?? '') !== '')) $people = [['name' => $flyer['name'], 'phone' => st_phone_clean($flyer['phone']), 'raw' => $flyer['phone'], 'declined' => 0, 'reason' => '', 'bday' => '']];      // 🎁 the flyer customer (the code's WhatsApp number)      // an older screen sends one customer the old way
             $seen = [];
             foreach ($people as $i => $pp) {
                 if ($pp['declined']) continue;
@@ -1141,14 +1155,21 @@ try {
             if ($t['sale_bottles'] < 1 && !$hasX) { $pdo->rollBack(); json_response(['error' => 'A bill needs at least one bottle for sale (testers alone cannot be billed).'], 400); }
 
             // PRICE: from the chart by TOTAL ml (+ shower gel / attar pieces: their own chart or the combo row). The cashier picks a chart column; a manager may type a price instead.
+            if ($flyer) {
+                $saleB = array_values(array_filter($found, fn($b) => (string)($b['kind'] ?? 'sale') !== 'tester'));
+                if (count($found) !== 1 || count($saleB) !== 1 || (int)$saleB[0]['ml'] !== 20 || $hasX || $chainCode !== '' || !empty($giftWant)) { $pdo->rollBack(); json_response(['error' => 'A flyer code gives ONE 20 ml bottle only: scan just one 20 ml (nothing else on this bill).'], 400); }
+                $in['price_col'] = null; $in['custom_price'] = 0; $in['pay_mode'] = 'cash';
+            }
             $q = st_xquote($pdo, $t['total_ml'], $xGel, $xAtt, $empId, array_values($found));
+            if ($flyer) { $in['price_col'] = (isset($q['columns'][0]) ? 0 : null); }
             $col = isset($in['price_col']) && $in['price_col'] !== '' && $in['price_col'] !== null ? (int)$in['price_col'] : null;
             $list = 0.0;
             if ($col !== null && isset($q['columns'][$col])) $list = (float)$q['columns'][$col]['price'];
             elseif ((float)($in['custom_price'] ?? 0) > 0) {
                 if (!user_can($auth, 'rs_manage')) { $pdo->rollBack(); json_response(['error' => 'Pick a price from the chart. Only a manager can type a different price.'], 403); }
                 $list = round((float)$in['custom_price'], 2); $col = null;
-            } else { $pdo->rollBack(); json_response(['error' => $q['in_chart'] ? 'Pick a price column.' : ('The price chart has no row for ' . $t['total_ml'] . ' ml — a manager must type the price.')], 400); }
+            } elseif (!$flyer) { $pdo->rollBack(); json_response(['error' => $q['in_chart'] ? 'Pick a price column.' : ('The price chart has no row for ' . $t['total_ml'] . ' ml — a manager must type the price.')], 400); }
+            if ($flyer) { if (!isset($q['columns'][0])) { $list = 0.0; $col = null; } $discount = $list; $payMode = 'cash'; }      // 🎁 the flyer gift: the bottle's price shows, all of it is the discount
             if ($discount > $list) $discount = $list;
             $total = round($list - $discount, 2);
             $xAll = 0; $xG = 0.0; $xA = 0.0;      // 🧴 how much of the bill is shower gel / attar (for the commission): all of it (one kind alone / combo) or its parts
@@ -1192,6 +1213,7 @@ try {
             if ($hasX) $pdo->prepare("UPDATE st_bills SET gel_pcs = ?, attar_pcs = ?, x_all = ?, x_gel_amt = ?, x_attar_amt = ? WHERE bill_id = ?")->execute([$xGel, $xAtt, $xAll, $xG, $xA, $billId]);
             if ($xRows) { $xs = $pdo->prepare("UPDATE st_xpieces SET status = 'sold', sold_at = ?, bill_id = ? WHERE piece_id = ? AND status = 'stock'");
                 foreach ($xRows as $r) { $xs->execute([date('Y-m-d H:i:s'), $billId, (int)$r['piece_id']]); if ($xs->rowCount() !== 1) { $pdo->rollBack(); json_response(['error' => $r['name'] . ' (' . $r['code'] . ') was just sold on another bill.'], 409); } } }
+            if ($flyer) { $fu = $pdo->prepare("UPDATE st_flyer_claim SET status = 'used', used_at = ?, bill_id = ? WHERE id = ? AND status = 'open'"); $fu->execute([date('Y-m-d H:i:s'), $billId, (int)$flyer['id']]); if ($fu->rowCount() !== 1) { $pdo->rollBack(); json_response(['error' => 'This flyer code was just used on another bill.'], 409); } }
             $billNo = 'ST-' . str_pad((string)$billId, 6, '0', STR_PAD_LEFT);
             $pdo->prepare("UPDATE st_bills SET bill_no = ? WHERE bill_id = ?")->execute([$billNo, $billId]);
             $srcKey = (string)($in['source'] ?? ''); if (!isset(ST_SOURCES[$srcKey])) $srcKey = '';      // where the customer came from (optional)
