@@ -1178,6 +1178,23 @@ function st_proof_done_ids(PDO $pdo): array
 {
     try { if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return []; return array_map('intval', $pdo->query("SELECT bill_id FROM st_bill_proofs GROUP BY bill_id HAVING COUNT(DISTINCT kind) >= 2")->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { return []; }
 }
+/** ↺ RETURNING CUSTOMER (owner 29 Nov): a customer whose number was already saved AND who was already added to the community on an EARLIER bill (that bill has both
+ *  screenshots) does not need them again — the new bill is counted in the commission by itself. [bill_id => first earlier bill that proved it] */
+function st_returning_ok(PDO $pdo): array
+{
+    static $memo = null; if ($memo !== null) return $memo; $memo = [];
+    try {
+        if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return $memo;
+        $done = array_flip(st_proof_done_ids($pdo)); if (!$done) return $memo;
+        $ph = [];      // bill_id => [10-digit phones]
+        foreach ($pdo->query("SELECT bill_id, customer_phone FROM st_bills WHERE status = 'ok' AND customer_phone <> ''")->fetchAll() as $r) { $p = substr(preg_replace('/\D/', '', (string)$r['customer_phone']), -10); if (strlen($p) === 10) $ph[(int)$r['bill_id']][$p] = 1; }
+        try { foreach ($pdo->query("SELECT bill_id, phone FROM st_bill_people WHERE phone <> '' AND COALESCE(declined, 0) = 0")->fetchAll() as $r) { $p = substr(preg_replace('/\D/', '', (string)$r['phone']), -10); if (strlen($p) === 10) $ph[(int)$r['bill_id']][$p] = 1; } } catch (Throwable $e) { }
+        $first = [];      // phone => the first bill that had both screenshots
+        foreach ($ph as $bid => $ps) if (isset($done[$bid])) foreach ($ps as $p => $_) if (!isset($first[$p]) || $bid < $first[$p]) $first[$p] = $bid;
+        foreach ($ph as $bid => $ps) foreach ($ps as $p => $_) if (isset($first[$p]) && $first[$p] < $bid) { $memo[$bid] = $first[$p]; break; }
+    } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
+    return $memo;
+}
 function st_vcf_esc(string $t): string { return str_replace(["\\", ",", ";", "\r", "\n"], ["\\\\", "\\,", "\\;", '', "\\n"], $t); }
 
 /** One .vcf with every store contact (the store number + each salesperson): opening it on a phone offers "Add contacts". */
@@ -1940,7 +1957,7 @@ if (!function_exists('budget_store_calc')) {
         $newDays = []; foreach ($all as $b) if ((string)$b['biz_date'] >= $newFrom) $newDays[(string)$b['biz_date']] = 1;      // before the new billing really started, a day takes the bills of BOTH: the old POS and whatever was already made in the new billing; from that day on, a day with a new bill is read from the new billing only
         foreach (budget_oldpos_rows($pdo, $from, $to, $newDays) as $b) $all[] = $b;     // days with no bill in the new POS come from the old POS
         $fFrom = st_follow_from($pdo);      // the owner's rule: a bill pays the salesperson only after BOTH screenshots (number saved + community) are attached; only bills of the new billing from that day on
-        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }
+        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); $fRet = st_returning_ok($pdo); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']]) && !isset($fRet[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }      // ↺ a returning customer already saved + in the community: no screenshots needed
         foreach ($all as $i => $b) { $rows[$i] = $b; $eid = (int)$b['emp_id']; $gk = isset($pool[$eid]) ? 'pool' : ($eid > 0 ? (string)$eid : 'n:' . $b['emp_name']); $groups[$gk . '|' . $b['biz_date']][] = $i; }
         $out = [];
         foreach ($groups as $k => $idx) {
