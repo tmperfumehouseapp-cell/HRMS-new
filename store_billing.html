@@ -563,6 +563,7 @@
   /* the two screenshots of a bill: the customer's number saved + added to the community. Paste (Win+Shift+S, then Ctrl+V), pick a file or drop one on the box. */
   const proofRow = (b) => {
     if (b.status !== 'ok') return '';
+    if (b.proof_returning && !(b.proof && b.proof.contact && b.proof.community)) return `<div class="prf"><span class="st y" style="background:var(--sx-violet-t);color:var(--sx-violet);font-weight:800">↺ Returning customer — number saved and in the community already (bill ST-${String(b.proof_returning).padStart(6, "0")}) · no screenshots needed</span><span class="st y" style="font-weight:800">Counted in commission ✓</span></div>`;
     const P = b.proof || {}, done = !!(P.contact && P.community), on = !!followFrom && followDate >= followFrom;
     const one = (k, label) => P[k]
       ? `<span class="st y">✅ ${label} · ${esc(P[k].by || '')} ${esc(String(P[k].at || '').slice(11, 16))}</span>${isManager ? `<button class="minibtn" data-pview="${b.bill_id}|${k}">View</button><button class="minibtn" data-pclr="${b.bill_id}|${k}" style="color:#b3261e">✕</button>` : ''}`

@@ -1423,7 +1423,8 @@ try {
                 unset($x);
             }
             unset($r);
-            $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); foreach ($rows as &$r) $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; unset($r);
+            $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); $rt = st_returning_ok($pdo);
+            foreach ($rows as &$r) { $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; if (isset($rt[(int)$r['bill_id']])) $r['proof_returning'] = (int)$rt[(int)$r['bill_id']]; } unset($r);      // ↺ already saved + in the community on an earlier bill
             $ff = st_follow_from($pdo);
             json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
             break;
