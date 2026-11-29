@@ -220,6 +220,7 @@
         "wa_send_dup",
         "wa_send_text",
         "wa_sig_ok",
+        "wa_simple_ensure",
         "wa_src_counts",
         "wa_src_counts_base",
         "wa_status_apply",

@@ -702,6 +702,7 @@ require_once __DIR__ . '/wa_kflow.php';   // 🔑 Key flows: fixed answers for f
 require_once __DIR__ . '/wa_camp_report.php';   // 📊 campaign report card + learnings of all campaigns + person-vs-bot replies that win orders (wa.camp_report, wa.camp_advice, wa.camp_learn, wa.pvb_run)
 require_once __DIR__ . '/wa_late.php';     // ⏰ late replies: every chat that waits 10+ minutes for its salesperson is marked (wa_late)
 require_once __DIR__ . '/wa_bill.php';     // 💰 Billing & spend: what WhatsApp cost per day / month and what it brought back (wa.bill)
+if (function_exists('wa_simple_ensure')) wa_simple_ensure();   // 🤖 the sales lane's checks BEFORE wq.php: its wq.* actions (Requests, take, assign) answer while it is being included
 require_once __DIR__ . '/wq.php';         // WhatsApp Sales (query types, tags, no-answer flow, board, cut-over adapter): wq.* — BEFORE wa_seg.php
 require_once __DIR__ . '/wq_rescue.php';   // 🛟 Rescue queries: effort-missed queries, a daily rescue team, +2% bonus on won orders (wq.rescue_*) - BEFORE wa_seg.php
 require_once __DIR__ . '/wq_rescue_more.php';   // 🛟 Rescue part 2: ready messages for Meta, AI draft, per-person table, alerts, AI check (wq.rescue_tpl_*, wq.rescue_stats …) - BEFORE wa_seg.php
