@@ -51,11 +51,11 @@ jobs:
               if (preg_match('/(link (bhej|send|do)|send (the )?link)/u', $b)) $f[] = 'asks-link';
               return $f; };
           $O = [];
-          foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t, payment_status ps, order_type ty FROM manual_orders WHERE COALESCE(created_at, order_date) >= '$since'")->fetchAll() as $r) { $k = $key($r['phone']); if (strlen($k) !== 10) continue; $t = strtotime($r['t']); if (!isset($O[$k]) || $t < $O[$k]['t']) $O[$k] = ['t' => $t, 'ps' => mb_strtolower((string)$r['ps']), 'ty' => (string)$r['ty']]; }
+          foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t, payment_status ps, order_type ty, employee_id e FROM manual_orders WHERE COALESCE(created_at, order_date) >= '$since'")->fetchAll() as $r) { $k = $key($r['phone']); if (strlen($k) !== 10) continue; $t = strtotime($r['t']); if (!isset($O[$k]) || $t < $O[$k]['t']) $O[$k] = ['t' => $t, 'ps' => mb_strtolower((string)$r['ps']), 'ty' => (string)$r['ty'], 'e' => (int)$r['e']]; }
           $ks = array_keys($O); shuffle($ks);
           $mq = $d->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? ORDER BY id LIMIT 400");
-          $A = []; $n = 0; $X = ['FORM' => [], 'LINK' => []]; $pay = []; $own = ['he sent his address before any form / link' => 0, '  then: FORM' => 0, '  then: LINK' => 0]; $after = ['FORM' => [], 'LINK' => []];
-          foreach ($ks as $k) { if (microtime(true) - $T0 > 230 || $n >= 900) break; $o = $O[$k];
+          $A = []; $E = []; $n = 0; $X = ['FORM' => [], 'LINK' => []]; $pay = []; $own = ['he sent his address before any form / link' => 0, '  then: FORM' => 0, '  then: LINK' => 0]; $after = ['FORM' => [], 'LINK' => []];
+          foreach ($ks as $k) { if (microtime(true) - $T0 > 230 || $n >= 1500) break; $o = $O[$k];
               $mq->execute([$k, date('Y-m-d H:i:s', $o['t'] - 3 * 86400), date('Y-m-d H:i:s', $o['t'] + 600)]); $ms = $mq->fetchAll(); $n++;
               $first = null; $lastC = []; $ownAddr = false; $fi = -1;
               foreach ($ms as $i => $m) { $b = (string)$m['body'];
@@ -63,7 +63,7 @@ jobs:
                   if (!in_array($m['who'], ['emp', 'person', 'phone'], true)) continue;
                   if ($first === null && $isForm($b)) { $first = 'FORM'; $fi = $i; break; } if ($first === null && $isLink($b)) { $first = 'LINK'; $fi = $i; break; } }
               if ($first === null) continue;
-              $A[$first] = ($A[$first] ?? 0) + 1; $ps = $o['ps'] === 'paid' ? 'paid in full' : ($o['ps'] === 'partially_paid' ? 'COD (advance)' : $o['ps']); $pay[$first][$ps] = ($pay[$first][$ps] ?? 0) + 1;
+              $A[$first] = ($A[$first] ?? 0) + 1; $E[$o['e']][$first] = ($E[$o['e']][$first] ?? 0) + 1; $ps = $o['ps'] === 'paid' ? 'paid in full' : ($o['ps'] === 'partially_paid' ? 'COD (advance)' : $o['ps']); $pay[$first][$ps] = ($pay[$first][$ps] ?? 0) + 1;
               $fl = []; foreach ($lastC as $m) foreach ($flags($m['body'], (string)$m['mtype']) as $f) $fl[$f] = 1; if (!$fl) $fl['other text'] = 1; if ($ownAddr) $fl['his address already in chat'] = 1;
               foreach (array_keys($fl) as $f) $X[$first][$f] = ($X[$first][$f] ?? 0) + 1;
               if ($ownAddr) { $own['he sent his address before any form / link']++; $own['  then: ' . $first]++; }
@@ -72,6 +72,10 @@ jobs:
               $after[$first][$first === 'FORM' ? 'a checkout link followed' : 'his address came in chat after'] = ($after[$first][$first === 'FORM' ? 'a checkout link followed' : 'his address came in chat after'] ?? 0) + (($first === 'FORM' ? $lk : $ad) ? 1 : 0); }
           echo "now " . date('Y-m-d H:i:s') . " · salesperson orders looked at: $n · first closing step: " . json_encode($A) . "\n";
           foreach (['FORM', 'LINK'] as $s) { arsort($X[$s]); echo "\n$s first (" . ($A[$s] ?? 0) . " chats) - paid: " . json_encode($pay[$s] ?? [], JSON_UNESCAPED_UNICODE) . "\n  his last 2 messages before it: " . json_encode($X[$s], JSON_UNESCAPED_UNICODE) . "\n  after: " . json_encode($after[$s], JSON_UNESCAPED_UNICODE) . "\n"; }
+          $name = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $r) $name[(int)$r['employee_id']] = mb_substr(preg_split('/\s+/', trim((string)$r['full_name']))[0] ?? '', 0, 12);
+          $top = ['Mubarak', 'Rahil', 'Yamaan', 'Aditya', 'Rehan']; echo "\nby salesperson (12+ orders): first step FORM / LINK\n"; $tt = ['top 5' => [0, 0], 'others' => [0, 0]];
+          foreach ($E as $e => $v) { $f = (int)($v['FORM'] ?? 0); $l = (int)($v['LINK'] ?? 0); $nm = $name[$e] ?? ('#' . $e); $g = in_array($nm, $top, true) ? 'top 5' : 'others'; $tt[$g][0] += $f; $tt[$g][1] += $l; if ($f + $l >= 12) printf("  %-12s form %3d · link %3d (%s)\n", $nm, $f, $l, $g); }
+          foreach ($tt as $g => $v) printf("  %s: form %d · link %d → form %.0f %%\n", $g, $v[0], $v[1], $v[0] + $v[1] ? 100 * $v[0] / ($v[0] + $v[1]) : 0);
           echo "\n" . json_encode($own, JSON_UNESCAPED_UNICODE) . "\nread in " . round(microtime(true) - $T0) . " s\n";
           PHP
           timeout 250 php /tmp/trig_chk.php "$P"; rm -f /tmp/trig_chk.php
