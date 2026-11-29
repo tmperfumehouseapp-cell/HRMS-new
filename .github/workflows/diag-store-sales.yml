@@ -1,0 +1,175 @@
+# READ-ONLY: Vesu store (offline POS) sales for an investor report: old POS (pos_orders / pos_order_items / pos_returns) and the new
+# store billing (st_bills / st_bill_items), 1 Oct 2026 to today, by store day (the day turns over at 3 AM, setting st_day_start).
+# Prints daily and monthly totals, column lists and a data check (cancelled, zero, possible test or duplicate bills by number only).
+# No customer names or phone numbers are printed. Changes nothing: the database session is READ ONLY (MySQL refuses any write),
+# only SELECT / SHOW run, and the PHP is piped in (no file is written on the server).
+# Runs only on a push of this file to the branch below (never on main, never deploys).
+name: Store sales Oct-Nov 2026 (read-only)
+
+on:
+  push:
+    branches: [claude/tm-perfume-sales-data-42mh0q]
+    paths: ['.github/workflows/diag-store-sales.yml']
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Store sales (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          php -d display_errors=stderr -- "$P" <<'PHP'
+          <?php
+          date_default_timezone_set('Asia/Kolkata');
+          error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; }
+          require $f;
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]); } catch (Throwable $e) { echo "no database: " . $e->getMessage() . "\n"; exit; }
+          // READ ONLY first: if the session cannot be made read-only, stop before any query
+          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); $d->exec("START TRANSACTION READ ONLY"); } catch (Throwable $e) { echo "STOP: could not open a read-only session: " . $e->getMessage() . "\n"; exit; }
+          $ro = '?'; foreach (["SELECT @@session.transaction_read_only", "SELECT @@session.tx_read_only"] as $x) { try { $ro = (string)$d->query($x)->fetchColumn(); break; } catch (Throwable $e) { } }
+          if ($ro !== '1') { echo "STOP: the session does not report read-only ($ro)\n"; exit; }
+          echo "read-only session: yes\n";
+          try { $d->query("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          foreach (["SET SESSION max_execution_time = 60000", "SET SESSION max_statement_time = 60"] as $x) { try { $d->query($x); } catch (Throwable $e) { } }
+
+          function out_csv($name, $rows) { echo "##BEGIN $name\n"; if ($rows) { $fh = fopen('php://output', 'w'); fputcsv($fh, array_keys($rows[0])); foreach ($rows as $r) fputcsv($fh, array_map(function ($v) { return $v === null ? '' : $v; }, array_values($r))); fclose($fh); } echo "##END $name\n"; }
+          function q($name, $sql, $p = []) { global $d; if (!preg_match('/^\s*(SELECT|SHOW)\b/i', $sql)) { echo "##ERR $name not a SELECT\n"; return null; } try { $s = $d->prepare($sql); $s->execute($p); $rows = $s->fetchAll(); out_csv($name, $rows); return $rows; } catch (Throwable $e) { echo "##ERR $name " . substr(preg_replace('/\s+/', ' ', $e->getMessage()), 0, 300) . "\n"; return null; } }
+          function cols($t) { global $d; try { $r = []; foreach ($d->query("SHOW COLUMNS FROM `$t`")->fetchAll() as $c) $r[$c['Field']] = strtolower($c['Type']); return $r; } catch (Throwable $e) { return null; } }
+          function numcols($c) { $r = []; foreach ((array)$c as $k => $t) if (preg_match('/int|dec|float|double|numeric/', $t) && !preg_match('/^(id|.*_id|is_.*)$|phone|mobile|pin|zip|year|code/i', $k) && !preg_match('/^tinyint/', $t)) $r[] = $k; return $r; }
+          function stcols($c) { $r = []; foreach ((array)$c as $k => $t) { if (preg_match('/^(id|.*_id)$/i', $k) || preg_match('/pay/i', $k)) continue; if (!preg_match('/status|cancel|void|delet|test|refund|return|channel|source|store|branch|outlet|location|order_type|^type$|^kind$/i', $k)) continue; if (preg_match('/^(dec|float|double|text|mediumtext|longtext)/', $t)) continue; $r[$k] = $t; } return $r; }
+          function stexpr($c, $a) { $p = []; foreach (stcols($c) as $k => $t) $p[] = preg_match('/date|time/', $t) ? "CONCAT('$k:', IF($a.`$k` IS NULL, '-', 'set'))" : "CONCAT('$k:', LEFT(COALESCE($a.`$k`, '-'), 20))"; return $p ? "CONCAT_WS(' ', " . implode(', ', $p) . ")" : "''"; }
+          function datecol($c) { foreach (['created_at', 'order_date', 'bill_date', 'date', 'created', 'return_date'] as $k) if (isset($c[$k])) return $k; foreach ((array)$c as $k => $t) if (preg_match('/^(datetime|timestamp|date)/', $t)) return $k; return null; }
+          function sums($cols, $a, $pre = '') { return implode(', ', array_map(function ($k) use ($a, $pre) { return "COALESCE(SUM($a.`$k`), 0) `$pre$k`"; }, $cols)); }
+
+          // settings and the window
+          $set = []; try { foreach ($d->query("SELECT setting_key, setting_value FROM hrms_settings WHERE setting_key IN ('st_newpos_from', 'st_day_start')")->fetchAll() as $r) $set[$r['setting_key']] = (string)$r['setting_value']; } catch (Throwable $e) { echo "settings n/a\n"; }
+          $h = (isset($set['st_day_start']) && is_numeric($set['st_day_start'])) ? max(0, min(11, (int)$set['st_day_start'])) : 3;
+          $newFrom = (isset($set['st_newpos_from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $set['st_newpos_from'])) ? $set['st_newpos_from'] : '2026-11-05';
+          $from = '2026-10-01'; $today = date('Y-m-d', time() - $h * 3600);
+          $lo = $from . sprintf(' %02d:00:00', $h); $hi = date('Y-m-d', strtotime($today . ' +1 day')) . sprintf(' %02d:00:00', $h);
+          out_csv('meta', [['now' => date('Y-m-d H:i:s'), 'day_start_hour' => $h, 'st_day_start_setting' => $set['st_day_start'] ?? '(not set)', 'newpos_from' => $newFrom, 'st_newpos_from_setting' => $set['st_newpos_from'] ?? '(not set)', 'from' => $from, 'today_store_day' => $today, 'old_lo' => $lo, 'old_hi' => $hi]]);
+
+          q('tables', "SELECT TABLE_NAME t, TABLE_ROWS approx_rows FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME LIKE 'pos\\_%' OR TABLE_NAME LIKE 'st\\_%') ORDER BY TABLE_NAME");
+          $C = []; $rows = [];
+          foreach (['pos_orders', 'pos_order_items', 'pos_returns', 'pos_products', 'pos_categories', 'pos_customers', 'pos_memos', 'pos_memo_items', 'pos_pending_orders', 'pos_payment_modes', 'st_bills', 'st_bill_items', 'st_xitems', 'st_chains'] as $t) {
+            $c = cols($t); $C[$t] = $c;
+            if ($c === null) { $rows[] = ['tbl' => $t, 'field' => '(missing)', 'type' => '']; continue; }
+            foreach ($c as $k => $v) $rows[] = ['tbl' => $t, 'field' => $k, 'type' => $v];
+          }
+          out_csv('columns', $rows);
+
+          // distinct values of status-like columns (old tables), in the window and all time
+          foreach (['pos_orders' => 'o', 'pos_returns' => 'r', 'pos_memos' => 'm', 'pos_pending_orders' => 'p'] as $t => $a) {
+            $c = $C[$t]; if (!$c) continue; $dc = datecol($c);
+            foreach (stcols($c) as $k => $ty) {
+              $v = preg_match('/date|time/', $ty) ? "IF($a.`$k` IS NULL, '-', 'set')" : "LEFT(COALESCE($a.`$k`, '-'), 40)";
+              $win = $dc ? "SUM($a.`$dc` >= ? AND $a.`$dc` < ?)" : "0";
+              q("distinct_{$t}_$k", "SELECT $v val, COUNT(*) all_time, $win in_window FROM $t $a GROUP BY val ORDER BY all_time DESC LIMIT 30", $dc ? [$lo, $hi] : []);
+            }
+            if ($dc && $t !== 'pos_orders' && $t !== 'pos_returns') q("count_$t", "SELECT COUNT(*) all_time, SUM($a.`$dc` >= ? AND $a.`$dc` < ?) in_window, MIN($a.`$dc`) first_at, MAX($a.`$dc`) last_at FROM $t $a", [$lo, $hi]);
+          }
+
+          // ===== OLD POS =====
+          $oc = $C['pos_orders'];
+          if ($oc) {
+            $dc = datecol($oc); $isDate = preg_match('/^date$/', $oc[$dc] ?? '');
+            $dd = $isDate ? "o.`$dc`" : "DATE(DATE_SUB(o.`$dc`, INTERVAL $h HOUR))";
+            $w = $isDate ? "o.`$dc` BETWEEN ? AND ?" : "o.`$dc` >= ? AND o.`$dc` < ?"; $wp = $isDate ? [$from, $today] : [$lo, $hi];
+            $num = numcols($oc); $st = stexpr($oc, 'o'); $sm = sums($num, 'o');
+            q('old_orders_daily', "SELECT $dd d, $st state, COUNT(*) bills" . ($sm ? ", $sm" : '') . " FROM pos_orders o WHERE $w GROUP BY d, state ORDER BY d, state", $wp);
+            q('old_orders_monthly_all', "SELECT DATE_FORMAT($dd, '%Y-%m') m, $st state, COUNT(*) bills" . ($sm ? ", $sm" : '') . " FROM pos_orders o GROUP BY m, state ORDER BY m, state");
+            q('old_first_days', "SELECT $dd d, COUNT(*) bills" . (isset($oc['total']) ? ", SUM(o.total) total" : '') . ", MIN(o.`$dc`) first_at FROM pos_orders o GROUP BY d ORDER BY d LIMIT 20");
+            q('old_last_days', "SELECT $dd d, COUNT(*) bills" . (isset($oc['total']) ? ", SUM(o.total) total" : '') . ", MAX(o.`$dc`) last_at FROM pos_orders o GROUP BY d ORDER BY d DESC LIMIT 10");
+            q('old_night_bills', "SELECT DATE(o.`$dc`) cal_day, COUNT(*) bills FROM pos_orders o WHERE $w AND HOUR(o.`$dc`) < $h GROUP BY cal_day ORDER BY cal_day", $wp);
+
+            $ic = $C['pos_order_items'];
+            if ($ic && isset($ic['order_id'])) {
+              $qty = isset($ic['qty']) ? 'qty' : (isset($ic['quantity']) ? 'quantity' : null);
+              $tt = isset($ic['title']) ? "COALESCE(i.title, '')" : "''"; $vt = isset($ic['variant_title']) ? "COALESCE(i.variant_title, '')" : "''";
+              $txt = "LOWER(CONCAT($tt, ' ', $vt))";
+              $kw = "CASE WHEN $txt LIKE '%tester%' THEN 'tester' WHEN $txt LIKE '%attar%' THEN 'attar' WHEN $txt LIKE '%shower%' OR $txt LIKE '% gel%' OR $txt LIKE 'gel %' OR $txt LIKE '%body wash%' THEN 'shower_gel' WHEN $txt LIKE '%chain%' THEN 'chain' WHEN $txt LIKE '%ml%' THEN 'perfume_ml' ELSE 'other' END";
+              $join = ''; $cat = "''"; $pt = "''"; $pc = $C['pos_products']; $cc = $C['pos_categories'];
+              $ccName = ($cc && isset($cc['name'])) ? 'name' : (($cc && isset($cc['title'])) ? 'title' : null);
+              if (isset($ic['category'])) $cat = "COALESCE(i.category, '')";
+              elseif (isset($ic['category_id']) && $ccName) { $join .= " LEFT JOIN pos_categories c ON c.id = i.category_id"; $cat = "COALESCE(c.`$ccName`, '')"; }
+              if (isset($ic['product_id']) && $pc) {
+                $join .= " LEFT JOIN pos_products pp ON pp.id = i.product_id";
+                if ($cat === "''" && isset($pc['category'])) $cat = "COALESCE(pp.category, '')";
+                elseif ($cat === "''" && isset($pc['category_id']) && $ccName) { $join .= " LEFT JOIN pos_categories c ON c.id = pp.category_id"; $cat = "COALESCE(c.`$ccName`, '')"; }
+                foreach (['product_type', 'type'] as $k) if (isset($pc[$k])) { $pt = "COALESCE(pp.`$k`, '')"; break; }
+              }
+              $inum = numcols($ic); $ism = sums($inum, 'i', 'i_');
+              $ex = ["COUNT(*) n_lines"];
+              if ($qty) { $ex[] = "COALESCE(SUM(i.`$qty`), 0) units"; $ex[] = "COALESCE(SUM(CASE WHEN $txt LIKE '%tester%' THEN i.`$qty` ELSE 0 END), 0) tester_units"; foreach (['price', 'unit_price', 'rate', 'mrp', 'selling_price', 'sale_price'] as $k) if (isset($ic[$k])) $ex[] = "COALESCE(SUM(i.`$k` * i.`$qty`), 0) `qx_$k`"; }
+              $ex = implode(', ', $ex);
+              q('old_items_daily', "SELECT $dd d, $st state, $ex" . ($ism ? ", $ism" : '') . " FROM pos_order_items i JOIN pos_orders o ON o.id = i.order_id WHERE $w GROUP BY d, state ORDER BY d, state", $wp);
+              q('old_items_cat_daily', "SELECT $dd d, $st state, $cat cat, $pt ptype, $kw kw, $ex" . ($ism ? ", $ism" : '') . " FROM pos_order_items i JOIN pos_orders o ON o.id = i.order_id$join WHERE $w GROUP BY d, state, cat, ptype, kw ORDER BY d, state, cat, ptype, kw", $wp);
+              q('old_titles', "SELECT $tt title, $vt variant, $cat cat, $pt ptype, $kw kw, $ex FROM pos_order_items i JOIN pos_orders o ON o.id = i.order_id$join WHERE $w GROUP BY title, variant, cat, ptype, kw ORDER BY n_lines DESC LIMIT 150", $wp);
+              if ($qty && isset($oc['total'])) q('old_orders_no_items', "SELECT COUNT(*) n, COALESCE(SUM(o.total), 0) total FROM pos_orders o WHERE $w AND NOT EXISTS (SELECT 1 FROM pos_order_items i WHERE i.order_id = o.id)", $wp);
+            }
+
+            $rc = $C['pos_returns'];
+            if ($rc) {
+              $rdc = datecol($rc); $rIsDate = preg_match('/^date$/', $rc[$rdc] ?? '');
+              $rdd = $rIsDate ? "r.`$rdc`" : "DATE(DATE_SUB(r.`$rdc`, INTERVAL $h HOUR))"; $rw = $rIsDate ? "r.`$rdc` BETWEEN ? AND ?" : "r.`$rdc` >= ? AND r.`$rdc` < ?";
+              $rnum = numcols($rc); $rsm = sums($rnum, 'r'); $rst = stexpr($rc, 'r');
+              q('old_returns_daily', "SELECT $rdd d, $rst state, COUNT(*) n" . ($rsm ? ", $rsm" : '') . " FROM pos_returns r WHERE $rw GROUP BY d, state ORDER BY d", $wp);
+              q('old_returns_monthly_all', "SELECT DATE_FORMAT($rdd, '%Y-%m') m, COUNT(*) n" . ($rsm ? ", $rsm" : '') . " FROM pos_returns r GROUP BY m ORDER BY m");
+              if (isset($rc['order_id'])) q('old_returns_vs_order', "SELECT $rdd d, $dd order_day, COUNT(*) n" . ($rsm ? ", $rsm" : '') . " FROM pos_returns r LEFT JOIN pos_orders o ON o.id = r.order_id WHERE $rw GROUP BY d, order_day ORDER BY d", $wp);
+            }
+
+            // data check (numbers only, never names or phones)
+            if (isset($oc['total'])) {
+              $cust = isset($oc['customer_id']) ? " AND COALESCE(b.customer_id, 0) = COALESCE(a.customer_id, 0)" : '';
+              $sx = "CONCAT(" . (isset($ic['product_id']) ? "COALESCE(product_id, 0)" : "0") . ", ':', " . (isset($ic['title']) ? "COALESCE(title, '')" : "''") . ", ':', " . (isset($ic['variant_title']) ? "COALESCE(variant_title, '')" : "''") . ", 'x', COALESCE(`$qty`, 0))";
+              $sig = ($ic && isset($ic['order_id']) && $qty) ? "(SELECT order_id, GROUP_CONCAT($sx ORDER BY $sx SEPARATOR '|') sig FROM pos_order_items GROUP BY order_id)" : null;
+              q('old_dupes', "SELECT a.id, a.`$dc` at, a.total, b.id twin_id, b.`$dc` twin_at, TIMESTAMPDIFF(SECOND, a.`$dc`, b.`$dc`) gap_s, " . ($cust ? "1" : "0") . " same_customer_checked, " . ($sig ? "(sa.sig = sb.sig)" : "NULL") . " same_items FROM pos_orders a JOIN pos_orders b ON b.id > a.id AND b.total = a.total AND b.`$dc` >= a.`$dc` AND b.`$dc` <= a.`$dc` + INTERVAL 10 MINUTE$cust" . ($sig ? " LEFT JOIN $sig sa ON sa.order_id = a.id LEFT JOIN $sig sb ON sb.order_id = b.id" : '') . " WHERE a.`$dc` >= ? AND a.`$dc` < ? AND a.total > 0 ORDER BY a.id LIMIT 300", [$lo, $hi]);
+              $fl = ["IF(o.total = 0, 'zero_total', NULL)", "IF(o.total < 0, 'negative', NULL)", "IF(o.total >= 25000, 'large', NULL)"];
+              $jc = '';
+              if (isset($oc['billed_by'])) $fl[] = "IF(LOWER(o.billed_by) REGEXP 'test|demo|dummy', 'biller_test', NULL)";
+              foreach (['note', 'notes', 'remark', 'remarks', 'comment'] as $k) if (isset($oc[$k])) $fl[] = "IF(LOWER(o.`$k`) REGEXP 'test|demo|dummy|trial', 'note_test', NULL)";
+              foreach (['customer_name', 'name'] as $k) if (isset($oc[$k])) { $fl[] = "IF(LOWER(o.`$k`) REGEXP 'test|demo|dummy', 'name_test', NULL)"; break; }
+              $cu = $C['pos_customers'];
+              if ($cu && isset($oc['customer_id'])) { $jc = " LEFT JOIN pos_customers cu ON cu.id = o.customer_id"; foreach (['name', 'customer_name', 'full_name'] as $k) if (isset($cu[$k])) { $fl[] = "IF(LOWER(cu.`$k`) REGEXP 'test|demo|dummy', 'cust_test', NULL)"; break; } foreach (['phone', 'mobile', 'contact'] as $k) if (isset($cu[$k])) { $fl[] = "IF(cu.`$k` REGEXP '^(\\\\+?91)?(0+|1234567890|9999999999|9876543210|1111111111)$', 'phone_dummy', NULL)"; break; } }
+              q('old_flagged', "SELECT o.id, o.`$dc` at, o.total, " . (isset($oc['discount']) ? "o.discount" : "NULL") . " discount, CONCAT_WS(',', " . implode(', ', $fl) . ") flags FROM pos_orders o$jc WHERE o.`$dc` >= ? AND o.`$dc` < ? HAVING flags <> '' ORDER BY o.id LIMIT 300", [$lo, $hi]);
+            }
+          }
+
+          // ===== NEW STORE BILLING =====
+          $bc = $C['st_bills'];
+          if ($bc) {
+            $o = function ($k, $e) use ($bc) { return isset($bc[$k]) ? $e : "0"; };
+            q('new_span', "SELECT status, COUNT(*) bills, MIN(biz_date) first_day, MAX(biz_date) last_day, MIN(created_at) first_at, MAX(created_at) last_at, COALESCE(SUM(total), 0) total FROM st_bills GROUP BY status");
+            q('new_monthly_all', "SELECT DATE_FORMAT(biz_date, '%Y-%m') m, status, COUNT(*) bills, COALESCE(SUM(total), 0) total FROM st_bills GROUP BY m, status ORDER BY m, status");
+            q('new_first_days', "SELECT biz_date d, COUNT(*) bills, SUM(status = 'ok') ok_bills, COALESCE(SUM(total), 0) total FROM st_bills GROUP BY biz_date ORDER BY biz_date LIMIT 15");
+            q('new_daily', "SELECT biz_date d, status, COUNT(*) bills, SUM(list_price) list_price, SUM(discount) discount, SUM(total) total, SUM(bottles) bottles, SUM(testers) testers, SUM(total_ml) total_ml, SUM(total = 0) zero_bills, SUM(list_price = 0) zero_list, "
+              . $o('gel_pcs', "SUM(gel_pcs)") . " gel_pcs, " . $o('attar_pcs', "SUM(attar_pcs)") . " attar_pcs, " . $o('x_gel_amt', "SUM(x_gel_amt)") . " x_gel_amt, " . $o('x_attar_amt', "SUM(x_attar_amt)") . " x_attar_amt, "
+              . $o('x_all', "SUM(x_all)") . " x_all_bills, " . $o('x_all', "SUM(CASE WHEN x_all = 1 THEN total ELSE 0 END)") . " x_all_total, "
+              . ((isset($bc['x_all'], $bc['gel_pcs'], $bc['attar_pcs'])) ? "SUM(CASE WHEN x_all = 1 AND total_ml = 0 AND attar_pcs = 0 THEN total ELSE 0 END) xa_gel, SUM(CASE WHEN x_all = 1 AND total_ml = 0 AND gel_pcs = 0 THEN total ELSE 0 END) xa_attar, SUM(CASE WHEN x_all = 1 AND (total_ml > 0 OR (gel_pcs > 0 AND attar_pcs > 0)) THEN total ELSE 0 END) xa_combo, " : "0 xa_gel, 0 xa_attar, 0 xa_combo, ")
+              . $o('chain_amt', "SUM(chain_amt)") . " chain_amt, " . $o('chain_amt', "SUM(chain_amt > 0)") . " chain_bills, SUM(DATE(DATE_SUB(created_at, INTERVAL $h HOUR)) <> biz_date) backdated, SUM(pay_mode = 'cash') cash_bills, SUM(cash_amt) cash_amt, SUM(online_amt) online_amt"
+              . " FROM st_bills WHERE biz_date BETWEEN ? AND ? GROUP BY biz_date, status ORDER BY biz_date, status", [$from, $today]);
+            q('new_items_daily', "SELECT bl.biz_date d, i.kind, COUNT(*) n, COALESCE(SUM(i.ml), 0) ml FROM st_bill_items i JOIN st_bills bl ON bl.bill_id = i.bill_id AND bl.status = 'ok' WHERE bl.biz_date BETWEEN ? AND ? GROUP BY d, i.kind ORDER BY d, i.kind", [$from, $today]);
+            q('new_dupes', "SELECT a.bill_id, a.bill_no, a.biz_date, a.created_at at, a.total, b.bill_id twin_id, b.bill_no twin_no, b.created_at twin_at, TIMESTAMPDIFF(SECOND, a.created_at, b.created_at) gap_s, (a.customer_phone = b.customer_phone AND a.customer_phone <> '') same_phone, (a.total_ml = b.total_ml) same_ml FROM st_bills a JOIN st_bills b ON b.bill_id > a.bill_id AND b.status = 'ok' AND b.total = a.total AND b.created_at >= a.created_at AND b.created_at <= a.created_at + INTERVAL 10 MINUTE WHERE a.status = 'ok' AND a.biz_date BETWEEN ? AND ? ORDER BY a.bill_id LIMIT 300", [$from, $today]);
+            q('new_flagged', "SELECT bill_id, bill_no, biz_date, created_at at, status, list_price, discount, total, total_ml, CONCAT_WS(',', IF(LOWER(customer_name) REGEXP 'test|demo|dummy', 'name_test', NULL), IF(LOWER(emp_name) REGEXP 'test|demo|dummy', 'biller_test', NULL), IF(customer_phone REGEXP '^(\\\\+?91)?(0+|1234567890|9999999999|9876543210|1111111111)$', 'phone_dummy', NULL), IF(total = 0, 'zero_total', NULL), IF(total >= 20000, 'large', NULL), IF(LOWER(order_code) REGEXP 'test|demo', 'code_test', NULL), IF(status <> 'ok', CONCAT('status_', status), NULL)) flags FROM st_bills WHERE biz_date BETWEEN ? AND ? HAVING flags <> '' ORDER BY bill_id LIMIT 300", [$from, $today]);
+          }
+          try { $d->query("ROLLBACK"); } catch (Throwable $e) { }
+          echo "##DONE\n";
+          PHP
+          REMOTE
