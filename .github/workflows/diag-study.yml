@@ -29,30 +29,31 @@ jobs:
           P="$1"
           cat > /tmp/now_chk.php <<'PHP'
           <?php
-          /* READ-ONLY (owner, 30 Nov ~02:30: "how many chats has the sales bot taken now?"): lane chats since the 25 % restart and today, kept now, stage, handed over, ordered.
-             Counts only: no phone numbers, names or texts. Changes nothing. */
+          /* READ-ONLY (owner, 30 Nov 02:25: "how many chats has the bot taken now?" - 0, though both night queries drew 'bot'): each lane gate for the queries
+             since 01:36, using the live lane code's own pure helpers (never wsimp_reserve_check itself, which would keep the chat). Counts / reasons only. Changes nothing. */
           set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
-          $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          echo "now " . date('Y-m-d H:i:s') . " · share " . $d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'wsimp_lane_share'")->fetchColumn() . " %\n";
-          $ord = []; foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '2026-11-29 00:00:00'")->fetchAll() as $r) $ord[$key($r['phone'])][] = strtotime($r['t']);
-          foreach ($d->query("SELECT phone, created_at t FROM shop_orders WHERE created_at >= '2026-11-29 00:00:00'")->fetchAll() as $r) $ord[$key($r['phone'])][] = strtotime($r['t']);
-          foreach (['since the 25 % restart (01:36)' => '2026-11-30 01:36:00', 'today since 00:00' => '2026-11-30 00:00:00'] as $lbl => $since) {
-              $nq = (int)$d->query("SELECT COUNT(DISTINCT q.phone) FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= '$since' AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community')")->fetchColumn();
-              $rows = $d->query("SELECT phone, started_at, reserved, stage, why FROM wa_simple_log WHERE lane = 1 AND started_at >= '$since' ORDER BY id")->fetchAll();
-              $seen = []; $S = ['bot took' => 0, 'still with the bot' => 0, 'given to salespeople' => 0, 'ordered' => 0, 'stages now' => [], 'why given' => []];
-              foreach ($rows as $r) { $p = $key($r['phone']); if (isset($seen[$p])) continue; $seen[$p] = 1; $S['bot took']++;
-                  if ((int)$r['reserved'] === 1) { $S['still with the bot']++; $st = (string)$r['stage']; $S['stages now'][$st] = ($S['stages now'][$st] ?? 0) + 1; }
-                  else { $S['given to salespeople']++; $w = mb_substr(preg_replace('/C-\w+/', '', (string)$r['why']), 0, 40); $S['why given'][$w] = ($S['why given'][$w] ?? 0) + 1; }
-                  foreach ($ord[$p] ?? [] as $t) if ($t >= strtotime($r['started_at']) - 600) { $S['ordered']++; break; } }
-              echo "$lbl: new queries $nq · " . json_encode($S, JSON_UNESCAPED_UNICODE) . "\n"; }
-          echo "kept by the bot right now (any start time): " . (int)$d->query("SELECT COUNT(*) FROM wa_simple_log WHERE lane = 1 AND reserved = 1")->fetchColumn() . "\n";
-          // why 0 since 01:36: the 25 % draw for each new query (the same sum the lane uses), and the lane's own log lines (numbers removed)
-          $q = $d->query("SELECT q.phone, q.opened_at FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= '2026-11-30 01:36:00' AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') ORDER BY q.id")->fetchAll();
-          foreach ($q as $i => $r) { $p = $key($r['phone']); $day = date('Y-m-d', strtotime($r['opened_at'])); echo "  query #" . ($i + 1) . " at " . substr($r['opened_at'], 11, 5) . " · 25 % draw: " . ((crc32($p . '|' . $day) % 100) < 25 ? 'bot' : 'salesperson') . "\n"; }
-          $lg = []; foreach ($d->query("SELECT ok, LEFT(info, 120) i FROM wa_log WHERE at >= '2026-11-30 01:36:00' AND (info LIKE '%lane%' OR info LIKE '%reserve%' OR info LIKE '%simple%')")->fetchAll() as $x) { $k = $x['ok'] . ' ' . preg_replace('/\d{4,}/', '#', (string)$x['i']); $lg[$k] = ($lg[$k] ?? 0) + 1; } echo "lane log lines since 01:36: " . json_encode($lg, JSON_UNESCAPED_UNICODE) . "\n";
+          $pdo = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
+          if (!function_exists('setting_get')) { function setting_get($p, $k, $d = '') { try { $q = $p->prepare('SELECT setting_value FROM hrms_settings WHERE setting_key = ?'); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : (string)$v; } catch (Throwable $e) { return $d; } } }
+          require_once $argv[1] . 'empmanagment/wa_simple.php';
+          $cfg = wsimp_cfg($pdo); echo "now " . date('Y-m-d H:i:s') . " · cfg on " . (int)$cfg['on'] . " · lane_on " . (int)$cfg['lane_on'] . " · lane_day " . $cfg['lane_day'] . " · hours " . $cfg['h_from'] . "-" . $cfg['h_to'] . " · kept today " . json_encode(wsimp_lane_counts($pdo, date('Y-m-d 00:00:00'))) . "\n";
+          $Q = $pdo->query("SELECT q.id, q.phone, q.opened_at, q.emp_id, COALESCE(t.type, 'unclear') ty FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= '2026-11-30 01:36:00' ORDER BY q.id")->fetchAll();
+          $cq = $pdo->prepare("SELECT assigned_emp, status, optout, cx_id, tag, last_in_at, last_out_at FROM wa_contacts WHERE phone = ?");
+          foreach ($Q as $i => $r) { $ph = (string)$r['phone']; $g = ['query type' => $r['ty'], 'opened' => substr($r['opened_at'], 11, 5), 'query held by a person' => (int)$r['emp_id'] > 0 ? 'yes' : 'no'];
+              $cq->execute([$ph]); $c = $cq->fetch() ?: []; $g['contact: assigned now'] = (int)($c['assigned_emp'] ?? 0) > 0 ? 'yes' : 'no'; $g['status'] = $c['status'] ?? '?'; $g['optout/cx/complaint'] = ((int)($c['optout'] ?? 0) === 1 || (int)($c['cx_id'] ?? 0) > 0 || ($c['tag'] ?? '') === 'complaint') ? 'yes' : 'no';
+              $q2 = $pdo->prepare("SELECT COUNT(*) FROM wa_simple_log WHERE phone = ? AND started_at >= ?"); $q2->execute([$ph, date('Y-m-d H:i:s', strtotime($r['opened_at']) - 86400)]); $g['lane row in the 24 h before'] = (int)$q2->fetchColumn();
+              $rows = wsimp_rows($pdo, $ph); $rowsT = array_values(array_filter($rows, function ($x) use ($r) { return (string)$x['ts'] <= date('Y-m-d H:i:s', strtotime($r['opened_at']) + 120); }));
+              $conv = wsimp_conv($rowsT); $g['conv messages (at the query)'] = count($conv);
+              $roles = []; foreach ($conv as $x) { $ro = wsimp_role($x); $roles[$ro] = ($roles[$ro] ?? 0) + 1; } $g['roles'] = json_encode($roles);
+              $lk = false; foreach ($conv as $x) if ((string)$x['dir'] === 'out' && preg_match('#/o/[a-z0-9]{6,}|checkout|payment link|razorpay|rzp\.io#i', (string)$x['body'])) $lk = true; $g['our link / payment word in the chat'] = $lk ? 'yes' : 'no';
+              $lastC = null; foreach ($conv as $x) if (wsimp_role($x) === 'C') $lastC = $x; $g['his last message type'] = $lastC ? (string)$lastC['mtype'] : '-';
+              $g['real buyer'] = $lastC ? (wsimp_lane_buyer($lastC, $rowsT) ? 'yes' : 'no') : '-';
+              $sl = wsimp_simple_lane($conv); $g['simple lane'] = $sl[0] ? 'yes' : 'no: ' . $sl[1];
+              $g['25 % draw'] = wsimp_lane_share_take($ph, (int)setting_get($pdo, 'wsimp_lane_share', '100'), substr($r['opened_at'], 0, 10)) ? 'bot' : 'salesperson';
+              $pq = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts >= ? AND who = 'bot'"); $pq->execute([$ph, $r['opened_at']]); $g['bot messages after'] = (int)$pq->fetchColumn();
+              $pq = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts >= ? AND who IN ('emp','person','phone')"); $pq->execute([$ph, $r['opened_at']]); $g['salesperson messages after'] = (int)$pq->fetchColumn();
+              echo "query #" . ($i + 1) . ": " . json_encode($g, JSON_UNESCAPED_UNICODE) . "\n"; }
           PHP
           timeout 60 php /tmp/now_chk.php "$P"; rm -f /tmp/now_chk.php
           REMOTE
