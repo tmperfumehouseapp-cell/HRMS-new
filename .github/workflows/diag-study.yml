@@ -1,11 +1,11 @@
-# READ-ONLY study (branch only, not for main): when do our salespeople start the cart, and where does the sales-lane bot lose the customer. Counts, flags and our own masked texts only. Changes nothing.
-name: Cart moment + lane chats study (read-only)
+# READ-ONLY study (branch only, not for main): how fast the sales-lane bot answers, and our salespeople's follow-up rhythm. Counts and our own log lines only (no numbers). Changes nothing.
+name: Lane speed + salesperson follow-up rhythm (read-only)
 
 on:
   workflow_dispatch:
 
 jobs:
-  cart:
+  lat:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -19,7 +19,7 @@ jobs:
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
 
-      - name: Cart moment
+      - name: Study
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
@@ -27,208 +27,54 @@ jobs:
         run: |
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
           P="$1"
-          cat > /tmp/cs_study.php <<'PHP'
+          cat > /tmp/lat_study.php <<'PHP'
           <?php
-          /* READ-ONLY (owner, 29 Nov 23:30): every order of the last 2 days that a SALESPERSON closed on WhatsApp —
-             WHEN did the salesperson start the cart (first checkout link / details form) and what had the customer already given by then?
-             Customer messages are FLAGS only (never his words); our salespeople's lines are masked (names, numbers, links, addresses). Changes nothing. */
-          set_time_limit(250); date_default_timezone_set('Asia/Kolkata');
-          require $argv[1] . 'empmanagment/config.php';
-          $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $T0 = microtime(true); $since = date('Y-m-d 00:00:00', strtotime('-1 day'));
-          $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          $mask = function ($t, $n = 200) {
-              $t = (string)$t; if (preg_match('/(address|pincode|pin code|landmark|\b\d{6}\b|near by|city\s*:|state\s*:)/iu', $t) && !preg_match('/Please Provide Full Details|Full Name:-|Full Details For Order/iu', $t)) return '[address / details text]';
-              $t = preg_replace('/\b(hi|hello|hey|dear|namaste)\s+(?!sir\b|ji\b|mam\b|madam\b|bhai\b|there\b|team\b|friend\b)([\p{L}]+)/iu', '$1 [name]', $t); $t = preg_replace('/\b(?!Sir\b|Bhai\b|Madam\b)([A-Z][a-z]{2,})\s+(ji|bhai|sir)\b/u', '[name] $2', $t); $t = preg_replace('/[\w.+-]+@[\w.-]+/u', '[id]', $t); $t = preg_replace('/\d{8,}/', '#', $t); $t = preg_replace('#https?://\S+#', '[link]', $t);
-              return str_replace(["\r\n", "\n", "\r"], ' ¶ ', mb_substr($t, 0, $n)); };
-          $tok = []; try { foreach ($d->query("SELECT name FROM wa_prod WHERE active = 1 AND kind = 'perfume' AND name <> ''")->fetchAll(PDO::FETCH_COLUMN) as $nm) foreach (preg_split('/[^\p{L}]+/u', mb_strtolower((string)$nm)) as $w) if (mb_strlen($w) >= 5 && !in_array($w, ['perfume', 'inspired', 'women', 'unisex', 'intense', 'parfum', 'eau', 'edition', 'black', 'white', 'night', 'light', 'blue', 'water', 'rose', 'gold', 'royal', 'classic', 'extreme', 'sport', 'fresh', 'sweet'], true)) $tok[$w] = 1; } catch (Throwable $e) { }
-          $tokRe = $tok ? '/\b(' . implode('|', array_map(function ($w) { return preg_quote($w, '/'); }, array_slice(array_keys($tok), 0, 900))) . ')\b/u' : '/^$/';
-          /* customer flags */
-          $cf = function ($m) use ($tokRe) { $b = mb_strtolower(trim((string)$m['body'])); $mt = (string)$m['mtype']; $f = [];
-              if (in_array($mt, ['image', 'sticker'], true)) $f['photo'] = 1; if ($mt === 'audio') $f['voice'] = 1; if (in_array($mt, ['button', 'interactive'], true)) $f['tap'] = 1;
-              if (preg_match('/(?<![0-9])\d{6}(?![0-9])/', $b) || (mb_strlen($b) > 30 && preg_match('/\b(address|nagar|road|society|flat|house|colony|near|opp|dist|district|village|post|landmark|street|sector|apartment)\b/u', $b))) $f['address'] = 1;
-              if (preg_match('/(?<![0-9])(10|20|30|50|100)\s?ml\b/u', $b)) $f['size'] = 1;
-              if (preg_match('/^\s*\d{1,2}(\s*[,.&\/\s-]\s*\d{1,2}|\s*(and|aur|or)\s*\d{1,2})+\s*$/u', $b) || preg_match('/^\s*\d{1,2}\s*$/u', $b)) $f['picked_numbers'] = 1;
-              if (preg_match($tokRe, $b)) $f['named_perfume'] = 1;
-              if (preg_match('/\b\d{1,2}\s*(x|pcs|pc|piece|pieces|bottle|bottles|nos|perfume|perfumes)\b|\b\d{1,2}\s*[x×*]\s*\d{2,3}\b/u', $b)) $f['qty'] = 1;
-              if (preg_match('/(price|rate|kitna|kitne|cost|how much|kitne ka|charges?|amount)/u', $b)) $f['price?'] = 1;
-              if (preg_match('/(kam|less|discount|costly|mehenga|mahenga|mehnga|expensive|zyada|jyada|best price|last price|final price|thoda)/u', $b)) $f['bargain'] = 1;
-              if (preg_match('/^(?:ok|okk+|okay|okey|oky|k|kk|yes|yess|yeah|yep|haan|haa|ha|han|hn|done|thik|theek|thik hai|sure|confirm|book|kar do|kardo|kr do|chalega|chalo|final|pakka|👍|👌|✅)\b|^[👍👌✅🙏\s]+$/u', $b)) $f['yes'] = 1;
-              if (preg_match('/(want to order|order (karna|krna|karo|kro|kar do|chahiye|confirm|book)|le lunga|lena hai|bhej do|send (the )?link|link (bhejo|send|do))/u', $b)) $f['wants_order'] = 1;
-              if (preg_match('/\b(cod|c\.o\.d|cash on delivery|prepaid|pre paid|online payment|upi|gpay|phonepe|paytm)\b/u', $b)) $f['pay_way'] = 1;
-              if (preg_match('/(paid|payment (done|kar|kiya|ho gaya)|screenshot|transaction)/u', $b)) $f['paid'] = 1;
-              if (preg_match('/(original|fake|duplicate|quality|long ?lasting|lasting|smell|projection|kitna chalega|kitne ghante)/u', $b)) $f['doubt'] = 1;
-              if (preg_match('/(deliver|kab tak|kitne din|how many days|kab aayega|kab milega)/u', $b)) $f['delivery?'] = 1;
-              if (preg_match('/(suggest|recommend|best|konsa|kaunsa|which|kya lu|aap batao)/u', $b)) $f['advice?'] = 1;
-              if (preg_match('/(not now|later|baad me|bad me|sochta|soch ke|nahi chahiye|no thanks|abhi nahi|next time)/u', $b)) $f['later/no'] = 1;
-              if (preg_match('/\?\s*$/u', $b)) $f['question'] = 1;
-              return $f; };
-          /* our salesperson's message kinds */
-          $sf = function ($b, $mt) { $b = (string)$b; $l = mb_strtolower($b); $f = [];
-              if ($mt === 'image' || $mt === 'video') $f[] = 'PHOTO'; if ($mt === 'audio') $f[] = 'VOICE';
-              if (preg_match('#/o/[a-z0-9]{6,}|checkout link|check out link#iu', $b)) $f[] = 'LINK';
-              if (preg_match('/Full Details For Order|Full Name\s*:?-|Please Provide Full Details/iu', $b)) $f[] = 'DETAILS-FORM';
-              if (preg_match('/ml\s+COMBOS\b|PICK YOUR DEAL|OFFER DAY|Special Combo/u', $b)) $f[] = 'COMBO-LIST';
-              if (preg_match('/(^|\n)\s*1[.)]\s.+\n\s*2[.)]\s/u', $b) && !in_array('COMBO-LIST', $f, true)) $f[] = 'NUMBERED-LIST';
-              if (preg_match('/(₹|rs\.?\s?|inr\s?)\s?\d|\d\s?(\/-|rs\b|rupees)/iu', $b)) $f[] = 'PRICE';
-              if (preg_match('/(total|amount)\s*[:=-]?\s*(₹|rs)?\s*\d/iu', $b) || substr_count($l, ' ml') + substr_count($l, 'ml ') >= 2 && preg_match('/(₹|rs)\s?\d/iu', $b) && preg_match('/\n/', $b)) $f[] = 'SUMMARY';
-              if (preg_match('/(done\s*kar\s*(u|du|doon|dun|de|dein)\b|confirm\s*kar\s*(u|du|doon|dun|de|dein)\b|kar\s*(u|du|doon|dun)\s*order|order\s*kar\s*(u|du|doon|dun|de)\b|share\s*kar\s*(u|du|doon|dun)\b|link\s*(bhej|share|send)\s*(du|doon|dun|kar\s*(u|du))\b|can i (share|send)|shall i|confirm\s*\?|done\s*\?|kar\s*du\s*\?|ready\s*\?|final\s*\?)/iu', $b)) $f[] = 'CLOSE-Q';
-              if (preg_match('/(how much ml|kitne ml|20ml, 50ml ya 100ml|which size)/iu', $b)) $f[] = 'SIZE-Q';
-              if (preg_match('/(men or women|for (men|women)|kiske liye|gift)/iu', $b)) $f[] = 'WHO-Q';
-              if (preg_match('/(35\s?%|30\s?%|advance|cod available|cash on delivery)/iu', $b)) $f[] = 'COD-TERMS';
-              if (preg_match('/(address|pincode|pin code)/iu', $b) && !in_array('DETAILS-FORM', $f, true)) $f[] = 'ADDR-ASK';
-              if (preg_match('/(lowest|final price|best price|special price|offer price|discount|kam kar|last price)/iu', $b)) $f[] = 'PRICE-DEAL';
-              if (preg_match('/(free|complimentary|extra (10|20)\s?ml)/iu', $b)) $f[] = 'FREE-GIFT';
-              if (!$f) $f[] = 'TEXT';
-              return $f; };
-          $ords = [];
-          foreach ($d->query("SELECT phone, created_at t, total FROM shop_orders WHERE created_at >= '$since'")->fetchAll() as $o) $ords[] = [$key($o['phone']), strtotime($o['t']), 'website', (int)$o['total']];
-          try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '$since'")->fetchAll() as $o) $ords[] = [$key($o['phone']), strtotime($o['t']), 'manual', 0]; } catch (Throwable $e) { echo "(manual orders: " . substr($e->getMessage(), 0, 80) . ")\n"; }
-          usort($ords, function ($a, $b) { return $a[1] <=> $b[1]; });
-          $mq = $d->prepare("SELECT dir, who, emp_id, mtype, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? AND dir IN ('in','out') ORDER BY id DESC LIMIT 260");
-          $isSp = function ($m) { return (string)$m['dir'] === 'out' && (int)$m['emp_id'] > 0 && in_array((string)$m['who'], ['emp', 'person', 'phone'], true); };
-          $A = ['orders_2_days' => count($ords), 'salesperson_closed' => 0, 'cart_moment_found' => 0, 'by' => ['checkout link' => 0, 'details form' => 0], 'kind' => ['website' => 0, 'manual' => 0]];
-          $have = []; $lastC = []; $asked = ['closing question then his yes then link' => 0, 'closing question, link without waiting' => 0, 'no closing question, link straight after his message' => 0];
-          $summ = ['summary with total before link' => 0, 'price said before link' => 0, 'no price in chat before link' => 0];
-          $mins = ['first_msg_to_cart' => [], 'pick_to_cart' => [], 'cart_to_order' => [], 'cust_msgs_before_cart' => [], 'sp_msgs_before_cart' => [], 'sp_msgs_cart_to_order' => [], 'links_per_chat' => []];
-          $pair = []; $seq = []; $lines = []; $seen = []; $after = ['customer changed cart after link' => 0, 'salesperson sent link again' => 0, 'reminder before order' => 0, 'customer paid / sent proof' => 0];
-          foreach ($ords as $o) { if (microtime(true) - $T0 > 200) { echo "(stopped early: time)\n"; break; } [$ph, $t, $kind, $tot] = $o; if (strlen($ph) !== 10 || isset($seen[$ph])) continue; $seen[$ph] = 1;
-              $mq->execute([$ph, date('Y-m-d H:i:s', $t - 48 * 3600), date('Y-m-d H:i:s', $t + 900)]); $ms = array_reverse($mq->fetchAll());
-              $sps = array_filter($ms, $isSp); if (!$sps) continue; $A['salesperson_closed']++;
-              $ci = null; foreach ($ms as $i => $m) if ($isSp($m) && array_intersect($sf($m['body'], $m['mtype']), ['LINK', 'DETAILS-FORM'])) { $ci = $i; break; }
-              if ($ci === null) continue; $A['cart_moment_found']++; $A['kind'][$kind]++; $cm = $ms[$ci]; $ct = strtotime($cm['ts']); $A['by'][in_array('LINK', $sf($cm['body'], $cm['mtype']), true) ? 'checkout link' : 'details form']++;
-              $cum = []; $first = null; $pick = null; $nc = 0; $ns = 0; $lc = null; $sq = []; $spBefore = []; $priceSaid = false; $summary = false;
-              for ($i = 0; $i < $ci; $i++) { $m = $ms[$i]; if ((string)$m['dir'] === 'in') { $nc++; if ($first === null) $first = strtotime($m['ts']); $f = $cf($m); foreach ($f as $k => $_) $cum[$k] = 1; if ($pick === null && (isset($f['picked_numbers']) || isset($f['named_perfume']) || isset($f['size']) || isset($f['qty']))) $pick = strtotime($m['ts']); $lc = $f; $sq[] = 'C[' . ($f ? implode('+', array_keys($f)) : 'text') . ']'; continue; }
-                  if ($isSp($m)) { $ns++; $k = $sf($m['body'], $m['mtype']); $spBefore[] = [$i, $k, $m]; if (in_array('PRICE', $k, true)) $priceSaid = true; if (in_array('SUMMARY', $k, true) && $i >= $ci - 4) $summary = true; $sq[] = 'S[' . implode('+', $k) . ']'; }
-                  else { $k = $sf($m['body'], $m['mtype']); if (in_array('PRICE', $k, true)) $priceSaid = true; $sq[] = strtoupper((string)$m['who']) . '[' . implode('+', $k) . ']'; } }
-              foreach ($cum as $k => $_) $have[$k] = ($have[$k] ?? 0) + 1;
-              $lk = $lc === null ? 'no customer message' : ($lc ? implode('+', array_keys($lc)) : 'plain text'); $lastC[$lk] = ($lastC[$lk] ?? 0) + 1;
-              /* did the salesperson ask a closing question in the last 3 of his messages, and did the customer answer before the link? */
-              $q = null; foreach (array_slice($spBefore, -3) as $x) if (in_array('CLOSE-Q', $x[1], true)) $q = $x[0];
-              $repliedAfterQ = false; if ($q !== null) for ($i = $q + 1; $i < $ci; $i++) if ((string)$ms[$i]['dir'] === 'in') $repliedAfterQ = true;
-              $asked[$q === null ? 'no closing question, link straight after his message' : ($repliedAfterQ ? 'closing question then his yes then link' : 'closing question, link without waiting')]++;
-              $summ[$summary ? 'summary with total before link' : ($priceSaid ? 'price said before link' : 'no price in chat before link')]++;
-              $lastS = $spBefore ? implode('+', end($spBefore)[1]) : 'none'; $pk = 'S[' . $lastS . '] → C[' . $lk . '] → LINK'; $pair[$pk] = ($pair[$pk] ?? 0) + 1;
-              if ($first) $mins['first_msg_to_cart'][] = round(($ct - $first) / 60); if ($pick) $mins['pick_to_cart'][] = round(($ct - $pick) / 60); $mins['cart_to_order'][] = round(($t - $ct) / 60);
-              $mins['cust_msgs_before_cart'][] = $nc; $mins['sp_msgs_before_cart'][] = $ns;
-              $nl = 0; $nsa = 0; $chg = false; $rem = false; $paid = false; for ($i = $ci; $i < count($ms); $i++) { $m = $ms[$i]; if (strtotime($m['ts']) > $t + 60) break;
-                  if ($isSp($m)) { $k = $sf($m['body'], $m['mtype']); if (in_array('LINK', $k, true)) $nl++; if ($i > $ci) $nsa++; if ($i > $ci && preg_match('/(remind|link par|order place|checkout kar|abhi tak|kya hua)/iu', (string)$m['body'])) $rem = true; }
-                  elseif ((string)$m['dir'] === 'in') { $f = $cf($m); if (isset($f['picked_numbers']) || isset($f['named_perfume']) || isset($f['size'])) $chg = true; if (isset($f['paid']) || isset($f['photo'])) $paid = true; } }
-              $mins['links_per_chat'][] = $nl; $mins['sp_msgs_cart_to_order'][] = $nsa; if ($chg) $after['customer changed cart after link']++; if ($nl > 1) $after['salesperson sent link again']++; if ($rem) $after['reminder before order']++; if ($paid) $after['customer paid / sent proof']++;
-              if (count($seq) < 45) $seq[] = '#' . (count($seq) + 1) . ' ' . $kind . ($tot ? ' Rs ' . $tot : '') . ' · ' . ($first ? round(($ct - $first) / 60) . ' min to cart' : '') . ' · order +' . round(($t - $ct) / 60) . ' min after cart: ' . implode(' › ', array_slice($sq, -14)) . ' › LINK';
-              if (count($lines) < 40) { $pre = $spBefore ? end($spBefore)[2] : null; $lines[] = '#' . (count($lines) + 1) . ' just before: ' . ($pre ? $mask($pre['body'], 220) : '-') . "\n      the cart message: " . $mask($cm['body'], 260); }
-          }
-          $med = function ($a) { if (!$a) return '-'; sort($a); $n = count($a); return 'median ' . $a[intdiv($n, 2)] . ' · quarter ' . $a[intdiv($n, 4)] . ' · three-quarter ' . $a[min($n - 1, intdiv(3 * $n, 4))]; };
-          echo "=== ORDERS OF THE LAST 2 DAYS (since $since) ===\n" . json_encode($A) . "\n";
-          $N = max(1, $A['cart_moment_found']); arsort($have);
-          echo "\n=== what the CUSTOMER had already given when the salesperson started the cart (of {$A['cart_moment_found']}) ===\n"; foreach ($have as $k => $v) echo "  $k: $v (" . round(100 * $v / $N) . "%)\n";
-          echo "\n=== the customer's LAST message right before the cart ===\n"; arsort($lastC); foreach (array_slice($lastC, 0, 25, true) as $k => $v) echo "  $k: $v\n";
-          echo "\n=== did the salesperson ask first? ===\n"; foreach ($asked as $k => $v) echo "  $k: $v\n"; foreach ($summ as $k => $v) echo "  $k: $v\n";
-          echo "\n=== after the link ===\n"; foreach ($after as $k => $v) echo "  $k: $v\n";
-          echo "\n=== numbers ===\n"; foreach ($mins as $k => $v) echo "  $k: " . $med($v) . "\n";
-          echo "\n=== top steps: salesperson's last message → customer's last message → LINK ===\n"; arsort($pair); foreach (array_slice($pair, 0, 30, true) as $k => $v) echo "  x$v $k\n";
-          echo "\n=== 45 chats as steps (no text) ===\n" . implode("\n", $seq) . "\n";
-          echo "\n=== our salesperson's line just before the cart + the cart message (masked) ===\n" . implode("\n", $lines) . "\n";
-          /* links → orders: every chat where a salesperson sent a checkout link in the last 2 days (up to 6 h ago) */
-          $lk = $d->prepare("SELECT phone, MIN(ts) t, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND emp_id > 0 AND ts >= ? AND ts <= ? AND body LIKE '%/o/%' GROUP BY phone");
-          $lk->execute([$since, date('Y-m-d H:i:s', time() - 6 * 3600)]); $L = $lk->fetchAll(); $ordAt = []; foreach ($ords as $o) $ordAt[$o[0]][] = $o[1]; $got = 0; $g24 = 0;
-          foreach ($L as $r) { $p = $key($r['phone']); $t = strtotime($r['t']); foreach ($ordAt[$p] ?? [] as $x) if ($x >= $t - 600) { $got++; if ($x <= $t + 86400) $g24++; break; } }
-          echo "\n=== checkout links our salespeople sent (since $since, up to 6 h ago): " . count($L) . " chats · ordered after the link: $got (" . (count($L) ? round(100 * $got / count($L)) : 0) . "%) · within 24 h: $g24 ===\n";
-          echo "read in " . round(microtime(true) - $T0) . " s\n";
-          PHP
-          timeout 260 php /tmp/cs_study.php "$P"; rm -f /tmp/cs_study.php
-          REMOTE
-
-  lane:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - name: Connect
-        env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
-          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
-
-      - name: Lane chats
-        env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
-          STAGING_PATH: ${{ secrets.STAGING_PATH }}
-        run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
-          cat > /tmp/lb_study.php <<'PHP'
-          <?php
-          /* READ-ONLY (owner, 29 Nov 23:30): every sales-lane chat the bot handled (last 36 h), one by one — where did the customer drop and what did the bot say?
-             Our side's texts (bot / offer / salesperson) masked; the customer's messages as TYPE + FLAGS only, plus his exact words ONLY for short generic replies
-             that 5+ different customers sent in the same 36 h (like "ok", "price?"). No phone numbers, names or addresses. Changes nothing. */
+          /* READ-ONLY (owner, 30 Nov 00:00): (1) how fast did the sales-lane bot answer each customer message today, and why did some wait 3+ minutes (log reasons, numbers removed)?
+             (2) the follow-up rhythm of our SALESPEOPLE: after the customer went silent on a salesperson's message, when did the salesperson write again (minutes), how many times, and did the customer come back?
+             Counts and our own log lines only (digits removed). No phone numbers, names or customer text. Changes nothing. */
           set_time_limit(200); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $T0 = microtime(true); $since = date('Y-m-d H:i:s', time() - 36 * 3600);
-          $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          $mask = function ($t, $n = 300) {
-              $t = (string)$t; if (preg_match('/(pincode|pin code|landmark|(?<![0-9])\d{6}(?![0-9])|near by|city\s*:|state\s*:)/iu', $t) && !preg_match('/Full Details For Order|Full Name/iu', $t)) return '[address / details text]';
-              $t = preg_replace('/\b(hi|hello|hey|dear|namaste)\s+(?!sir\b|ji\b|mam\b|madam\b|bhai\b|there\b|team\b|friend\b)([\p{L}]+)/iu', '$1 [name]', $t); $t = preg_replace('/\b(?!Sir\b|Bhai\b|Madam\b)([A-Z][a-z]{2,})\s+(ji|bhai|sir)\b/u', '[name] $2', $t); $t = preg_replace('/[\w.+-]+@[\w.-]+/u', '[id]', $t); $t = preg_replace('/\d{8,}/', '#', $t); $t = preg_replace('#https?://\S+#', '[link]', $t);
-              return str_replace(["\r\n", "\n", "\r"], ' ¶ ', mb_substr($t, 0, $n)); };
-          $norm = function ($b) { return trim(preg_replace('/\s+/u', ' ', mb_strtolower((string)$b))); };
-          /* short generic replies seen from 5+ different customers in 36 h: only these are shown word for word */
-          $common = []; try { $q = $d->prepare("SELECT LOWER(TRIM(body)) b, COUNT(DISTINCT phone) n FROM wa_messages WHERE dir = 'in' AND mtype = 'text' AND ts >= ? AND CHAR_LENGTH(TRIM(body)) BETWEEN 1 AND 18 AND body NOT REGEXP '[0-9]{3,}' GROUP BY LOWER(TRIM(body)) HAVING n >= 5"); $q->execute([$since]); foreach ($q->fetchAll() as $r) $common[$norm($r['b'])] = 1; } catch (Throwable $e) { echo "(common: " . substr($e->getMessage(), 0, 90) . ")\n"; }
-          $cf = function ($m) { $b = mb_strtolower(trim((string)$m['body'])); $f = [];
-              if (preg_match('/(?<![0-9])\d{6}(?![0-9])/', $b)) $f[] = 'ADDRESS/pincode';
-              if (preg_match('/(?<![0-9])(10|20|30|50|100)\s?ml\b/u', $b)) $f[] = 'size';
-              if (preg_match('/^\s*\d{1,2}(\s*[,.&\/\s-]\s*\d{1,2}|\s*(and|aur|or)\s*\d{1,2})+\s*$/u', $b) || preg_match('/^\s*\d{1,2}\s*$/u', $b)) $f[] = 'picked-numbers';
-              if (preg_match('/\b\d{1,2}\s*(x|pcs|pc|piece|pieces|bottle|bottles|nos|perfume|perfumes)\b|\b\d{1,2}\s*[x×*]\s*\d{2,3}\b/u', $b)) $f[] = 'qty';
-              if (preg_match('/(price|rate|kitna|kitne|cost|how much|kitne ka|charges?|amount)/u', $b)) $f[] = 'price?';
-              if (preg_match('/(kam|less|discount|costly|mehenga|mahenga|mehnga|expensive|zyada|jyada|best price|last price|final price|thoda)/u', $b)) $f[] = 'BARGAIN';
-              if (preg_match('/(original|fake|duplicate|quality|long ?lasting|lasting|smell|projection|kitna chalega|kitne ghante|tester|sample)/u', $b)) $f[] = 'doubt/quality';
-              if (preg_match('/(deliver|kab tak|kitne din|how many days|kab aayega|kab milega|shipping)/u', $b)) $f[] = 'delivery?';
-              if (preg_match('/(suggest|recommend|best|konsa|kaunsa|which|kya lu|aap batao|aapki marzi)/u', $b)) $f[] = 'advice?';
-              if (preg_match('/(not now|later|baad me|bad me|sochta|soch ke|soch kar|nahi chahiye|no thanks|abhi nahi|next time|need nahi|nhi chahiye|no need)/u', $b)) $f[] = 'LATER/NO';
-              if (preg_match('/(busy|call|phone kar|baat kar|ring)/u', $b)) $f[] = 'call/busy';
-              if (preg_match('/\b(cod|cash on delivery|prepaid|online|upi|gpay|phonepe|paytm)\b/u', $b)) $f[] = 'pay-way';
-              if (preg_match('/(photo|pic|image|video|dikhao|show)/u', $b)) $f[] = 'wants-photo';
-              if (preg_match('/(gift|wife|husband|girlfriend|boyfriend|brother|sister|friend|papa|mummy)/u', $b)) $f[] = 'gift/for-someone';
-              if (preg_match('/\b(men|male|gents|boys?|women|female|ladies|girls?)\b/u', $b)) $f[] = 'men/women';
-              if (preg_match('/(previous|last order|pehle|already|received|mila|nahi mila|not received|delay|wrong|damage|broken|leak|refund|return|complaint)/u', $b)) $f[] = 'old-order/complaint?';
-              if (preg_match('/(want to order|order (karna|krna|karo|kro|kar do|chahiye|confirm|book)|le lunga|lena hai|bhej do|send (the )?link|link (bhejo|send|do))/u', $b)) $f[] = 'WANTS-ORDER';
-              if (preg_match('/(store|shop|location|address of|kaha hai|offline)/u', $b)) $f[] = 'store?';
-              if (preg_match('/[\x{0A80}-\x{0AFF}]/u', $b)) $f[] = 'gujarati'; elseif (preg_match('/[\x{0900}-\x{097F}]/u', $b)) $f[] = 'hindi-script';
-              if (preg_match('/\?\s*$/u', $b)) $f[] = 'question';
-              return $f; };
-          $rows = $d->prepare("SELECT id, phone, started_at, released_at, stage, reserved, why, total FROM wa_simple_log WHERE lane = 1 AND started_at >= ? ORDER BY id"); $rows->execute([$since]); $rows = $rows->fetchAll();
-          $mq = $d->prepare("SELECT dir, who, emp_id, mtype, body, ts, status FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in','out') ORDER BY id LIMIT 90");
-          $ORD = []; foreach ($d->query("SELECT phone, created_at t, total FROM shop_orders WHERE created_at >= '" . date('Y-m-d H:i:s', time() - 40 * 3600) . "'")->fetchAll() as $x) $ORD[$key($x['phone'])][] = ['website', $x['t'], (int)$x['total']];
-          try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '" . date('Y-m-d', time() - 40 * 3600) . "'")->fetchAll() as $x) $ORD[$key($x['phone'])][] = ['manual', $x['t'], 0]; } catch (Throwable $e) { echo "(manual orders: " . substr($e->getMessage(), 0, 80) . ")\n"; }
-          $S = ['lane rows' => count($rows), 'chats the bot talked in' => 0, 'customer answered the bot' => 0, 'customer silent after the bot' => 0, 'ordered after keep' => 0, 'ordered via bot link' => 0, 'a person took it later' => 0, 'ordered after a person took it' => 0];
-          $drop = []; $n = 0; $seenPh = [];
-          foreach ($rows as $r) { if (microtime(true) - $T0 > 170) { echo "(stopped early: time)\n"; break; } $ph = (string)$r['phone']; if (isset($seenPh[$ph])) continue; $seenPh[$ph] = 1;
-              $mq->execute([$ph, date('Y-m-d H:i:s', strtotime($r['started_at']) - 3 * 3600)]); $ms = $mq->fetchAll();
-              $botN = 0; foreach ($ms as $m) if ((string)$m['dir'] === 'out' && (string)$m['who'] === 'bot' && $m['ts'] >= $r['started_at']) $botN++; if (!$botN) continue;
-              $S['chats the bot talked in']++; $n++; $k10 = $key($ph);
-              $o = null; $mOrd = null; foreach ($ORD[$k10] ?? [] as $x) if ($x[1] >= $r['started_at']) { if ($x[0] === 'website') $o = ['created_at' => $x[1], 'total' => $x[2]]; else $mOrd = $x[1]; break; }
-              $lines = []; $afterBot = false; $answered = false; $lastWho = ''; $person = false; $botLink = false; $lastCflags = ''; $lastBot = '';
-              foreach ($ms as $m) { $t = substr($m['ts'], 11, 5); $pre = $m['ts'] < $r['started_at'] ? '(before keep) ' : '';
-                  if ((string)$m['dir'] === 'in') { if ($afterBot) $answered = true; $lastWho = 'C'; $mt = (string)$m['mtype']; $b = $norm($m['body']); $fl = $mt === 'text' ? $cf($m) : [];
-                      $lastCflags = $mt . ($fl ? ' ' . implode(',', $fl) : '');
-                      $lines[] = "   $t {$pre}C $mt" . ($mt === 'text' ? ' len ' . mb_strlen($b) : '') . ($fl ? ' [' . implode(',', $fl) . ']' : '') . (($mt === 'text' && isset($common[$b])) ? ' "' . $b . '"' : '') . (($mt === 'button' || $mt === 'interactive') && mb_strlen($b) <= 25 && isset($common[$b]) ? ' "' . $b . '"' : ''); continue; }
-                  $w = (string)$m['who']; $sp = (int)$m['emp_id'] > 0 && in_array($w, ['emp', 'person', 'phone'], true);
-                  if ($w === 'bot' && $m['ts'] >= $r['started_at']) { $afterBot = true; $lastBot = (string)$m['body']; if (preg_match('#/o/[a-z0-9]{6,}#i', (string)$m['body'])) $botLink = true; }
-                  if ($sp && $m['ts'] >= $r['started_at']) $person = true; $lastWho = $sp ? 'PERSON' : strtoupper($w);
-                  $lines[] = "   $t {$pre}" . ($sp ? 'PERSON' : strtoupper($w)) . ' ' . ((string)$m['mtype'] !== 'text' ? '(' . $m['mtype'] . ') ' : '') . '[' . $m['status'] . '] ' . $mask($m['body'], $w === 'bot' ? 420 : 140); }
-              if ($answered) $S['customer answered the bot']++; if ($lastWho !== 'C') $S['customer silent after the bot']++; if ($o || $mOrd) $S['ordered after keep']++; if (($o || $mOrd) && $botLink) $S['ordered via bot link']++; if ($person) $S['a person took it later']++; if (($o || $mOrd) && $person) $S['ordered after a person took it']++;
-              $dk = $lastWho === 'C' ? 'customer spoke last: ' . $lastCflags : 'we spoke last'; $drop[$dk] = ($drop[$dk] ?? 0) + 1;
-              echo "\n### lane chat " . $n . " · kept " . substr($r['started_at'], 5, 11) . " · stage " . $r['stage'] . " · " . ((int)$r['reserved'] === 2 ? 'let go: ' . $r['why'] : 'still kept') . " · cart Rs " . (int)$r['total']
-                  . " · ORDER: " . ($o ? 'website Rs ' . (int)$o['total'] . ' at ' . substr($o['created_at'], 5, 11) : ($mOrd ? 'manual at ' . substr((string)$mOrd, 5, 11) : 'none')) . ($person ? ' · a person spoke after' : '') . "\n" . implode("\n", array_slice($lines, -45)) . "\n";
-          }
-          echo "\n=== SUMMARY ===\n" . json_encode($S, JSON_PRETTY_PRINT) . "\nwhere it stopped: " . json_encode($drop, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\nshort replies shown word for word: " . count($common) . " kinds\nread in " . round(microtime(true) - $T0) . " s\n";
+          $T0 = microtime(true); $nod = function ($t) { return preg_replace('/\d{4,}/', '#', (string)$t); };
+          $med = function ($a) { if (!$a) return '-'; sort($a); $n = count($a); return 'n ' . $n . ' · median ' . $a[intdiv($n, 2)] . ' · quarter ' . $a[intdiv($n, 4)] . ' · three-quarter ' . $a[min($n - 1, intdiv(3 * $n, 4))] . ' · max ' . $a[$n - 1]; };
+          echo "now " . date('Y-m-d H:i:s') . " · db now " . $d->query("SELECT NOW()")->fetchColumn() . "\n";
+          try { echo "bot settings: " . $nod(substr((string)$d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'wa_g_cfg'")->fetchColumn(), 0, 300)) . "\n"; } catch (Throwable $e) { }
+          /* (1) lane reply speed */
+          $rows = $d->query("SELECT phone, started_at, released_at, why FROM wa_simple_log WHERE lane = 1 AND started_at >= '" . date('Y-m-d') . " 00:00:00' ORDER BY id")->fetchAll();
+          $mq = $d->prepare("SELECT id, dir, who, mtype, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in','out') ORDER BY id LIMIT 120");
+          $lg = $d->prepare("SELECT at, kind, ok, LEFT(info, 170) i FROM wa_log WHERE at >= ? AND at <= ? AND info LIKE ? ORDER BY id LIMIT 6");
+          $lat = []; $byType = []; $slow = []; $none = 0; $seen = [];
+          foreach ($rows as $r) { $ph = (string)$r['phone']; if (isset($seen[$ph])) continue; $seen[$ph] = 1; $end = $r['released_at'] ?: date('Y-m-d H:i:s');
+              $mq->execute([$ph, $r['started_at']]); $ms = $mq->fetchAll(); $cnt = count($ms);
+              for ($i = 0; $i < $cnt; $i++) { $m = $ms[$i]; if ($m['dir'] !== 'in' || $m['ts'] > $end) continue; if ($i + 1 < $cnt && $ms[$i + 1]['dir'] === 'in' && strtotime($ms[$i + 1]['ts']) - strtotime($m['ts']) < 60) continue;   // answer the last of a burst
+                  $ans = null; for ($j = $i + 1; $j < $cnt; $j++) { if ($ms[$j]['dir'] === 'out' && $ms[$j]['who'] === 'bot') { $ans = $ms[$j]; break; } if ($ms[$j]['dir'] === 'out' && in_array($ms[$j]['who'], ['emp', 'person', 'phone'], true)) break; }
+                  $mt = (string)$m['mtype'];
+                  if (!$ans) { $none++; $byType[$mt]['none'] = ($byType[$mt]['none'] ?? 0) + 1; if (count($slow) < 25) { $lg->execute([$m['ts'], date('Y-m-d H:i:s', strtotime($m['ts']) + 300), '%' . substr($ph, -10) . '%']); $slow[] = 'no bot answer · his ' . $mt . ' at ' . substr($m['ts'], 11, 5) . ' · log: ' . json_encode(array_map(function ($x) use ($nod) { return substr($x['at'], 11, 8) . ' ' . $x['kind'] . ' ' . $x['ok'] . ' ' . $nod($x['i']); }, $lg->fetchAll()), JSON_UNESCAPED_UNICODE); } continue; }
+                  $s = strtotime($ans['ts']) - strtotime($m['ts']); $lat[] = $s; $byType[$mt]['n'] = ($byType[$mt]['n'] ?? 0) + 1; $byType[$mt]['sum'] = ($byType[$mt]['sum'] ?? 0) + $s;
+                  if ($s > 150 && count($slow) < 25) { $lg->execute([$m['ts'], $ans['ts'], '%' . substr($ph, -10) . '%']); $slow[] = 'answer after ' . $s . ' s · his ' . $mt . ' at ' . substr($m['ts'], 11, 5) . ' · log: ' . json_encode(array_map(function ($x) use ($nod) { return substr($x['at'], 11, 8) . ' ' . $x['kind'] . ' ' . $x['ok'] . ' ' . $nod($x['i']); }, $lg->fetchAll()), JSON_UNESCAPED_UNICODE); } } }
+          echo "\n=== (1) LANE BOT: seconds from his message to the bot's answer (today) ===\n" . $med($lat) . " · not answered by the bot: $none\n";
+          $b = ['<=30 s' => 0, '31-90 s' => 0, '91-180 s' => 0, '181-300 s' => 0, '> 300 s' => 0]; foreach ($lat as $s) { $k = $s <= 30 ? '<=30 s' : ($s <= 90 ? '31-90 s' : ($s <= 180 ? '91-180 s' : ($s <= 300 ? '181-300 s' : '> 300 s'))); $b[$k]++; } echo json_encode($b) . "\n";
+          foreach ($byType as $t => $v) echo "  his $t: answered " . ($v['n'] ?? 0) . " (avg " . (($v['n'] ?? 0) ? round($v['sum'] / $v['n']) : '-') . " s) · not answered " . ($v['none'] ?? 0) . "\n";
+          echo implode("\n", array_map(function ($x) { return '  ' . $x; }, $slow)) . "\n";
+          $__g = []; foreach ($d->query("SELECT LEFT(info, 120) i FROM wa_log WHERE at >= CURDATE() - INTERVAL 1 DAY AND info LIKE '%lane%' ORDER BY id DESC LIMIT 4000")->fetchAll() as $x) { $k = mb_substr(preg_replace('/\d+/', '#', (string)$x['i']), 0, 80); $__g[$k] = ($__g[$k] ?? 0) + 1; } arsort($__g);
+          echo "\nlane log lines (last 2 days, numbers removed), most common: " . json_encode(array_slice($__g, 0, 25, true), JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\n";
+          /* (2) salespeople's follow-up rhythm */
+          $cut = date('Y-m-d H:i:s', strtotime('-2 days'));
+          $q = $d->prepare("SELECT phone, ts, dir, who, emp_id FROM wa_messages WHERE ts >= ? AND dir IN ('in','out') AND phone IN (SELECT phone FROM (SELECT DISTINCT phone FROM wa_messages WHERE ts >= ? AND dir = 'out' AND emp_id > 0 AND who IN ('emp','person','phone') ORDER BY RAND() LIMIT 700) z) ORDER BY phone, id");
+          $q->execute([$cut, $cut]); $by = []; foreach ($q->fetchAll() as $m) $by[$m['phone']][] = $m;
+          $F = ['silences' => 0, 'with no follow-up' => 0, 'customer came back' => 0, 'came back after follow-up' => 0]; $nth = [1 => [], 2 => [], 3 => [], 4 => [], 5 => []]; $count = []; $back = [];
+          foreach ($by as $ph => $ms) { $n = count($ms);
+              for ($i = 0; $i < $n; $i++) { $m = $ms[$i]; if (!($m['dir'] === 'out' && (int)$m['emp_id'] > 0)) continue; if ($i + 1 < $n && $ms[$i + 1]['dir'] === 'out') continue;   // the salesperson's LAST message of his turn
+                  $t0 = strtotime($m['ts']); if ($t0 > time() - 24 * 3600) continue; $nx = $ms[$i + 1] ?? null; if ($nx && strtotime($nx['ts']) - $t0 < 1800) continue;   // the customer answered within 30 min: not a silence
+                  $F['silences']++; $fu = []; $cb = null; $lastT = $t0;
+                  for ($j = $i + 1; $j < $n; $j++) { $x = $ms[$j]; $tx = strtotime($x['ts']); if ($tx - $t0 > 24 * 3600) break; if ($x['dir'] === 'in') { $cb = round(($tx - $t0) / 60); break; } if ((int)$x['emp_id'] > 0 && $tx - $lastT >= 300) { $fu[] = round(($tx - $t0) / 60); $lastT = $tx; } }
+                  $count[count($fu)] = ($count[count($fu)] ?? 0) + 1; if (!$fu) $F['with no follow-up']++; foreach ($fu as $k => $v) if (isset($nth[$k + 1])) $nth[$k + 1][] = $v;
+                  if ($cb !== null) { $F['customer came back']++; if ($fu) $F['came back after follow-up']++; $back[] = $cb; }
+                  $i = $j - 1; } }
+          ksort($count); echo "\n=== (2) OUR SALESPEOPLE'S FOLLOW-UPS (700 random chats, 2 days): the customer was silent 30+ min after the salesperson's message ===\n" . json_encode($F) . "\nfollow-ups per silence (within 24 h): " . json_encode($count) . "\n";
+          foreach ($nth as $k => $v) echo "  follow-up #$k comes after (minutes since our message): " . $med($v) . "\n";
+          echo "  the customer came back after (minutes): " . $med($back) . "\nread in " . round(microtime(true) - $T0) . " s\n";
           PHP
-          timeout 210 php /tmp/lb_study.php "$P"; rm -f /tmp/lb_study.php
+          timeout 210 php /tmp/lat_study.php "$P"; rm -f /tmp/lat_study.php
           REMOTE
-
