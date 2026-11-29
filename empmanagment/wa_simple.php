@@ -255,6 +255,7 @@ function wsimp_release(PDO $pdo, string $phone, string $why, bool $give): void
 function wsimp_sweep(PDO $pdo, bool $force = false): void
 {
     static $last = 0; if (!$force && time() - $last < 30) return; $last = time();
+    if (!$force) { try { if ((int)setting_get($pdo, 'wsimp_sweep_at', '0') > time() - 20) return; setting_set($pdo, 'wsimp_sweep_at', (string)time()); } catch (Throwable $e) { } }   // once per 20 s for the whole server (the Requests / chat lists of every salesperson call it too)
     try { if (!wsimp_table($pdo)) return; $now = time();
         $cq = $pdo->prepare("SELECT assigned_emp, last_in_at, last_out_at FROM wa_contacts WHERE phone = ?");   // no JOIN: this table and wa_contacts / wa_messages have different collations on the live server (a JOIN on phone fails there)
         foreach ($pdo->query("SELECT id, phone, stage, started_at, updated_at, lane, msg_id FROM wa_simple_log WHERE reserved = 1 LIMIT 80")->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -373,7 +374,7 @@ function wsimp_team(PDO $pdo): array
  *  20+ settled and the ratio below half the team's → -5 (min 5). Every change goes to the log and the page. */
 function wsimp_lane_grow(PDO $pdo): void
 {
-    try { $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return; setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));
+    try { $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || !function_exists('waa_view') || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return;   // (no team numbers in this request: the next pass decides) setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));
         $n = wsimp_lane_counts($pdo, date('Y-m-d 00:00:00', time() - 3 * 86400)); $tm = wsimp_team($pdo); $old = $cfg['lane_day']; $new = $old; $why = '';
         $br = $n['settled'] > 0 ? 100 * $n['orders'] / $n['settled'] : 0; $bt = $n['orders'] > 0 ? $n['revenue'] / $n['orders'] : 0;
         if ($tm['ratio'] !== null && $n['settled'] >= 10) {

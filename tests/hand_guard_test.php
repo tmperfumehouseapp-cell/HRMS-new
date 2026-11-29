@@ -33,6 +33,10 @@ foreach ($must as $f => $m) {
     foreach ($m['f'] as $fn) if (!in_array($fn, $have, true)) $bad[] = "$f: function $fn() is gone";
     foreach ($m['s'] as $s) if (strpos($src, $s) === false) $bad[] = "$f: $s is gone";
 }
+// 🤖 the bot's sales lane must be loaded BEFORE wq.php (its wq.* actions answer while it is being included): live 29 Nov 19:05, 17 lane chats were taken from Requests
+$__wm = (string)@file_get_contents($dir . '/wa_more.php'); $__p1 = strpos($__wm, 'wa_simple_ensure()'); $__p2 = strpos($__wm, "\nrequire_once __DIR__ . '/wq.php';");   // the top-level load (a function may load it again later)
+if ($__p1 === false || $__p2 === false || $__p1 > $__p2) $bad[] = 'wa_more.php: wa_simple_ensure() must run before wq.php is loaded (the bot\'s lane chats would be offered in Requests)';
+if (strpos((string)@file_get_contents($dir . '/wa.php'), "wa_simple_ensure() && wsimp_is_reserved(\$pdo, \$key)) return;") === false) $bad[] = 'wa.php wa_assign_to: the lane check must load wa_simple.php itself (wa_simple_ensure)';
 if (in_array('wa_rs_hand', $now['wa_hand.php'] ?? [], true)) $bad[] = 'wa_hand.php holds wa_rs_hand(): the hand-written messages belong in wa_rs_hand.php, wa_hand.php is the HOT hand-over';
 
 // 2. nothing disappears from a module file
