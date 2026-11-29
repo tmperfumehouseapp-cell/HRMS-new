@@ -1,12 +1,13 @@
-# READ-ONLY study for the owner: which customer age / hour / campaign answered and ordered best; what the live guidebook says about offers. Counts only (no phone numbers, no customer data). Changes nothing.
-name: Offer study (read-only)
+# READ-ONLY (branch only, not for main): the lane's kept chats after the resume fix, and our top closers' follow-ups. Counts / our own masked texts only. Changes nothing.
+name: Kept chats + top follow-ups (read-only)
 
 on:
   workflow_dispatch:
 
 jobs:
-  study:
+  kept:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - name: Connect
         env:
@@ -26,63 +27,116 @@ jobs:
         run: |
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
           P="$1"
-          cat > /tmp/ln_study.php <<'PHP'
+          cat > /tmp/kept_chk.php <<'PHP'
           <?php
-          set_time_limit(280);
-          require $argv[1] . "empmanagment/config.php";
-          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { echo "  (query failed: " . substr($e->getMessage(), 0, 120) . ")\n"; return []; } };
-          $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          echo "=== Module B (failed marketing -> utility follow-up) settings and last hours ===\n";
-          $sv0 = function ($k) use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "(unset)" : (string)$v; } catch (Throwable $e) { return "?"; } };
-          foreach (["wa_ru_on", "wa_ru_hourly", "wa_ru_ramp_on", "wa_ru_ramp_base", "wa_ru_ramp_step", "wa_ru_ramp_max", "wa_ru_ramp_every", "wa_ru_pause_until", "wa_ru_make_on", "wa_ru_wait_min", "wa_ru_ask_days", "wa_ru_ord_days"] as $k) echo "  $k = " . $sv0($k) . "\n";
-          echo "  now (unix) = " . time() . "\n";
-          foreach ($all("SELECT DATE_FORMAT(at, '%m-%d %H:00') h, COUNT(*) n, SUM(ok = 1) ok FROM wa_ru_log WHERE at >= DATE_SUB(NOW(), INTERVAL 12 HOUR) GROUP BY DATE_FORMAT(at, '%m-%d %H:00') ORDER BY h") as $r) echo "  utility follow-ups sent in " . $r["h"] . ": " . $r["n"] . " (ok " . $r["ok"] . ")\n";
-          foreach ($all("SELECT err_code, COUNT(*) n FROM wa_camp_items WHERE status = 'failed' AND sent_at >= DATE_SUB(NOW(), INTERVAL 3 DAY) GROUP BY err_code ORDER BY n DESC LIMIT 8") as $r) echo "  failed campaign items (3 days) code " . $r["err_code"] . ": " . $r["n"] . "\n";
-          foreach ($all("SELECT kind, ok, COUNT(*) n FROM wa_log WHERE at >= DATE_SUB(NOW(), INTERVAL 3 HOUR) AND info LIKE '%Module B%' GROUP BY kind, ok") as $r) echo "  log Module B " . $r["kind"] . " ok=" . $r["ok"] . ": " . $r["n"] . "\n";
-          foreach ($all("SELECT at, SUBSTR(info, 1, 220) i FROM wa_log WHERE info LIKE '%Module B%' ORDER BY id DESC LIMIT 5") as $r) echo "  " . $r["at"] . " " . $r["i"] . "\n";
-          echo "\n";
-          echo "=== FAILED campaign messages that went to utility (Module B), by day (item sent day) ===\n";
-          foreach ($all("SELECT DATE(i.sent_at) d, COUNT(*) failed_items, SUM(r.item_id IS NOT NULL) tried, SUM(m.status IN ('delivered','read')) recovered, SUM(m.status = 'read') rd, SUM(r.item_id IS NOT NULL AND (r.ok = 0 OR m.status = 'failed')) util_failed FROM wa_camp_items i LEFT JOIN (SELECT item_id, MAX(wamid) wamid, MIN(ok) ok FROM wa_ru_log GROUP BY item_id) r ON r.item_id = i.id LEFT JOIN wa_messages m ON m.wamid = r.wamid AND r.wamid <> '' WHERE i.status IN ('failed','skipped') AND i.sent_at >= DATE_SUB(NOW(), INTERVAL 4 DAY) GROUP BY DATE(i.sent_at) ORDER BY d") as $r) echo "  " . $r["d"] . ": failed " . $r["failed_items"] . " · went to utility " . $r["tried"] . " · delivered via utility " . $r["recovered"] . " (read " . $r["rd"] . ") · utility failed " . $r["util_failed"] . "\n";
-          foreach ($all("SELECT i.err_code, COUNT(*) n, SUM(r.item_id IS NOT NULL) tried, SUM(m.status IN ('delivered','read')) recovered FROM wa_camp_items i LEFT JOIN (SELECT item_id, MAX(wamid) wamid FROM wa_ru_log GROUP BY item_id) r ON r.item_id = i.id LEFT JOIN wa_messages m ON m.wamid = r.wamid AND r.wamid <> '' WHERE i.status IN ('failed','skipped') AND i.sent_at >= DATE_SUB(NOW(), INTERVAL 4 DAY) GROUP BY i.err_code ORDER BY n DESC LIMIT 8") as $r) echo "  code " . $r["err_code"] . ": failed " . $r["n"] . " · went to utility " . $r["tried"] . " · delivered via utility " . $r["recovered"] . "\n";
-          foreach ($all("SELECT COUNT(*) n, SUM(m.status IN ('delivered','read')) d, SUM(m.status = 'read') rd, SUM(m.status = 'failed' OR r.ok = 0) f FROM wa_ru_log r LEFT JOIN wa_messages m ON m.wamid = r.wamid AND r.wamid <> '' WHERE r.at >= DATE_SUB(NOW(), INTERVAL 4 DAY)") as $r) echo "  ALL utility follow-ups in 4 days: " . $r["n"] . " · delivered " . $r["d"] . " (read " . $r["rd"] . ") · failed " . $r["f"] . "\n";
-          foreach ($all("SELECT COUNT(*) n, SUM(status IN ('delivered','read')) d FROM wa_messages m JOIN wa_camp_items i ON i.wamid = m.wamid WHERE i.sent_at >= DATE_SUB(NOW(), INTERVAL 4 DAY)") as $r) echo "  campaign messages (4 days) with a receipt row: " . $r["n"] . " · delivered/read " . $r["d"] . "\n";
-          echo "\n";
-          echo "=== campaigns, last 30 days ===\n";
-          foreach ($all("SELECT c.id, c.name, COUNT(i.id) n, MIN(i.sent_at) a FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id AND i.status = 'sent' WHERE i.sent_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) GROUP BY c.id ORDER BY c.id DESC LIMIT 25") as $r) echo "  #" . $r["id"] . " " . substr($r["name"], 0, 40) . " sent " . $r["n"] . " from " . $r["a"] . "\n";
-          // orders map: phone => list of order times (30+7 days)
-          $ord = [];
-          foreach ($all("SELECT phone, created_at FROM shop_orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL 40 DAY) AND phone IS NOT NULL AND phone <> ''") as $o) $ord[$key($o["phone"])][] = strtotime($o["created_at"]);
-          $items = $all("SELECT phone, sent_at, camp_id FROM wa_camp_items WHERE status = 'sent' AND sent_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) AND sent_at <= DATE_SUB(NOW(), INTERVAL 3 DAY) ORDER BY RAND() LIMIT 14000");
-          echo "\n=== sample of " . count($items) . " campaign sends (sent 3-30 days ago) ===\n";
-          $qa = $d->prepare("SELECT MAX(ts) FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts < ?");
-          $qb = $d->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts > ? AND ts <= DATE_ADD(?, INTERVAL 2 DAY) LIMIT 1");
-          $age = []; $hr = []; $dow = []; $t0 = microtime(true);
-          $bk = function ($days) { if ($days === null) return "never wrote"; if ($days < 1) return "0-1 day"; if ($days < 2) return "1-2 days"; if ($days < 4) return "2-4 days"; if ($days < 8) return "4-8 days"; if ($days < 15) return "8-15 days"; if ($days < 30) return "15-30 days"; return "30+ days"; };
-          foreach ($items as $it) {
-            if (microtime(true) - $t0 > 200) break;
-            $ph = (string)$it["phone"]; $s = strtotime($it["sent_at"]);
-            $qa->execute([$ph, $it["sent_at"]]); $last = $qa->fetchColumn(); $days = $last ? ($s - strtotime($last)) / 86400 : null;
-            $qb->execute([$ph, $it["sent_at"], $it["sent_at"]]); $rep = (bool)$qb->fetchColumn();
-            $o = false; foreach (($ord[$key($ph)] ?? []) as $ot) if ($ot > $s && $ot <= $s + 7 * 86400) { $o = true; break; }
-            $b = $bk($days); $h = (int)date("G", $s); $w = date("D", $s);
-            foreach ([[&$age, $b], [&$hr, $h], [&$dow, $w]] as [&$arr, $k]) { $arr[$k][0] = ($arr[$k][0] ?? 0) + 1; $arr[$k][1] = ($arr[$k][1] ?? 0) + ($rep ? 1 : 0); $arr[$k][2] = ($arr[$k][2] ?? 0) + ($o ? 1 : 0); } unset($arr);
-          }
-          $show = function ($t, $a) { ksort($a); echo "\n  $t  (sent · replied in 2 d · ordered in 7 d)\n"; foreach ($a as $k => $v) printf("    %-12s %5d · %5.1f%% · %5.2f%%\n", $k, $v[0], 100 * $v[1] / max(1, $v[0]), 100 * $v[2] / max(1, $v[0])); };
-          $show("by days since the customer last wrote", $age); $show("by hour sent (server clock = IST)", $hr); $show("by weekday", $dow);
-          echo "\n=== Lineup so far: reply rate by topic/step (sent, replied) ===\n";
-          foreach ($all("SELECT p.topic, p.step, COUNT(*) n, SUM(EXISTS(SELECT 1 FROM wa_messages m WHERE m.phone = p.phone COLLATE utf8mb4_unicode_ci AND m.dir = 'in' AND m.ts > p.sent_at AND m.ts <= DATE_ADD(p.sent_at, INTERVAL 2 DAY))) r FROM wa_line_plan p WHERE p.status = 'sent' AND p.sent_at IS NOT NULL GROUP BY p.topic, p.step ORDER BY p.topic, p.step") as $r) echo "  " . $r["topic"] . " step " . $r["step"] . ": sent " . $r["n"] . " replied " . $r["r"] . "\n";
-          echo "\n=== live guidebook: lines that mention price / discount / offer / combo / COD / free ===\n";
-          $g = $all("SELECT version, status, body FROM lib_guide WHERE status = 'live' ORDER BY version DESC LIMIT 1");
-          if (!$g) $g = $all("SELECT version, status, body FROM lib_guide ORDER BY version DESC LIMIT 1");
-          if ($g) { echo "  guidebook v" . $g[0]["version"] . " (" . $g[0]["status"] . "), " . strlen($g[0]["body"]) . " chars\n"; echo wordwrap((string)$g[0]["body"], 200, "\n  | ") . "\n"; } else echo "  (no guidebook found)\n";
-          echo "\n=== price chart (perfume slab chart, setting ml_slab_chart) ===\n";
-          $sv = function ($k) use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); } catch (Throwable $e) { return ""; } };
-          echo "  " . substr($sv("ml_slab_chart"), 0, 2500) . "\n";
-          echo "\n=== combo price chart ===\n  " . substr($sv("combo_price_chart"), 0, 1500) . "\n";
-          echo "\n=== other chart settings ===\n  price_chart_cust_col=" . $sv("price_chart_cust_col") . "\n";
-          echo "\n=== discount tiers the team uses (order_rate_auto tips that worked) ===\n";
-          foreach ($all("SELECT tip, COUNT(*) n FROM order_rate_auto WHERE worked = 1 AND tip <> '' AND at >= DATE_SUB(NOW(), INTERVAL 30 DAY) GROUP BY tip ORDER BY n DESC LIMIT 12") as $r) echo "  " . $r["n"] . "x  " . substr($r["tip"], 0, 200) . "\n";
+          /* READ-ONLY (owner, 30 Nov 00:50): the chats the sales lane holds right now - stage, how long he has been silent, the follow-up ladder state
+             (old 10-step or new 5-step), when the next follow-up would go. Counts only: no phone numbers, names or texts. Changes nothing. */
+          set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
+          require $argv[1] . 'empmanagment/config.php';
+          $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
+          $now = time(); $deploy = strtotime('2026-11-30 00:04:00');
+          echo "now " . date('Y-m-d H:i:s') . "\n";
+          foreach (['wsimp_lane_on', 'wsimp_lane_day', 'wsimp_h_from', 'wsimp_h_to', 'wag_bfu_on'] as $k) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); echo "  $k = " . ($v === false ? '(unset)' : $v) . "\n"; }
+          $rows = $d->query("SELECT phone, started_at, stage FROM wa_simple_log WHERE lane = 1 AND reserved = 1 ORDER BY id")->fetchAll();
+          $cq = $d->prepare("SELECT last_in_at, last_out_at FROM wa_contacts WHERE phone = ?"); $mq = $d->prepare("SELECT v FROM wq_meta WHERE k = ?");
+          $bq = $d->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'out' AND who = 'bot' AND ts >= ?");
+          $steps = [900, 2700, 10800, 28800, 64800]; $S = ['kept' => count($rows), 'old ladder past the new end (stuck, no more follow-ups)' => 0, 'will get a next follow-up' => 0, 'he spoke last (bot answers)' => 0];
+          foreach ($rows as $i => $r) { $cq->execute([$r['phone']]); $c = $cq->fetch() ?: []; $li = (string)($c['last_in_at'] ?? ''); $lo = (string)($c['last_out_at'] ?? '');
+              $mq->execute(['bgf:' . $r['phone']]); $f = (string)($mq->fetchColumn() ?: ''); $fp = $f === '' ? [] : explode('|', $f); $cnt = ($fp && ($fp[0] ?? '') === $li) ? (int)($fp[1] ?? 0) : 0; $lastF = ($fp && ($fp[0] ?? '') === $li) ? (int)($fp[2] ?? 0) : 0;
+              $sil = $li !== '' ? round(($now - strtotime($li)) / 60) : -1; $bq->execute([$r['phone'], $li !== '' ? $li : $r['started_at']]); $nb = (int)$bq->fetchColumn();
+              $state = $lo !== '' && $li !== '' && $lo < $li ? 'he spoke last' : 'we spoke last';
+              if ($state === 'he spoke last') $S['he spoke last (bot answers)']++;
+              elseif ($cnt >= count($steps)) $S['old ladder past the new end (stuck, no more follow-ups)']++; else $S['will get a next follow-up']++;
+              $silS = $li !== '' ? $now - strtotime($li) : 0; $code = (string)@file_get_contents($argv[1] . 'empmanagment/wa_simple.php'); $live = strpos($code, 'function wsimp_lane_fu_resume') !== false && strpos($code, 'if ($silent < $st[$n - 1])') !== false;
+              if ($live && $cnt >= count($steps)) { if ($silS < $steps[count($steps) - 1]) { $k = 0; foreach ($steps as $s0) if ($silS >= $s0) $k++; $cnt = $k; } elseif ($lastF > 0 && $now - $lastF >= 36000) $cnt = count($steps) - 1; }
+              $lo2 = $d->prepare("SELECT who, mtype FROM wa_messages WHERE phone = ? AND dir = 'out' ORDER BY id DESC LIMIT 1"); $lo2->execute([$r['phone']]); $lw = $lo2->fetch() ?: ['who' => '-', 'mtype' => '-'];
+              $next = $cnt < count($steps) ? round(($steps[$cnt] - $silS) / 60) : null;
+              echo "  kept #" . ($i + 1) . " since " . substr($r['started_at'], 11, 5) . " · stage " . $r['stage'] . " · $state · silent $sil min · bot messages since his last: $nb · ladder step $cnt (resume live: " . ($live ? 'yes' : 'no') . ", our last message: " . $lw['who'] . '/' . $lw['mtype'] . ")" . ($lastF ? ' (last follow-up ' . ($lastF < $deploy ? 'BEFORE' : 'after') . ' the new rules, ' . round(($now - $lastF) / 60) . ' min ago)' : '') . ($next !== null ? ' · next step in ' . $next . ' min' : ' · no more steps') . "\n"; }
+          echo json_encode($S, JSON_PRETTY_PRINT) . "\n";
           PHP
-          php /tmp/ln_study.php "$P"; rm -f /tmp/ln_study.php
+          timeout 60 php /tmp/kept_chk.php "$P"; rm -f /tmp/kept_chk.php
           REMOTE
+
+  futop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Study
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/futop_study.php <<'PHP'
+          <?php
+          /* READ-ONLY (owner, 30 Nov 01:00): the FOLLOW-UPS of our top closers vs the rest - when they write again after our message got no answer, how often, what they write (our own texts, names / numbers masked, only lines used 3+ times), and how often the customer answers. Based on: (owner, 30 Nov 00:15): which SALESPEOPLE close the most of their chats, and how do their chats differ from the others'?
+             Per salesperson: chats given to them (7 days) and their orders (manual orders they made + website orders of those chats). Then a sample of each one's
+             chats of the last 3 days measured as flags / counts of OUR side only (speed, list, picking for him, price, link, follow-ups, COD, free gift, voice ...).
+             Salespeople appear by first name only; no customer phone numbers, names or texts. Changes nothing. */
+          set_time_limit(260); date_default_timezone_set('Asia/Kolkata');
+          require $argv[1] . 'empmanagment/config.php';
+          $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
+          $T0 = microtime(true); $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
+          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { echo "  (query failed: " . substr(preg_replace('/\d{6,}/', '#', $e->getMessage()), 0, 140) . ")\n"; return []; } };
+          $s7 = date('Y-m-d H:i:s', strtotime('-10 days')); $s3 = date('Y-m-d H:i:s', strtotime('-10 days')); $end = date('Y-m-d H:i:s', time() - 12 * 3600);
+          $name = []; foreach ($all("SELECT employee_id, full_name FROM employees") as $r) { $f = preg_split('/\s+/', trim((string)$r['full_name']))[0] ?? ''; $name[(int)$r['employee_id']] = mb_substr($f, 0, 12); }
+          /* 1. chats given to each salesperson (new assignment of a phone, 7 days, up to 12 h ago) */
+          $given = []; $firstAt = [];
+          foreach ($all("SELECT to_emp, phone, MIN(at) a FROM wa_assign_log WHERE at >= ? AND at <= ? AND to_emp > 0 GROUP BY to_emp, phone", [$s7, $end]) as $r) { $e = (int)$r['to_emp']; $given[$e] = ($given[$e] ?? 0) + 1; $firstAt[$e][$key($r['phone'])] = strtotime($r['a']); }
+          /* orders: manual orders by the salesperson; any order (manual / website) of a phone given to him within 3 days of the assignment */
+          $mo = []; $moVal = []; foreach ($all("SELECT employee_id e, phone, total, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= ?", [$s7]) as $r) { $e = (int)$r['e']; $mo[$e] = ($mo[$e] ?? 0) + 1; $moVal[$e][] = (float)$r['total']; }
+          $ordT = []; foreach ($all("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= ?", [$s7]) as $r) $ordT[$key($r['phone'])][] = strtotime($r['t']);
+          foreach ($all("SELECT phone, created_at t FROM shop_orders WHERE created_at >= ?", [$s7]) as $r) $ordT[$key($r['phone'])][] = strtotime($r['t']);
+          $conv = []; foreach ($firstAt as $e => $ph) { $n = 0; foreach ($ph as $p => $a) { foreach ($ordT[$p] ?? [] as $t) if ($t >= $a - 600 && $t <= $a + 3 * 86400) { $n++; break; } } $conv[$e] = $n; }
+          $rows = []; foreach ($given as $e => $g) { if ($g < 100) continue; $rows[] = ['e' => $e, 'n' => $name[$e] ?? ('#' . $e), 'given' => $g, 'conv' => $conv[$e] ?? 0, 'ratio' => round(100 * ($conv[$e] ?? 0) / $g, 1), 'manual' => $mo[$e] ?? 0, 'avg_order' => !empty($moVal[$e]) ? (int)round(array_sum($moVal[$e]) / count($moVal[$e])) : 0]; }
+          usort($rows, function ($a, $b) { return $b['ratio'] <=> $a['ratio']; });
+          if (false) echo "=== 1. SALESPEOPLE (10 days, 100+ chats given): chats given → chats that ordered within 3 days ===\n";
+          if (false) foreach ($rows as $i => $r) printf("  %2d. %-12s given %4d · ordered %3d · ratio %5.1f%% · manual orders made %3d · avg order Rs %d\n", $i + 1, $r['n'], $r['given'], $r['conv'], $r['ratio'], $r['manual'], $r['avg_order']);
+          $tg = array_sum(array_column($rows, 'given')); $tc = array_sum(array_column($rows, 'conv')); echo "  TEAM: given $tg · ordered $tc · ratio " . ($tg ? round(100 * $tc / $tg, 1) : 0) . "%\n";
+
+          $mask = function ($t) { $t = preg_replace('/\b(hi|hello|hey|dear|namaste)\s+(?!sir\b|ji\b|mam\b|madam\b|bhai\b|there\b|team\b|friend\b)([\p{L}]+)/iu', '$1 [name]', (string)$t); $t = preg_replace('/\b(?!Sir\b|Bhai\b|Madam\b)([A-Z][a-z]{2,})\s+(ji|bhai|sir)\b/u', '[name] $2', $t); $t = preg_replace('/\d{6,}/', '#', $t); $t = preg_replace('#https?://\S+#', '[link]', $t); return trim(preg_replace('/\s+/u', ' ', mb_substr($t, 0, 90))); };
+          $mq = $d->prepare("SELECT dir, who, emp_id, mtype, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? AND dir IN ('in','out') ORDER BY id LIMIT 300");
+          $top = array_slice($rows, 0, 5); $topE = array_flip(array_column($top, 'e'));
+          $G = ['TOP 5' => ['chats' => 0, 'chats_with_fu' => 0, 'fu' => 0, 'fu_answered' => 0, 'mins' => [], 'nth' => [1 => [], 2 => [], 3 => [], 4 => []], 'per_chat' => [], 'txt' => [], 'ordered_with_fu' => 0, 'ordered' => 0, 'tpl' => 0],
+                'REST' => ['chats' => 0, 'chats_with_fu' => 0, 'fu' => 0, 'fu_answered' => 0, 'mins' => [], 'nth' => [1 => [], 2 => [], 3 => [], 4 => []], 'per_chat' => [], 'txt' => [], 'ordered_with_fu' => 0, 'ordered' => 0, 'tpl' => 0]];
+          foreach ($rows as $r) { if (microtime(true) - $T0 > 220) { echo "(stopped early: time)\n"; break; } $e = $r['e']; $g = isset($topE[$e]) ? 'TOP 5' : 'REST'; if ($r['ratio'] < 2) continue;   // leave out the holding accounts
+              $ph = array_slice($firstAt[$e] ?? [], 0, isset($topE[$e]) ? 150 : 60, true);
+              foreach ($ph as $p => $a) { $mq->execute([$p, date('Y-m-d H:i:s', $a - 3600), date('Y-m-d H:i:s', $a + 2 * 86400)]); $ms = $mq->fetchAll(); if (!$ms) continue;
+                  $lastOurT = null; $lastInT = null; $nfu = 0; $mine = false; $fuIdx = [];
+                  foreach ($ms as $i => $m) { $t = strtotime($m['ts']);
+                      if ($m['dir'] === 'in') { $lastInT = $t; $lastOurT = null; continue; }
+                      $isMe = (int)$m['emp_id'] === $e && in_array((string)$m['who'], ['emp', 'person', 'phone'], true); if ($isMe) $mine = true;
+                      if ($isMe && $lastOurT !== null && $t - $lastOurT >= 1800) { $nfu++; $fuIdx[] = $i; $G[$g]['fu']++; $G[$g]['mins'][] = round(($t - ($lastInT ?? $lastOurT)) / 60); if (isset($G[$g]['nth'][$nfu])) $G[$g]['nth'][$nfu][] = round(($t - ($lastInT ?? $lastOurT)) / 60);
+                          if ((string)$m['mtype'] === 'template') $G[$g]['tpl']++;
+                          $ans = false; for ($j = $i + 1; $j < count($ms); $j++) { if ($ms[$j]['dir'] === 'in') { if (strtotime($ms[$j]['ts']) - $t <= 86400) $ans = true; break; } } if ($ans) $G[$g]['fu_answered']++;
+                          $k = mb_strtolower($mask((string)$m['body'])); if ($k !== '') $G[$g]['txt'][$k] = ($G[$g]['txt'][$k] ?? 0) + 1; }
+                      if ($m['dir'] === 'out') $lastOurT = $t; }
+                  if (!$mine) continue; $G[$g]['chats']++; $G[$g]['per_chat'][] = $nfu; if ($nfu) $G[$g]['chats_with_fu']++;
+                  $ord = false; foreach ($ordT[$p] ?? [] as $t) if ($t >= $a - 600 && $t <= $a + 3 * 86400) $ord = true; if ($ord) { $G[$g]['ordered']++; if ($nfu) $G[$g]['ordered_with_fu']++; } } }
+          $med = function ($a) { if (!$a) return '-'; sort($a); $n = count($a); return 'median ' . $a[intdiv($n, 2)] . ' · quarter ' . $a[intdiv($n, 4)] . ' · three-quarter ' . $a[min($n - 1, intdiv(3 * $n, 4))] . ' (n ' . $n . ')'; };
+          echo "TOP 5: " . implode(', ', array_column($top, 'n')) . "\n";
+          foreach ($G as $g => $x) { echo "\n=== $g: follow-ups = our message 30+ min after our last one, no answer from him between (10 days) ===\n";
+              echo "  chats " . $x['chats'] . " · chats with a follow-up " . $x['chats_with_fu'] . " (" . ($x['chats'] ? round(100 * $x['chats_with_fu'] / $x['chats']) : 0) . "%) · follow-ups " . $x['fu'] . " (templates " . $x['tpl'] . ") · per chat: " . $med($x['per_chat']) . "\n";
+              echo "  he answered within 24 h after a follow-up: " . $x['fu_answered'] . " of " . $x['fu'] . " (" . ($x['fu'] ? round(100 * $x['fu_answered'] / $x['fu']) : 0) . "%)\n";
+              echo "  ordered: " . $x['ordered'] . " chats, " . $x['ordered_with_fu'] . " of them after a follow-up\n";
+              foreach ($x['nth'] as $k => $v) echo "  follow-up #$k comes (minutes after his last message / our last one): " . $med($v) . "\n";
+              arsort($x['txt']); $i = 0; echo "  their most used follow-up texts (3+ times):\n"; foreach ($x['txt'] as $t => $c) { if ($c < 3 || ++$i > 14) break; echo "    x$c  $t\n"; } }
+          echo "read in " . round(microtime(true) - $T0) . " s\n";
+          PHP
+          timeout 260 php /tmp/futop_study.php "$P"; rm -f /tmp/futop_study.php
+          REMOTE
+
