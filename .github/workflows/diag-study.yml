@@ -33,58 +33,68 @@ jobs:
           P="$1"
           cat > /tmp/gap_check.php <<'PHP'
           <?php
-          /* READ-ONLY: what happened to "ready to pay / order" customers while the hand-over (wa_hand.php) was missing (28 Nov ~22:03 → 29 Nov 16:48),
-             compared with the same hours one day earlier. Plus the Simple orders pilot status. Counts only: no phone numbers, names or message text. */
+          /* READ-ONLY. (A) a FAIR before / gap comparison of the ready-to-pay customers: same time limits for both (reply within 30 min / 2 h, order within 6 h; only moments at least 6 h old).
+             (B) why the Simple orders pilot has not shown any cart yet: its own checks, step by step, for the customers who typed a size since the deploy (website: read-only product search).
+             Counts only: no phone numbers, names or message text. Changes nothing. */
           set_time_limit(260); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
-          $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { echo "  (query failed: " . substr($e->getMessage(), 0, 140) . ")\n"; return []; } };
-          // the hot-intent rule itself, taken from the live wa_hand.php (pure function)
-          $src = file_get_contents($argv[1] . 'empmanagment/wa_hand.php'); $i = strpos($src, 'function wa_hot_intent('); $j = strpos($src, "\nfunction ", $i + 10);
-          if ($i === false || $j === false) { echo "wa_hot_intent not found\n"; exit; } eval(substr($src, $i, $j - $i));
+          $pdo = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
+          $all = function ($sql, $p = []) use ($pdo) { try { $q = $pdo->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { echo "  (query failed: " . substr($e->getMessage(), 0, 140) . ")\n"; return []; } };
+          $src = file_get_contents($argv[1] . 'empmanagment/wa_hand.php'); $i = strpos($src, 'function wa_hot_intent('); $j = strpos($src, "\nfunction ", $i + 10); eval(substr($src, $i, $j - $i));
           $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          $firstId = function ($ts) use ($d) { $q = $d->prepare("SELECT ts FROM wa_messages WHERE id >= ? AND ts IS NOT NULL ORDER BY id LIMIT 1"); $lo = 1; $hi = (int)$d->query("SELECT MAX(id) FROM wa_messages")->fetchColumn();
+          $firstId = function ($ts) use ($pdo) { $q = $pdo->prepare("SELECT ts FROM wa_messages WHERE id >= ? AND ts IS NOT NULL ORDER BY id LIMIT 1"); $lo = 1; $hi = (int)$pdo->query("SELECT MAX(id) FROM wa_messages")->fetchColumn();
               for ($k = 0; $k < 60 && $lo < $hi; $k++) { $mid = intdiv($lo + $hi, 2); $q->execute([$mid]); $t = $q->fetchColumn(); if ($t === false || $t >= $ts) $hi = $mid; else $lo = $mid + 1; } return max(1, $lo - 3000); };
-          // orders (Shopify + panel) of 27 Nov 18:00 → now, by phone
+          echo "assign log sanity: " . json_encode($all("SELECT COUNT(*) n, MIN(at) a, MAX(at) b FROM wa_assign_log")) . "\n";
           $ord = [];
-          foreach ($all("SELECT phone, created_at t, total FROM shop_orders WHERE created_at >= '2026-11-27 18:00:00'") as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), (float)$o['total']];
-          foreach ($all("SELECT phone, COALESCE(created_at, order_date) t, total FROM manual_orders WHERE COALESCE(created_at, order_date) >= '2026-11-27 18:00:00'") as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), (float)$o['total']];
-          $W = ['BEFORE (hand-over working) 27 Nov 22:03 → 28 Nov 16:48' => ['2026-11-27 22:03:00', '2026-11-28 16:48:35'], 'GAP (hand-over missing) 28 Nov 22:03 → 29 Nov 16:48' => ['2026-11-28 22:03:00', '2026-11-29 16:48:35']];
-          $qa = $d->prepare("SELECT to_emp, at FROM wa_assign_log WHERE phone = ? AND at <= ? ORDER BY id DESC LIMIT 1");
-          $qa2 = $d->prepare("SELECT MIN(at) FROM wa_assign_log WHERE phone = ? AND to_emp > 0 AND at > ? AND at <= ?");
-          $qs = $d->prepare("SELECT MIN(ts) FROM wa_messages WHERE phone IN (?, ?) AND id > ? AND dir = 'out' AND who IN ('emp','person','phone') AND ts >= ? AND ts <= ?");
-          $qb = $d->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone IN (?, ?) AND id > ? AND dir = 'out' AND who = 'bot' AND ts >= ? AND ts <= ?");
+          foreach ($all("SELECT phone, created_at t FROM shop_orders WHERE created_at >= '2026-11-27 18:00:00'") as $o) $ord[$key($o['phone'])][] = strtotime($o['t']);
+          foreach ($all("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '2026-11-27 18:00:00'") as $o) $ord[$key($o['phone'])][] = strtotime($o['t']);
+          $cut = date('Y-m-d H:i:s', time() - 6 * 3600);
+          $W = ['BEFORE 27 Nov 22:03 → 28 Nov 11:03 (same hours as the gap part that is 6 h old)' => ['2026-11-27 22:03:00', date('Y-m-d H:i:s', strtotime($cut) - 86400)], 'GAP 28 Nov 22:03 → 29 Nov 11:03' => ['2026-11-28 22:03:00', $cut]];
+          $qs = $pdo->prepare("SELECT MIN(ts) FROM wa_messages WHERE phone IN (?, ?) AND id > ? AND dir = 'out' AND who IN ('emp','person','phone') AND ts >= ? AND ts <= ?");
+          $qh = $pdo->prepare("SELECT hot_at FROM wa_contacts WHERE phone = ?");
           foreach ($W as $lab => [$a, $b]) {
-              $t0 = microtime(true); $id0 = $firstId(date('Y-m-d H:i:s', strtotime($a) - 600));
+              $id0 = $firstId(date('Y-m-d H:i:s', strtotime($a) - 600));
               $rows = $all("SELECT id, phone, ts, body FROM wa_messages WHERE id >= ? AND dir = 'in' AND mtype IN ('text','button','interactive') AND ts BETWEEN ? AND ? AND body IS NOT NULL AND body <> ''", [$id0, $a, $b]);
               $hot = []; foreach ($rows as $r) { $k = (string)$r['phone']; if (isset($hot[$k])) continue; if (wa_hot_intent((string)$r['body']) !== '') $hot[$k] = [(int)$r['id'], (string)$r['ts']]; }
-              $S = ['night 22-09' => [], 'day 09-22' => []];
-              foreach ($hot as $k => [$mid, $ts]) { if (microtime(true) - $t0 > 100) break; $T = strtotime($ts); $part = ((int)date('G', $T) >= 9 && (int)date('G', $T) < 22) ? 'day 09-22' : 'night 22-09'; $k10 = $key($k);
-                  $qa->execute([$k, $ts]); $as = $qa->fetch(); $had = $as && (int)$as['to_emp'] > 0;
-                  $qa2->execute([$k, $ts, date('Y-m-d H:i:s', $T + 600)]); $got = (string)$qa2->fetchColumn() !== '';
-                  $qs->execute([$k, '91' . $k10, $mid, $ts, date('Y-m-d H:i:s', $T + 86400)]); $fs = (string)$qs->fetchColumn(); $mins = $fs !== '' ? (strtotime($fs) - $T) / 60 : null;
-                  $qb->execute([$k, '91' . $k10, $mid, $ts, date('Y-m-d H:i:s', $T + 600)]); $bot = (int)$qb->fetchColumn() > 0;
-                  $o = false; $rs = 0; foreach (($ord[$k10] ?? []) as $x) if ($x[0] >= $T - 300 && $x[0] <= $T + 48 * 3600) { $o = true; $rs += $x[1]; }
-                  $b = $mins === null ? 'no salesperson reply in 24 h' : ($mins <= 5 ? '<=5 min' : ($mins <= 30 ? '5-30 min' : ($mins <= 120 ? '30-120 min' : '2-24 h')));
-                  $s = &$S[$part]; $s['n'] = ($s['n'] ?? 0) + 1; $s['had a salesperson already'] = ($s['had a salesperson already'] ?? 0) + ($had ? 1 : 0);
-                  $s['given to a salesperson within 10 min'] = ($s['given to a salesperson within 10 min'] ?? 0) + (!$had && $got ? 1 : 0); $s['nobody assigned after 10 min'] = ($s['nobody assigned after 10 min'] ?? 0) + (!$had && !$got ? 1 : 0);
-                  $s['bot answered in 10 min'] = ($s['bot answered in 10 min'] ?? 0) + ($bot ? 1 : 0); $s['first salesperson reply'][$b] = ($s['first salesperson reply'][$b] ?? 0) + 1;
-                  $s['ordered within 48 h'] = ($s['ordered within 48 h'] ?? 0) + ($o ? 1 : 0); $s['order Rs'] = ($s['order Rs'] ?? 0) + round($rs); unset($s); }
-              echo "\n=== $lab ===\n  customer messages read " . count($rows) . " · customers who said 'ready to pay / order' " . count($hot) . " · " . round(microtime(true) - $t0) . " s\n";
-              foreach ($S as $p => $s) { if (empty($s['n'])) { echo "  [$p] none\n"; continue; } $n = $s['n']; echo "  [$p] $n customers\n";
-                  foreach (['had a salesperson already', 'given to a salesperson within 10 min', 'nobody assigned after 10 min', 'bot answered in 10 min', 'ordered within 48 h'] as $x) echo "     $x: " . ($s[$x] ?? 0) . " (" . round(100 * ($s[$x] ?? 0) / $n) . "%)\n";
-                  echo "     order value Rs " . number_format($s['order Rs'] ?? 0) . "\n     first salesperson reply: " . json_encode($s['first salesperson reply'] ?? []) . "\n"; }
-              echo "  assignments in the window by kind: " . json_encode($all("SELECT how, COUNT(*) n FROM wa_assign_log WHERE at BETWEEN ? AND ? GROUP BY how ORDER BY n DESC", [$a, $b])) . "\n";
+              $S = [];
+              foreach ($hot as $k => [$mid, $ts]) { $T = strtotime($ts); $part = ((int)date('G', $T) >= 9 && (int)date('G', $T) < 22) ? 'day 09-22' : 'night 22-09'; $k10 = $key($k);
+                  $qs->execute([$k, '91' . $k10, $mid, $ts, date('Y-m-d H:i:s', $T + 7200)]); $fs = (string)$qs->fetchColumn(); $m = $fs !== '' ? (strtotime($fs) - $T) / 60 : null;
+                  $o = false; foreach (($ord[$k10] ?? []) as $x) if ($x >= $T - 300 && $x <= $T + 6 * 3600) $o = true;
+                  $s = &$S[$part]; $s['n'] = ($s['n'] ?? 0) + 1; $s['salesperson reply <= 5 min'] = ($s['salesperson reply <= 5 min'] ?? 0) + ($m !== null && $m <= 5 ? 1 : 0);
+                  $s['salesperson reply <= 30 min'] = ($s['salesperson reply <= 30 min'] ?? 0) + ($m !== null && $m <= 30 ? 1 : 0); $s['NO salesperson reply in 2 h'] = ($s['NO salesperson reply in 2 h'] ?? 0) + ($m === null ? 1 : 0);
+                  $s['ordered within 6 h'] = ($s['ordered within 6 h'] ?? 0) + ($o ? 1 : 0); unset($s); }
+              echo "\n=== $lab: ready-to-pay customers " . count($hot) . " ===\n";
+              foreach ($S as $p => $s) { echo "  [$p] " . $s['n'] . "\n"; foreach ($s as $x => $v) if ($x !== 'n') echo "     $x: $v (" . round(100 * $v / $s['n']) . "%)\n"; }
+              echo "  HOT flag set in the window: " . json_encode($all("SELECT COUNT(*) n FROM wa_contacts WHERE hot_at BETWEEN ? AND ?", [$a, $b])) . " (today's later scans may have re-flagged some)\n";
           }
-          echo "\n=== Simple orders pilot (since 29 Nov 16:48) ===\n";
-          echo "  rows by stage: " . json_encode($all("SELECT stage, COUNT(*) n, SUM(total) rs FROM wa_simple_log GROUP BY stage")) . "\n";
-          echo "  why handed to a person: " . json_encode($all("SELECT why, COUNT(*) n FROM wa_simple_log WHERE why <> '' GROUP BY why ORDER BY n DESC LIMIT 10"), JSON_UNESCAPED_UNICODE) . "\n";
-          echo "  pilot log lines: " . json_encode($all("SELECT at, LEFT(info, 160) i FROM wa_log WHERE at >= '2026-11-29 16:48:00' AND info LIKE '%imple orders%' ORDER BY id DESC LIMIT 8"), JSON_UNESCAPED_UNICODE) . "\n";
-          $id1 = $firstId('2026-11-29 16:48:35');
-          echo "  since the deploy: bot answers " . json_encode($all("SELECT COUNT(*) n FROM wa_messages WHERE id >= ? AND dir = 'out' AND who = 'bot' AND ts >= '2026-11-29 16:48:35'", [$id1])) . " · customers who wrote " . json_encode($all("SELECT COUNT(DISTINCT phone) n FROM wa_messages WHERE id >= ? AND dir = 'in' AND ts >= '2026-11-29 16:48:35'", [$id1]))
-              . " · customers who typed a size (NN ml) " . json_encode($all("SELECT COUNT(DISTINCT phone) n FROM wa_messages WHERE id >= ? AND dir = 'in' AND mtype = 'text' AND ts >= '2026-11-29 16:48:35' AND body REGEXP '[0-9]{2,3} ?ml'", [$id1])) . "\n";
-          echo "  HOT flagged since the deploy: " . json_encode($all("SELECT COUNT(*) n FROM wa_contacts WHERE hot_at >= '2026-11-29 16:48:35'")) . " · now " . date('Y-m-d H:i:s') . "\n";
+          // (B) the pilot, step by step
+          echo "\n=== Simple orders pilot: why no cart yet ===\n";
+          function setting_get($p, $k, $d = null) { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : $v; }
+          function json_response($a = null, $b = 200) { }
+          function hrms_memo($k, $t, $fn) { return $fn(); }
+          function schema_done($p, $f, $file) { return true; }   // no table set-up from this check
+          $action = '';
+          require $argv[1] . 'empmanagment/store_orders.php';   // tms_get (GET only)
+          require $argv[1] . 'empmanagment/wa_prod.php';
+          require $argv[1] . 'empmanagment/wa_simple.php';
+          echo "  functions: tms_get " . (int)function_exists('tms_get') . " · wa_prod_find_named " . (int)function_exists('wa_prod_find_named') . " · wsimp_try " . (int)function_exists('wsimp_try') . " · cfg " . json_encode(wsimp_cfg($pdo)) . " · gate '" . (function () use ($pdo) { $c = wsimp_cfg($pdo); $c['on'] = $c['on']; $h = (int)date('G'); return $h < $c['h_from'] || $h >= $c['h_to'] ? 'hours' : 'open'; })() . "'\n";
+          $dep = '2026-11-29 16:48:35'; $id1 = $firstId($dep);
+          $ph = $all("SELECT phone, MAX(id) id FROM wa_messages WHERE id >= ? AND dir = 'in' AND mtype = 'text' AND ts >= ? AND body REGEXP '[0-9]{2,3} ?ml' GROUP BY phone ORDER BY MAX(id) DESC LIMIT 60", [$id1, $dep]);
+          $R = []; $step = function ($k) use (&$R) { $R[$k] = ($R[$k] ?? 0) + 1; }; $carts = 0;
+          foreach ($ph as $p) { $k = (string)$p['phone'];
+              $rq = $pdo->prepare("SELECT id, dir, mtype, who, emp_id, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in','out') ORDER BY id DESC LIMIT 80"); $rq->execute([$k, date('Y-m-d H:i:s', time() - 3 * 86400)]); $rows = array_reverse($rq->fetchAll());
+              $after = array_filter($rows, function ($x) use ($p) { return (int)$x['id'] > (int)$p['id'] && $x['dir'] === 'out'; }); $by = []; foreach ($after as $x) $by[wsimp_role($x)] = 1;
+              $who = isset($by['S']) ? 'a salesperson answered after it' : (isset($by['B']) ? 'the bot answered after it' : 'nobody answered yet');
+              $conv = wsimp_conv($rows); [$simple, $why] = wsimp_simple($conv); $sz = ''; foreach ($rows as $x) if ((int)$x['id'] === (int)$p['id']) $sz = (string)$x['body'];
+              $wants = wsimp_wants($sz);
+              if (!$simple) { $step("1 not simple: $why ($who)"); continue; }
+              if (!$wants) { $step("2 simple, but no buying word in the size message ($who)"); continue; }
+              [$items, $cw] = wsimp_cart($pdo, $conv);
+              if (!$items) { $step("3 simple + wants, cart not read: " . preg_replace('/ for .*| not found .*/', '…', $cw) . " ($who)"); if (strpos($cw, 'not found') !== false) $step('3b ' . mb_substr($cw, 0, 80)); continue; }
+              $carts++; $step("4 a full cart could be read ($who)"); }
+          arsort($R); foreach ($R as $k => $v) echo "  $k: $v\n";
+          echo "  customers who typed a size since the deploy: " . count($ph) . " · full carts readable: $carts · now " . date('H:i') . "\n";
           PHP
           timeout 280 php /tmp/gap_check.php "$P"; rm -f /tmp/gap_check.php
           REMOTE
