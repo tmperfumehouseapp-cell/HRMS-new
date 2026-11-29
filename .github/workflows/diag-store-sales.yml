@@ -169,6 +169,36 @@ jobs:
             q('new_dupes', "SELECT a.bill_id, a.bill_no, a.biz_date, a.created_at at, a.total, b.bill_id twin_id, b.bill_no twin_no, b.created_at twin_at, TIMESTAMPDIFF(SECOND, a.created_at, b.created_at) gap_s, (a.customer_phone = b.customer_phone AND a.customer_phone <> '') same_phone, (a.total_ml = b.total_ml) same_ml FROM st_bills a JOIN st_bills b ON b.bill_id > a.bill_id AND b.status = 'ok' AND b.total = a.total AND b.created_at >= a.created_at AND b.created_at <= a.created_at + INTERVAL 10 MINUTE WHERE a.status = 'ok' AND a.biz_date BETWEEN ? AND ? ORDER BY a.bill_id LIMIT 300", [$from, $today]);
             q('new_flagged', "SELECT bill_id, bill_no, biz_date, created_at at, status, list_price, discount, total, total_ml, CONCAT_WS(',', IF(LOWER(customer_name) REGEXP 'test|demo|dummy', 'name_test', NULL), IF(LOWER(emp_name) REGEXP 'test|demo|dummy', 'biller_test', NULL), IF(customer_phone REGEXP '^(\\\\+?91)?(0+|1234567890|9999999999|9876543210|1111111111)$', 'phone_dummy', NULL), IF(total = 0, 'zero_total', NULL), IF(total >= 20000, 'large', NULL), IF(LOWER(order_code) REGEXP 'test|demo', 'code_test', NULL), IF(status <> 'ok', CONCAT('status_', status), NULL)) flags FROM st_bills WHERE biz_date BETWEEN ? AND ? HAVING flags <> '' ORDER BY bill_id LIMIT 300", [$from, $today]);
           }
+
+          // ===== PASS 2: the 4 Nov overlap, bill by bill. Phones are compared HERE and never printed. =====
+          $od = '2026-11-04'; $olo = $od . sprintf(' %02d:00:00', $h); $ohi = date('Y-m-d', strtotime($od . ' +1 day')) . sprintf(' %02d:00:00', $h);
+          $ph = function ($p) { $p = preg_replace('/\D/', '', (string)$p); return strlen($p) >= 10 ? substr($p, -10) : ''; };
+          $old = []; $new = [];
+          try {
+            $s = $d->prepare("SELECT o.id, o.created_at, o.subtotal, o.discount, o.total, o.cash_amt, o.online_amt, cu.phone FROM pos_orders o LEFT JOIN pos_customers cu ON cu.id = o.customer_id WHERE o.created_at >= ? AND o.created_at < ? ORDER BY o.id"); $s->execute([$olo, $ohi]);
+            foreach ($s->fetchAll() as $r) { $r['p10'] = $ph($r['phone']); unset($r['phone']); $r['units'] = 0; $r['ml'] = 0; $old[(int)$r['id']] = $r; }
+            if ($old) { $s = $d->prepare("SELECT i.order_id, i.title, i.variant_title, i.qty FROM pos_order_items i JOIN pos_orders o ON o.id = i.order_id WHERE o.created_at >= ? AND o.created_at < ?"); $s->execute([$olo, $ohi]);
+              foreach ($s->fetchAll() as $r) { $id = (int)$r['order_id']; if (!isset($old[$id])) continue; $q = (int)$r['qty']; $old[$id]['units'] += $q; if (preg_match('/(\d+)\s*ml/i', (string)$r['variant_title'], $m) || preg_match('/(\d+)\s*ml/i', (string)$r['title'], $m)) $old[$id]['ml'] += (int)$m[1] * $q; } }
+            $s = $d->prepare("SELECT bill_id, bill_no, created_at, status, list_price, discount, total, bottles, total_ml, pay_mode, cash_amt, online_amt, chain_amt, customer_phone FROM st_bills WHERE biz_date = ? ORDER BY bill_id"); $s->execute([$od]);
+            foreach ($s->fetchAll() as $r) { $r['p10'] = $ph($r['customer_phone']); unset($r['customer_phone']); $new[(int)$r['bill_id']] = $r; }
+            $rowsN = []; $usedOld = [];
+            foreach ($new as $n) {
+              $byPh = []; $byAmt = []; $byAmtMl = [];
+              foreach ($old as $o) { if ($n['p10'] !== '' && $n['p10'] === $o['p10']) $byPh[] = $o['id']; if (abs((float)$o['total'] - (float)$n['total']) < 0.01) { $byAmt[] = $o['id']; if ((int)$o['ml'] === (int)$n['total_ml']) $byAmtMl[] = $o['id']; } }
+              foreach ($byPh as $x) $usedOld[$x] = 1;
+              $rowsN[] = ['bill_id' => $n['bill_id'], 'bill_no' => $n['bill_no'], 'at' => $n['created_at'], 'status' => $n['status'], 'list_price' => $n['list_price'], 'discount' => $n['discount'], 'total' => $n['total'], 'bottles' => $n['bottles'], 'ml' => $n['total_ml'], 'chain_amt' => $n['chain_amt'], 'pay' => $n['pay_mode'], 'cash' => $n['cash_amt'], 'online' => $n['online_amt'], 'has_phone' => $n['p10'] !== '' ? 1 : 0, 'old_same_phone' => implode(' ', $byPh), 'old_same_total' => implode(' ', $byAmt), 'old_same_total_and_ml' => implode(' ', $byAmtMl)];
+            }
+            out_csv('overlap_new_0411', $rowsN);
+            $rowsO = []; foreach ($old as $o) { $mN = []; foreach ($new as $n) if ($n['p10'] !== '' && $n['p10'] === $o['p10']) $mN[] = $n['bill_id'];
+              $rowsO[] = ['id' => $o['id'], 'at' => $o['created_at'], 'subtotal' => $o['subtotal'], 'discount' => $o['discount'], 'total' => $o['total'], 'units' => $o['units'], 'ml' => $o['ml'], 'cash' => $o['cash_amt'], 'online' => $o['online_amt'], 'has_phone' => $o['p10'] !== '' ? 1 : 0, 'new_same_phone' => implode(' ', $mN)]; }
+            out_csv('overlap_old_0411', $rowsO);
+          } catch (Throwable $e) { echo "##ERR overlap " . substr($e->getMessage(), 0, 300) . "\n"; }
+          q('new_source', "SELECT COALESCE(NULLIF(source, ''), '(none)') source, COUNT(*) bills, SUM(total) total FROM st_bills WHERE status = 'ok' AND biz_date BETWEEN ? AND ? GROUP BY source ORDER BY bills DESC", [$from, $today]);
+          q('new_big', "SELECT bill_id, bill_no, biz_date, created_at at, list_price, discount, total, bottles, total_ml, chain_amt, pay_mode, cash_amt, online_amt, COALESCE(source, '') source FROM st_bills WHERE status = 'ok' AND total >= 10000 AND biz_date BETWEEN ? AND ? ORDER BY total DESC", [$from, $today]);
+          q('old_big', "SELECT o.id, o.created_at at, o.subtotal, o.discount, o.total, o.cash_amt, o.online_amt, (SELECT COALESCE(SUM(i.qty), 0) FROM pos_order_items i WHERE i.order_id = o.id) units FROM pos_orders o WHERE o.total >= 10000 ORDER BY o.total DESC LIMIT 20");
+          q('old_gst', "SELECT gst_rate, COALESCE(hsn, '') hsn, COUNT(*) n_lines, SUM(qty) units, SUM(line_total) amt FROM pos_order_items GROUP BY gst_rate, hsn ORDER BY n_lines DESC");
+          q('new_gift', "SELECT i.bill_id, b.status, b.biz_date, b.total, i.ml FROM st_bill_items i JOIN st_bills b ON b.bill_id = i.bill_id WHERE i.kind = 'gift'");
+          q('new_units_check', "SELECT SUM(bottles) bottles, SUM(testers) testers, (SELECT COUNT(*) FROM st_bill_items i JOIN st_bills b ON b.bill_id = i.bill_id AND b.status = 'ok' WHERE i.kind = 'sale' AND b.biz_date BETWEEN ? AND ?) sale_items FROM st_bills WHERE status = 'ok' AND biz_date BETWEEN ? AND ?", [$from, $today, $from, $today]);
           try { $d->query("ROLLBACK"); } catch (Throwable $e) { }
           echo "##DONE\n";
           PHP
