@@ -44,4 +44,31 @@ $t = wsimp_summary_text([['title' => 'Aventus', 'size' => '50 ml', 'qty' => 2]],
 $eq('summary: line', strpos($t, '• Aventus (50 ml) × 2') !== false, true); $eq('summary: price', strpos($t, '~₹1,998~ *₹1,299*') !== false, true); $eq('summary: add-on', strpos($t, '*₹550* aur dekar ek aur 50 ml') !== false, true);
 $t = wsimp_summary_text([['title' => 'Aventus', 'size' => '50 ml', 'qty' => 1]], ['subtotal' => 699, 'discount' => 0, 'total' => 699], null);
 $eq('summary: no discount, no add-on', strpos($t, '*Total: ₹699*') !== false && strpos($t, '💡') === false, true);
+// 🤖 sales lane (owner, 29 Nov): photos / voice notes are read by the AI, videos / documents still go to a person, up to 40 customer messages
+$eq('lane: photo ok', wsimp_simple_lane([$m('in', '', '', 'image'), $m('in', 'ye wala chahiye')]), [true, '']);
+$eq('lane: voice ok', wsimp_simple_lane([$m('in', '', '', 'audio')]), [true, '']);
+$eq('lane: video no', wsimp_simple_lane([$m('in', '', '', 'video')])[1], 'video / document');
+$eq('lane: document no', wsimp_simple_lane([$m('in', '', '', 'document')])[1], 'video / document');
+$f30 = []; for ($i = 0; $i < 30; $i++) $f30[] = $m('in', 'hmm'); $eq('lane: 30 messages ok', wsimp_simple_lane($f30)[0], true);
+$f41 = []; for ($i = 0; $i < 41; $i++) $f41[] = $m('in', 'hmm'); $eq('lane: 41 messages no', wsimp_simple_lane($f41)[1], 'more than 40 customer messages');
+$eq('lane: salesperson no', wsimp_simple_lane([$m('in', 'price?'), $m('out', 'x', 'emp', 'text', 0, 3)])[0], false);
+// 🎯 a real buyer, not a tap on our feedback message (25 of the first 35 lane chats were feedback taps)
+$fb = $m('out', "Hi ji 🙏\n\nTM Perfume House par aapka experience kaisa raha, ye feedback humein chahiye ⭐", 'campaign', 'template'); $c1 = $m('in', 'Very good', '', 'button');
+$eq('buyer: feedback tap no', wsimp_lane_buyer($c1, [$fb, $c1]), false);
+$rt = $m('out', 'Hello ji ⭐ TM Perfume House ke saath aapka experience kaisa raha ? *1 se 5 me rating dijiye*', 'campaign', 'template'); $c2 = $m('in', 'Price kya hai?', '', 'text');
+$eq('buyer: typed after a rating message no', wsimp_lane_buyer($c2, [$rt, $c2]), false);
+$pk = $m('out', 'Hi ji 🤔 Aapki purani khushboo khatam hone wali hogi na ? Dekhna chahenge ?', 'campaign', 'template'); $c3 = $m('in', 'Yes, show me', '', 'button');
+$eq('buyer: yes on a sales template', wsimp_lane_buyer($c3, [$pk, $c3]), true);
+$c4 = $m('in', 'Not now', '', 'button'); $eq('buyer: not now no', wsimp_lane_buyer($c4, [$pk, $c4]), false);
+$c5 = $m('in', 'Can I get more info on this?'); $eq('buyer: typed question', wsimp_lane_buyer($c5, [$c5]), true);
+$c6 = $m('in', 'Thank you'); $eq('buyer: bare thanks no', wsimp_lane_buyer($c6, [$c6]), false);
+$c7 = $m('in', '', '', 'image'); $eq('buyer: a photo', wsimp_lane_buyer($c7, [$c7]), true);
+$c8 = $m('in', 'not interested'); $eq('buyer: not interested no', wsimp_lane_buyer($c8, [$pk, $c8]), false);
+// 🔔 cart / link reminders: five different texts each, the link in every link reminder, the total in the cart ones
+$ls = []; $cs = []; for ($i = 0; $i < 5; $i++) { $ls[] = wsimp_nudge_text('link', $i, 2750, 'https://x.test/o/abc123'); $cs[] = wsimp_nudge_text('asked', $i, 2750, ''); }
+$eq('nudge: 5 different link texts', count(array_unique($ls)), 5); $eq('nudge: 5 different cart texts', count(array_unique($cs)), 5);
+$eq('nudge: link in every link text', count(array_filter($ls, function ($t) { return strpos($t, 'https://x.test/o/abc123') !== false; })), 5);
+$eq('nudge: total in the cart texts', strpos($cs[0], '₹2,750') !== false && strpos($cs[3], '₹2,750') !== false, true);
+$eq('nudge: no deadline / today-only claim', preg_match('/(today only|aaj hi|expire|khatam ho)/iu', implode(' ', array_merge($ls, $cs))), 0);
+$eq('fu note: step 5 special price', strpos(wsimp_lane_fu_note(5), 'ONE chart column lower') !== false, true); $eq('fu note: no CART', strpos(wsimp_lane_fu_note(2), 'No CART line') !== false, true);
 echo $bad ? "wsimp: $bad FAILED\n" : "wsimp: ok\n"; exit($bad ? 1 : 0);
