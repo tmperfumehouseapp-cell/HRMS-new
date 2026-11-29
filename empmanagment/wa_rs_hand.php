@@ -1,4 +1,5 @@
 <?php
+/* ⚠️ The hand-written messages live HERE (wa_rs_hand.php, loaded by wa_restyle.php). NOT in wa_hand.php: that name is the HOT hand-over (owner, 29 Nov 2026). */
 /* Owner 28 Nov 2026 (night): "write the old 76 messages yourself" - hand-written new-style versions (order pattern, spacing, emoji, season / curiosity hook, one clear question; utility ones without any deal word) of the messages that were still basic. wa_rs_make_one() takes the text from here before it ever calls Claude, so the AI budget does not block them. Same checks apply afterwards (variables, dull, deal words for utility, two buttons for marketing). */
 if (!function_exists('wa_rs_hand')) {
     function wa_rs_hand(): array

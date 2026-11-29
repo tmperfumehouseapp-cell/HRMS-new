@@ -43,6 +43,8 @@ jobs:
         run: php tests/adleads_test.php
       - name: Comment guard (no code swallowed by a comment)
         run: php tests/comment_guard_test.php
+      - name: Hand-over and WhatsApp functions never vanish (a new file saved over an existing one, 28 Nov)
+        run: php tests/hand_guard_test.php && php tests/wsimp_test.php
 
       - name: Bot add-on offer counts as add-on effort
         run: php -d zend.assertions=1 -d assert.exception=1 tests/bot_addon_effort_test.php
