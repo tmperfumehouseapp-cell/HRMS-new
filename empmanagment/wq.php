@@ -1721,6 +1721,7 @@ function wq_req_list(PDO $pdo, int $me = 0, int $limit = 200): array
     // ⏱ pinned on top: customers waiting wq_grab_min (4) min+ with no reply from anyone — unassigned ones AND ones with a person who did not answer (taken with wq.grab)
     $late = []; try { $g = wq_grab_list($pdo, $me); foreach ($g['items'] as $x) if (empty($x['mine'])) $late[] = $x; } catch (Throwable $e) { }
     $lp = array_flip(array_column($late, 'phone')); $o = array_values(array_filter($o, fn($x) => !isset($lp[$x['phone']])));
+    if (function_exists('wsimp_hidden_set')) { $__kp = wsimp_hidden_set($pdo); if ($__kp) { $o = array_values(array_filter($o, fn($x) => !isset($__kp[(string)$x['phone']]))); $late = array_values(array_filter($late, fn($x) => !isset($__kp[(string)$x['phone']]))); } }   // 🔒 chats the bot keeps (Simple orders trial) are not in Requests
     // 🛍 a customer who already has an order is not a new request (after-sale questions: delivery, order id…) — they stay with their order's team, not in the open Requests list
     $all = array_values(array_unique(array_merge(array_column($o, 'phone'), array_column($late, 'phone'))));
     if ($all) { try {

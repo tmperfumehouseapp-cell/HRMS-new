@@ -103,7 +103,9 @@ function wsimp_cfg(PDO $pdo): array
 {
     $g = function ($k, $d) use ($pdo) { return function_exists('setting_get') ? (string)setting_get($pdo, $k, $d) : $d; };
     return ['on' => $g('wsimp_on', '1') === '1', 'target' => max(1, (int)$g('wsimp_target', '3')), 'max_links' => max(1, (int)$g('wsimp_max_links', '6')),
-        'floor' => max(0, (int)$g('wsimp_floor', '2400')), 'h_from' => max(0, min(23, (int)$g('wsimp_h_from', '10'))), 'h_to' => max(1, min(24, (int)$g('wsimp_h_to', '21')))];
+        'floor' => max(0, (int)$g('wsimp_floor', '2400')), 'h_from' => max(0, min(23, (int)$g('wsimp_h_from', '10'))), 'h_to' => max(1, min(24, (int)$g('wsimp_h_to', '21'))),
+        // 🔒 the KEEP trial (owner, 29 Nov evening): a very simple NEW chat is kept for the bot (not given to a salesperson, not in Requests) — at most res_max chats, it stops after res_orders orders
+        'res_on' => $g('wsimp_res_on', '1') === '1', 'res_max' => max(0, (int)$g('wsimp_res_max', '4')), 'res_orders' => max(1, (int)$g('wsimp_res_orders', '2'))];
 }
 function wsimp_table(PDO $pdo): bool
 {
@@ -111,7 +113,9 @@ function wsimp_table(PDO $pdo): bool
     try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_simple_log (id INT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(12) NOT NULL, started_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
             stage VARCHAR(10) NOT NULL DEFAULT 'asked', cart_json TEXT NULL, ml INT NOT NULL DEFAULT 0, subtotal INT NOT NULL DEFAULT 0, total INT NOT NULL DEFAULT 0, upsell INT NOT NULL DEFAULT 0,
             msg_id BIGINT NOT NULL DEFAULT 0, token VARCHAR(20) NOT NULL DEFAULT '', link VARCHAR(255) NOT NULL DEFAULT '', order_no VARCHAR(30) NOT NULL DEFAULT '', order_total INT NOT NULL DEFAULT 0,
-            why VARCHAR(200) NOT NULL DEFAULT '', KEY k_ph (phone, id), KEY k_st (stage, updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); return $ok = true; }
+            why VARCHAR(200) NOT NULL DEFAULT '', reserved TINYINT NOT NULL DEFAULT 0, released_at DATETIME NULL, KEY k_ph (phone, id), KEY k_st (stage, updated_at), KEY k_res (reserved)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        try { $pdo->query("SELECT reserved, released_at FROM wa_simple_log LIMIT 0"); } catch (Throwable $e) { $pdo->exec("ALTER TABLE wa_simple_log ADD COLUMN reserved TINYINT NOT NULL DEFAULT 0, ADD COLUMN released_at DATETIME NULL, ADD KEY k_res (reserved)"); }   // the table of the first deploy had no keep columns
+        return $ok = true; }
     catch (Throwable $e) { error_log('wsimp_table: ' . $e->getMessage()); return $ok = false; }
 }
 function wsimp_upd(PDO $pdo, int $id, array $set): void
@@ -123,9 +127,9 @@ function wsimp_upd(PDO $pdo, int $id, array $set): void
 /** Pilot counts: links made, orders placed. */
 function wsimp_counts(PDO $pdo): array
 {
-    $o = ['links' => 0, 'orders' => 0, 'asked' => 0, 'handoff' => 0, 'revenue' => 0];
-    try { $r = $pdo->query("SELECT SUM(token <> ''), SUM(stage = 'ordered'), COUNT(*), SUM(stage = 'handoff'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END) FROM wa_simple_log")->fetch(PDO::FETCH_NUM);
-        $o = ['links' => (int)$r[0], 'orders' => (int)$r[1], 'asked' => (int)$r[2], 'handoff' => (int)$r[3], 'revenue' => (int)$r[4]]; } catch (Throwable $e) { }
+    $o = ['links' => 0, 'orders' => 0, 'asked' => 0, 'handoff' => 0, 'revenue' => 0, 'kept' => 0, 'kept_now' => 0, 'kept_orders' => 0];
+    try { $r = $pdo->query("SELECT SUM(token <> ''), SUM(stage = 'ordered'), SUM(stage <> 'reserved'), SUM(stage = 'handoff'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END), SUM(reserved > 0), SUM(reserved = 1), SUM(reserved > 0 AND stage = 'ordered') FROM wa_simple_log")->fetch(PDO::FETCH_NUM);
+        $o = ['links' => (int)$r[0], 'orders' => (int)$r[1], 'asked' => (int)$r[2], 'handoff' => (int)$r[3], 'revenue' => (int)$r[4], 'kept' => (int)$r[5], 'kept_now' => (int)$r[6], 'kept_orders' => (int)$r[7]]; } catch (Throwable $e) { }
     return $o;
 }
 /** May the pilot START a new conversation now? '' = yes, else why not. */
@@ -172,7 +176,8 @@ function wsimp_chart(PDO $pdo, string $key, int $ml): ?int
     return null;
 }
 /** The cart the customer typed in this conversation: [items, why]. items = [[variant_id, title, size, ml, qty, name]]. */
-function wsimp_cart(PDO $pdo, array $conv): array
+/** The perfumes, sizes and quantities the customer TYPED (no website call): [[['p' => product, 'ml' => int, 'qty' => int], ...], why]. */
+function wsimp_cart_local(PDO $pdo, array $conv): array
 {
     if (!function_exists('wa_prod_find_named') || !function_exists('wa_prod_fold')) return [[], 'the product list is not loaded'];
     $want = [];   // product id => [p, ml, qty] — a later message about the same perfume wins
@@ -186,9 +191,16 @@ function wsimp_cart(PDO $pdo, array $conv): array
     if (!$want) return [[], 'no perfume name typed'];
     if (count($want) > 6) return [[], 'more than 6 perfumes'];
     $sizes = []; foreach ($conv as $m) if (wsimp_role($m) === 'C' && preg_match_all('/(?<![0-9])([1-9][0-9]{1,2}) ?ml\b/iu', (string)$m['body'], $mm)) foreach ($mm[1] as $s) $sizes[(int)$s] = 1;
-    $items = [];
+    $out = [];
     foreach ($want as $w) { $ml = $w['ml']; if ($ml === null && count($sizes) === 1) $ml = (int)array_keys($sizes)[0]; if ($ml === null) return [[], 'size (ml) not clear for ' . $w['p']['name']];
-        if ($w['qty'] < 1 || $w['qty'] > 6) return [[], 'quantity not clear'];
+        if ($w['qty'] < 1 || $w['qty'] > 6) return [[], 'quantity not clear']; $out[] = ['p' => $w['p'], 'ml' => (int)$ml, 'qty' => (int)$w['qty']]; }
+    return [$out, ''];
+}
+/** The cart in this conversation, matched to the website: [items, why]. items = [[variant_id, title, size, price, ml, qty, name]]. */
+function wsimp_cart(PDO $pdo, array $conv): array
+{
+    [$want, $why] = wsimp_cart_local($pdo, $conv); if (!$want) return [[], $why]; $items = [];
+    foreach ($want as $w) { $ml = $w['ml'];
         $v = wsimp_variant($pdo, $w['p'], (int)$ml); if (!$v) return [[], $w['p']['name'] . ' ' . $ml . ' ml not found on the website (or out of stock)'];
         $items[] = $v + ['ml' => (int)$ml, 'qty' => (int)$w['qty'], 'name' => (string)$w['p']['name']]; }
     return [$items, ''];
@@ -213,6 +225,68 @@ function wsimp_summary_text(array $items, array $pr, ?array $up): string
     return $t . "\nIsi ka checkout link bhej du? Link par address bharke online pay ya COD chun sakte hain 👇";
 }
 
+/* ---------------------------------------------------------------- 🔒 the KEEP trial: a very simple new chat stays with the bot */
+/** The chat's held row (the bot keeps it now), or null. */
+function wsimp_held(PDO $pdo, string $phone): ?array
+{
+    try { if (!wsimp_table($pdo)) return null; $q = $pdo->prepare("SELECT * FROM wa_simple_log WHERE phone = ? AND reserved = 1 ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); $r = $q->fetch(PDO::FETCH_ASSOC); return $r ?: null; }
+    catch (Throwable $e) { return null; }
+}
+function wsimp_is_reserved(PDO $pdo, string $phone): bool { return wsimp_held($pdo, $phone) !== null; }
+/** Every chat the bot keeps now (phone => 1), for the salespeople's Requests list. Read at most every 5 s per request. */
+function wsimp_hidden_set(PDO $pdo): array
+{
+    static $c = null, $t = 0; if ($c !== null && time() - $t < 5) return $c; $t = time(); $c = [];
+    try { if (wsimp_table($pdo)) { wsimp_sweep($pdo); foreach ($pdo->query("SELECT phone FROM wa_simple_log WHERE reserved = 1")->fetchAll(PDO::FETCH_COLUMN) as $ph) $c[(string)$ph] = 1; } } catch (Throwable $e) { }
+    return $c;
+}
+/** The bot lets the chat go: normal flow again. $give = hand it to a salesperson right now (auto assign). */
+function wsimp_release(PDO $pdo, string $phone, string $why, bool $give): void
+{
+    try { $u = $pdo->prepare("UPDATE wa_simple_log SET reserved = 2, released_at = ?, why = IF(why = '', ?, why) WHERE phone = ? AND reserved = 1"); $u->execute([date('Y-m-d H:i:s'), mb_substr($why, 0, 200), $phone]); if ($u->rowCount() < 1) return; } catch (Throwable $e) { return; }
+    if (function_exists('wa_event')) wa_event($pdo, $phone, '🔓 Bot trial: the bot let this chat go (' . $why . ')' . ($give ? ' — it goes to a salesperson now.' : '.'));
+    if ($give && function_exists('waa_give_now')) { try { waa_give_now($pdo, $phone); } catch (Throwable $e) { } }
+}
+/** Held chats that waited too long go back to the normal flow (every 30 s at most): no cart in 3 min · no answer to the cart in 30 min · no order 2 h after the link · a person took it · ordered 24 h ago. */
+function wsimp_sweep(PDO $pdo, bool $force = false): void
+{
+    static $last = 0; if (!$force && time() - $last < 30) return; $last = time();
+    try { if (!wsimp_table($pdo)) return; $now = time();
+        foreach ($pdo->query("SELECT l.id, l.phone, l.stage, l.started_at, l.updated_at, c.assigned_emp FROM wa_simple_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.reserved = 1 LIMIT 50")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $ph = (string)$r['phone']; $age = $now - strtotime((string)$r['updated_at']); $st = (string)$r['stage'];
+            if ((int)$r['assigned_emp'] > 0) wsimp_release($pdo, $ph, 'a person took the chat', false);
+            elseif (in_array($st, ['handoff', 'expired'], true)) wsimp_release($pdo, $ph, 'handed over', true);
+            elseif ($st === 'reserved' && $age > 180) wsimp_release($pdo, $ph, 'the bot could not make the cart in 3 minutes', true);
+            elseif (in_array($st, ['asked', 'addon', 'change'], true) && $age > 1800) wsimp_release($pdo, $ph, 'no answer to the cart for 30 minutes', true);
+            elseif ($st === 'link' && $age > 7200) wsimp_release($pdo, $ph, 'no order 2 hours after the link', true);
+            elseif ($st === 'ordered' && $age > 86400) wsimp_release($pdo, $ph, 'ordered', false); }
+    } catch (Throwable $e) { error_log('wsimp_sweep: ' . $e->getMessage()); }
+}
+/** Called by Auto assign before it gives an unassigned chat to a salesperson. true = the bot keeps this chat (do not give it).
+ *  A NEW chat is kept when the trial is on and under its limits, the customer wrote in the last 10 minutes, nobody of ours wrote in this conversation,
+ *  it is SIMPLE and he typed the perfume(s) with the size. No website call here (this runs inside the webhook). */
+function wsimp_reserve_check(PDO $pdo, string $phone, string $lastIn = ''): bool
+{
+    try {
+        if (!wsimp_table($pdo)) return false;
+        $held = wsimp_held($pdo, $phone); if ($held) return true;
+        $cfg = wsimp_cfg($pdo); if (!$cfg['on'] || !$cfg['res_on'] || $cfg['res_max'] < 1) return false;
+        if ($lastIn !== '' && strtotime($lastIn) < time() - 600) return false;
+        $h = (int)date('G'); if ($h < $cfg['h_from'] || $h >= $cfg['h_to']) return false;
+        $n = wsimp_counts($pdo); if ($n['kept'] >= $cfg['res_max'] || $n['kept_orders'] >= $cfg['res_orders'] || $n['orders'] >= $cfg['target'] || $n['links'] >= $cfg['max_links']) return false;
+        $q = $pdo->prepare("SELECT COUNT(*) FROM wa_simple_log WHERE phone = ? AND started_at >= ?"); $q->execute([$phone, date('Y-m-d H:i:s', time() - 86400)]); if ((int)$q->fetchColumn() > 0) return false;   // once a day per customer
+        $conv = wsimp_conv(wsimp_rows($pdo, $phone)); if (!$conv) return false;
+        foreach ($conv as $x) { if (wsimp_role($x) === 'S') return false; if ((string)$x['dir'] === 'out' && preg_match('#/o/[a-z0-9]{6,}|checkout|payment link|razorpay|rzp\.io#i', (string)$x['body'])) return false; }   // a salesperson / a link already in this conversation
+        [$simple] = wsimp_simple($conv); if (!$simple) return false;
+        if (!function_exists('wa_prod_find_named') && is_file(__DIR__ . '/wa_prod.php')) { try { require_once __DIR__ . '/wa_prod.php'; } catch (Throwable $e) { } }
+        [$want] = wsimp_cart_local($pdo, $conv); if (!$want) return false;
+        $mid = 0; foreach ($conv as $x) if ((string)$x['dir'] === 'in') $mid = max($mid, (int)$x['id']); $now = date('Y-m-d H:i:s');
+        $pdo->prepare("INSERT INTO wa_simple_log (phone, started_at, updated_at, stage, reserved, msg_id) VALUES (?, ?, ?, 'reserved', 1, ?)")->execute([$phone, $now, $now, $mid]);
+        if (function_exists('wa_event')) wa_event($pdo, $phone, '🔒 Bot trial: a very simple new chat (the perfume and the size are typed) — the bot keeps it and closes it itself. It is not given to a salesperson; if anything is unclear it comes back at once.');
+        return true;
+    } catch (Throwable $e) { error_log('wsimp_reserve_check: ' . $e->getMessage()); return false; }
+}
+
 /* ---------------------------------------------------------------- the steps */
 function wsimp_rows(PDO $pdo, string $key): array
 {
@@ -224,7 +298,9 @@ function wsimp_handoff(PDO $pdo, array $c, string $key, int $id, string $why): i
 {
     wsimp_upd($pdo, $id, ['stage' => 'handoff', 'why' => mb_substr($why, 0, 200)]);
     if (function_exists('wag_meta_put')) wag_meta_put($pdo, 'bothand:' . $key, date('Y-m-d H:i:s'));
+    $kept = false; try { $u = $pdo->prepare("UPDATE wa_simple_log SET reserved = 2, released_at = ? WHERE phone = ? AND reserved = 1"); $u->execute([date('Y-m-d H:i:s'), $key]); $kept = $u->rowCount() > 0; } catch (Throwable $e) { }   // a kept chat is free again first
     if (function_exists('wa_hot_flag')) { try { wa_hot_flag($pdo, $c, 'Simple orders pilot: ' . $why); } catch (Throwable $e) { } }
+    if ($kept && function_exists('waa_give_now')) { try { waa_give_now($pdo, $key); } catch (Throwable $e) { } }   // still nobody holds it: Auto assign gives it now
     if (function_exists('wa_event')) wa_event($pdo, $key, '🤖 Simple orders pilot: a person takes over (' . $why . ').');
     return 2;
 }
@@ -277,6 +353,12 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
         if (!in_array((string)($m['mtype'] ?? ''), ['text', 'button', 'interactive'], true) || !wsimp_table($pdo)) return 0;
         $cfg = wsimp_cfg($pdo); if (!$cfg['on']) return 0;
         $q = $pdo->prepare("SELECT * FROM wa_simple_log WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $row = $q->fetch(PDO::FETCH_ASSOC) ?: null;
+        if ($row && (string)$row['stage'] === 'reserved' && (int)($row['reserved'] ?? 0) === 1) {   // 🔒 a chat the bot keeps (Auto assign did not give it): the cart now, or a person at once
+            if ((int)($c['assigned_emp'] ?? 0) > 0) { wsimp_release($pdo, $key, 'a person took the chat', false); return 0; }
+            if (!wsimp_web_ready($pdo)) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the website connection is not ready');
+            $conv = wsimp_conv(wsimp_rows($pdo, $key)); [$simple, $why] = wsimp_simple($conv); if (!$simple) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why);
+            return wsimp_offer($pdo, $c, $key, $m, $conv, (int)$row['id'], false, $cfg);
+        }
         $live = $row && in_array((string)$row['stage'], ['asked', 'addon', 'change'], true) && strtotime((string)$row['updated_at']) > time() - 6 * 3600 && (int)$m['id'] > (int)$row['msg_id'];
         if ($live) {
             if (!wsimp_web_ready($pdo)) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the website connection is not ready');
@@ -333,19 +415,21 @@ if ($__wsimp === 'wa.simple_cfg') {
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input();
     $set = ['wsimp_on' => !empty($in['on']) ? '1' : '0', 'wsimp_target' => (string)max(1, min(50, (int)($in['target'] ?? 3))), 'wsimp_max_links' => (string)max(1, min(100, (int)($in['max_links'] ?? 6))),
-        'wsimp_floor' => (string)max(0, min(20000, (int)($in['floor'] ?? 2400))), 'wsimp_h_from' => (string)max(0, min(23, (int)($in['h_from'] ?? 10))), 'wsimp_h_to' => (string)max(1, min(24, (int)($in['h_to'] ?? 21)))];
+        'wsimp_floor' => (string)max(0, min(20000, (int)($in['floor'] ?? 2400))), 'wsimp_h_from' => (string)max(0, min(23, (int)($in['h_from'] ?? 10))), 'wsimp_h_to' => (string)max(1, min(24, (int)($in['h_to'] ?? 21))),
+        'wsimp_res_on' => !empty($in['res_on']) ? '1' : '0', 'wsimp_res_max' => (string)max(0, min(200, (int)($in['res_max'] ?? 4))), 'wsimp_res_orders' => (string)max(1, min(100, (int)($in['res_orders'] ?? 2)))];
     if ((int)$set['wsimp_h_to'] <= (int)$set['wsimp_h_from']) json_response(['error' => 'The end hour must be after the start hour.'], 422);
     foreach ($set as $k => $v) setting_set($pdo, $k, $v);
     if (function_exists('wa_log')) wa_log($pdo, 'bot', true, 'Simple orders pilot settings changed by ' . (string)($auth['username'] ?? $auth['name'] ?? 'admin') . ': ' . json_encode($set));
     json_response(['ok' => true]);
 }
-wsimp_refresh($pdo, !empty($_GET['fresh']));
+wsimp_refresh($pdo, !empty($_GET['fresh'])); wsimp_sweep($pdo);
 $cfg = wsimp_cfg($pdo); $n = wsimp_counts($pdo); $rows = [];
 try { $q = $pdo->query("SELECT l.*, c.name FROM wa_simple_log l LEFT JOIN wa_contacts c ON c.phone = l.phone ORDER BY l.id DESC LIMIT 60");
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $cart = json_decode((string)$r['cart_json'], true); $it = [];
         foreach ((array)($cart['items'] ?? []) as $x) $it[] = (string)($x['title'] ?? '') . ' ' . (string)($x['size'] ?? '') . ' × ' . (int)($x['qty'] ?? 1);
         $rows[] = ['id' => (int)$r['id'], 'phone' => (string)$r['phone'], 'name' => (string)($r['name'] ?? ''), 'started' => (string)$r['started_at'], 'updated' => (string)$r['updated_at'], 'stage' => (string)$r['stage'],
-            'items' => $it, 'ml' => (int)$r['ml'], 'total' => (int)$r['total'], 'upsell' => (int)$r['upsell'], 'link' => (string)$r['link'], 'order_no' => (string)$r['order_no'], 'order_total' => (int)$r['order_total'], 'why' => (string)$r['why']]; } }
+            'items' => $it, 'ml' => (int)$r['ml'], 'total' => (int)$r['total'], 'upsell' => (int)$r['upsell'], 'link' => (string)$r['link'], 'order_no' => (string)$r['order_no'], 'order_total' => (int)$r['order_total'], 'why' => (string)$r['why'],
+            'kept' => (int)($r['reserved'] ?? 0), 'released_at' => (string)($r['released_at'] ?? '')]; } }
 catch (Throwable $e) { }
 json_response(['ok' => true, 'cfg' => $cfg, 'counts' => $n + ['avg' => $n['orders'] ? (int)round($n['revenue'] / $n['orders']) : 0], 'gate' => wsimp_gate($pdo, $cfg), 'done_at' => (string)setting_get($pdo, 'wsimp_done_at', ''),
     'web' => wsimp_web_ready($pdo), 'rows' => $rows]);

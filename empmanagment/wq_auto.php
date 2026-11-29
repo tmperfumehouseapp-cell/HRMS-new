@@ -171,6 +171,7 @@ function waa_give_one(PDO $pdo, array $r, ?array $c, array &$V, array &$T, int $
     if (!$c) { $dbg['no_contact']++; return false; } if ((int)$c['assigned_emp'] > 0) { $dbg['held']++; return false; } if ((string)$c['status'] !== 'open') { $dbg['not_open']++; return false; }
     if ((int)$c['optout'] === 1 || (int)($c['cx_id'] ?? 0) > 0 || (string)($c['tag'] ?? '') === 'complaint') { $dbg['optout_cx']++; return false; }
     if (!$c['last_in_at'] || strtotime((string)$c['last_in_at']) < $now - 86400 + 600) { $dbg['old']++; return false; }
+    if (function_exists('wsimp_reserve_check') && wsimp_reserve_check($pdo, $ph, (string)$c['last_in_at'])) { $dbg['bot_keeps'] = ($dbg['bot_keeps'] ?? 0) + 1; return false; }   // 🔒 Simple orders KEEP trial (wa_simple.php): a very simple new chat stays with the bot
     static $hq = null, $bq = null; if ($hq === null) { $humanSql = function_exists('wq_human_sql') ? wq_human_sql('h', 'c', 'last_in_at') : "h.dir = 'out' AND h.emp_id > 0"; $hq = $pdo->prepare("SELECT 1 FROM wa_contacts c JOIN wa_messages h ON h.phone = c.phone WHERE c.phone = ? AND $humanSql LIMIT 1"); $bq = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag = 'business_autoreply' LIMIT 1"); }
     $hq->execute([$ph]); if ($hq->fetchColumn()) { $dbg['human']++; return false; }
     $bq->execute([$ph]); if ($bq->fetchColumn()) {
@@ -246,6 +247,7 @@ function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45): array
     try { if ((int)setting_get($pdo, 'waa_seen_at', '0') < time() - 30) setting_set($pdo, 'waa_seen_at', (string)time()); } catch (Throwable $e) { }   // proof for the check workflow: the engine reached this function
     if (!waa_tables($pdo)) return ['error' => 'storage'];
     if (!waa_engine_on($pdo)) return ['off' => 1];
+    if (function_exists('wsimp_sweep')) wsimp_sweep($pdo);   // 🔒 kept chats that waited too long go back to the normal flow before this pass gives queries
     $now = time(); if ((int)setting_get($pdo, 'waa_run_at', '0') > $now - $every) return ['skipped' => 'recent'];
     $got = 0; try { $got = (int)$pdo->query("SELECT GET_LOCK('waa_run', 0)")->fetchColumn(); } catch (Throwable $e) { } if ($got !== 1) return ['skipped' => 'busy'];
     $res = ['given' => 0, 'switched_off' => 0]; $dbg = waa_dbg0();
