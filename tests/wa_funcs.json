@@ -1423,6 +1423,8 @@
         "wsimp_chart",
         "wsimp_conv",
         "wsimp_counts",
+        "wsimp_floor_lines",
+        "wsimp_floor_price",
         "wsimp_gate",
         "wsimp_handoff",
         "wsimp_held",

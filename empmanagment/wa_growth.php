@@ -1305,6 +1305,7 @@ function wag_trust_context(PDO $pdo, array $msgs): string
 function wag_chart_cols(array $cols): array
 {
     $st = 0; $b = 1e9; foreach ($cols as $i => $cv) { $d = abs((float)$cv - 7.0); if ($d < $b) { $b = $d; $st = (int)$i; } }
+    if (!empty($GLOBALS['wsimp_lane_deep']) && $cols) return [$st, max($st, count($cols) - 1)];   // 🤖 sales lane (owner, 29 Nov: "the bot may go down like our salespeople"): every chart column, step by step
     $fl = $st; $b = 1e9; foreach ($cols as $i => $cv) { if ((int)$i < $st) continue; $d = abs((float)$cv - 6.0); if ($d < $b) { $b = $d; $fl = (int)$i; } }
     return [$st, max($st, $fl)];
 }
@@ -1883,7 +1884,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
         if (!$__stuck && wag_neg_skip($pdo, 'bgn:' . $key, (int)$m['id'])) continue;   // already tried for this message
         $__wqc = function_exists('wq_guard') ? wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot') : true; if (!$__wqc) continue;   // one answer per customer message: bot, holding message or countdown — whoever claims first
         wag_bot_typing($pdo, $c, (string)($m['wamid'] ?? ''));   // the customer sees "typing…" at once (WhatsApp shows it for up to 25 s) while the answer is made
-        $__lane = function_exists('wsimp_lane_ask') ? wsimp_lane_ask($pdo, $key) : ''; if ($__lane !== '') { $__order = false; $GLOBALS['lib_extra_ask'] = $__lane; }   // 🤖 sales lane (wa_simple.php): the salesperson playbook, no ORDER MODE (the checkout link takes the address)
+        $__lane = function_exists('wsimp_lane_ask') ? wsimp_lane_ask($pdo, $key) : ''; if ($__lane !== '') { $__order = false; $GLOBALS['lib_extra_ask'] = $__lane; } $GLOBALS['wsimp_lane_deep'] = $__lane !== '' ? 1 : 0;   // the deep price ladder holds for THIS chat until the next one (and is cleared when the scan ends)   // 🤖 sales lane (wa_simple.php): the salesperson playbook, no ORDER MODE (the checkout link takes the address)
         $__t0 = microtime(true); $f0 = ai_feat('wa_bot'); $GLOBALS['lib_phone'] = $key; $GLOBALS['lib_fast'] = 1; if ($__order) $GLOBALS['lib_order_mode'] = 1; $r = wag_brain_reply($pdo, $c, '', true); unset($GLOBALS['lib_fast'], $GLOBALS['lib_order_mode'], $GLOBALS['lib_phone'], $GLOBALS['lib_extra_ask']); ai_feat($f0); try { wag_log($pdo, 'botms', true, 'ai ' . round(microtime(true) - $__t0, 1) . ' s · wait ' . $age . ' s'); } catch (Throwable $e) { }
         if (!$r['ok'] || !empty($r['handoff'])) { try { wag_meta_put($pdo, 'brainwhy:' . $key, date('Y-m-d H:i:s') . ' ok=' . (int)$r['ok'] . ' handoff=' . (int)!empty($r['handoff']) . ' ' . mb_substr((string)($r['why'] ?? ''), 0, 200)); } catch (Throwable $e) { } }   // why the bot did not answer this chat (kept per chat, the log keeps only 300 lines)
         if (!$r['ok']) { wag_neg_set($pdo, 'bgn:' . $key, (int)$m['id'], false); if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); if (stripos((string)$r['why'], 'not been taught') !== false) { wag_log($pdo, 'bot', false, 'The bot has not been taught yet — nothing was sent.'); break; } continue; }
@@ -1909,6 +1910,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
         if ($ok) { $o['sent']++; wa_event($pdo, $key, '🤖 The bot answered (' . $age . ' s after the customer)' . ($__cover ? ' — the holder was busy with other customers' : '')); if ($__lane === '' && function_exists('wq_rescue_price_intent') && function_exists('wq_tag_put') && wq_rescue_price_intent((string)$m['body'])) { wq_tag_put($pdo, $key, 'orange'); wa_event($pdo, $key, '🟠 The customer is interested: everyone can see this chat and pick it up'); } if (function_exists('wa_sugg_save')) wa_sugg_save($pdo, $key, $r['text'], $r['source'], (int)$r['ver']); if (function_exists('wa_prod_bot_after')) wa_prod_bot_after($pdo, $c, (string)$r['text']); }   // product photos follow the bot's text (max 3, never repeated within 24 h)
         else { wag_log($pdo, 'bot', false, $key . ' · ' . $res); if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); }
     }
+    unset($GLOBALS['wsimp_lane_deep']);   // 🤖 the lane's deep ladder never leaks into the follow-ups or other chats
     return $o;
 }
 /** 🔔 AGGRESSIVE BOT FOLLOW-UP (owner, 21 Nov): the bot answered and the customer went silent. Inside the 24-hour window (free text) the bot follows up by itself in 4 steps —

@@ -363,6 +363,25 @@ function wsimp_lane_grow(PDO $pdo): void
         if ($new !== $old) { setting_set($pdo, 'wsimp_lane_day', (string)$new); if (function_exists('wa_log')) wa_log($pdo, 'bot', true, 'Sales lane: daily quota ' . $old . ' → ' . $new . ' (' . $why . '; bot ' . round($br, 1) . '% / Rs ' . (int)$bt . ', team ' . $tm['ratio'] . '% / Rs ' . (int)$tm['ticket'] . ')'); }
     } catch (Throwable $e) { error_log('wsimp_lane_grow: ' . $e->getMessage()); }
 }
+/** The FINAL best price of a total ml (owner, 29 Nov: "the bot may go to 2.8, the same way our salespeople go"): the chart's floor % (2.8) extended from the row's last two
+ *  columns, rounded UP to a ..9 price (never below the floor), and always below the row's last column. null = no row / no room. */
+function wsimp_floor_price(PDO $pdo, int $ml): ?int
+{
+    if (!function_exists('pc_prices') && is_file(__DIR__ . '/price_charts.php')) { try { require_once __DIR__ . '/price_charts.php'; } catch (Throwable $e) { } }
+    if (!function_exists('pc_prices') || !function_exists('pc_get') || $ml <= 0) return null;
+    $C = pc_get($pdo, 'perfume'); $fl = (float)($C['floor'] ?? 2.8); $x = pc_prices($pdo, 'perfume', (float)$ml); if (!$x) return null;
+    $pts = []; foreach ((array)$x['p'] as $i => $v) if ((float)$v > 0 && isset($x['cols'][$i])) $pts[] = [(float)$x['cols'][$i], (float)$v];
+    if (count($pts) < 2) return null; [$c1, $p1] = $pts[count($pts) - 2]; [$c2, $p2] = $pts[count($pts) - 1];
+    if ($fl >= $c2 || $c1 <= $c2 || $p1 < $p2) return null;
+    $raw = $p2 - ($p1 - $p2) / ($c1 - $c2) * ($c2 - $fl); $v = (int)(ceil(($raw + 1) / 10) * 10) - 1; if ($v < $raw) $v += 10;
+    return ($v > 0 && $v < (int)round($p2)) ? $v : null;
+}
+/** "100 ml Rs 1,569 · 150 ml Rs ..." — the final best prices of the usual combo totals (for the lane playbook). */
+function wsimp_floor_lines(PDO $pdo): string
+{
+    $o = []; foreach ([100, 150, 160, 200, 250, 300, 350, 400, 500] as $ml) { if (function_exists('pc_prices')) { $x = pc_prices($pdo, 'perfume', (float)$ml); if (!$x || (isset($x['exact']) && !$x['exact'])) continue; } $v = wsimp_floor_price($pdo, $ml); if ($v) $o[] = $ml . ' ml Rs ' . number_format($v); }   // only the totals that are chart rows
+    return implode(' · ', $o);
+}
 /** The numbered best-seller list our salespeople send ("1. Perfume – ⏳ 6-8 hrs"), our own names, the 10 best sellers with a longevity. */
 function wsimp_lane_list(PDO $pdo): array
 {
@@ -381,7 +400,8 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (1) Talk like our salespeople: warm, short, Hinglish in the customer's style, 'sir / ma'am', one clear question at the end."
         . " (2) When he asks for the price / an offer / 'best perfume' without naming perfumes, send our promotional list in EXACTLY this style (our salespeople send it in hundreds of chats):\n'There is a promotional offer, sir/ma'am!! 😊\n" . $list . "Reply with the number you like and we will book it for you!'\nThen quote the combo price for the quantity from STORE FACTS. If he gives numbers (\"1, 4, 7\"), those are the perfumes of this list."
         . " (3) Ticket size: our customers usually take a combo of 4-5 bottles; aim for an order of Rs " . number_format($cfg['floor']) . " or more and offer the next bigger combo once, the way the STORE FACTS combos are priced. Never sell a single bottle when a combo fits."
-        . " (4) Price: ONLY the chart / STORE FACTS prices of this chat; a lower combo price only when HE says it is expensive or asks for less (the system checks every number). Never invent a discount, free gift, deadline or 'today only'."
+        . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
+        . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'."
         . " (5) Advice: recommend from the list above with its longevity hours; every perfume is freshly made after the order."
         . " (6) CLOSING — when he has clearly agreed on the perfume NAMES, the size, the quantity and the price: do NOT ask for his name, address, pincode or payment (the checkout link does that). Write one short line like 'Perfect sir 👍 aapka order bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
         . " (7) A photo, voice note, complaint, delivery question or call request: set handoff = true.";
@@ -407,6 +427,7 @@ function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text
         // the agreed total must be a chart price of this total ml AND one this chat really reached (the chat's level, or an amount our side already wrote) — never a number the AI made up
         $chart = wsimp_chart($pdo, $key, $ml); $ours = ''; foreach (wsimp_rows($pdo, $key) as $x) if ((string)$x['dir'] === 'out') $ours .= ' ' . str_replace(',', '', (string)$x['body']);
         $cells = []; if (function_exists('pc_prices')) { $x = pc_prices($pdo, 'perfume', (float)$ml); foreach ((array)($x['p'] ?? []) as $v0) if ($v0 > 0) $cells[(int)round($v0)] = 1; }
+        $__fp = wsimp_floor_price($pdo, $ml); if ($__fp) $cells[$__fp] = 1;   // the final best price (2.8%) once our side said it
         $ok = $chart !== null && ($total === $chart || (isset($cells[$total]) && preg_match('/(?<![0-9])' . $total . '(?![0-9])/', $ours)));
         if (!$ok) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: total ' . $total . ' is not this chat\'s chart price for ' . $ml . ' ml (' . (int)$chart . ')'); return [0, $clean]; }
         [$pr, $why] = wsimp_price($pdo, $key, $c, $items, $total); if (!$pr) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: ' . $why); return [0, $clean]; }
