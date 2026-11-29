@@ -480,10 +480,10 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (4c) Keep each reply short like them: 1-3 lines plus the list; once he picks a size or quantity, close at once: 'Done kar du sir?' / 'Kitne kar du sir?'."
         . " (4d) FROM THE 188 CHATS OUR SALESPEOPLE CLOSED ON 29 NOV — do it their way: when he has not said a size, ask exactly 'How much ML perfumes you are looking for sir — 20ml, 50ml ya 100ml?'; give the price per quantity in one short line ('10 × 20 ml = ₹2,200'); COD (85 % of their closed chats talk about it) — answer exactly: 'Yes sir, COD available hai — order confirm karne ke liye 35% amount advance dena hota hai, baaki delivery par (COD par ₹100 courier charge). Prepaid order par delivery FREE 🚚'; delivery: 'Every perfume is freshly made after your order — tracking number within 72 hours, delivery within 7 days after dispatch (about 10 days in total)'; 6 in 10 of their buyers bargain: follow the price ladder (4) and say 'Offer price he sir'. PICK FOR HIM like they do ('Yes best', 'Creed aventus', 'Okk done', 'check out link share kar deta hu'): as soon as he has given a size, a quantity or a type (men / women, fresh / sweet, party / daily) — or asks you to suggest — choose the perfumes yourself from the list above (fitting men / women and his taste; a perfume he named stays in), and answer in ONE line like 'Sir aapke liye ye 5 best rahenge: 1. … 2. … = ₹2,750 (offer price). Done kar du? Checkout link bhej du?' — do not ask him to name them again. ONE question per message, never two or three in the same message. When the same combo has two prices in the chat (our offer message and the COMBOS list), quote the LOWER one (it is ours). START THE CART THE WAY OUR SALESPEOPLE DO (464 orders of 28-29 Nov: 447 of them got the link with NO 'shall I send the link?' question, only 4 saw a summary first): as soon as he has CHOSEN — perfume names, numbers from our list, or he lets you pick ('aap select karo', 'suggest karo', 'koi bhi', 'best wale') — AND the size is clear AND our side already said the price of that combo AND his last message is not a question, a bargain, a doubt or 'baad me': do NOT ask 'link bhej du?' — write 'Okk done sir 👍 Aapka checkout link bana raha hun' and end with the CART line (quantity 1 each unless he said more). He changes something after the link (6 in 10 of their buyers do)? Agree on it and end with a NEW CART line: a new link follows. Close with our salespeople's own questions: 'Done kar du sir?', 'Order confirm kar du sir?', 'Kar du order sir?', 'Can I share u checkout link?'. HIS YES comes in many forms (29 Nov, 1,619 closing moments of our salespeople): 'ok', 'yes', 'okay', '👍', 'done', 'ha / haa', 'okk', 'k', 'sure', 'i want to order', 'order karna hai', 'le lunga', his payment way ('cod', 'prepaid', 'cash on delivery' - he is choosing how to pay), or his name and address - each of them after you named the combo and its price IS his yes. When he himself says 'order bana do / kar do / done / haan / link bhejo' or any of these, and the perfumes, sizes and price are clear, do NOT ask again: write 'Okk done sir 👍' and end with the CART line at once — the system sends the cart summary and the checkout link together (one confirmation, like our salespeople). If he asks for a UPI id / GPay / PhonePe number / QR / bank account: 'Sir, checkout link par hi UPI / GPay / PhonePe / card se payment ho jata hai (ya COD choose kar sakte hain) — payment hote hi order confirm ho jata hai ✅' — never give a UPI id, QR or account yourself; the link takes the payment and confirms the order by itself."
         . " (5) Advice: recommend from the list above with its longevity hours; every perfume is freshly made after the order."
-        . " (6) CLOSING — when he has chosen the perfumes (or let you pick them) and the size, and the price of that combo is in the chat without his objection: do NOT ask for his name, address, pincode or payment (the checkout link does that) and do NOT ask whether to send the link. Write one short line like 'Okk done sir 👍 aapka checkout link bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
+        . " (6) CLOSING — when he has chosen the perfumes (or let you pick them) and the size, and the price of that combo is in the chat without his objection: do NOT ask for his name, address, pincode or payment (the checkout link does that) and do NOT ask whether to send the link. (Our top 5 closers send the link first in 7 of 10 orders, 25-30 Nov; when HE sends his name / address himself, that is his yes: end with the CART line - the system answers 'order done' with the link.) Write one short line like 'Okk done sir 👍 aapka checkout link bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
         . " (7) PHOTOS AND VOICE NOTES are read for you: they appear in the chat as '[photo] …' / '[voice note] …'. Answer them like our salespeople: a perfume photo or screenshot → name the perfume from our catalogue (the note says which of ours it matches) or, when we do not have it, suggest our closest perfume from the list, with the combo price; a list of perfumes → treat it as his choice; a voice note → answer what he said. Set handoff = true only for a payment screenshot, a parcel / damaged product photo, a complaint, a delivery / order-status question or a call request (a complaint or a damaged parcel becomes a complaint ticket the system raises itself and tells him the number — never promise a refund or a replacement yourself)."
         . wsimp_lane_combo_note($pdo, $key)
-        . ((string)$h['stage'] === 'link' ? " (8) THE CHECKOUT LINK IS ALREADY SENT (" . wsimp_rs((float)$h['total']) . "): help him place the order on it (the link asks for the address and the payment; it works 72 hours). If he wants other perfumes / sizes, agree on the new cart and end with a new CART line (a new link follows). Never ask for his address or payment here." : '');
+        . ((string)$h['stage'] === 'link' ? " (8) THE CHECKOUT LINK IS ALREADY SENT (" . wsimp_rs((float)$h['total']) . "): help him place the order on it (the link asks for the address and the payment; it works 72 hours; when he sends his address here, the system thanks him itself with 'order done' and the link again). If he wants other perfumes / sizes, agree on the new cart and end with a new CART line (a new link follows). Never ask for his address or payment here." : '');
 }
 /** 🔔 The lane's follow-up brief (the bot's follow-up ladder, wag_bot_followup, steps 1-10 after he went silent): like our salespeople, never the same message twice. */
 function wsimp_lane_fu_note(int $step): string
@@ -547,6 +547,45 @@ function wsimp_lane_holdback(string $t): bool
 {
     $t = mb_strtolower(trim($t)); if ($t === '') return true;
     return (bool)preg_match('/\?|(?:^|[^\p{L}])(?:kya|kyaa|kitna|kitne|kitni|kab|kaise|kaisa|kyu|kyun|kyon|kaun|kon|which|what|how|why|when)(?![\p{L}])|kam\s*(?:kar|kr|ho|do|hoga|ho sakta)|thoda kam|discount|costly|mehe?n?ga|mahe?n?ga|mehngi|expensive|zyada|jyada|best price|last price|final price|budget|sasta|cheap|baad me|bad me|baad mein|later|soch|abhi nahi|not now|nahi chahiye|original|fake|duplicate|quality|lasting|wait/u', $t);
+}
+/** 📮 Does this customer text carry his ADDRESS (owner, 30 Nov 02:40: "taking the address is one usual step, not everywhere - like our salespeople")?
+ *  A 6-digit pincode, or a longer text with two address words. Our salespeople's orders (25-30 Nov, 1,105): the top 5 closers send the checkout link
+ *  first in 71 % (the details form 29 %); 236 customers sent their address by themselves before any form or link. A phone number is no pincode. */
+function wsimp_lane_addr_given(string $t): bool
+{
+    $t = mb_strtolower(trim($t)); if ($t === '') return false;
+    if (preg_match('/(?<![0-9])[1-9][0-9]{5}(?![0-9])/', $t)) return true;
+    if (mb_strlen($t) < 25) return false;
+    preg_match_all('/(?<![\p{L}])(address|addr|nagar|road|rd|marg|society|soc|flat|house|h\.?\s?no|colony|near|opp|opposite|dist|district|village|vill|post|landmark|street|sector|apartment|apt|tehsil|taluka|block|floor|plot|gali|chowk|mohalla|ward|building|bldg|city|state|pin|pincode|area|bazar|bazaar|lane|रोड|नगर|गली|पोस्ट|जिला|गांव|गाँव|मोहल्ला|ગામ|નગર|રોડ|સોસાયટી|પોસ્ટ|જિલ્લો|તાલુકો)(?![\p{L}])/u', $t, $mm);
+    return count(array_unique($mm[1])) >= 2;
+}
+/** The lane's checkout-link message. $how: '' = our salespeople's own link message (29 Nov study) · 'done' = he sent his address in the chat (owner, 30 Nov:
+ *  "bhai haan, order done ho gaya") · 'again' = he sent his address after the link: the same link again with "order done". */
+function wsimp_lane_link_text(string $url, string $how = ''): string
+{
+    $chk = "\n\n🛑 Payment se pehle checkout page par apna delivery address zaroor check kar lijiye — purana address aa sakta hai, to *Change / Add New Address* se sahi address daal dijiye 🙏";
+    if ($how === 'done') return "✅ Order done ho gaya sir! 🎉\nAapke perfumes & discount maine add kar diye hain 🛍️\n\nBas is link par yahi address daal ke COD ya online payment chun kar *Place Order* daba dijiye 👇\n" . $url . $chk;
+    if ($how === 'again') return "✅ Thank you sir, order done ho gaya! 🎉\nBas is link par yahi address daal ke COD ya online payment chun kar *Place Order* daba dijiye 👇\n" . $url . $chk;
+    return "Here is your checkout link 🔗\n" . $url . "\n\nAapke perfumes & discount maine add kar diye hain, aap checkout karke order confirm kar dijiye sir ji 😊" . $chk;
+}
+/** His address is already in this chat: one of his text messages since the lane took it (or in the hour before). */
+function wsimp_lane_addr_seen(PDO $pdo, string $key, string $since): bool
+{
+    $from = date('Y-m-d H:i:s', strtotime($since) - 3600);
+    foreach (wsimp_rows($pdo, $key) as $x) if ((string)$x['dir'] === 'in' && (string)$x['ts'] >= $from && (string)($x['mtype'] ?? 'text') === 'text' && wsimp_lane_addr_given((string)$x['body'])) return true;
+    return false;
+}
+/** 📮 He sent his address AFTER the checkout link (61 of 583 of our salespeople's link chats): "order done" and the same link again, once per link. 1 = sent, 0 = not (the AI answers). */
+function wsimp_lane_addr_thanks(PDO $pdo, array $c, string $key, array $m, array $row): int
+{
+    $tok = (string)$row['token']; $mk = 'laddr:' . $key; if (function_exists('wag_meta_get') && wag_meta_get($pdo, $mk, '') === $tok . '|' . (int)$row['id']) return 0;
+    if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0;
+    [$ok, $res] = wa_send_text($pdo, $c, wsimp_lane_link_text((string)$row['link'], 'again'), 'bot', 0);
+    if (!$ok) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane address thanks · ' . mb_substr((string)$res, 0, 100)); return 0; }
+    if (function_exists('wag_meta_put')) wag_meta_put($pdo, $mk, $tok . '|' . (int)$row['id']);
+    wsimp_upd($pdo, (int)$row['id'], ['msg_id' => (int)$m['id']]);
+    if (function_exists('wa_event')) wa_event($pdo, $key, '📮 Sales lane: he sent his address after the link - the bot said "order done" and sent the same checkout link again (the address goes on the checkout page).');
+    return 1;
 }
 /** 📷🎤 A photo / sticker / voice note in a sales-lane chat, read by the AI ONCE (kept per message in wq_meta 'mnote:<id>'): a short English note the lane bot
  *  answers from ('' = nothing readable: the chat then goes to a person after 3 minutes, as before). Photos: Claude (vision); voice notes: Gemini (audio). */
@@ -857,7 +896,7 @@ function wsimp_send_summary(PDO $pdo, array $c, string $key, array $m, array $it
         wsimp_upd($pdo, $rowId, ['stage' => 'asked', 'cart_json' => json_encode(['items' => $items, 'lines' => $pr['lines']], JSON_UNESCAPED_UNICODE), 'ml' => $pr['ml'], 'subtotal' => $pr['subtotal'], 'total' => $pr['total'], 'upsell' => 0, 'msg_id' => (int)$m['id']]);
         $q = $pdo->prepare("SELECT * FROM wa_simple_log WHERE id = ?"); $q->execute([$rowId]); $row = $q->fetch(PDO::FETCH_ASSOC);
         if (function_exists('wa_event')) wa_event($pdo, $key, '🤖 Sales lane: he said yes - the bot made the cart (' . $pr['ml'] . ' ml, ' . wsimp_rs($pr['total']) . ') and sends the checkout link at once.');
-        return $row ? (wsimp_link($pdo, $c, $key, $m, $row, true) === 1 ? 1 : 2) : 0;
+        return $row ? (wsimp_link($pdo, $c, $key, $m, $row, true, wsimp_lane_addr_seen($pdo, $key, (string)$row['started_at']) ? 'done' : '') === 1 ? 1 : 2) : 0;   // 📮 his address already in the chat: "order done" with the link
     }
     $up = null;
     if (!$noUpsell && $pr['total'] < $cfg['floor']) { $s = min(array_map(function ($it) { return (int)$it['ml']; }, $items)); $p2 = wsimp_chart($pdo, $key, $pr['ml'] + $s); if ($p2 !== null && $p2 > $pr['total'] && $p2 - $pr['total'] < $pr['total']) $up = [$p2 - $pr['total'], $p2, $s]; }
@@ -872,7 +911,7 @@ function wsimp_send_summary(PDO $pdo, array $c, string $key, array $m, array $it
     return 1;
 }
 /** The customer said yes: make the checkout link and send it. 1 = sent, 2 = handed over. */
-function wsimp_link(PDO $pdo, array $c, string $key, array $m, array $row, bool $claimed = false): int
+function wsimp_link(PDO $pdo, array $c, string $key, array $m, array $row, bool $claimed = false, string $how = ''): int
 {
     $cart = json_decode((string)$row['cart_json'], true); $lines = (array)($cart['lines'] ?? []); if (!$lines) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the cart was lost');
     if (!$claimed && function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0;
@@ -885,8 +924,7 @@ function wsimp_link(PDO $pdo, array $c, string $key, array $m, array $row, bool 
     if ($url === '' || abs($total - (int)$row['total']) > 1) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the link total ' . $total . ' is not the shown total ' . (int)$row['total']); }
     if (function_exists('wso_table') && wso_table($pdo)) { try { $pdo->prepare("INSERT INTO wso_order (phone, emp_id, ref, number, total, link, created_at) VALUES (?, 0, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE number = VALUES(number), link = VALUES(link)")->execute([$phone, $ref, $tok, $total, mb_substr($url, 0, 255), date('Y-m-d H:i:s')]); } catch (Throwable $ex) { } }
     $text = (string)($d['whatsapp']['text'] ?? ''); if ($text === '') $text = 'Hello ' . $name . ", aapka order TM Perfume House par taiyar hai 🛍️\n\nCheckout ke liye yahan tap kijiye:\n" . $url;
-    if ((int)($row['lane'] ?? 0) === 1) $text = "Here is your checkout link 🔗\n" . $url . "\n\nAapke perfumes & discount maine add kar diye hain, aap checkout karke order confirm kar dijiye sir ji 😊";   // our salespeople's own link message (29 Nov study)
-    if ((int)($row['lane'] ?? 0) === 1) $text .= "\n\n🛑 Payment se pehle checkout page par apna delivery address zaroor check kar lijiye — purana address aa sakta hai, to *Change / Add New Address* se sahi address daal dijiye 🙏";   // our salespeople's 'Important Instruction' after every checkout link
+    if ((int)($row['lane'] ?? 0) === 1) $text = wsimp_lane_link_text($url, $how);   // our salespeople's own link message (29 Nov study) + their 'Important Instruction'; "order done" when he gave his address in the chat
     [$ok, $res] = wa_send_text($pdo, $c, $text, 'bot', 0);
     if (!$ok) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the link could not be sent: ' . mb_substr((string)$res, 0, 100)); }
     if (function_exists('wso_table')) { try { $pdo->prepare("UPDATE wso_order SET sent = 1 WHERE ref = ?")->execute([$ref]); } catch (Throwable $ex) { } }
@@ -917,13 +955,15 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
             [$simple, $why] = wsimp_simple($conv); if (!$simple) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why);
             return wsimp_offer($pdo, $c, $key, $m, $conv, (int)$row['id'], false, $cfg);
         }
+        if ($row && (int)($row['lane'] ?? 0) === 1 && (int)($row['reserved'] ?? 0) === 1 && (string)$row['stage'] === 'link' && (string)$row['link'] !== '' && (int)$m['id'] > (int)$row['msg_id'] && (string)($m['mtype'] ?? '') === 'text' && wsimp_lane_addr_given((string)$m['body'])) return wsimp_lane_addr_thanks($pdo, $c, $key, $m, $row);   // 📮 his address after the link
         $live = $row && in_array((string)$row['stage'], ['asked', 'addon', 'change'], true) && strtotime((string)$row['updated_at']) > time() - ((int)($row['lane'] ?? 0) === 1 ? 23 : 6) * 3600 && (int)$m['id'] > (int)$row['msg_id'];   // a lane cart stays open through its reminders (18 h)
         if ($live) {
             if (!wsimp_web_ready($pdo)) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the website connection is not ready');
             $conv = wsimp_conv(wsimp_rows($pdo, $key)); [$simple, $why] = (int)($row['lane'] ?? 0) === 1 ? wsimp_simple_lane($conv) : wsimp_simple($conv, 4); if (!$simple) { if ((int)($row['lane'] ?? 0) === 1 && $why === 'complaint words' && wsimp_lane_complaint($pdo, $c, $key, $m)) return 2; return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why); }
             $ans = wsimp_answer((string)$m['body']);
             if ((string)$row['stage'] === 'asked') {
-                if ($ans === 'yes') return wsimp_link($pdo, $c, $key, $m, $row);
+                if ((int)($row['lane'] ?? 0) === 1 && (string)($m['mtype'] ?? '') === 'text' && wsimp_lane_addr_given((string)$m['body'])) return wsimp_link($pdo, $c, $key, $m, $row, false, 'done');   // 📮 he sent his address: that is his yes - "order done" with the link
+                if ($ans === 'yes') return wsimp_link($pdo, $c, $key, $m, $row, false, (int)($row['lane'] ?? 0) === 1 && wsimp_lane_addr_seen($pdo, $key, (string)$row['started_at']) ? 'done' : '');
                 if ($ans === 'add' || $ans === 'change') {
                     if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0;
                     $txt = $ans === 'add' ? "Zaroor 😊 Kaunsa perfume add karein? Bas naam aur size likh dijiye (jaise: Aventus 50 ml)." : "Ji bilkul 😊 Kya badlna hai? Perfume ka naam, size (ml) aur kitni bottle — sab ek message me likh dijiye.";
