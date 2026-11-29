@@ -35,32 +35,20 @@ jobs:
           P="$1"; S="$(printf '%s' "$2" | tr '_' ' ')"
           cat > /tmp/v5_check.php <<'PHP'
           <?php
-          /* READ-ONLY live check after #2329. Counts and flags only: no phone numbers, names or message text. Changes nothing. */
-          set_time_limit(100); date_default_timezone_set('Asia/Kolkata');
-          require $argv[1] . 'empmanagment/config.php'; $since = $argv[2];
+          /* READ-ONLY: how did lane chats get to a person after the fixes? Counts only (no phone numbers, no names). */
+          set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
+          require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { return [['error' => substr(preg_replace('/\d{6,}/', '#', $e->getMessage()), 0, 150)]]; } };
-          $meta = function ($k) use ($d) { try { $q = $d->prepare("SELECT v FROM wq_meta WHERE k = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '' : (string)$v; } catch (Throwable $e) { return '?'; } };
-          $nodig = function ($t) { return preg_replace('/\d{6,}/', '#', (string)$t); };
-          echo "now " . date('Y-m-d H:i:s') . " · since $since\n";
-          echo "code live: " . ((strpos($__src = (string)@file_get_contents($argv[1] . 'empmanagment/wa_simple.php'), 'function wsimp_lane_nudge') !== false && strpos($__src, 'function wsimp_lane_complaint') !== false) ? 'yes (reminders + complaint tickets)' : 'NO') . "\n";
-          echo "lane rows today (stage, kept, n): " . json_encode($all("SELECT stage, reserved, COUNT(*) n FROM wa_simple_log WHERE lane = 1 AND started_at >= CURDATE() GROUP BY stage, reserved")) . "\n";
-          echo "let go today (why, n): " . json_encode($all("SELECT LEFT(why, 60) why, COUNT(*) n FROM wa_simple_log WHERE lane = 1 AND started_at >= CURDATE() AND reserved = 2 GROUP BY LEFT(why, 60) ORDER BY n DESC"), JSON_UNESCAPED_UNICODE) . "\n";
-          $rows = $all("SELECT id, phone, started_at, stage, total FROM wa_simple_log WHERE lane = 1 AND reserved = 1 ORDER BY id");
-          $mq = $d->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in','out') ORDER BY id LIMIT 120");
-          foreach ($rows as $i => $r) { $mq->execute([$r['phone'], $r['started_at']]); $f = ['cust' => 0, 'cust_media' => 0, 'bot' => 0, 'bot_after_fix' => 0, 'with_list' => 0, 'with_price' => 0, 'ends_question' => 0, 'reminders' => 0, 'person' => 0];
-              foreach ($mq->fetchAll() as $x) { if ($x['dir'] === 'in') { $f['cust']++; if (!in_array($x['mtype'], ['text', 'button', 'interactive'], true)) $f['cust_media']++; continue; }
-                  if ($x['who'] !== 'bot') { if (in_array($x['who'], ['emp', 'person', 'phone'], true)) $f['person']++; continue; } $f['bot']++; if ($x['ts'] < $since) continue; $f['bot_after_fix']++; $b = (string)$x['body'];
-                  if (preg_match('/(^|\n)\s*1[.)]\s.+(\n)\s*2[.)]\s/u', $b)) $f['with_list']++; if (preg_match('/(₹|rs\.?\s?)\s?\d/iu', $b)) $f['with_price']++; if (preg_match('/\?\s*(\S{0,3})\s*(\n▫.*)?$/u', trim($b))) $f['ends_question']++; if (preg_match('/(cart ready|order link ready|cart abhi bhi|last reminder|link par koi problem|combo .* hold)/iu', $b)) $f['reminders']++; }
-              $bg = explode('|', $meta('bgf:' . $r['phone'])); $ln = explode('|', $meta('lnudge:' . $r['phone']));
-              echo "  kept #" . ($i + 1) . " since " . substr($r['started_at'], 11, 5) . " · stage " . $r['stage'] . " · Rs " . (int)$r['total'] . " · " . json_encode($f) . " · follow-up step " . ($bg[1] ?? '-') . " · reminder " . ($ln[3] ?? '-') . "\n"; }
-          echo "media notes made since: " . json_encode($all("SELECT LEFT(v, 12) kind, COUNT(*) n FROM wq_meta WHERE k LIKE 'mnote:%' GROUP BY LEFT(v, 12)")) . "\n";
-          echo "follow-up ladder last look: " . $nodig(substr((string)($all("SELECT setting_value v FROM hrms_settings WHERE setting_key = 'wag_bfu_dbg'")[0]['v'] ?? ''), 0, 300)) . "\n";
-          echo "errors since (no numbers): " . json_encode(array_map(function ($r) use ($nodig) { return [$r['kind'], $nodig($r['i']), $r['n']]; }, $all("SELECT kind, LEFT(info, 120) i, COUNT(*) n FROM wa_log WHERE at >= ? AND ok = 0 AND kind NOT IN ('status') GROUP BY kind, LEFT(info, 120) ORDER BY n DESC LIMIT 8", [$since])), JSON_UNESCAPED_UNICODE) . "\n";
-          echo "php errors about the lane in the error log: ";
-          $el = ini_get('error_log'); $hits = 0; if ($el && is_readable($el)) { $fh = fopen($el, 'r'); fseek($fh, max(0, filesize($el) - 400000)); while (($l = fgets($fh)) !== false) if (preg_match('/wsimp_|wa_simple\.php|wag_bot_followup|wa_learn\.php/', $l)) $hits++; fclose($fh); } echo $hits . "\n";
-          echo "settings: " . json_encode($all("SELECT setting_key k, LEFT(setting_value, 60) v FROM hrms_settings WHERE setting_key IN ('wsimp_lane_on','wsimp_lane_day','wsimp_on','wsimp_h_from','wsimp_h_to')")) . "\n";
+          echo "now " . date('Y-m-d H:i:s') . " · db now " . $d->query("SELECT NOW()")->fetchColumn() . "\n";
+          $rows = $d->query("SELECT id, phone, started_at, released_at, why FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-29 18:40:00' ORDER BY id")->fetchAll();
+          $al = $d->prepare("SELECT how, by_emp, to_emp, from_emp, at FROM wa_assign_log WHERE phone = ? AND at >= ? ORDER BY id LIMIT 3");
+          $pre = $d->prepare("SELECT how, at FROM wa_assign_log WHERE phone = ? AND at < ? AND at >= ? ORDER BY id DESC LIMIT 1");
+          $out = []; foreach ($rows as $i => $r) { $al->execute([$r['phone'], date('Y-m-d H:i:s', strtotime($r['started_at']) - 5)]); $a = $al->fetchAll();
+              $pre->execute([$r['phone'], $r['started_at'], date('Y-m-d H:i:s', strtotime($r['started_at']) - 86400)]); $p = $pre->fetch();
+              $f = $a ? $a[0] : null; $k = substr((string)$r['why'], 0, 22);
+              echo "#" . ($i + 1) . " kept " . substr($r['started_at'], 11, 8) . " · released " . substr((string)$r['released_at'], 11, 8) . " · " . ($r['why'] ?: '(kept)') . " · first assign after keep: " . ($f ? $f['how'] . ' by ' . ((int)$f['by_emp'] > 0 ? 'person' : 'system') . ' to ' . ((int)$f['to_emp'] > 0 ? 'person' : 'nobody') . ' +' . (strtotime($f['at']) - strtotime($r['started_at'])) . 's' : 'none') . (count($a) > 1 ? ' (+' . (count($a) - 1) . ' more)' : '') . " · assign in 24 h before keep: " . ($p ? $p['how'] . ' ' . round((strtotime($r['started_at']) - strtotime($p['at'])) / 60) . ' min before' : 'none') . "\n"; }
+          echo "assign log since 18:40 by how (all chats): " . json_encode($d->query("SELECT how, by_emp > 0 person, COUNT(*) n FROM wa_assign_log WHERE at >= '2026-11-29 18:40:00' GROUP BY how, by_emp > 0")->fetchAll()) . "\n";
           PHP
-          timeout 90 php /tmp/v5_check.php "$P" "$S"; rm -f /tmp/v5_check.php
+          timeout 60 php /tmp/v5_check.php "$P" "$S"; rm -f /tmp/v5_check.php
           REMOTE
