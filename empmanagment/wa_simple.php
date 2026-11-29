@@ -332,7 +332,7 @@ function wsimp_lane_buyer(array $lastC, array $rows): bool
     $b = mb_strtolower(trim((string)$lastC['body'])); $mt = (string)$lastC['mtype'];
     if (preg_match('/^(not now|no|nope|nahi|nahin|nhi|na|later|baad me|baad mein|no thanks?|not interested|stop|unsubscribe|maybe later)\b/u', $b)) return false;
     if (in_array($mt, ['image', 'audio'], true)) return true;
-    if (in_array($mt, ['button', 'interactive'], true)) return (bool)preg_match('/(yes|haan|ha\b|han\b|ok|price|rate|offer|combo|show|dikhao|dekh|interested|send|bhejo|order|buy|kharid|perfume|ml\b|list|details|best|chahiye|chaiye|want)/u', $b);
+    if (in_array($mt, ['button', 'interactive'], true)) return false;   // owner 29 Nov 21:15 (live, the same day): a TAP on our template ordered 3 times in 732 chats even with a salesperson (0.4 %), a TYPED new question 87 in 1,351 (6.4 %, 70 within 2 h) - the lane takes typed questions, photos and voice notes only
     return $b !== '' && !preg_match('/^(thanks?|thank you|thx|ok|okay|👍|🙏|good|very good|nice|great|excellent)[.! ]*$/u', $b);   // a bare "thanks / ok" asks nothing
 }
 /** The lane's hard limits only (bargaining, advice and a missing perfume name are the lane's own job): [true, ''] or [false, why]. */
