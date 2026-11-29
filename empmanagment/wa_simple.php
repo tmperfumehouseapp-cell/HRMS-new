@@ -332,7 +332,8 @@ function wsimp_simple_lane(array $conv): array
 function wsimp_lane_counts(PDO $pdo, string $since): array
 {
     $o = ['kept' => 0, 'orders' => 0, 'revenue' => 0, 'settled' => 0, 'now' => 0, 'links' => 0, 'handoff' => 0];
-    try { $q = $pdo->prepare("SELECT COUNT(*), SUM(stage = 'ordered'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END), SUM(stage = 'ordered' OR reserved = 2 OR started_at < ?), SUM(reserved = 1), SUM(token <> ''), SUM(stage = 'handoff') FROM wa_simple_log WHERE lane = 1 AND started_at >= ?");
+    // a chat a PERSON took away from the bot (before #2325 salespeople could still pick lane chats) is not the bot's: it does not use the quota and is not in its ratio
+    try { $q = $pdo->prepare("SELECT COUNT(*), SUM(stage = 'ordered'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END), SUM(stage = 'ordered' OR reserved = 2 OR started_at < ?), SUM(reserved = 1), SUM(token <> ''), SUM(stage = 'handoff') FROM wa_simple_log WHERE lane = 1 AND started_at >= ? AND why NOT LIKE 'a person took%' AND why NOT LIKE 'an admin gave%'");
         $q->execute([date('Y-m-d H:i:s', time() - 86400), $since]); $r = $q->fetch(PDO::FETCH_NUM);
         $o = ['kept' => (int)$r[0], 'orders' => (int)$r[1], 'revenue' => (int)$r[2], 'settled' => (int)$r[3], 'now' => (int)$r[4], 'links' => (int)$r[5], 'handoff' => (int)$r[6]]; } catch (Throwable $e) { }
     return $o;

@@ -1412,6 +1412,7 @@ function wq_grab_list(PDO $pdo, int $me, int $limit = 60): array
         catch (Throwable $e) { $st2 = $pdo->prepare("SELECT phone, name, assigned_emp, assigned_at, last_in_at, last_out_at, hot FROM wa_contacts WHERE status = 'open' AND optout = 0 AND last_in_at IS NOT NULL AND last_in_at >= ? AND last_in_at <= ? AND (last_out_at IS NULL OR last_out_at < last_in_at) ORDER BY last_in_at LIMIT " . (int)($limit * 2)); $st2->execute([wq_dt($now - 86400), wq_dt($now - $um * 60)]); return $st2->fetchAll(PDO::FETCH_ASSOC); }
     };
     $rows = (function_exists('hrms_memo') && !defined('WQ_NOW')) ? hrms_memo('wq_grab_rows', 5, $__rd) : $__rd();
+    if (function_exists('wsimp_hidden_set')) { $__kp = wsimp_hidden_set($pdo); if ($__kp) $rows = array_values(array_filter((array)$rows, fn($r) => !isset($__kp[(string)$r['phone']]))); }   // 🤖 chats the bot keeps (sales lane) cannot be grabbed
     // typing marks and last messages for ALL rows in 2 queries (it was 2 queries per row: 120+ per refresh)
     $phs = array_values(array_map(fn($r) => (string)$r['phone'], $rows)); $typing = []; $lastIn = [];
     if ($phs) {
@@ -1549,7 +1550,9 @@ function wq_needs(PDO $pdo, int $me, bool $waves = true): array
         try { $pdo->query("SELECT RELEASE_LOCK('wq_needs_build')"); } catch (Throwable $e) { }
     }
     $names = wq_names($pdo); $o = []; $rkT = ($waves && $me > 0) ? wq_rank_today($pdo) : ['rank' => []]; [$wsz, $wmin] = wq_wave_cfg($pdo);
+    $__kp = function_exists('wsimp_hidden_set') ? wsimp_hidden_set($pdo) : [];   // 🤖 chats the bot keeps (sales lane) are not offered to salespeople
     foreach ((array)$raw['items'] as $x) {
+        if (isset($__kp[(string)($x['phone'] ?? '')])) continue;
         $own = $me > 0 && (int)$x['emp'] === $me;
         if (!$own && $waves && $me > 0 && (int)($raw['backlog'][$me] ?? 0) > 0) continue;   // answers of theirs are still pending: no new red / orange for them
         if (!$own && $waves && $me > 0 && function_exists('wqm_hold') && wqm_hold($pdo, $me)) continue;   // 🧭 the admin approved "no new chats" for this person (only in apply mode)
