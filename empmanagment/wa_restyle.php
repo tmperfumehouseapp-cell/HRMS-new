@@ -80,6 +80,13 @@ if (!function_exists('wa_rs_tick')) {
         if (strpos($src, 'cold:') === 0) { $key = substr($src, 5); $j = json_decode((string)setting_get($pdo, 'wcd_tpls', ''), true); if (is_array($j) && isset($j[$key]) && (int)$j[$key] === $old) { $j[$key] = $new; setting_set($pdo, 'wcd_tpls', json_encode($j)); } }
         elseif (strpos($src, 'pool:') === 0 && function_exists('wa_mix_extra_set')) { wa_mix_extra_set($pdo, $old, ['retired' => 1]); }
     }
+    /** owner 29 Nov: a twin takes the old message's place when it is approved wherever the old one is approved. Exception: ONE small account (under 500 templates: a new number, where Meta lets only ~1 new template an hour through) does not hold the whole replacement back - 48 hand-written messages waited for hours for the 8th account while they were approved on all 7 main ones. Off: wa_rs_relax = 0. Returns true when the replacement must still wait. */
+    function wa_rs_blocking(PDO $pdo, array $okO, array $okN): bool
+    {
+        $d = array_values(array_diff(array_map('strval', $okO), array_map('strval', $okN))); if (!$d) return false;
+        if ((string)setting_get($pdo, 'wa_rs_relax', '1') === '0' || count($d) > 1) return true;
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_tpl_waba WHERE waba_id = ? AND meta_id <> ''"); $q->execute([$d[0]]); return (int)$q->fetchColumn() >= 500; } catch (Throwable $e) { return true; }
+    }
     /** Makes the twin of one old message; returns ['new' => id] or ['why' => text]. */
     function wa_rs_make_one(PDO $pdo, int $oldId): array
     {
@@ -145,7 +152,7 @@ if (!function_exists('wa_rs_tick')) {
                     try { $tn = wa_camp_tpl($pdo, $new, true, 0); $to = wa_camp_tpl($pdo, (int)$old, true, 0); } catch (Throwable $e) { continue; }
                     $okN = $tn ? array_map('strval', (array)($tn['ok_wabas'] ?? [])) : []; $okO = $to ? array_map('strval', (array)($to['ok_wabas'] ?? [])) : [];
                     $row = wa_tpl_row($pdo, $new); if ($row && (!empty($row['relabelled_at']) || strtoupper((string)($row['category_now'] ?? '')) === 'MARKETING') && strtoupper((string)($row['category'] ?? '')) === 'UTILITY') { $p['st'] = 'fail'; $p['why'] = 'Meta moved it to marketing'; continue; }
-                    if (!$okN || count(array_diff($okO, $okN)) > 0) continue;
+                    if (!$okN || wa_rs_blocking($pdo, $okO, $okN)) continue;
                     $src = (string)($p['src'] ?? '');
                     if (strpos($src, 'camp:') === 0) continue;   // campaign messages: the twin is only made and approved; the owner chooses it for a campaign
                     if (strpos($src, 'lmap:') === 0) { $wm = wa_rs_line_map($pdo); foreach ($wm as $k2 => $id2) if ((int)$id2 === (int)$old) $wm[$k2] = $new; setting_set($pdo, 'wl_map', json_encode($wm)); }   // the Lineup's shop messages (one id can serve several steps)
@@ -159,7 +166,7 @@ if (!function_exists('wa_rs_tick')) {
                     try { $tn = wa_camp_tpl($pdo, $v2, true, 0); $to = wa_camp_tpl($pdo, (int)$old, true, 0); } catch (Throwable $e) { continue; }
                     $okN = $tn ? array_map('strval', (array)($tn['ok_wabas'] ?? [])) : []; $okO = $to ? array_map('strval', (array)($to['ok_wabas'] ?? [])) : [];
                     $row = wa_tpl_row($pdo, $v2); if ($row && (!empty($row['relabelled_at']) || strtoupper((string)($row['category_now'] ?? '')) === 'MARKETING') && strtoupper((string)($row['category'] ?? '')) === 'UTILITY') { unset($p['v2']); $p['v2fail'] = 1; continue; }
-                    if (!$okN || count(array_diff($okO, $okN)) > 0) continue;
+                    if (!$okN || wa_rs_blocking($pdo, $okO, $okN)) continue;
                     $src = (string)($p['src'] ?? '');
                     if (strpos($src, 'lmap:') === 0) { $wm = wa_rs_line_map($pdo); foreach ($wm as $k2 => $id2) if ((int)$id2 === $prev) $wm[$k2] = $v2; setting_set($pdo, 'wl_map', json_encode($wm)); }
                     if (strpos($src, 'line:') === 0) { $key = substr($src, 5); $ids = json_decode((string)setting_get($pdo, 'wl_tpls', ''), true); if (is_array($ids) && isset($ids[$key]) && (int)$ids[$key] === $prev) { $ids[$key] = $v2; setting_set($pdo, 'wl_tpls', json_encode($ids)); } }
