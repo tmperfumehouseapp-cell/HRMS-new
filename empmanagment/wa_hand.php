@@ -499,6 +499,51 @@ if (!function_exists('wa_rs_hand')) {
 "Bahut badhiya",
 "Thoda alag"
 ]
+},
+"178": {
+"body": "Hi {{1}} 😊\n\nAapne {{2}} liya tha, kaisa lag raha hai ? 🌸\n\n{{3}}\n\nPasand aaya to agla perfume bhi pick kar lein ? Winter + shaadi season me *naye* combos ready hain 🎁👇",
+"buttons": [],
+"force": true
+},
+"180": {
+"body": "Hello {{1}} 🌸\n\n{{2}} ka perfume kaisa laga ? Khushboo kitni der tak tik rahi hai ? 🤔\n\n{{3}}\n\nPasand aaya ho to *combo* me agla perfume sirf ek tap door hai 🔥\n\nHaan order karein ? 👇",
+"buttons": [],
+"force": true
+},
+"183": {
+"body": "Hi {{1}} 😍\n\nAapke {{2}} ke baad ab agli khushboo kaunsi ? ✨\n\n{{3}}\n\nWinter special *naye* perfumes dikhaun ? 🎁👇",
+"buttons": [],
+"force": true
+},
+"207": {
+"body": "Hi {{1}} 😊\n\n{{2}} ke saath sab theek hai na ? 🤔\n\n{{3}}\n\nAur agar aap *naya* perfume try karna chahte ho, to apna size bataiye - combo ready karte hain 🔥\n\nOrder bana dein ? 👇",
+"buttons": [],
+"force": true
+},
+"208": {
+"body": "Hello {{1}} 🌸\n\nAapne {{2}} liya tha - ek *khaas* sawal: agli baar kaunsa size lena hai ? 20, 50 ya 100 ml ? 🤔\n\n{{3}}\n\nHum aapke liye combo set kar dete hain ✨👇",
+"buttons": [],
+"force": true
+},
+"209": {
+"body": "Hi {{1}} 😍\n\n{{2}} pasand aaya ? Doston ya family ke liye *gift* bhi dekhna hai ? 🎁\n\n{{3}}\n\nShaadi season ke liye khaas options ready hain 💍👇",
+"buttons": [],
+"force": true
+},
+"204": {
+"body": "Hi {{1}} 🙂\n\nAapke {{2}} ko 3 hafte ho gaye ! ⏳\n\n{{3}}\n\nAb agla perfume *combo* me lein ? Winter ke liye *naye* options ready hain ❄️🔥\n\nOrder bana dein ? 👇",
+"buttons": [],
+"force": true
+},
+"205": {
+"body": "Hello {{1}} 🌸\n\n{{2}} ki khushboo ab bhi aati hai ? 😍\n\n{{3}}\n\nTo ek aur *khaas* perfume pick karein ? Season ka best combo abhi ready hai 🎁👇",
+"buttons": [],
+"force": true
+},
+"206": {
+"body": "Hi {{1}} ✨\n\n{{2}} ke baad kya aap *naya* perfume dhoondh rahe ho ? 🤔\n\n{{3}}\n\nBas size bataiye, hum combo bana dete hain 🔥👇",
+"buttons": [],
+"force": true
 }
 }
 JSON
