@@ -501,8 +501,9 @@ function wa_tpl_autosubmit_tick(PDO $pdo, bool $force = false): array
             $id = (int)$r['id']; $have = $by[$id] ?? []; if (!wa_tpl_live($pdo, $r, $have)) continue; $okAny = false; foreach ($have as $w) if (strtoupper((string)$w['status']) === 'APPROVED') $okAny = true;
             foreach ($wabas as $wb) {
                 $w = $have[$wb] ?? null;
-                if (!$w) $todo[] = [$okAny ? 0 : 1, $r, $wb, false];
-                elseif (strtoupper((string)$w['status']) === 'ERROR' && (int)($w['tries'] ?? 0) < 6 && ($w['next_try'] === null || strtotime((string)$w['next_try']) <= $now)) $todo[] = [$okAny ? 0 : 1, $r, $wb, true];
+                $__pri = (strpos((string)($r['extra'] ?? ''), 'restyle_of') !== false || strpos((string)($r['extra'] ?? ''), 'btn_of') !== false || strpos((string)($r['extra'] ?? ''), 'daily_new') !== false) ? -1 : ($okAny ? 0 : 1);   /* owner 29 Nov: the new-style twins / two-button twins / daily messages go first: 4,400 older templates waiting for an account kept the new ones back for hours */
+                if (!$w) $todo[] = [$__pri, $r, $wb, false];
+                elseif (strtoupper((string)$w['status']) === 'ERROR' && (int)($w['tries'] ?? 0) < 6 && ($w['next_try'] === null || strtotime((string)$w['next_try']) <= $now)) $todo[] = [$__pri, $r, $wb, true];
             }
         }
         usort($todo, fn($a, $b) => $a[0] <=> $b[0]);
