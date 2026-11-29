@@ -256,7 +256,9 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
 {
     static $last = 0; if (!$force && time() - $last < 30) return; $last = time();
     try { if (!wsimp_table($pdo)) return; $now = time();
-        foreach ($pdo->query("SELECT l.id, l.phone, l.stage, l.started_at, l.updated_at, l.lane, c.assigned_emp, c.last_in_at, c.last_out_at FROM wa_simple_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.reserved = 1 LIMIT 80")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $cq = $pdo->prepare("SELECT assigned_emp, last_in_at, last_out_at FROM wa_contacts WHERE phone = ?");   // no JOIN: this table and wa_contacts / wa_messages have different collations on the live server (a JOIN on phone fails there)
+        foreach ($pdo->query("SELECT id, phone, stage, started_at, updated_at, lane FROM wa_simple_log WHERE reserved = 1 LIMIT 80")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $cq->execute([(string)$r['phone']]); $r += ($cq->fetch(PDO::FETCH_ASSOC) ?: ['assigned_emp' => 0, 'last_in_at' => null, 'last_out_at' => null]);
             $ph = (string)$r['phone']; $age = $now - strtotime((string)$r['updated_at']); $st = (string)$r['stage']; $lane = (int)$r['lane'] === 1;
             $li = (string)($r['last_in_at'] ?? ''); $lo = (string)($r['last_out_at'] ?? ''); $waits = $li !== '' && ($lo === '' || $lo < $li) && $now - strtotime($li) > 180;   // his message has waited 3+ minutes for any answer (a photo the bot cannot read, a stuck AI, a flow)
             if ((int)$r['assigned_emp'] > 0) wsimp_release($pdo, $ph, 'a person took the chat', false);
@@ -564,8 +566,8 @@ if ($__wsimp === 'wa.simple_cfg') {
 }
 wsimp_refresh($pdo, !empty($_GET['fresh'])); wsimp_sweep($pdo);
 $cfg = wsimp_cfg($pdo); $n = wsimp_counts($pdo); $rows = [];
-try { $q = $pdo->query("SELECT l.*, c.name FROM wa_simple_log l LEFT JOIN wa_contacts c ON c.phone = l.phone ORDER BY l.id DESC LIMIT 60");
-    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $cart = json_decode((string)$r['cart_json'], true); $it = [];
+try { $q = $pdo->query("SELECT * FROM wa_simple_log ORDER BY id DESC LIMIT 60"); $nq = $pdo->prepare("SELECT name FROM wa_contacts WHERE phone = ?");   // no JOIN (different collations on the live server)
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $nq->execute([(string)$r['phone']]); $r['name'] = (string)$nq->fetchColumn(); $cart = json_decode((string)$r['cart_json'], true); $it = [];
         foreach ((array)($cart['items'] ?? []) as $x) $it[] = (string)($x['title'] ?? '') . ' ' . (string)($x['size'] ?? '') . ' × ' . (int)($x['qty'] ?? 1);
         $rows[] = ['id' => (int)$r['id'], 'phone' => (string)$r['phone'], 'name' => (string)($r['name'] ?? ''), 'started' => (string)$r['started_at'], 'updated' => (string)$r['updated_at'], 'stage' => (string)$r['stage'],
             'items' => $it, 'ml' => (int)$r['ml'], 'total' => (int)$r['total'], 'upsell' => (int)$r['upsell'], 'link' => (string)$r['link'], 'order_no' => (string)$r['order_no'], 'order_total' => (int)$r['order_total'], 'why' => (string)$r['why'],
