@@ -36,26 +36,20 @@ jobs:
           grep -c "never given by anyone" "$P"empmanagment/wa.php
           cat > /tmp/v5_check.php <<'PHP'
           <?php
-          /* READ-ONLY live check of the sales lane (#2324). Counts and short staff-side log lines only: no phone numbers, names or customer text. */
-          set_time_limit(100); date_default_timezone_set('Asia/Kolkata');
+          /* READ-ONLY: the BOT's own replies in sales-lane chats (our side only, no customer text; digit runs of 6+ masked) + the bot log lines of those chats. */
+          set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php'; $since = $argv[2];
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(); } catch (Throwable $e) { return [['error' => substr($e->getMessage(), 0, 150)]]; } };
-          echo "now " . date('Y-m-d H:i:s') . " · since $since\n";
-          echo "lane rows (stage, kept, n, Rs): " . json_encode($all("SELECT lane, stage, reserved, COUNT(*) n, SUM(total) rs FROM wa_simple_log GROUP BY lane, stage, reserved")) . "\n";
-          echo "lane why: " . json_encode($all("SELECT why, COUNT(*) n FROM wa_simple_log WHERE why <> '' GROUP BY why ORDER BY n DESC LIMIT 10"), JSON_UNESCAPED_UNICODE) . "\n";
-          echo "lane timeline (minutes after the deploy: kept → last update, stage): " . json_encode(array_map(function ($r) use ($since) { return [round((strtotime($r['started_at']) - strtotime($since)) / 60), round((strtotime($r['updated_at']) - strtotime($since)) / 60), $r['stage'], (int)$r['reserved'], (int)$r['total']]; }, $all("SELECT started_at, updated_at, stage, reserved, total FROM wa_simple_log WHERE lane = 1 ORDER BY id"))) . "\n";
-          $ph = array_column($all("SELECT phone FROM wa_simple_log WHERE lane = 1"), 'phone'); $agg = ['chats' => count($ph), 'bot_msgs' => 0, 'promo_list' => 0, 'carts' => 0, 'links' => 0, 'cust_msgs' => 0, 'waiting_now' => 0, 'last_is_media' => 0, 'salesperson_msgs' => 0];
-          $mq = $d->prepare("SELECT dir, who, mtype, body FROM wa_messages WHERE phone = ? AND ts >= ? ORDER BY id"); $cq = $d->prepare("SELECT last_in_at, last_out_at, assigned_emp FROM wa_contacts WHERE phone = ?");
-          foreach ($ph as $p) { $mq->execute([$p, $since]); $last = null; foreach ($mq->fetchAll() as $x) { if ($x['dir'] === 'in') { $agg['cust_msgs']++; $last = $x; } elseif ($x['dir'] === 'out') { if ($x['who'] === 'bot') { $agg['bot_msgs']++; if (stripos($x['body'], 'promotional offer') !== false) $agg['promo_list']++; if (strpos($x['body'], 'Aapka order taiyar') !== false) $agg['carts']++; if (strpos($x['body'], '/o/') !== false) $agg['links']++; } elseif (in_array($x['who'], ['emp', 'person', 'phone'], true)) $agg['salesperson_msgs']++; } }
-              $cq->execute([$p]); $c = $cq->fetch(); if ($c && $c['last_in_at'] && (!$c['last_out_at'] || $c['last_out_at'] < $c['last_in_at'])) $agg['waiting_now']++; if ($last && !in_array($last['mtype'], ['text', 'button', 'interactive'], true)) $agg['last_is_media']++; }
-          echo "lane chats (no JOIN): " . json_encode($agg) . "\n";
-          echo "bot log about the lane / pilot: " . json_encode($all("SELECT at, LEFT(info, 160) i FROM wa_log WHERE at >= ? AND (info LIKE '%sales lane%' OR info LIKE '%Sales lane%' OR info LIKE '%simple orders%') ORDER BY id DESC LIMIT 12", [$since]), JSON_UNESCAPED_UNICODE) . "\n";
-          echo "errors since the deploy (not message status): " . json_encode($all("SELECT kind, LEFT(info, 140) i, COUNT(*) n FROM wa_log WHERE at >= ? AND ok = 0 AND kind NOT IN ('status') GROUP BY kind, LEFT(info, 140) ORDER BY n DESC LIMIT 10", [$since]), JSON_UNESCAPED_UNICODE) . "\n";
-          echo "chats given to salespeople since the deploy: " . json_encode($all("SELECT how, COUNT(*) n FROM wa_assign_log WHERE at >= ? GROUP BY how", [$since])) . " · auto assign last pass: " . substr((string)($all("SELECT setting_value v FROM hrms_settings WHERE setting_key = 'waa_last'")[0]['v'] ?? ''), 0, 300) . "\n";
-          echo "bot answers since the deploy: " . json_encode($all("SELECT COUNT(*) n FROM wa_messages WHERE id > (SELECT MAX(id) - 100000 FROM wa_messages) AND dir = 'out' AND who = 'bot' AND ts >= ?", [$since])) . " · HOT since: " . json_encode($all("SELECT COUNT(*) n FROM wa_contacts WHERE hot_at >= ?", [$since])) . "\n";
-          echo "settings: " . json_encode($all("SELECT setting_key k, LEFT(setting_value, 120) v FROM hrms_settings WHERE setting_key LIKE 'wsimp_%'")) . "\n";
+          $ph = array_column($d->query("SELECT phone FROM wa_simple_log WHERE lane = 1 ORDER BY id DESC LIMIT 20")->fetchAll(), 'phone');
+          $mq = $d->prepare("SELECT ts, who, mtype, LEFT(body, 700) b FROM wa_messages WHERE phone = ? AND dir = 'out' AND who IN ('bot','offer','flow','auto') AND ts >= ? ORDER BY id");
+          $i = 0; foreach ($ph as $p) { $i++; $mq->execute([$p, $since]); $rows = $mq->fetchAll(); if (!$rows) continue; echo "--- lane chat #$i\n";
+              foreach ($rows as $r) echo '  [' . substr($r['ts'], 11, 5) . ' ' . $r['who'] . '] ' . preg_replace('/\d{6,}/', '######', str_replace("\n", ' / ', (string)$r['b'])) . "\n"; }
+          echo "--- bot log for lane chats (why):\n";
+          $lq = $d->prepare("SELECT at, kind, ok, LEFT(info, 200) i FROM wa_log WHERE at >= ? AND info LIKE ? ORDER BY id DESC LIMIT 4");
+          foreach (array_slice($ph, 0, 20) as $j => $p) { $lq->execute([$since, $p . '%']); foreach ($lq->fetchAll() as $r) echo '  #' . ($j + 1) . ' ' . substr($r['at'], 11, 5) . ' ' . $r['kind'] . ' ok=' . $r['ok'] . ' ' . preg_replace('/^\d+/', '', (string)$r['i']) . "\n"; }
+          $wq = $d->prepare("SELECT k, LEFT(v, 220) v FROM wq_meta WHERE k = ?");
+          foreach (array_slice($ph, 0, 20) as $j => $p) { $wq->execute(['brainwhy:' . $p]); $r = $wq->fetch(); if ($r) echo '  brainwhy #' . ($j + 1) . ': ' . $r['v'] . "\n"; }
           PHP
-          timeout 90 php /tmp/v5_check.php "$P" "$S"; rm -f /tmp/v5_check.php
+          timeout 50 php /tmp/v5_check.php "$P" "$S"; rm -f /tmp/v5_check.php
           REMOTE
