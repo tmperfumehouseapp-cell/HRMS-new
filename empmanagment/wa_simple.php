@@ -445,22 +445,24 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. CONVINCE FIRST like our salespeople when he says no / costly: value per bottle on the combo, freshly made after the order, the longevity hours, our reviews, tracking in 72 h — then step down. When he is about to leave ('nahi chahiye', 'bahut costly', 'baad me'), you may jump straight to the final best price below (our salespeople's own deal prices), no need to go column by column. LAST CONVINCER (owner, 29 Nov 22:35): when he still says no at the final price, do NOT go lower — offer 1 × 20 ml perfume FREE with his combo (pick one of the list for him) and write it in the CART line as 'FREE <perfume name> 20ml x1' (it goes into his cart at Rs 0; at most one free bottle). When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
         . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'. Use our salespeople's own lines (their most used, 29 Nov): 'Do you already have a perfume in mind, or can I suggest you?' and, when you do not know it yet, 'Sir/Ma'am do you want perfumes for men or women? Please let me know so I can suggest you best perfumes ☺🙏🏻'. The size-wise COMBOS price list (20 ml / 50 ml / 100 ml) is sent by the system as its own message right after your first reply: do not write that list yourself, just refer to it ('upar combo list bheji hai')."
         . " (4c) Keep each reply short like them: 1-3 lines plus the list; once he picks a size or quantity, close at once: 'Done kar du sir?' / 'Kitne kar du sir?'."
-        . " (4d) FROM THE 188 CHATS OUR SALESPEOPLE CLOSED ON 29 NOV — do it their way: when he has not said a size, ask exactly 'How much ML perfumes you are looking for sir — 20ml, 50ml ya 100ml?'; give the price per quantity in one short line ('10 × 20 ml = ₹2,200'); COD (85 % of their closed chats talk about it) — answer exactly: 'Yes sir, COD available hai — order confirm karne ke liye 35% amount advance dena hota hai, baaki delivery par (COD par ₹100 courier charge). Prepaid order par delivery FREE 🚚'; delivery: 'Every perfume is freshly made after your order — tracking number within 72 hours, delivery within 7 days after dispatch (about 10 days in total)'; 6 in 10 of their buyers bargain: follow the price ladder (4) and say 'Offer price he sir'. PICK FOR HIM like they do ('Yes best', 'Creed aventus', 'Okk done', 'check out link share kar deta hu'): as soon as he has given a size, a quantity or a type (men / women, fresh / sweet, party / daily) — or asks you to suggest — choose the perfumes yourself from the list above (fitting men / women and his taste; a perfume he named stays in), and answer in ONE line like 'Sir aapke liye ye 5 best rahenge: 1. … 2. … = ₹2,750 (offer price). Done kar du? Checkout link bhej du?' — do not ask him to name them again. ONE question per message, never two or three in the same message. When the same combo has two prices in the chat (our offer message and the COMBOS list), quote the LOWER one (it is ours). When he has chosen, ask 'Can I share u checkout link?' and on his yes end with the CART line. Close with our salespeople's own questions: 'Done kar du sir?', 'Order confirm kar du sir?', 'Kar du order sir?', 'Can I share u checkout link?'. HIS YES comes in many forms (29 Nov, 1,619 closing moments of our salespeople): 'ok', 'yes', 'okay', '👍', 'done', 'ha / haa', 'okk', 'k', 'sure', 'i want to order', 'order karna hai', 'le lunga', his payment way ('cod', 'prepaid', 'cash on delivery' - he is choosing how to pay), or his name and address - each of them after you named the combo and its price IS his yes. When he himself says 'order bana do / kar do / done / haan / link bhejo' or any of these, and the perfumes, sizes and price are clear, do NOT ask again: write 'Okk done sir 👍' and end with the CART line at once — the system sends the cart summary and the checkout link together (one confirmation, like our salespeople). If he asks for a UPI id / GPay / PhonePe number / QR / bank account: 'Sir, checkout link par hi UPI / GPay / PhonePe / card se payment ho jata hai (ya COD choose kar sakte hain) — payment hote hi order confirm ho jata hai ✅' — never give a UPI id, QR or account yourself; the link takes the payment and confirms the order by itself."
+        . " (4d) FROM THE 188 CHATS OUR SALESPEOPLE CLOSED ON 29 NOV — do it their way: when he has not said a size, ask exactly 'How much ML perfumes you are looking for sir — 20ml, 50ml ya 100ml?'; give the price per quantity in one short line ('10 × 20 ml = ₹2,200'); COD (85 % of their closed chats talk about it) — answer exactly: 'Yes sir, COD available hai — order confirm karne ke liye 35% amount advance dena hota hai, baaki delivery par (COD par ₹100 courier charge). Prepaid order par delivery FREE 🚚'; delivery: 'Every perfume is freshly made after your order — tracking number within 72 hours, delivery within 7 days after dispatch (about 10 days in total)'; 6 in 10 of their buyers bargain: follow the price ladder (4) and say 'Offer price he sir'. PICK FOR HIM like they do ('Yes best', 'Creed aventus', 'Okk done', 'check out link share kar deta hu'): as soon as he has given a size, a quantity or a type (men / women, fresh / sweet, party / daily) — or asks you to suggest — choose the perfumes yourself from the list above (fitting men / women and his taste; a perfume he named stays in), and answer in ONE line like 'Sir aapke liye ye 5 best rahenge: 1. … 2. … = ₹2,750 (offer price). Done kar du? Checkout link bhej du?' — do not ask him to name them again. ONE question per message, never two or three in the same message. When the same combo has two prices in the chat (our offer message and the COMBOS list), quote the LOWER one (it is ours). START THE CART THE WAY OUR SALESPEOPLE DO (464 orders of 28-29 Nov: 447 of them got the link with NO 'shall I send the link?' question, only 4 saw a summary first): as soon as he has CHOSEN — perfume names, numbers from our list, or he lets you pick ('aap select karo', 'suggest karo', 'koi bhi', 'best wale') — AND the size is clear AND our side already said the price of that combo AND his last message is not a question, a bargain, a doubt or 'baad me': do NOT ask 'link bhej du?' — write 'Okk done sir 👍 Aapka checkout link bana raha hun' and end with the CART line (quantity 1 each unless he said more). He changes something after the link (6 in 10 of their buyers do)? Agree on it and end with a NEW CART line: a new link follows. Close with our salespeople's own questions: 'Done kar du sir?', 'Order confirm kar du sir?', 'Kar du order sir?', 'Can I share u checkout link?'. HIS YES comes in many forms (29 Nov, 1,619 closing moments of our salespeople): 'ok', 'yes', 'okay', '👍', 'done', 'ha / haa', 'okk', 'k', 'sure', 'i want to order', 'order karna hai', 'le lunga', his payment way ('cod', 'prepaid', 'cash on delivery' - he is choosing how to pay), or his name and address - each of them after you named the combo and its price IS his yes. When he himself says 'order bana do / kar do / done / haan / link bhejo' or any of these, and the perfumes, sizes and price are clear, do NOT ask again: write 'Okk done sir 👍' and end with the CART line at once — the system sends the cart summary and the checkout link together (one confirmation, like our salespeople). If he asks for a UPI id / GPay / PhonePe number / QR / bank account: 'Sir, checkout link par hi UPI / GPay / PhonePe / card se payment ho jata hai (ya COD choose kar sakte hain) — payment hote hi order confirm ho jata hai ✅' — never give a UPI id, QR or account yourself; the link takes the payment and confirms the order by itself."
         . " (5) Advice: recommend from the list above with its longevity hours; every perfume is freshly made after the order."
-        . " (6) CLOSING — when he has clearly agreed on the perfume NAMES, the size, the quantity and the price: do NOT ask for his name, address, pincode or payment (the checkout link does that). Write one short line like 'Perfect sir 👍 aapka order bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
+        . " (6) CLOSING — when he has chosen the perfumes (or let you pick them) and the size, and the price of that combo is in the chat without his objection: do NOT ask for his name, address, pincode or payment (the checkout link does that) and do NOT ask whether to send the link. Write one short line like 'Okk done sir 👍 aapka checkout link bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
         . " (7) PHOTOS AND VOICE NOTES are read for you: they appear in the chat as '[photo] …' / '[voice note] …'. Answer them like our salespeople: a perfume photo or screenshot → name the perfume from our catalogue (the note says which of ours it matches) or, when we do not have it, suggest our closest perfume from the list, with the combo price; a list of perfumes → treat it as his choice; a voice note → answer what he said. Set handoff = true only for a payment screenshot, a parcel / damaged product photo, a complaint, a delivery / order-status question or a call request (a complaint or a damaged parcel becomes a complaint ticket the system raises itself and tells him the number — never promise a refund or a replacement yourself)."
+        . wsimp_lane_combo_note($pdo, $key)
         . ((string)$h['stage'] === 'link' ? " (8) THE CHECKOUT LINK IS ALREADY SENT (" . wsimp_rs((float)$h['total']) . "): help him place the order on it (the link asks for the address and the payment; it works 72 hours). If he wants other perfumes / sizes, agree on the new cart and end with a new CART line (a new link follows). Never ask for his address or payment here." : '');
 }
 /** 🔔 The lane's follow-up brief (the bot's follow-up ladder, wag_bot_followup, steps 1-10 after he went silent): like our salespeople, never the same message twice. */
 function wsimp_lane_fu_note(int $step): string
 {
-    $s = max(1, $step);
-    return " LANE FOLLOW-UP STEP " . $s . " OF 10: he went silent after our last message. Write ONE short follow-up (2-4 lines) the way our best salespeople do: never repeat or rephrase our last message; give him a reason to answer now — "
-        . ($s <= 2 ? "if he has not named perfumes, the short numbered list (top 5 of the list above with hours) and 'just reply with the numbers'; else his combo with its price and 'shall I make the order?'"
-        : ($s <= 4 ? "one benefit (freshly made after the order, long-lasting hours from the list) or the next bigger combo that gives him better value per bottle, and one easy question"
-        : ($s === 5 ? "a SPECIAL PRICE for him: quote his combo ONE chart column lower than the last price we gave (never under the final best price), and ask 'kar dun order?'"
-        : "a short friendly nudge (a different angle every time: popular choice, gifting, the combo saves per bottle), and one easy yes / no question"))) . ". No CART line in a follow-up.";
+    $s = max(1, min(5, $step));
+    return " LANE FOLLOW-UP " . $s . " OF 5 (our salespeople's rhythm: about 15 min, 45 min, 3 h, 8 h and the next day): he went silent after our last message. Write ONE short follow-up (2-5 lines) the way our best salespeople do; never repeat or rephrase our last message — "
+        . ($s <= 2 ? "PICK FOR HIM like they do ('Ye 5 kar du 2750/- me'): if he has not named perfumes, choose them yourself for HIS COMBO (7b) from the list above (men / women as he said) and write 'Sir aapke liye ye … best rahenge: 1. … 2. … = <his combo price> (offer price). Done kar du sir?'; if he named them, his combo with its price and 'Done kar du sir?'. Never ask him again which perfumes he wants"
+        : "a SPECIAL PRICE for him: HIS COMBO (7b) ONE chart column lower than the last price we gave (never under the final best price), say it is a special price only for him, and ask 'Kar du order sir?'")
+        . ". Never a bigger combo than his. No CART line in a follow-up.";
 }
+/** The lane's follow-up ladder (seconds after his last message): our salespeople follow up 3-5 times a day, not 10 times (live 29 Nov: the bot sent 4-5 follow-ups in 20 minutes). */
+function wsimp_lane_steps(): array { return [900, 2700, 10800, 28800, 64800]; }
 /** The AI's reply ends with "CART: ... = total": check it against the website and the chart, then show the cart (summary + ✅). Returns [code, text]: 1 = summary sent, 2 = handed over, 0 = no valid cart (text = the reply without the CART line). */
 function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text): array
 {
@@ -490,12 +492,18 @@ function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text
         $ok = $chart !== null && ($total === $chart || (isset($cells[$total]) && $said) || ($said && $__fp && $total >= $__fp));   // an amount our own offer gave (Black Friday 5 x 50 ml ₹2,750 ...) is honoured when it is not under the 2.8% floor
         if (!$ok) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: total ' . $total . ' is not this chat\'s chart price for ' . $ml . ' ml (' . (int)$chart . ')'); return [0, $clean]; }
         [$pr, $why] = wsimp_price($pdo, $key, $c, $items, $total); if (!$pr) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: ' . $why); return [0, $clean]; }
-        $direct = wsimp_answer((string)($m['body'] ?? '')) === 'yes' || (bool)preg_match('/(order|cart|link)\s*(bana|kar|kr|bhej|de|send|confirm)|bana\s*do|kar\s*do|kr\s*do|kardo|bhej\s*do|book\s*kar|confirm/iu', (string)($m['body'] ?? ''));   // he already said yes / "order bana do": no second ✅
+        $__lb = (string)($m['body'] ?? ''); $direct = wsimp_answer($__lb) === 'yes' || (bool)preg_match('/(order|cart|link)\s*(bana|kar|kr|bhej|de|send|confirm)|bana\s*do|kar\s*do|kr\s*do|kardo|bhej\s*do|book\s*kar|confirm/iu', $__lb) || !wsimp_lane_holdback($__lb);   // our salespeople start the cart as soon as he chose (447 of 464 orders, 28-29 Nov: no 'shall I send the link?'): the link at once; only while he still bargains / asks / doubts, the summary with ✅ first
         $r = wsimp_send_summary($pdo, $c, $key, $m, $items, $pr, (int)$h['id'], false, $cfg, true, $direct);
         return [$r, $clean];
     } catch (Throwable $e) { error_log('wsimp_lane_cart: ' . $e->getMessage()); return [0, $clean]; }
 }
 
+/** His message still holds the order back (a question, a bargain, a doubt, 'later'): the cart is shown with ✅ first instead of the link at once. */
+function wsimp_lane_holdback(string $t): bool
+{
+    $t = mb_strtolower(trim($t)); if ($t === '') return true;
+    return (bool)preg_match('/\?|(?:^|[^\p{L}])(?:kya|kyaa|kitna|kitne|kitni|kab|kaise|kaisa|kyu|kyun|kyon|kaun|kon|which|what|how|why|when)(?![\p{L}])|kam\s*(?:kar|kr|ho|do|hoga|ho sakta)|thoda kam|discount|costly|mehe?n?ga|mahe?n?ga|mehngi|expensive|zyada|jyada|best price|last price|final price|budget|sasta|cheap|baad me|bad me|baad mein|later|soch|abhi nahi|not now|nahi chahiye|original|fake|duplicate|quality|lasting|wait/u', $t);
+}
 /** 📷🎤 A photo / sticker / voice note in a sales-lane chat, read by the AI ONCE (kept per message in wq_meta 'mnote:<id>'): a short English note the lane bot
  *  answers from ('' = nothing readable: the chat then goes to a person after 3 minutes, as before). Photos: Claude (vision); voice notes: Gemini (audio). */
 function wsimp_media_note(PDO $pdo, array $m): string
@@ -591,10 +599,13 @@ function wsimp_lane_nudge(PDO $pdo): int
 /** 🔢 Our salespeople send the numbered list until the customer has named his perfumes; the AI often only asked "kaunsa perfume chahiye?" (live 29 Nov 19:27-19:58,
  *  none of 9 lane replies had the list). A lane reply in the talking stage gets the list (top 5 with hours) + "reply with the numbers" when: it has no numbered list,
  *  he has named no perfume of ours, and none of our last 6 messages showed one. */
-function wsimp_lane_list_fix(PDO $pdo, string $key, string $text): string
+function wsimp_lane_list_fix(PDO $pdo, string $key, string $text, bool $fu = false): string
 {
     try {
-        $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1 || (string)$h['stage'] !== 'reserved' || trim($text) === '') return $text;
+        $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1 || trim($text) === '') return $text;
+        $text = wsimp_lane_clean($text);   // no 'WhatsApp link', no 'the team will confirm', no 'the system sends' (live 29 Nov)
+        if ((string)$h['stage'] !== 'reserved') return $text;
+        $text = wsimp_lane_pick_fix($pdo, $key, $text, $fu);   // 🎯 he told us enough: the bot picks his perfumes like our salespeople, it does not ask 'kaunse perfumes?' again
         $isList = function ($t) { return (bool)preg_match('/(^|\n)\s*(?:1[.)]|1\x{FE0F}?\x{20E3})\s*\S[^\n]*\n\s*(?:2[.)]|2\x{FE0F}?\x{20E3})/u', (string)$t); };
         if ($isList($text)) return $text;
         $rows = wsimp_rows($pdo, $key); $ours = 0; $cust = '';
@@ -603,6 +614,99 @@ function wsimp_lane_list_fix(PDO $pdo, string $key, string $text): string
         if (trim($cust) !== '' && function_exists('wa_prod_find_named') && wa_prod_find_named($pdo, $cust, 1)) return $text;   // he named a perfume of ours: the list is not needed
         $l = ''; foreach (array_slice(wsimp_lane_list($pdo), 0, 5) as $i => $x) $l .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n"; if ($l === '') return $text;
         return rtrim($text) . "\n\n✨ Hamare best-selling perfumes:\n" . $l . "\nBas pasand ke number reply kar dijiye (jaise: 1, 3, 5) 😊";
+    } catch (Throwable $e) { return $text; }
+}
+/** 🧹 Sentences a salesperson never says (live lane chats, 29 Nov): offers 'on our WhatsApp link' (there is none), 'the team will confirm the price / talk to you'
+ *  (the bot has the full chart), 'the system is sending a picture'. Each such sentence is dropped; the text is kept as it was when nothing else would remain. */
+function wsimp_lane_clean(string $text): string
+{
+    $bad = '/whats\s?app\s+link|(?:team|management|senior)\s+(?:se\s+)?(?:confirm|check|baat|poochh|puchh)|(?:team|hamari team)\s+(?:aapse|aap se)\s+(?:seedha\s+)?baat|\bsystem\b/iu';
+    if (!preg_match($bad, $text)) return $text;
+    $out = [];
+    foreach (preg_split('/(\n)/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) as $part) {
+        if ($part === "\n") { $out[] = $part; continue; }
+        $sent = preg_split('/(?<=[.!?।])\s+/u', $part); $keep = [];
+        foreach ($sent as $x) if (!preg_match($bad, $x)) $keep[] = $x;
+        $out[] = implode(' ', $keep); }
+    $r = trim((string)preg_replace("/\n{3,}/u", "\n\n", implode('', $out)));
+    return mb_strlen($r) >= 12 ? $r : $text;
+}
+/** The combo on the table in this lane chat: what HE asked ('5 x 50 ml', '50 ml 3 bottle'), else the combo of OUR offer message, else his size with our usual
+ *  start combo (20 ml × 8, 50 ml × 5, 100 ml × 3). price = the last amount our side wrote for that total ml, else this chat's chart price. null = nothing known.
+ *  (live 29 Nov: with nothing to go by, the follow-ups took the LAST row of our COMBOS list — '20 x 20 ml Rs 4,140', '10 x 50 ml Rs 5,010' — and asked again which perfumes) */
+function wsimp_lane_his_combo(PDO $pdo, string $key, ?array $rows = null): ?array
+{
+    try {
+        $rows = $rows ?? wsimp_rows($pdo, $key); $qty = 0; $ml = 0; $from = '';
+        $msgs = []; foreach ($rows as $x) $msgs[] = ['who' => (string)$x['dir'] === 'in' ? 'customer' : 'bot', 'text' => (string)$x['body']];
+        $rq = function_exists('wag_ml_request') ? wag_ml_request($msgs) : null;
+        if (!$rq) foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] !== 'in' || (string)$x['mtype'] !== 'text') continue; $t = mb_strtolower(str_replace(['×', '✕'], 'x', (string)$x['body']));   // his own words: '5 x 50 ml', '50 ml 3 bottle', '2 bottle 100 ml', '50 ml'
+            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:x|\*|bottles?\s*(?:of)?|btl|pcs|pieces?)\s*(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
+            if (preg_match('/(?<![\d.])(\d{2,3})\s*ml\D{0,14}?(?<!\d)(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)\b/u', $t, $mm)) { $rq = ['qty' => (int)$mm[2], 'ml' => (int)$mm[1]]; break; }
+            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)\D{0,14}?(?<!\d)(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
+            if (preg_match('/(?<![\d.])(10|20|30|50|100)\s*ml\b/u', $t, $mm)) { $rq = ['qty' => 1, 'ml' => (int)$mm[1]]; break; } }
+        if ($rq && (int)$rq['qty'] >= 2) { $qty = (int)$rq['qty']; $ml = (int)$rq['ml']; $from = 'he asked'; } elseif ($rq) $ml = (int)$rq['ml'];
+        if (!$qty) foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] !== 'out' || !in_array((string)$x['who'], ['offer', 'campaign', 'flow', 'followup'], true)) continue;
+            if (preg_match('/(?<![\d.])(\d{1,2})\s*[x×]\s*(\d{2,3})\s*ml/u', (string)$x['body'], $mm) && (!$ml || (int)$mm[2] === $ml)) { $qty = (int)$mm[1]; $ml = (int)$mm[2]; $from = 'our offer'; break; } }
+        if (!$qty && $ml > 0) { $qty = $ml <= 20 ? 8 : ($ml <= 50 ? 5 : 3); $from = 'his size'; }
+        if ($qty < 1 || $ml < 10 || $qty * $ml > 2000) return null;
+        $tot = $qty * $ml; $fl = (int)(wsimp_floor_price($pdo, $tot) ?? 0); $said = [];   // the LOWEST amount our side wrote for this combo (our offer ₹2,750 beats the COMBOS row ₹2,940)
+        foreach ($rows as $x) { if ((string)$x['dir'] !== 'out') continue; $b = str_replace(',', '', (string)$x['body']);
+            foreach (['/(?<![\d.])' . $qty . '\s*[x×]\s*' . $ml . '\s*ml[^₹]{0,45}?(?:₹|rs\.?)\s*(\d{3,5})/iu', '/\(\s*' . $tot . '\s*ml\s*\)[^₹]{0,30}?(?:₹|rs\.?)\s*(\d{3,5})/iu', '/(?<![\d.])' . $tot . '\s*ml\s*(?:—|-|:|=)?\s*(?:₹|rs\.?)\s*(\d{3,5})/iu'] as $re)
+                if (preg_match_all($re, $b, $pm)) foreach ($pm[1] as $v) { $v = (int)$v; if ($v >= max(300, $fl)) $said[] = $v; } }
+        $price = $said ? min($said) : (int)(wsimp_chart($pdo, $key, $tot) ?? 0);
+        if ($price <= 0 || ($fl && $price < $fl)) return null;
+        return ['qty' => $qty, 'ml' => $ml, 'total' => $tot, 'price' => $price, 'from' => $from];
+    } catch (Throwable $e) { return null; }
+}
+/** The combo line for the playbook: his combo and its price, and never a bigger combo he did not ask for. */
+function wsimp_lane_combo_note(PDO $pdo, string $key): string
+{
+    $hc = wsimp_lane_his_combo($pdo, $key); if (!$hc) return '';
+    return " (7b) HIS COMBO NOW (" . $hc['from'] . "): " . $hc['qty'] . " x " . $hc['ml'] . " ml (" . $hc['total'] . " ml) = " . wsimp_rs($hc['price']) . ". Talk about THIS combo and THIS price. Never switch him to a bigger combo he did not ask for — the last rows of our COMBOS list are NOT his choice. Once our list was shown (or he gave a size / quantity / type, or asks you to suggest) and he has still not named perfumes, PICK " . $hc['qty'] . " for him from the list (men / women as he said) and write them with this price: 'Sir aapke liye ye " . $hc['qty'] . " best rahenge: 1. … 2. … = " . wsimp_rs($hc['price']) . " (offer price). Done kar du sir?' — never ask 'kaunse perfumes lena chahoge?' again.";
+}
+/** Our best sellers for him ($n names): women / men as he said (wa_prod.gender), the lane list order; [[name, longevity], ...]. */
+function wsimp_lane_pick_names(PDO $pdo, int $n, string $for): array
+{
+    $all = wsimp_lane_list($pdo); if ($for === '') return array_slice($all, 0, $n);
+    $want = []; try { $q = $pdo->query("SELECT name, gender FROM wa_prod WHERE active = 1 AND kind = 'perfume' AND name <> ''"); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $want[mb_strtolower(trim((string)$r['name']))] = mb_strtolower(trim((string)$r['gender'])); } catch (Throwable $e) { }
+    $ok = function ($g) use ($for) { if ($g === '' || strpos($g, 'uni') === 0) return true; return $for === 'women' ? (bool)preg_match('/^(w|f|lad|her)/u', $g) : (bool)preg_match('/^(m(?!ix)|him|gent)/u', $g); };
+    $pick = []; foreach ($all as $x) if ($ok($want[mb_strtolower($x[0])] ?? '')) $pick[] = $x;
+    if (count($pick) < $n) { try { $q = $pdo->query("SELECT name, longevity, gender FROM wa_prod WHERE active = 1 AND kind = 'perfume' AND name <> '' ORDER BY COALESCE(units_90d, 0) DESC, units_sold DESC LIMIT 80");
+        $have = []; foreach ($pick as $x) $have[mb_strtolower($x[0])] = 1;
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (count($pick) >= $n) break; $nm = trim((string)$r['name']); $lg = trim((string)$r['longevity']); if (isset($have[mb_strtolower($nm)]) || !preg_match('/\d/', $lg) || !$ok(mb_strtolower(trim((string)$r['gender'])))) continue; if (function_exists('wa_prod_small') && wa_prod_small(['name' => $nm, 'kind' => 'perfume'])) continue; $pick[] = [$nm, $lg]; $have[mb_strtolower($nm)] = 1; } } catch (Throwable $e) { } }
+    return array_slice($pick, 0, $n);
+}
+/** 🎯 PICK FOR HIM (owner, 29 Nov: "what would a salesperson do that the bot does not"): in 20+ live lane chats the bot asked 'kaunse perfumes lena chahoge?'
+ *  3-7 times and the customer went silent; our salespeople pick them ('Ye 5 kar du 2750/- me', 'Sir aapko me suggest kardu perfume'). When the reply asks
+ *  which perfumes AGAIN (our side asked before) or after he already gave a size / quantity / type, or a follow-up quotes a bigger combo he never asked for,
+ *  the question becomes the pick: his combo, our best sellers for him, its price and 'Done kar du sir?'. The text is unchanged when he named perfumes. */
+function wsimp_lane_pick_fix(PDO $pdo, string $key, string $text, bool $fu = false): string
+{
+    try {
+        $askRe = '/[^\n.!?]*\b(?:kaun\s?s[aei]|kaunse|konse|konsa|kon\s?s[aei]|which)\b[^\n.!?]{0,40}\bperfumes?\b[^\n.!?]*[?.!]?/iu';
+        $rows = wsimp_rows($pdo, $key); $cust = ''; $asked = 0; $told = false; $for = '';
+        foreach ($rows as $x) { $b = (string)$x['body'];
+            if ((string)$x['dir'] === 'in') { if ((string)$x['mtype'] !== 'text') continue; $cust .= ' ' . $b; $l = mb_strtolower($b);
+                if (preg_match('/(?<![0-9])(10|20|50|100)\s?ml\b|\b\d{1,2}\s*(?:x|bottles?|pcs|piece|perfumes?)\b|\b(?:men|male|gents|boys?|women|female|ladies|girls?|fresh|sweet|strong|woody|daily|office|party|college|gift|suggest|recommend|aap\s*(?:batao|bataiye|select|choose|dekh)|koi bhi|best wal[ae]|aapki marzi)\b/u', $l)) $told = true;
+                if (preg_match('/\b(women|female|ladies|girls?|wife|her|mummy|sister|girlfriend)\b/u', $l)) $for = 'women'; elseif (preg_match('/\b(men|male|gents|boys?|husband|him|papa|brother|boyfriend)\b/u', $l)) $for = 'men';
+                continue; }
+            if (preg_match($askRe, $b)) $asked++; }
+        if (!function_exists('wa_prod_find_named') && is_file(__DIR__ . '/wa_prod.php')) { try { require_once __DIR__ . '/wa_prod.php'; } catch (Throwable $e) { } }
+        if (trim($cust) !== '' && function_exists('wa_prod_find_named') && wa_prod_find_named($pdo, $cust, 1)) return $text;   // he named a perfume of ours: his choice, not ours
+        foreach ($rows as $x) if ((string)$x['dir'] === 'in' && preg_match('/^\s*(?:no\.?\s*)?\d{1,2}(?:\s*(?:,|&|\/|-|\.|and|aur|or|\s)\s*\d{1,2})*\s*(?:no\.?|number|wala|wali)?\s*$|(?:^|\s)\d{1,2}\s*(?:,|&|and|aur)\s*\d{1,2}(?:\s|,|$)/iu', trim((string)$x['body']))) return $text;   // he answered with numbers of our list: his choice
+        $hc = wsimp_lane_his_combo($pdo, $key, $rows); if (!$hc || $hc['qty'] > 10) return $text;
+        $big = false; if ($fu && preg_match_all('/(?<![\d.])(\d{1,2})\s*[x×]\s*(\d{2,3})\s*ml/u', $text, $pp, PREG_SET_ORDER)) foreach ($pp as $p0) if ((int)$p0[1] * (int)$p0[2] > $hc['total'] && !preg_match('/(?<![\d.])' . (int)$p0[1] . '\s*[x×*]\s*' . (int)$p0[2] . '|' . ((int)$p0[1] * (int)$p0[2]) . '\s*ml/u', mb_strtolower($cust))) $big = true;
+        $ask = (bool)preg_match($askRe, $text);
+        if (!$big && !($ask && ($asked >= 1 || $told))) return $text;
+        $names = wsimp_lane_pick_names($pdo, $hc['qty'], $for); if (count($names) < $hc['qty']) return $text;
+        $l = ''; foreach ($names as $i => $x) $l .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n";
+        $pick = "Sir aapke liye ye " . count($names) . " best rahenge 👇\n" . $l . "\n*" . $hc['qty'] . " × " . $hc['ml'] . " ml = " . wsimp_rs($hc['price']) . "* (offer price) 🎁\n\nDone kar du sir? Checkout link bana deta hun 😊";
+        if ($big) return $pick;   // a follow-up that jumped to a bigger combo: his own combo instead
+        $keep = [];   // what stays of the reply: not the question, not its own price line, not a list (the pick carries his combo, its price and the names)
+        foreach (preg_split('/\n/u', (string)preg_replace($askRe, '', $text)) as $ln) { if (preg_match('/(?:₹|rs\.?)\s*[\d,]{3,6}|^\s*\d{1,2}[.)]\s|best-selling|perfumes?\s*:|number|numbers/iu', $ln)) continue; $keep[] = $ln; }
+        $rest = trim((string)preg_replace("/\n{3,}/u", "\n\n", implode("\n", $keep)));
+        return ($rest !== '' && mb_strlen($rest) > 8 ? $rest . "\n\n" : '') . $pick;
     } catch (Throwable $e) { return $text; }
 }
 /** The text without the lane's own free-bottle promise (the bot puts that bottle in the cart itself): for the unsafe-reply check of a lane chat. */
@@ -628,14 +732,14 @@ function wsimp_lane_combo_msg(PDO $pdo, string $key, string $reply = ''): string
 }
 /** 🔔 Our salespeople's own follow-up words (their most used follow-ups, 29 Nov: 320 and 255 chats in 3 days; the closed-chat study) for lane follow-up steps 2 (10 min), 6 (2 h), 9 (8 h) and 10 (18 h, the last)
  *  ('' = the AI writes this step). "I will not disturb you again" only near the end (live 21:05 it went at 30 min and more follow-ups came after it). */
-function wsimp_lane_fu_text(int $cnt, array $c): string
+function wsimp_lane_fu_text(int $cnt, array $c, int $liT = 0): string
 {
     $nm = ''; $n0 = trim((string)($c['name'] ?? '')); if ($n0 !== '' && preg_match('/^[\p{L}]{2,14}$/u', ($f = preg_split('/\s+/', $n0)[0]))) $nm = $f;
     $hi = 'Hello ' . ($nm !== '' ? $nm : 'Sir') . '! 😊';
-    if ($cnt === 1) return $hi . "\nKya hua, abhi tak confirmation nahi aaya?\n\nKoi issue ya confusion ho toh bata dijiye, main sort karwa deta hoon 👍\n\nBas perfume confirm kar dijiye ✨\nBataiye, kaunsa perfume confirm karna hai?";
-    if ($cnt === 5) return "Bas ek chhota sa follow-up tha... Agar abhi tak perfume final nahi kiya hai, to bata dijiye. Main aapko best option suggest kar dunga. ✨\n\nReply kar dijiye, main yahin hoon 😊";   // their template (29 Nov study), without the 'special surprise' the bot cannot give
-    if ($cnt === 8) return "Bas ek chhoti si request hai.\n\nAgar aaj reply nahi aaya, to mujhe lagega ki aapne ye opportunity skip kar di. Iske baad main aapko is offer ke liye disturb nahi karunga.\n\nAgar sirf 2 minute mil jaye, to ek \"Haan\" ya \"Nahi\" hi reply kar dijiye. Main aapke reply ka wait kar raha hoon. 🙏";
-    if ($cnt === 9) return "Sir ji *Kal aapko jo offer bataya tha*, yaad hai na?\n\n*Us offer ka aaj last day hai!*\nAgar aapko usi special price mein perfume lena ho toh bas ek message kar dijiyega.\n\nHum aapke response ka wait kar rahe hain! 😊";   // their next-day follow-up (29 Nov study)
+    if ($cnt === 1) return $hi . "\nKya hua, abhi tak confirmation nahi aaya?\n\nKoi issue ya confusion ho toh bata dijiye, main sort karwa deta hoon 👍\n\nBas perfume confirm kar dijiye ✨\nBataiye, kaunsa perfume confirm karna hai?";   // 45 min: their "abhi tak confirmation nahi aaya"
+    if ($cnt === 3) return "Bas ek chhota sa follow-up tha... Agar abhi tak perfume final nahi kiya hai, to bata dijiye. Main aapko best option suggest kar dunga. ✨\n\nReply kar dijiye, main yahin hoon 😊";   // 8 h: their evening follow-up (29 Nov study), without the 'special surprise' the bot cannot give
+    if ($cnt === 4 && $liT > 0 && date('Y-m-d') !== date('Y-m-d', $liT)) return "Sir ji *Kal aapko jo offer bataya tha*, yaad hai na?\n\n*Us offer ka aaj last day hai!*\nAgar aapko usi special price mein perfume lena ho toh bas ek message kar dijiyega.\n\nHum aapke response ka wait kar rahe hain! 😊";   // the next day: their "kal aapko jo offer bataya tha"
+    if ($cnt === 4) return "Bas ek chhoti si request hai.\n\nAgar aaj reply nahi aaya, to mujhe lagega ki aapne ye opportunity skip kar di. Iske baad main aapko is offer ke liye disturb nahi karunga.\n\nAgar sirf 2 minute mil jaye, to ek \"Haan\" ya \"Nahi\" hi reply kar dijiye. Main aapke reply ka wait kar raha hoon. 🙏";
     return '';
 }
 /** 🎫 A COMPLAINT in a sales-lane chat (owner, 29 Nov: "if a complaint comes, raise it yourself, work it 100% on your own"): the bot raises the ticket itself,
