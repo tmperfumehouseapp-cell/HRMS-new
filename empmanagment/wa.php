@@ -772,7 +772,7 @@ function wa_send_text(PDO $pdo, array $c, string $text, string $who, int $empId,
 }
 
 /** A message with up to 3 quick-reply buttons (inside the 24-hour window, free): the customer answers with ONE tap and his tap arrives as a normal text (the button's title). Used by the bot's follow-ups (wording B). Returns [ok, wamid|error]. */
-function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, string $who, int $empId): array
+function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, string $who, int $empId, int $imgLib = 0): array
 {
     if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours()) return [false, 'Quiet hours 03:00-09:00: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
     if ((int)$c['optout'] === 1) return [false, 'This customer opted out.'];
@@ -781,9 +781,12 @@ function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, strin
     if (empty($c['last_in_at']) || strtotime((string)$c['last_in_at']) < time() - 86400) return [false, 'The 24-hour reply window is closed.'];
     $text = mb_substr(trim($text), 0, 1000); $btn = []; foreach (array_slice(array_values($buttons), 0, 3) as $i => $t) $btn[] = ['type' => 'reply', 'reply' => ['id' => 'fu_' . ($i + 1), 'title' => mb_substr((string)$t, 0, 20)]]; if ($text === '' || !$btn) return [false, 'Nothing to send.'];
     $q = $pdo->prepare("SELECT phone_id FROM wa_numbers WHERE id = ?"); $q->execute([(int)$c['last_number_id']]); $pid = (string)$q->fetchColumn(); if ($pid === '') $pid = wa_cfg_val('WA_PHONE_ID'); if ($pid === '') return [false, 'WA_PHONE_ID is missing.'];
-    [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => $text], 'action' => ['buttons' => $btn]]]);
+    $__hdr = null; if ($imgLib > 0) { try { if (!function_exists('wa_lib_row') && is_file(__DIR__ . '/wa_media.php')) require_once __DIR__ . '/wa_media.php'; $__lr = function_exists('wa_lib_row') ? wa_lib_row($pdo, $imgLib) : null; if ($__lr && (string)$__lr['kind'] === 'image') { [$__mid] = wa_lib_media_id($pdo, $__lr, $pid); if ($__mid !== '') $__hdr = ['type' => 'image', 'image' => ['id' => $__mid]]; } } catch (Throwable $e) { $__hdr = null; } }   /* owner 29 Nov: the offer goes with a photo on top (inside the 24-hour window, free) */
+    $__iv = ['type' => 'button', 'body' => ['text' => $text], 'action' => ['buttons' => $btn]]; if ($__hdr) $__iv['header'] = $__hdr;
+    [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => $__iv]);
+    if ($__hdr && ($code < 200 || $code >= 300)) { unset($__iv['header']); $__hdr = null; [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => $__iv]); }   // the photo was refused: the same offer without it
     $wamid = (string)($d['messages'][0]['id'] ?? ''); if ($code < 200 || $code >= 300 || $wamid === '') return [false, wa_err($d)];
-    $now = date('Y-m-d H:i:s'); $shown = $text . "\n▫ " . implode(' · ', array_map(fn($b) => (string)$b['reply']['title'], $btn));
+    $now = date('Y-m-d H:i:s'); $shown = ($__hdr ? "[Photo]\n" : '') . $text . "\n▫ " . implode(' · ', array_map(fn($b) => (string)$b['reply']['title'], $btn));
     $pdo->prepare("INSERT INTO wa_messages (wamid, phone, number_id, dir, mtype, body, status, who, emp_id, ts) VALUES (?, ?, ?, 'out', 'text', ?, 'sent', ?, ?, ?)")->execute([$wamid, $c['phone'], (int)$c['last_number_id'], $shown, $who, $empId, $now]);
     $pdo->prepare("UPDATE wa_contacts SET last_out_at = ? WHERE phone = ?")->execute([$now, $c['phone']]);
     return [true, $wamid];

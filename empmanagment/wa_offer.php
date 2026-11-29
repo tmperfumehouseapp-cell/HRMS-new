@@ -64,11 +64,18 @@ if (!function_exists('wof_run')) {
         return ['kind' => $kind, 'pct' => $pct, 'qty' => $qty, 'ml' => $size, 'price' => $price, 'online' => $onl];
     }
     /** owner 28 Nov 2026 ("why no button to select, 2 options below?"): every offer goes with TWO quick-reply buttons under it (inside the open 24-hour window, so it stays free): "Haan, order karo" / "Dusra size dikhao" (reminder: "Haan, order karo" / "Baad mein"). A tap comes back as his message and the chat bot / salesperson answers it. If the button message cannot be sent, the plain text goes as before. Off: wo_buttons = 0. */
+    /** owner 29 Nov 2026: "the offer goes with the photo": the uploaded photo that fits the combo in the offer text (5 x 50 / 3 x 50 / 160 ml / a size), from the "Needed photos" list; 0 = no photo uploaded for it. Off: wo_photo = 0. */
+    function wof_photo(PDO $pdo, string $body): int
+    {
+        $st = json_decode((string)setting_get($pdo, 'wa_needphoto', ''), true); if (!is_array($st)) return 0; $keys = []; if (preg_match('/(\d+)\s*x\s*(\d+)\s*ml\s*\((\d+)\s*ml\)/iu', $body, $m)) { $q = (int)$m[1]; $ml = (int)$m[2]; $tot = (int)$m[3]; if ($q === 5 && $ml === 50) $keys[] = 'combo5x50'; if ($q === 3 && $ml === 50) $keys[] = 'combo3x50'; if ($tot === 160) $keys[] = 'combo160'; }
+        $keys[] = 'combo160'; $keys[] = 'sizes'; foreach ($keys as $k) if (!empty($st[$k]['lib'])) return (int)$st[$k]['lib']; return 0;
+    }
     function wof_send(PDO $pdo, array $c, string $body, string $kind = 'offer'): array
     {
         if ((string)setting_get($pdo, 'wo_buttons', '1') !== '0' && function_exists('wa_send_buttons')) {
             $btn = $kind === 'follow' ? ['Haan, order karo', 'Baad mein'] : ['Haan, order karo', 'Dusra size dikhao'];
-            try { $r = wa_send_buttons($pdo, $c, $body, $btn, 'offer', 0); if (!empty($r[0])) return $r; } catch (Throwable $e) { }
+            $__img = 0; try { if ((string)setting_get($pdo, 'wo_photo', '1') !== '0' && $kind !== 'follow') $__img = wof_photo($pdo, $body); } catch (Throwable $e) { }
+            try { $r = wa_send_buttons($pdo, $c, $body, $btn, 'offer', 0, $__img); if (!empty($r[0])) return $r; } catch (Throwable $e) { }
         }
         return wa_send_text($pdo, $c, $body, 'offer', 0);
     }
