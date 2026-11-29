@@ -41,7 +41,7 @@ jobs:
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
           $key = function ($n) { $x = preg_replace('/\D+/', '', (string)$n); return strlen($x) > 10 ? substr($x, -10) : $x; };
-          $ord = []; foreach ($d->query("SELECT phone, created_at t, total_price tp FROM shop_orders WHERE created_at >= CURDATE()")->fetchAll() as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), 'website', (int)$o['tp']];
+          $ord = []; foreach ($d->query("SELECT phone, created_at t, total tp FROM shop_orders WHERE created_at >= CURDATE()")->fetchAll() as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), 'website', (int)$o['tp']];
           try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= CURDATE()")->fetchAll() as $o) $ord[$key($o['phone'])][] = [strtotime($o['t']), 'manual', 0]; } catch (Throwable $e) { }
           $asg = $d->prepare("SELECT how, by_emp > 0 p, at FROM wa_assign_log WHERE phone = ? AND at >= ? ORDER BY id LIMIT 1");
           foreach ($d->query("SELECT id, phone, started_at, released_at, stage, reserved, why FROM wa_simple_log WHERE lane = 1 AND started_at >= CURDATE() ORDER BY id")->fetchAll() as $r) {
