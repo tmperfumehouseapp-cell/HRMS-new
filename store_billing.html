@@ -188,6 +188,11 @@
         <div class="row"><input class="sx-in" id="gcIn" placeholder="BD-XXXXXX" maxlength="14" autocomplete="off"><button type="button" class="lnk" id="gcBtn">Check</button></div>
         <div id="gcOut"></div>
       </div>
+      <div class="gcode" style="margin-top:10px">
+        <div class="sx-f">🎁 Flyer FREE 20 ml code <span style="font-weight:600">(the customer got it on WhatsApp after scanning the counter QR)</span> <button type="button" class="lnk" id="flyQr" style="margin-left:6px">🖨 Counter QR poster</button></div>
+        <div class="row"><input class="sx-in" id="flyIn" placeholder="RI-3210" maxlength="16" autocomplete="off"><button type="button" class="lnk" id="flyBtn">Check</button></div>
+        <div id="flyOut"></div>
+      </div>
     </div>
     <div class="sx-card c-src">
       <div class="sx-f" style="margin-bottom:6px">How did the customer find us? <span style="font-weight:600">(optional)</span></div>
@@ -327,6 +332,29 @@
   // BIRTHDAY GIFT: a customer whose birthday is today (saved earlier — or a manager approves), not gifted yet this year, may take one free 50 ml
   const giftOk = (p) => !p.declined && phoneOk(p.phone) && p.bday && p.bday === todayMD() && p.lk && !p.lk.gifted_year && (p.lk.bday === todayMD() || isManager);
   let bv = null;      // the birthday code the customer showed (checked by the server)
+  let fv = null;      // 🎁 the flyer code (ONE 20 ml, ₹0)
+  function renderFly() { $('flyOut').innerHTML = fv ? `<div class="gok">✅ <b>${esc(fv.name || 'Customer')}</b> · ${esc(fv.phone)} · code <b>${esc(fv.code)}</b><br>Scan <b>ONE 20 ml</b> bottle — the bill is <b>₹0</b>. <button type="button" class="lnk" id="flyClear">Remove</button></div>` : ''; }
+  const flyCheck = async () => {
+    const code = $('flyIn').value.trim(); if (!code) { fv = null; renderFly(); refresh(); return; }
+    $('flyBtn').disabled = true;
+    try { const d = await api.post('st_flyer.check', { code }); if (d.ok) { fv = d.claim; $('flyIn').value = fv.code; if (!people[0].phone && !people[0].name) { people[0].name = fv.name || ''; people[0].phone = fv.phone || ''; renderCust(); } renderFly(); refresh(); }
+      else { fv = null; $('flyOut').innerHTML = `<div class="sx-msg bad">${sxi('xc')}<span>${esc(d.error)}</span></div>`; refresh(); } }
+    catch (e) { fv = null; $('flyOut').innerHTML = `<div class="sx-msg bad">${sxi('xc')}<span>${esc(e.message)}</span></div>`; }
+    $('flyBtn').disabled = false;
+  };
+  $('flyBtn').addEventListener('click', flyCheck);
+  $('flyIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); flyCheck(); } });
+  $('flyIn').addEventListener('input', () => { if (fv) { fv = null; renderFly(); refresh(); } });
+  $('flyOut').addEventListener('click', (e) => { if (e.target.id === 'flyClear') { fv = null; $('flyIn').value = ''; renderFly(); refresh(); } });
+  $('flyQr').addEventListener('click', async () => {      // a printable A4 poster with the QR that opens WhatsApp with FREE20
+    try { const d = await api.get('st_flyer.info'); if (!d.link) { toast('Choose the Store WhatsApp number first (Store WhatsApp → Setup).', true); return; }
+      const w = window.open('', '_blank'); if (!w) return;
+      w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>FREE 20 ml</title><style>body{font-family:Arial,sans-serif;text-align:center;margin:0;padding:40px;background:#faf1e2;color:#2b1a10}h1{font-size:54px;margin:10px 0;color:#ff914a;-webkit-text-stroke:2px #2b1a10}p{font-size:24px;margin:8px 0}#q{display:inline-block;padding:18px;background:#fff;border:6px solid #2b1a10;border-radius:24px;margin:24px 0}.s{font-size:18px;color:#6b4a35}</style></head><body>
+        <p style="font-weight:700">TM Perfume House</p><h1>FREE 20 ml</h1><p>Got our ₹500 flyer? Scan with your phone camera</p><div id="q"></div><p style="font-weight:700">Send "FREE20" on WhatsApp → show your code at the counter</p><p class="s">One per mobile number · valid ${d.days} days</p>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script><script>new QRCode(document.getElementById('q'), { text: ${JSON.stringify(d.link)}, width: 360, height: 360, correctLevel: QRCode.CorrectLevel.M }); setTimeout(function () { window.print(); }, 900);<\/script></body></html>`);
+      w.document.close(); } catch (e) { toast(e.message, true); }
+  });
+
   const giftSlots = () => bv ? 1 : people.filter(giftOk).length;
   function renderGc() {
     $('gcOut').innerHTML = bv ? `<div class="gok">✅ <b>${esc(bv.name || 'Customer')}</b> · birthday ${esc(bv.birthday)} · code <b>${esc(bv.code)}</b> valid till ${esc(new Date(bv.valid_to + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}<br>Free <b>50 ml</b> — scan the 50 ml bottle and tap “🎁 gift?”. <button type="button" class="x" id="gcClear" style="margin-left:6px">Remove</button></div>` : '';
@@ -407,7 +435,7 @@
   }
   $('prices').addEventListener('click', (e) => { const c = e.target.closest('[data-c]'); if (!c) return; pickedCol = +c.dataset.c; renderQuote(); });
   $('disc').addEventListener('input', () => { if (+$('disc').value < 0) $('disc').value = 0; });      // a discount can never be below 0 (a minus would raise the bill)
-  const total = () => Math.max(0, listPrice() - (Math.max(0, +$('disc').value || 0)));
+  const total = () => fv ? 0 : Math.max(0, listPrice() - (Math.max(0, +$('disc').value || 0)));
   const chainShare = (t) => Math.round(t * (chain.split_pct || 50) / 100);
   function chainInfo(t) {          // the split shown to staff; the real split is made again on the server with the same rule
     if (!chain) return '';
@@ -423,7 +451,7 @@
     $('chainBox').innerHTML = chainInfo(t);
     $('splitRow').style.display = $('pay').value === 'split' ? '' : 'none';
     $('btnBill').textContent = t > 0 ? 'Make bill · ' + inr(t) : 'Make bill';
-    $('btnBill').disabled = !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
+    $('btnBill').disabled = fv ? !(cart.length === 1 && Number(cart[0].ml) === 20 && !xg && !xa && !xp.length && !chain && +$('emp').value) : !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
     $('btnBill').title = custOk() ? '' : 'Add each customer’s mobile number first';
   }
   // the Order code box fills itself with the next code of the person who bills (KC00061); the cashier can still type another one
@@ -455,12 +483,12 @@
   // ---------- make the bill: saved, the panel resets and stays open for the next customer
   $('btnBill').onclick = async () => {
     $('btnBill').disabled = true;
-    const body = { bday_code: bv ? bv.code : '', source, source_note: source ? $('srcNote').value.trim() : '', area: $('areaIn').value.trim(), codes: cart.map((b) => b.code), gel: xg, attar: xa, x_codes: xp.map((x) => x.code), gift_codes: cart.filter((b) => b.gift).map((b) => b.code), emp_id: +$('emp').value, helper_emp_id: +$('emp2').value || 0, people: people.filter((p) => p.name || p.phone || p.declined).map((p) => ({ name: p.name, phone: p.declined ? '' : p.phone, declined: p.declined, reason: p.reason, bday: p.declined ? '' : (p.bday || '') })), order_code: $('ocode').value, sold_time: soldTouched ? ($('soldAt').value || '') : '', biz_date: ($('bizDay').value && $('bizDay').value !== storeToday) ? $('bizDay').value : '', discount: Math.max(0, +$('disc').value || 0), pay_mode: $('pay').value, cash_amt: +$('cash').value || 0, online_amt: +$('online').value || 0 };
+    const body = { flyer_code: fv ? fv.code : '', bday_code: bv ? bv.code : '', source, source_note: source ? $('srcNote').value.trim() : '', area: $('areaIn').value.trim(), codes: cart.map((b) => b.code), gel: xg, attar: xa, x_codes: xp.map((x) => x.code), gift_codes: cart.filter((b) => b.gift).map((b) => b.code), emp_id: +$('emp').value, helper_emp_id: +$('emp2').value || 0, people: people.filter((p) => p.name || p.phone || p.declined).map((p) => ({ name: p.name, phone: p.declined ? '' : p.phone, declined: p.declined, reason: p.reason, bday: p.declined ? '' : (p.bday || '') })), order_code: $('ocode').value, sold_time: soldTouched ? ($('soldAt').value || '') : '', biz_date: ($('bizDay').value && $('bizDay').value !== storeToday) ? $('bizDay').value : '', discount: Math.max(0, +$('disc').value || 0), pay_mode: $('pay').value, cash_amt: +$('cash').value || 0, online_amt: +$('online').value || 0 };
     if (chain) body.chain_code = chain.code;
     if (pickedCol !== null) body.price_col = pickedCol; else body.custom_price = +$('customPrice').value || 0;
     try {
       const d = await api.post('st_bill.create', body); beep(true);
-      showDone(d); resetCust(); bv = null; $('gcIn').value = ''; renderGc(); source = ''; $('srcNote').value = ''; $('areaIn').value = ''; renderSrc(); $('areaX').hidden = true;
+      showDone(d); resetCust(); bv = null; $('gcIn').value = ''; renderGc(); fv = null; $('flyIn').value = ''; renderFly(); source = ''; $('srcNote').value = ''; $('areaIn').value = ''; renderSrc(); $('areaX').hidden = true;
       xg = 0; xa = 0; xp = []; cart = []; chain = null; quote = null; pickedCol = null; ['ocode', 'cash', 'online', 'customPrice'].forEach((i) => $(i).value = ''); $('emp2').value = ''; ocodeAuto = true; fillCode(); soldTouched = false; setSoldNow(); $('bizDay').value = storeToday; $('disc').value = 0; $('scanMsg').innerHTML = '';
       renderCart(); renderQuote();
       toast(d.message + (d.commission_pct != null ? ` Commission ≈ ${d.commission_pct}%${d.commission_amount != null ? ' (₹' + Math.round(d.commission_amount).toLocaleString('en-IN') + ')' : ''}.` : '') + (d.no_code && d.code_rule ? ` No order code on this bill: it pays ${d.code_rule.nocode}% of the commission unless ${d.code_rule.codepct}% of today’s bills have a code.` : '') + ' Scan the next customer’s bottles, or close.');

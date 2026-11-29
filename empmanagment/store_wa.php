@@ -82,6 +82,7 @@ function sw_in(PDO $pdo, array $m, string $name, int $numberId): string
     try {      // a little push to the Store team (never blocks)
         if (function_exists('ct_push') && $t !== 'reaction' && $t !== 'system') { $h = sw_cfg($pdo)['handlers']; if ($h) ct_push($pdo, $h, 'Store WhatsApp', ($name !== '' ? $name : '+' . $key) . ': ' . mb_substr($body !== '' ? $body : '[' . $t . ']', 0, 80), '/store_wa.html?phone=' . $key, 'sw-' . $key); }
     } catch (Throwable $e) { }
+    try { if (is_file(__DIR__ . '/store_flyer.php')) { require_once __DIR__ . '/store_flyer.php'; if (sfl_on_msg($pdo, $key, $t, $body, $name)) return $key; } } catch (Throwable $e) { error_log('sfl_on_msg: ' . $e->getMessage()); }      // 🎁 FREE20 from the flyer QR
     try { if (is_file(__DIR__ . '/store_wa_line.php')) { require_once __DIR__ . '/store_wa_line.php'; swl_on_reply($pdo, $key, $t, $body); } } catch (Throwable $e) { error_log('swl_on_reply: ' . $e->getMessage()); }      // Lineup button answers
     return $key;
 }
