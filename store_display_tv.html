@@ -217,6 +217,27 @@
       (function (el, dl) { setTimeout(function () { restart(el, 'go'); }, dl); setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, dl + 1500); })(p, 350 + i * 90); } }
   setTimeout(puff, 3000); setInterval(puff, 14000);
 
+
+  // 🔊 the spoken thank-you (the TV's own Chrome voice): a soft two-note chime, then "Thank you Riya, for shopping at TM Perfume House…"
+  var VLANG = { en: 'en-IN', hi: 'hi-IN', gu: 'gu-IN' };
+  var VDEF = { en: ['Thank you {name}, for shopping at T M Perfume House. Enjoy your fragrance!', 'Thank you for shopping at T M Perfume House. Enjoy your fragrance!', 'Welcome back {name}! Thank you for shopping at T M Perfume House again.'],
+    hi: ['{name} जी, TM परफ्यूम हाउस से खरीदारी करने के लिए धन्यवाद। आपकी खुशबू आपको मुबारक!', 'TM परफ्यूम हाउस से खरीदारी करने के लिए धन्यवाद!', '{name} जी, फिर से स्वागत है! TM परफ्यूम हाउस से खरीदारी करने के लिए धन्यवाद।'],
+    gu: ['{name}, TM પરફ્યુમ હાઉસમાંથી ખરીદી કરવા બદલ આભાર. તમારી સુગંધ માણો!', 'TM પરફ્યુમ હાઉસમાંથી ખરીદી કરવા બદલ આભાર!', '{name}, ફરી પધારવા બદલ આભાર! TM પરફ્યુમ હાઉસમાંથી ખરીદી કરવા બદલ આભાર.'] };
+  var vcfg = { on: 1, lang: 'en', msg: '', msg0: '' };
+  function chime2() { try { var AC = window.AudioContext || window.webkitAudioContext; audio = audio || new AC(); var t0 = audio.currentTime;
+    [[880, 0], [1320, 0.16]].forEach(function (n) { var o = audio.createOscillator(), g = audio.createGain(); o.type = 'sine'; o.frequency.value = n[0]; g.gain.setValueAtTime(0.0001, t0 + n[1]); g.gain.exponentialRampToValueAtTime(0.3, t0 + n[1] + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + n[1] + 0.55); o.connect(g); g.connect(audio.destination); o.start(t0 + n[1]); o.stop(t0 + n[1] + 0.6); }); } catch (e) { /* no sound */ } }
+  function sayThanks(t) {
+    if (!vcfg.on) return; chime2();
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    var L = VDEF[vcfg.lang] ? vcfg.lang : 'en', nm = (t && t.name) || '', txt;
+    if (nm) txt = (t.visit > 1 && !vcfg.msg) ? VDEF[L][2] : (vcfg.msg || VDEF[L][0]); else txt = vcfg.msg0 || VDEF[L][1];
+    txt = txt.replace(/\{name\}/g, nm).replace(/\s+([,.!?])/g, '$1').replace(/^[,\s]+/, '');
+    try { speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance(txt), want = VLANG[L]; u.lang = want; u.rate = 0.92; u.pitch = 1.05; u.volume = 1;
+      var vs = speechSynthesis.getVoices() || [], v = null; for (var i = 0; i < vs.length; i++) { var lg = String(vs[i].lang || '').replace('_', '-'); if (lg === want) { v = vs[i]; if (/google/i.test(vs[i].name)) break; } }
+      if (!v) for (i = 0; i < vs.length; i++) if (String(vs[i].lang || '').slice(0, 2) === want.slice(0, 2)) { v = vs[i]; break; }
+      if (v) u.voice = v; setTimeout(function () { try { speechSynthesis.speak(u); } catch (e) { /* no voice */ } }, 700); } catch (e) { /* no voice */ }
+  }
+  if (window.speechSynthesis) { try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function () { speechSynthesis.getVoices(); }; } catch (e) { /* ok */ } }
   // 🙏 a new bill: "Thank you, <first name>!" over the whole screen for 7 s (the first look after the TV starts only remembers the bill, it does not show an old one)
   var tyLast = -1, tyT = 0;
   function thanks(t) {
@@ -230,10 +251,11 @@
     var c = COL[theme] || COL.brand; for (var i = 0; i < 46; i++) { var e = document.createElement('div'); e.className = 'tyc'; e.style.left = Math.round(Math.random() * 700) + 'px'; e.style.background = c[i % c.length];
       var d = 2.6 + Math.random() * 2.2; e.style.webkitAnimationDuration = e.style.animationDuration = d + 's'; e.style.webkitAnimationDelay = e.style.animationDelay = (Math.random() * 1.4) + 's'; y.appendChild(e);
       (function (el) { setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 6500); })(e); }
-    clearTimeout(tyT); y.className = ''; void y.offsetWidth; y.className = 'on';
+    clearTimeout(tyT); y.className = ''; void y.offsetWidth; y.className = 'on'; try { sayThanks(t); } catch (e) { /* the card keeps working */ }
     tyT = setTimeout(function () { y.className = 'off'; setTimeout(function () { if (y.className === 'off') y.className = ''; }, 750); }, 7000);
   }
   function show(d) {
+    vcfg = { on: d.voice === undefined ? 1 : Number(d.voice), lang: d.voice_lang || 'en', msg: d.voice_msg || '', msg0: d.voice_msg_noname || '' };
     setTheme(themeLock || d.theme || 'brand'); try { thanks(d.thanks); } catch (e) { /* the card itself must keep working */ } var firstLines = !TK.length; lines(d); if (firstLines) { $('tk').textContent = TK[0]; tki = 1; }
     $('title').textContent = d.title; $('place').textContent = d.place; $('per').textContent = d.period; $('cta').textContent = d.cta; $('url').textContent = d.url;
     $('rt').textContent = d.rating !== '' ? d.rating + '/5' : '–'; $('gr').textContent = f(d.reviews);
@@ -241,7 +263,7 @@
     if (last && d.orders > last.orders) {
       var p = $('pl'); p.textContent = '+' + (d.orders - last.orders); restart(p, 'go');
       var nb = Math.max(0, d.bottles - last.bottles);
-      confetti(); puff(); toast('New bill · ' + nb + ' bottle' + (nb === 1 ? '' : 's') + (d.community > last.community ? ' · +' + (d.community - last.community) + ' community' : '')); if (d.sound) ding();
+      confetti(); puff(); toast('New bill · ' + nb + ' bottle' + (nb === 1 ? '' : 's') + (d.community > last.community ? ' · +' + (d.community - last.community) + ' community' : '')); if (d.sound && !(vcfg.on && d.thanks && d.thanks.id)) ding();
     }
     last = d; $('msg').style.display = 'none'; $('live').className = 'live'; $('livet').textContent = 'LIVE';
   }
