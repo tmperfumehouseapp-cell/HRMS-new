@@ -597,14 +597,15 @@ function wsimp_lane_combo_msg(PDO $pdo, string $key, string $reply = ''): string
         return ($b !== '' && preg_match('/ml\s+COMBOS\b/iu', $b)) ? $b : '';
     } catch (Throwable $e) { return ''; }
 }
-/** 🔔 Our salespeople's own follow-up words (their most used follow-ups, 29 Nov: 320 and 255 chats in 3 days) for lane follow-up steps 2, 4 and 8 ('' = the AI writes this step). */
+/** 🔔 Our salespeople's own follow-up words (their most used follow-ups, 29 Nov: 320 and 255 chats in 3 days) for lane follow-up steps 2 (10 min), 9 (8 h) and 10 (18 h, the last)
+ *  ('' = the AI writes this step). "I will not disturb you again" only near the end (live 21:05 it went at 30 min and more follow-ups came after it). */
 function wsimp_lane_fu_text(int $cnt, array $c): string
 {
     $nm = ''; $n0 = trim((string)($c['name'] ?? '')); if ($n0 !== '' && preg_match('/^[\p{L}]{2,14}$/u', ($f = preg_split('/\s+/', $n0)[0]))) $nm = $f;
     $hi = 'Hello ' . ($nm !== '' ? $nm : 'Sir') . '! 😊';
     if ($cnt === 1) return $hi . "\nKya hua, abhi tak confirmation nahi aaya?\n\nKoi issue ya confusion ho toh bata dijiye, main sort karwa deta hoon 👍\n\nBas perfume confirm kar dijiye ✨\nBataiye, kaunsa perfume confirm karna hai?";
-    if ($cnt === 3) return "Bas ek chhoti si request hai.\n\nAgar aaj reply nahi aaya, to mujhe lagega ki aapne ye opportunity skip kar di. Iske baad main aapko is offer ke liye disturb nahi karunga.\n\nAgar sirf 2 minute mil jaye, to ek \"Haan\" ya \"Nahi\" hi reply kar dijiye. Main aapke reply ka wait kar raha hoon. 🙏";
-    if ($cnt === 7) return "Hello! Main aapko unnecessary follow-up messages nahi bhejna chahta. Bas confirm kar dijiye ki perfume ki requirement abhi bhi hai ya nahi. Thank you! 😊";
+    if ($cnt === 8) return "Bas ek chhoti si request hai.\n\nAgar aaj reply nahi aaya, to mujhe lagega ki aapne ye opportunity skip kar di. Iske baad main aapko is offer ke liye disturb nahi karunga.\n\nAgar sirf 2 minute mil jaye, to ek \"Haan\" ya \"Nahi\" hi reply kar dijiye. Main aapke reply ka wait kar raha hoon. 🙏";
+    if ($cnt === 9) return "Hello! Main aapko unnecessary follow-up messages nahi bhejna chahta. Bas confirm kar dijiye ki perfume ki requirement abhi bhi hai ya nahi. Thank you! 😊";
     return '';
 }
 /** 🎫 A COMPLAINT in a sales-lane chat (owner, 29 Nov: "if a complaint comes, raise it yourself, work it 100% on your own"): the bot raises the ticket itself,
