@@ -28,7 +28,10 @@ $eq('button words are not judged', wsimp_simple([$m('in', 'Discount chahiye', ''
 $eq('unless / wireless is not "less"', wsimp_simple([$m('in', 'wireless')])[0], true);
 // the answer to the summary
 foreach (['✅ Haan, link bhejo' => 'yes', 'haan bhejo' => 'yes', 'ok' => 'yes', 'Yes' => 'yes', 'ठीक है' => 'yes', 'હા' => 'yes', '➕ Ek aur add karo' => 'add', 'ek aur add karna hai' => 'add',
-    '✏️ Kuch badlna hai' => 'change', 'nahi' => 'change', 'size change karo' => 'change', 'no' => 'change', 'COD milega?' => 'other', 'kitne din me aayega' => 'other'] as $t => $want) $eq('answer: ' . $t, wsimp_answer($t), $want);
+    '✏️ Kuch badlna hai' => 'change', 'nahi' => 'change', 'size change karo' => 'change', 'no' => 'change', 'COD milega?' => 'other', 'kitne din me aayega' => 'other',
+    // what customers really wrote before our salespeople's link (29 Nov)
+    '👍' => 'yes', 'k' => 'yes', 'oky' => 'yes', 'cod' => 'yes', 'prepaid' => 'yes', 'cash on delivery' => 'yes', 'i want to order' => 'yes', 'order karna hai' => 'yes', 'le lunga' => 'yes', 'final' => 'yes',
+    'cod hai?' => 'other', 'cod available' => 'other', 'price kya hai' => 'other', 'this one' => 'other', 'Ravi Kumar, 12 MG road, Surat 395007' => 'yes'] as $t => $want) $eq('answer: ' . $t, wsimp_answer($t), $want);
 // buying words
 $eq('wants: order', wsimp_wants('Aventus 50 ml order karna hai'), true); $eq('wants: chahiye', wsimp_wants('2 sauvage chahiye'), true); $eq('wants: hello', wsimp_wants('hello'), false);
 // size and quantity next to a name (folded text, like wa_prod_fold)
