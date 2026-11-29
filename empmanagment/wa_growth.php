@@ -594,6 +594,7 @@ function wag_pack_price_clamp(PDO $pdo, array $msgs, string $reply): string
             $total = (int)$m[1] * (int)$m[2]; if (!isset($rows[$total])) return $m[0]; $p = $rows[$total]; $v = (int)str_replace(',', '', $m[5]); $j = wag_near_idx($p, $v); if ($j < 0) return $m[0];
             $row = ['ml' => $total, 'p' => $p, 'chart' => (int)$p[0]]; $dp = wag_price_depth($msgs, $row); $arr = wag_arrival_idx($row, $msgs); $lo = max($dp, $arr); $maxIdx = min($floor, count($p) - 1);
             if ($lo < 0) { $lo = 0; $hi = 0; } else { $hi = (($fu > 0 && $fu < 9) || ($fu === 0 && !$__obj)) ? $lo : $lo + 1; }
+            if (!empty($GLOBALS['wsimp_lane_deep']) && ($__obj || $fu > 0)) $hi = $maxIdx;   // 🤖 sales lane (owner, 29 Nov 22:35: "do exactly what our salespeople do"): on a price objection or in a follow-up it may jump down like them
             $hi = max($lo, min($hi, $maxIdx)); $want = max($lo, min((int)$j, $hi)); if ($want === (int)$j) return $m[0];
             $changed = true; $new = $p[$want]; $txt = strpos($m[5], ',') !== false ? number_format($new) : (string)$new; return $m[1] . ' x ' . $m[2] . ' ml' . $m[3] . $m[4] . $txt; }, $reply);
         return ($changed && is_string($out)) ? $out : $reply;
@@ -608,9 +609,10 @@ function wag_pack_rows_guard(PDO $pdo, array $msgs, string $reply): string
         $res = ['/(?<![\d.])(\d{1,2})\s*[x×*]\s*(\d{2,3})\s*ml([^₹\n]{0,90}?)((?:rs\.?|₹)\s*)([\d,]{3,6})/iu' => [1, 2], '/(?<![\d.])(\d{2,3})\s*ml\s*(?:ke|ki|ka|ko|x)?\s*(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)([^₹\n]{0,90}?)((?:rs\.?|₹)\s*)([\d,]{3,6})/iu' => [2, 1], '/(?<![\d.])(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)\s*(?:of\s*)?(\d{2,3})\s*ml([^₹\n]{0,90}?)((?:rs\.?|₹)\s*)([\d,]{3,6})/iu' => [1, 2]];
         $fixed = 0; $last = [0, 0];
         foreach ($res as $re => $ix) {
-            $reply = preg_replace_callback($re, function ($m) use ($rows, $msgs, $ix, &$fixed, &$last) {
+            $reply = preg_replace_callback($re, function ($m) use ($rows, $msgs, $ix, &$fixed, &$last, $pdo) {
                 $n = (int)$m[$ix[0]]; $ml = (int)$m[$ix[1]]; if ($n < 2 || $n > 30 || $ml < 10 || $ml > 500) return $m[0]; $total = $n * $ml; if (!isset($rows[$total])) return $m[0];
                 $p = $rows[$total]; $v = (int)str_replace(',', '', $m[5]); if (wag_near_idx($p, $v) >= 0) { $last = [$total, $v]; return $m[0]; }
+                if (!empty($GLOBALS['wsimp_lane_deep']) && function_exists('wsimp_floor_price') && ($__lf = wsimp_floor_price($pdo, $total)) !== null && $v >= $__lf && $v <= (int)$p[0]) { $last = [$total, $v]; return $m[0]; }   // 🤖 sales lane: our salespeople's own deal price (never under the lane floor)
                 $row = ['ml' => $total, 'p' => $p, 'chart' => (int)$p[0]]; $lo = max(wag_price_depth($msgs, $row), wag_arrival_idx($row, $msgs)); $new = (int)$p[max(0, min($lo, count($p) - 1))]; $fixed++; $last = [$total, $new];
                 $txt = strpos($m[5], ',') !== false ? number_format($new) : (string)$new; return str_replace($m[5], $txt, $m[0]); }, $reply);
             if (!is_string($reply)) return $reply ?? '';
@@ -1661,7 +1663,7 @@ function wag_final_gate(PDO $pdo, string $key, string $text, array $o = []): arr
             $text = $nt !== '' ? $nt : 'Sir, aap kitni bottle aur kaunsi size (20 ml, 50 ml ya 100 ml) lena chahenge? Main usi ka combo price abhi bata deta hun 😊'; wag_fg_count($pdo, 'chart_or_pricelist_promise', 'fixed'); }
         // (1) own FINAL offer / extra discount / deadline
         $fo = (int)wag_meta_get($pdo, 'finaloffer:' . $key, '0');
-        if ($fo <= time() && preg_match('/final offer|(?:rs\.?|₹)\s*200\s*off|free\s+20\s*ml|last chance|offer (?:is )?valid|valid (?:till|until|for|only)|next \d+ (?:hours?|hrs?|minutes?|mins?)|deadline/iu', $text)) {
+        if ($fo <= time() && empty($GLOBALS['wsimp_lane_deep']) && preg_match('/final offer|(?:rs\.?|₹)\s*200\s*off|free\s+20\s*ml|last chance|offer (?:is )?valid|valid (?:till|until|for|only)|next \d+ (?:hours?|hrs?|minutes?|mins?)|deadline/iu', $text)) {   // (a sales-lane chat closes like our salespeople: its free 20 ml goes into the cart itself)
             $parts = preg_split('/(?<=[.!?])\s+/u', $text) ?: [$text]; $keep = [];
             foreach ($parts as $p) if (!preg_match('/final offer|(?:rs\.?|₹)\s*200\s*off|free\s+20\s*ml|last chance|offer (?:is )?valid|valid (?:till|until|for|only)|next \d+ (?:hours?|hrs?|minutes?|mins?)|deadline/iu', $p)) $keep[] = $p;
             $nt = trim(implode(' ', $keep)); wag_fg_count($pdo, 'own_final_offer', $nt === '' ? 'blocked' : 'fixed');
@@ -1897,7 +1899,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
             else $r['text'] = trim((string)preg_replace('/^\s*CART\s*:.*$/imu', '', (string)$r['text']));
             if (trim((string)$r['text']) === '') { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); continue; } }
         if (empty($r['handoff'])) { try { $pb = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'out' AND who = 'bot' AND mtype = 'text' ORDER BY id DESC LIMIT 1"); $pb->execute([$key]); $pt = (string)$pb->fetchColumn(); if ($pt !== '') { similar_text(mb_strtolower(mb_substr($pt, 0, 200)), mb_strtolower(mb_substr((string)$r['text'], 0, 200)), $__pc); if ($__pc >= 82) { $r['handoff'] = true; wag_log($pdo, 'bot', false, $key . ' · the bot was about to repeat itself — a person takes over'); } } } catch (Throwable $e) { } }   // the same question twice = the bot is stuck: a person
-        if (empty($r['handoff']) && wag_bot_unsafe((string)$r['text'])) { $r['handoff'] = true; wag_log($pdo, 'bot', false, $key . ' · blocked an unsafe reply (invented offer / payment claim) — a person takes over'); }
+        if (empty($r['handoff']) && wag_bot_unsafe($__lane !== '' && function_exists('wsimp_free_ok_text') ? wsimp_free_ok_text((string)$r['text']) : (string)$r['text'])) { $r['handoff'] = true; wag_log($pdo, 'bot', false, $key . ' · blocked an unsafe reply (invented offer / payment claim) — a person takes over'); }
         if ($__stuck && (!empty($r['handoff']) || !$r['ok'])) wag_stuck_escalate($pdo, $c, $key);   // the bot cannot help: a free person gets it now, with a push
         if (!empty($r['handoff']) && true) wag_meta_put($pdo, 'bothand:' . $key, date('Y-m-d H:i:s'));   // the bot hands this customer to a person: the lock opens
         if (!empty($r['handoff']) && $__lane !== '' && function_exists('wsimp_lane_complaint') && wsimp_lane_complaint($pdo, $c, $key, $m, '', '', true)) { wag_neg_set($pdo, 'bgn:' . $key, (int)$m['id'], true); $o['handoff']++; continue; }   // 🎫 sales lane: a complaint → the bot raises the ticket itself (owner, 29 Nov)
@@ -2027,7 +2029,7 @@ function wag_bot_followup(PDO $pdo, int $max = 6): int   // owner, 21 Nov: follo
             $GLOBALS['lib_fu_step'] = $cnt + 1; $GLOBALS['lib_phone'] = $key; $GLOBALS['lib_fast'] = 1; $f0 = ai_feat('wa_bot'); $r = wag_brain_reply($pdo, $c, '', true); unset($GLOBALS['lib_fu_step'], $GLOBALS['lib_fast'], $GLOBALS['lib_phone'], $GLOBALS['lib_extra_ask']); ai_feat($f0); $__tries++;   /* wsimp_lane_deep stays until this chat is done (the final gate reads the same deep ladder) */
             if (!empty($r['ok'])) $r['text'] = trim((string)preg_replace('/^\s*CART\s*:.*$/imu', '', (string)($r['text'] ?? ''))); }   // a CART line never reaches a customer
         if (empty($r['ok']) || trim((string)($r['text'] ?? '')) === '') { $D['ai']++; $D['err'] = mb_substr((string)($GLOBALS['lib_last_why'] ?? '') . ' | ' . (string)($r['why'] ?? ''), 0, 160); continue; }
-        if (!empty($r['handoff'])) { $D['handoff']++; continue; } if (!$__final && wag_bot_unsafe((string)$r['text'])) { $D['unsafe']++; continue; }
+        if (!empty($r['handoff'])) { $D['handoff']++; continue; } if (!$__final && wag_bot_unsafe($__lst !== '' && function_exists('wsimp_free_ok_text') ? wsimp_free_ok_text((string)$r['text']) : (string)$r['text'])) { $D['unsafe']++; continue; }
         $pt = ''; foreach ($rows as $rw) if ((string)$rw['who'] === 'bot') { $pt = (string)$rw['body']; break; } if ($pt !== '') { similar_text(mb_strtolower(mb_substr($pt, 0, 200)), mb_strtolower(mb_substr((string)$r['text'], 0, 200)), $pc); if ($pc >= 80) { $D['same']++; continue; } }   // never the same text again
         // owner, 23 Nov (screenshot: steps 2 and 3 sent "Sir, 2 x 100 ml ka combo Rs 2,130 hai. Kaunse perfume lena chahenge?" twice): a message sent with buttons is stored with the button lines too, so the percentage fell under 80 and the same text went again. Now: the new text must not already appear (first 50 letters) in ANY of the bot's last 4 messages
         $__nt = mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', mb_substr((string)$r['text'], 0, 50)))); $__bn = 0;
