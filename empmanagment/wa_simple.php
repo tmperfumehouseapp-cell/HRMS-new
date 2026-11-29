@@ -355,7 +355,7 @@ function wsimp_lane_counts(PDO $pdo, string $since): array
 {
     $o = ['kept' => 0, 'orders' => 0, 'revenue' => 0, 'settled' => 0, 'now' => 0, 'links' => 0, 'handoff' => 0];
     // a chat a PERSON took away from the bot (before #2325 salespeople could still pick lane chats), or a feedback-only chat it gave back, is not the bot's: it does not use the quota and is not in its ratio
-    try { $q = $pdo->prepare("SELECT COUNT(*), SUM(stage = 'ordered'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END), SUM(stage = 'ordered' OR reserved = 2 OR started_at < ?), SUM(reserved = 1), SUM(token <> ''), SUM(stage = 'handoff') FROM wa_simple_log WHERE lane = 1 AND started_at >= ? AND why NOT LIKE 'a person took%' AND why NOT LIKE 'an admin gave%' AND why NOT LIKE 'only feedback%'");
+    try { $q = $pdo->prepare("SELECT COUNT(*), SUM(stage = 'ordered'), SUM(CASE WHEN stage = 'ordered' THEN order_total ELSE 0 END), SUM(stage = 'ordered' OR reserved = 2 OR started_at < ?), SUM(reserved = 1), SUM(token <> ''), SUM(stage = 'handoff') FROM wa_simple_log WHERE lane = 1 AND started_at >= ? AND why NOT LIKE 'a person took%' AND why NOT LIKE 'an admin gave%' AND why NOT LIKE 'only feedback%' AND why NOT LIKE 'complaint:%'");
         $q->execute([date('Y-m-d H:i:s', time() - 86400), $since]); $r = $q->fetch(PDO::FETCH_NUM);
         $o = ['kept' => (int)$r[0], 'orders' => (int)$r[1], 'revenue' => (int)$r[2], 'settled' => (int)$r[3], 'now' => (int)$r[4], 'links' => (int)$r[5], 'handoff' => (int)$r[6]]; } catch (Throwable $e) { }
     return $o;
@@ -426,7 +426,7 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'."
         . " (5) Advice: recommend from the list above with its longevity hours; every perfume is freshly made after the order."
         . " (6) CLOSING — when he has clearly agreed on the perfume NAMES, the size, the quantity and the price: do NOT ask for his name, address, pincode or payment (the checkout link does that). Write one short line like 'Perfect sir 👍 aapka order bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
-        . " (7) PHOTOS AND VOICE NOTES are read for you: they appear in the chat as '[photo] …' / '[voice note] …'. Answer them like our salespeople: a perfume photo or screenshot → name the perfume from our catalogue (the note says which of ours it matches) or, when we do not have it, suggest our closest perfume from the list, with the combo price; a list of perfumes → treat it as his choice; a voice note → answer what he said. Set handoff = true only for a payment screenshot, a parcel / damaged product photo, a complaint, a delivery / order-status question or a call request."
+        . " (7) PHOTOS AND VOICE NOTES are read for you: they appear in the chat as '[photo] …' / '[voice note] …'. Answer them like our salespeople: a perfume photo or screenshot → name the perfume from our catalogue (the note says which of ours it matches) or, when we do not have it, suggest our closest perfume from the list, with the combo price; a list of perfumes → treat it as his choice; a voice note → answer what he said. Set handoff = true only for a payment screenshot, a parcel / damaged product photo, a complaint, a delivery / order-status question or a call request (a complaint or a damaged parcel becomes a complaint ticket the system raises itself and tells him the number — never promise a refund or a replacement yourself)."
         . ((string)$h['stage'] === 'link' ? " (8) THE CHECKOUT LINK IS ALREADY SENT (" . wsimp_rs((float)$h['total']) . "): help him place the order on it (the link asks for the address and the payment; it works 72 hours). If he wants other perfumes / sizes, agree on the new cart and end with a new CART line (a new link follows). Never ask for his address or payment here." : '');
 }
 /** 🔔 The lane's follow-up brief (the bot's follow-up ladder, wag_bot_followup, steps 1-10 after he went silent): like our salespeople, never the same message twice. */
@@ -559,6 +559,32 @@ function wsimp_lane_nudge(PDO $pdo): int
     return $n;
 }
 
+/** 🎫 A COMPLAINT in a sales-lane chat (owner, 29 Nov: "if a complaint comes, raise it yourself, work it 100% on your own"): the bot raises the ticket itself,
+ *  exactly like its complaint sweep (wag_complaint_sweep: cx_raise 'auto' — the Complaint team owns the ticket and the chat, it joins an open ticket of
+ *  this customer instead of making a second one), tells the customer the ticket number and lets the lane chat go (to the Complaint team, not a salesperson).
+ *  $text = his recent words ('' = read here: his last 4 messages with the photo / voice notes); $hint = the problem when the words name none
+ *  (a damaged-parcel photo). $claimed = the bot already holds this message (wq_guard). true = raised and told. */
+function wsimp_lane_complaint(PDO $pdo, array $c, string $key, array $m, string $text = '', string $hint = '', bool $claimed = false): bool
+{
+    try {
+        if (!empty($c['cx_id']) || (string)setting_get($pdo, 'wag_cx_auto', '1') !== '1') return false;
+        if (!function_exists('cx_raise') && is_file(__DIR__ . '/boss.php')) { try { $action = 'wa.cxself'; require_once __DIR__ . '/boss.php'; } catch (Throwable $e) { } }
+        if (!function_exists('cx_raise') || !function_exists('cx_text_problem')) return false;
+        if ($text === '') { $q = $pdo->prepare("SELECT id, mtype, body FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 4"); $q->execute([$key]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $x) { $t = trim((string)$x['body']); if (in_array((string)$x['mtype'], ['image', 'sticker', 'audio'], true) && function_exists('wag_meta_get')) { $n = wag_meta_get($pdo, 'mnote:' . (int)$x['id'], ''); if ($n !== '' && $n !== '-') { $t = trim($t . ' ' . $n); if ($hint === '' && strpos($n, 'kind parcel_or_damage') === 0) $hint = 'leak'; } } $text = trim($t . ' ' . $text); } }
+        $pk = cx_text_problem(' ' . mb_strtolower($text) . ' ', true); if ($pk === '') $pk = $hint; if ($pk === '') return false;
+        if (!$claimed && function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return false;
+        if (function_exists('cx_ensure')) cx_ensure($pdo); if (function_exists('cx2_ensure')) cx2_ensure($pdo);
+        $a = cx_raise($pdo, [], ['emp' => 0, 'admin' => false, 'mgr' => false, 'team' => true, 'desks' => []], ['problem' => $pk, 'source' => 'whatsapp', 'phone' => $key, 'name' => (string)($c['name'] ?? ''), 'summary' => 'WhatsApp (raised by the bot, sales lane): ' . mb_substr($text, 0, 600), 'urgency' => 'normal', 'auto' => 1]);
+        $code = (string)($a[3]['code'] ?? ''); if (empty($a[0]) || $code === '') { if (!$claimed && function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return false; }
+        if ((string)setting_get($pdo, 'wag_cx_ack', '1') === '1' && function_exists('wa_send_text')) wa_send_text($pdo, $c, 'Sorry for the trouble 🙏 Aapki complaint note kar li gayi hai (ticket ' . $code . '). Hamari complaint team isi chat me jaldi aapse baat karke problem solve karegi.', 'bot', 0);
+        $q = $pdo->prepare("SELECT id FROM wa_simple_log WHERE phone = ? AND reserved = 1 ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $rid = (int)$q->fetchColumn(); if ($rid > 0) wsimp_upd($pdo, $rid, ['stage' => 'handoff', 'why' => 'complaint: the bot raised ticket ' . $code]);
+        wsimp_release($pdo, $key, 'complaint: the bot raised ticket ' . $code, false);
+        if (function_exists('wa_event')) wa_event($pdo, $key, '🎫 Sales lane: the customer has a complaint — the bot raised ticket ' . $code . ' itself; the Complaint team has the chat now.');
+        return true;
+    } catch (Throwable $e) { error_log('wsimp_lane_complaint: ' . $e->getMessage()); return false; }
+}
+
 /* ---------------------------------------------------------------- the steps */
 function wsimp_rows(PDO $pdo, string $key): array
 {
@@ -635,7 +661,7 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
             if (!wsimp_web_ready($pdo)) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the website connection is not ready');
             $conv = wsimp_conv(wsimp_rows($pdo, $key));
             if ((int)($row['lane'] ?? 0) === 1) {   // 🤖 sales lane: a hard limit → a person; a cart he typed himself + a buying word → the summary at once; else the AI (with the salesperson playbook) answers
-                [$simple, $why] = wsimp_simple_lane($conv); if (!$simple) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why);
+                [$simple, $why] = wsimp_simple_lane($conv); if (!$simple) { if ($why === 'complaint words' && wsimp_lane_complaint($pdo, $c, $key, $m)) return 2; return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why); }   // 🎫 a complaint: the bot raises the ticket itself
                 if (!wsimp_wants((string)$m['body'])) return 0;
                 [$want] = wsimp_cart_local($pdo, $conv); if (!$want) return 0;
                 [$items] = wsimp_cart($pdo, $conv); if (!$items) return 0;
@@ -648,7 +674,7 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
         $live = $row && in_array((string)$row['stage'], ['asked', 'addon', 'change'], true) && strtotime((string)$row['updated_at']) > time() - ((int)($row['lane'] ?? 0) === 1 ? 23 : 6) * 3600 && (int)$m['id'] > (int)$row['msg_id'];   // a lane cart stays open through its reminders (18 h)
         if ($live) {
             if (!wsimp_web_ready($pdo)) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the website connection is not ready');
-            $conv = wsimp_conv(wsimp_rows($pdo, $key)); [$simple, $why] = (int)($row['lane'] ?? 0) === 1 ? wsimp_simple_lane($conv) : wsimp_simple($conv, 4); if (!$simple) return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why);
+            $conv = wsimp_conv(wsimp_rows($pdo, $key)); [$simple, $why] = (int)($row['lane'] ?? 0) === 1 ? wsimp_simple_lane($conv) : wsimp_simple($conv, 4); if (!$simple) { if ((int)($row['lane'] ?? 0) === 1 && $why === 'complaint words' && wsimp_lane_complaint($pdo, $c, $key, $m)) return 2; return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why); }
             $ans = wsimp_answer((string)$m['body']);
             if ((string)$row['stage'] === 'asked') {
                 if ($ans === 'yes') return wsimp_link($pdo, $c, $key, $m, $row);
