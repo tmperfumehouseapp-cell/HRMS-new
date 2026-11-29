@@ -465,6 +465,17 @@ function wsimp_lane_fu_note(int $step): string
 }
 /** The lane's follow-up ladder (seconds after his last message): our salespeople follow up 3-5 times a day, not 10 times (live 29 Nov: the bot sent 4-5 follow-ups in 20 minutes). */
 function wsimp_lane_steps(): array { return [900, 2700, 10800, 28800, 64800]; }
+/** A lane chat whose ladder state says "all sent" while the new 5-step ladder cannot be finished yet (its last step is at 18 h of silence) comes from
+ *  the OLD 10-step ladder (live 00:52: 10 of the 12 kept chats - the 23:20 burst - would get no follow-up again). It continues on the new ladder where
+ *  the time since his last message puts it: the steps already due count as sent (nothing goes at once), the next one comes at its time. Silent 18 h+ and
+ *  nothing sent for 10 h: the next-day follow-up once. */
+function wsimp_lane_fu_resume(int $cnt, int $lastF, int $silent, int $now = 0): int
+{
+    $st = wsimp_lane_steps(); $n = count($st); if ($cnt < $n) return $cnt;
+    if ($silent < $st[$n - 1]) { $k = 0; foreach ($st as $s0) if ($silent >= $s0) $k++; return $k; }
+    $now = $now > 0 ? $now : time();
+    return ($lastF > 0 && $now - $lastF >= 36000) ? $n - 1 : $cnt;
+}
 /** The AI's reply ends with "CART: ... = total": check it against the website and the chart, then show the cart (summary + ✅). Returns [code, text]: 1 = summary sent, 2 = handed over, 0 = no valid cart (text = the reply without the CART line). */
 function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text): array
 {
