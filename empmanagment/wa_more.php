@@ -124,6 +124,7 @@ function wa_auto_assign(PDO $pdo): int
         $cnt->execute([$r['phone'], $r['last_out_at'] ?: '1970-01-01 00:00:00']); $x = $cnt->fetch();
         $due = (int)$r['hot'] === 1 || (int)$x['n'] >= $cfg['after_msgs'] || ($x['t'] && time() - strtotime((string)$x['t']) >= $cfg['after_min'] * 60);
         if (!$due) continue;
+        if (function_exists('wsimp_reserve_check') && wsimp_reserve_check($pdo, (string)$r['phone'])) continue;   // 🔒 Simple orders KEEP trial: the bot keeps this chat
         $pick = null; foreach (wa_people($pdo, (int)$r['last_number_id']) as $p) if (!empty($p['best'])) { $pick = $p; break; }
         if (!$pick) continue;   // nobody is present and free — the chat stays in the unassigned list and the Overview shows it
         wa_assign_to($pdo, (string)$r['phone'], (int)$pick['emp_id'], 0, 'auto'); $n++;

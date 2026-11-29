@@ -41,7 +41,7 @@
   const root = document.getElementById('root');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rs = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
-  const STAGE = { asked: ['🛒 Cart બતાવ્યું, જવાબની રાહ', 'warn'], addon: ['➕ એક વધુ પરફ્યુમ પૂછ્યું', 'warn'], change: ['✏️ ફેરફાર પૂછ્યો', 'warn'], link: ['🔗 લિંક મોકલી', ''], ordered: ['✅ ઓર્ડર થયો', 'on'], expired: ['⌛ લિંકનો સમય પૂરો', ''], handoff: ['👤 વ્યક્તિને સોંપ્યું', 'off'] };
+  const STAGE = { reserved: ['🔒 Bot એ ચેટ રાખી, cart બને છે', 'warn'], asked: ['🛒 Cart બતાવ્યું, જવાબની રાહ', 'warn'], addon: ['➕ એક વધુ પરફ્યુમ પૂછ્યું', 'warn'], change: ['✏️ ફેરફાર પૂછ્યો', 'warn'], link: ['🔗 લિંક મોકલી', ''], ordered: ['✅ ઓર્ડર થયો', 'on'], expired: ['⌛ લિંકનો સમય પૂરો', ''], handoff: ['👤 વ્યક્તિને સોંપ્યું', 'off'] };
   const GATE = { '': ['ચાલુ: સરળ ચેટની રાહ જુએ છે', 'on'], 'switched off': ['બંધ છે', 'off'], 'outside the pilot hours': ['ચાલુ, પણ અત્યારે pilot નો સમય નથી', 'warn'], 'target reached': ['લક્ષ્ય પૂરું: જેટલા ઓર્ડર જોઈતા હતા તેટલા થઈ ગયા', 'on'], 'link limit reached': ['લિંકની મર્યાદા પૂરી થઈ', 'warn'] };
   const when = (s) => { const d = new Date(String(s || '').replace(' ', 'T')); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
   let D = null, busy = false;
@@ -65,7 +65,10 @@
       + '<div class="tile"><b>' + n.asked + '</b><span>જે ચેટમાં cart બતાવ્યું</span></div>'
       + '<div class="tile"><b>' + n.handoff + '</b><span>વ્યક્તિને સોંપેલી ચેટ</span></div>'
       + '<div class="tile"><b>' + rs(n.revenue) + '</b><span>કુલ વેચાણ</span></div>'
-      + '<div class="tile"><b>' + (n.orders ? rs(n.avg) : '—') + '</b><span>સરેરાશ ticket (લક્ષ્ય ' + rs(c.floor) + '+)</span></div></div></div>';
+      + '<div class="tile"><b>' + (n.orders ? rs(n.avg) : '—') + '</b><span>સરેરાશ ticket (લક્ષ્ય ' + rs(c.floor) + '+)</span></div></div>'
+      + '<div class="tiles"><div class="tile"><b>' + n.kept + ' / ' + c.res_max + '</b><span>🔒 Bot એ રાખેલી ચેટ (salesperson ને દેખાતી નથી)</span></div>'
+      + '<div class="tile"><b>' + n.kept_orders + ' / ' + c.res_orders + '</b><span>🔒 એ ચેટમાંથી ઓર્ડર (આટલા થાય એટલે trial થોભે)</span></div>'
+      + '<div class="tile"><b>' + n.kept_now + '</b><span>🔒 અત્યારે bot પાસે</span></div></div></div>';
     h += '<div class="card"><b>સેટિંગ</b><div class="form">'
       + '<label class="sw"><input type="checkbox" id="fOn"' + (c.on ? ' checked' : '') + '> Pilot ચાલુ</label>'
       + '<label>કેટલા ઓર્ડર પછી જાતે બંધ થાય<input type="number" id="fT" min="1" max="50" value="' + c.target + '"></label>'
@@ -73,13 +76,16 @@
       + '<label>Ticket size (₹): આનાથી ઓછું હોય તો bot "એક વધુ" ઓફર કરે<input type="number" id="fF" min="0" max="20000" step="50" value="' + c.floor + '"></label>'
       + '<label>શરૂ (કલાક, 0-23)<input type="number" id="fH1" min="0" max="23" value="' + c.h_from + '"></label>'
       + '<label>બંધ (કલાક, 1-24)<input type="number" id="fH2" min="1" max="24" value="' + c.h_to + '"></label>'
+      + '<label class="sw"><input type="checkbox" id="fR"' + (c.res_on ? ' checked' : '') + '> 🔒 Trial: સરળ નવી ચેટ bot પોતાની પાસે રાખે</label>'
+      + '<label>🔒 વધુમાં વધુ કેટલી ચેટ રાખે<input type="number" id="fRM" min="0" max="200" value="' + c.res_max + '"></label>'
+      + '<label>🔒 કેટલા ઓર્ડર પછી trial થોભે<input type="number" id="fRO" min="1" max="100" value="' + c.res_orders + '"></label>'
       + '</div><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="save">સેવ કરો</button><button class="btn l" id="ref">તાજું કરો</button></div>'
       + '<div class="note">ભાવ: આ ચેટમાં જે price chart નો ભાવ પહોંચ્યો હોય તે જ ભાવ લાગે છે. તેનાથી ઓછો ભાવ ક્યારેય નહીં, અને કોઈ વધારાનું discount નહીં. ઓર્ડર થાય ત્યારે તે ચેટવાળા salesperson ના નામે ગણાય છે, જેમ દરેક વેબસાઇટ ઓર્ડરમાં થાય છે.</div></div>';
     h += '<div class="card"><b>Bot એ સંભાળેલી ચેટ</b>';
     if (!D.rows.length) h += '<div class="empty">હજી કોઈ ચેટ નથી. સરળ ચેટ આવશે એટલે અહીં દેખાશે.</div>';
     D.rows.forEach((r) => {
       const s = STAGE[r.stage] || [r.stage, ''];
-      h += '<div class="row"><div class="m"><div class="nm">' + esc(r.name || ('+91 ' + r.phone)) + ' <span class="chip ' + s[1] + '">' + esc(s[0]) + '</span></div>'
+      h += '<div class="row"><div class="m"><div class="nm">' + esc(r.name || ('+91 ' + r.phone)) + ' <span class="chip ' + s[1] + '">' + esc(s[0]) + '</span>' + (r.kept === 1 ? ' <span class="chip">🔒 bot પાસે</span>' : r.kept === 2 ? ' <span class="chip">🔓 bot એ છોડી</span>' : '') + '</div>'
         + '<div class="meta">' + esc(when(r.started)) + (r.updated !== r.started ? ' · છેલ્લે ' + esc(when(r.updated)) : '') + (r.ml ? ' · ' + r.ml + ' ml' : '') + '</div>'
         + (r.items.length ? '<div class="it">' + r.items.map(esc).join('<br>') + '</div>' : '')
         + (r.upsell ? '<div class="meta">➕ "એક વધુ" ઓફર: ' + rs(r.upsell) + '</div>' : '')
@@ -99,7 +105,7 @@
       const on = document.getElementById('fOn').checked;
       if (on && !D.cfg.on && !confirm('Pilot ચાલુ કરવું છે? સરળ ચેટમાં bot જાતે cart અને checkout લિંક મોકલશે.')) return;
       busy = true;
-      try { await api.post('wa.simple_cfg', { on, target: v('fT'), max_links: v('fL'), floor: v('fF'), h_from: v('fH1'), h_to: v('fH2') }); await load(true); alert('સેવ થયું ✅'); }
+      try { await api.post('wa.simple_cfg', { on, target: v('fT'), max_links: v('fL'), floor: v('fF'), h_from: v('fH1'), h_to: v('fH2'), res_on: document.getElementById('fR').checked, res_max: v('fRM'), res_orders: v('fRO') }); await load(true); alert('સેવ થયું ✅'); }
       catch (er) { alert(er.message || 'સેવ ન થયું.'); }
       busy = false;
     }
