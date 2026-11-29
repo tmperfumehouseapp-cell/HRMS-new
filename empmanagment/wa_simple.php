@@ -424,7 +424,8 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (2) When he asks for the price / an offer / 'best perfume' without naming perfumes, send our promotional list in EXACTLY this style (our salespeople send it in hundreds of chats):\n'There is a promotional offer, sir/ma'am!! 😊\n" . $list . "Reply with the number you like and we will book it for you!'\nThen quote the combo price for the quantity from STORE FACTS. If he gives numbers (\"1, 4, 7\"), those are the perfumes of this list."
         . " (3) Ticket size: our customers usually take a combo of 4-5 bottles; aim for an order of Rs " . number_format($cfg['floor']) . " or more and offer the next bigger combo once, the way the STORE FACTS combos are priced. Never sell a single bottle when a combo fits."
         . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
-        . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'."
+        . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'. Use our salespeople's own lines (their most used, 29 Nov): 'Do you already have a perfume in mind, or can I suggest you?' and, when you do not know it yet, 'Sir/Ma'am do you want perfumes for men or women? Please let me know so I can suggest you best perfumes ☺🙏🏻'. The size-wise COMBOS price list (20 ml / 50 ml / 100 ml) is sent by the system as its own message right after your first reply: do not write that list yourself, just refer to it ('upar combo list bheji hai')."
+        . " (4c) Keep each reply short like them: 1-3 lines plus the list; once he picks a size or quantity, close at once: 'Done kar du sir?' / 'Kitne kar du sir?'."
         . " (5) Advice: recommend from the list above with its longevity hours; every perfume is freshly made after the order."
         . " (6) CLOSING — when he has clearly agreed on the perfume NAMES, the size, the quantity and the price: do NOT ask for his name, address, pincode or payment (the checkout link does that). Write one short line like 'Perfect sir 👍 aapka order bana raha hun' and END the reply with ONE extra last line in exactly this form:\nCART: <perfume name> <ml>ml x<qty>; <perfume name> <ml>ml x<qty> = <total rupees>\nUse the exact perfume names (from the list or STORE FACTS) and the total you quoted. The system turns that line into his cart and checkout link; never write a CART line before he agreed."
         . " (7) PHOTOS AND VOICE NOTES are read for you: they appear in the chat as '[photo] …' / '[voice note] …'. Answer them like our salespeople: a perfume photo or screenshot → name the perfume from our catalogue (the note says which of ours it matches) or, when we do not have it, suggest our closest perfume from the list, with the combo price; a list of perfumes → treat it as his choice; a voice note → answer what he said. Set handoff = true only for a payment screenshot, a parcel / damaged product photo, a complaint, a delivery / order-status question or a call request (a complaint or a damaged parcel becomes a complaint ticket the system raises itself and tells him the number — never promise a refund or a replacement yourself)."
@@ -580,6 +581,32 @@ function wsimp_lane_list_fix(PDO $pdo, string $key, string $text): string
         return rtrim($text) . "\n\n✨ Hamare best-selling perfumes:\n" . $l . "\nBas pasand ke number reply kar dijiye (jaise: 1, 3, 5) 😊";
     } catch (Throwable $e) { return $text; }
 }
+/** 🧴 Our salespeople's size-wise COMBOS list (their quick replies '20ml' / '50ml' / '100ml', the most sent messages after "Ok", 29 Nov: ~200 chats each in 3 days),
+ *  sent by the bot as its OWN message right after its first lane reply. Once per chat (none of our messages in the conversation shows "ml COMBOS" yet), only while he has
+ *  not got a cart. Size: what he wrote (20 / 50 / 100 ml), else the size of our offer message, else of the bot's reply, else 50 ml. '' = nothing to send. */
+function wsimp_lane_combo_msg(PDO $pdo, string $key, string $reply = ''): string
+{
+    try {
+        $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1 || (string)$h['stage'] !== 'reserved') return '';
+        $rows = wsimp_rows($pdo, $key); $cust = ''; $ours = '';
+        foreach ($rows as $x) { if ((string)$x['dir'] === 'out') $ours .= "\n" . (string)$x['body']; elseif ((string)$x['mtype'] !== 'audio') $cust .= ' ' . (string)$x['body']; }
+        if (preg_match('/ml\s+COMBOS\b/iu', $ours)) return '';   // already sent in this chat
+        $size = function ($t) { return preg_match('/(?<![0-9])(20|50|100)\s?ml/iu', (string)$t, $m) ? (string)$m[1] : ''; };
+        $sz = $size($cust); if ($sz === '') $sz = $size($ours); if ($sz === '') $sz = $size($reply); if ($sz === '') $sz = '50';
+        $q = $pdo->prepare("SELECT body FROM wa_quick WHERE title = ? ORDER BY id LIMIT 1"); $q->execute([$sz . 'ml']); $b = trim((string)$q->fetchColumn());
+        return ($b !== '' && preg_match('/ml\s+COMBOS\b/iu', $b)) ? $b : '';
+    } catch (Throwable $e) { return ''; }
+}
+/** 🔔 Our salespeople's own follow-up words (their most used follow-ups, 29 Nov: 320 and 255 chats in 3 days) for lane follow-up steps 2, 4 and 8 ('' = the AI writes this step). */
+function wsimp_lane_fu_text(int $cnt, array $c): string
+{
+    $nm = ''; $n0 = trim((string)($c['name'] ?? '')); if ($n0 !== '' && preg_match('/^[\p{L}]{2,14}$/u', ($f = preg_split('/\s+/', $n0)[0]))) $nm = $f;
+    $hi = 'Hello ' . ($nm !== '' ? $nm : 'Sir') . '! 😊';
+    if ($cnt === 1) return $hi . "\nKya hua, abhi tak confirmation nahi aaya?\n\nKoi issue ya confusion ho toh bata dijiye, main sort karwa deta hoon 👍\n\nBas perfume confirm kar dijiye ✨\nBataiye, kaunsa perfume confirm karna hai?";
+    if ($cnt === 3) return "Bas ek chhoti si request hai.\n\nAgar aaj reply nahi aaya, to mujhe lagega ki aapne ye opportunity skip kar di. Iske baad main aapko is offer ke liye disturb nahi karunga.\n\nAgar sirf 2 minute mil jaye, to ek \"Haan\" ya \"Nahi\" hi reply kar dijiye. Main aapke reply ka wait kar raha hoon. 🙏";
+    if ($cnt === 7) return "Hello! Main aapko unnecessary follow-up messages nahi bhejna chahta. Bas confirm kar dijiye ki perfume ki requirement abhi bhi hai ya nahi. Thank you! 😊";
+    return '';
+}
 /** 🎫 A COMPLAINT in a sales-lane chat (owner, 29 Nov: "if a complaint comes, raise it yourself, work it 100% on your own"): the bot raises the ticket itself,
  *  exactly like its complaint sweep (wag_complaint_sweep: cx_raise 'auto' — the Complaint team owns the ticket and the chat, it joins an open ticket of
  *  this customer instead of making a second one), tells the customer the ticket number and lets the lane chat go (to the Complaint team, not a salesperson).
@@ -662,6 +689,7 @@ function wsimp_link(PDO $pdo, array $c, string $key, array $m, array $row): int
     if ($url === '' || abs($total - (int)$row['total']) > 1) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the link total ' . $total . ' is not the shown total ' . (int)$row['total']); }
     if (function_exists('wso_table') && wso_table($pdo)) { try { $pdo->prepare("INSERT INTO wso_order (phone, emp_id, ref, number, total, link, created_at) VALUES (?, 0, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE number = VALUES(number), link = VALUES(link)")->execute([$phone, $ref, $tok, $total, mb_substr($url, 0, 255), date('Y-m-d H:i:s')]); } catch (Throwable $ex) { } }
     $text = (string)($d['whatsapp']['text'] ?? ''); if ($text === '') $text = 'Hello ' . $name . ", aapka order TM Perfume House par taiyar hai 🛍️\n\nCheckout ke liye yahan tap kijiye:\n" . $url;
+    if ((int)($row['lane'] ?? 0) === 1) $text .= "\n\n🛑 Payment se pehle checkout page par apna delivery address zaroor check kar lijiye — purana address aa sakta hai, to *Change / Add New Address* se sahi address daal dijiye 🙏";   // our salespeople's 'Important Instruction' after every checkout link
     [$ok, $res] = wa_send_text($pdo, $c, $text, 'bot', 0);
     if (!$ok) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return wsimp_handoff($pdo, $c, $key, (int)$row['id'], 'the link could not be sent: ' . mb_substr((string)$res, 0, 100)); }
     if (function_exists('wso_table')) { try { $pdo->prepare("UPDATE wso_order SET sent = 1 WHERE ref = ?")->execute([$ref]); } catch (Throwable $ex) { } }
