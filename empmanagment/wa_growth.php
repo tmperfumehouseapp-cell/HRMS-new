@@ -2000,6 +2000,7 @@ function wag_bot_followup(PDO $pdo, int $max = 6): int   // owner, 21 Nov: follo
         $__lst = ''; if (isset($__lset[$key]) && function_exists('wsimp_held')) { $__lh = wsimp_held($pdo, $key); if ($__lh && (int)($__lh['lane'] ?? 0) === 1) $__lst = (string)$__lh['stage']; }   // 🤖 a sales-lane chat: its stage
         if (in_array($__lst, ['asked', 'link', 'ordered'], true)) { $D['lane'] = (int)($D['lane'] ?? 0) + 1; continue; }   // the cart / link reminders (wsimp_lane_nudge) do this chat, not the ladder
         if ($__lst !== '' && function_exists('wsimp_lane_steps')) $stp = wsimp_lane_steps();   // 🤖 a lane chat: our salespeople's rhythm (5 follow-ups: 15 min, 45 min, 3 h, 8 h, next day), not 10 with 5 in the first hour
+        if ($__lst !== '' && function_exists('wsimp_lane_fu_resume')) $cnt = wsimp_lane_fu_resume($cnt, $lastF, $now - $liT);   // a chat still on the old 10-step state goes on with the new ladder (not left without follow-ups)
         if ($__pp) $D['pseen'] = (int)($D['pseen'] ?? 0) + 1;   // salesperson-held chats looked at (diag: seen / early / sent)
         $refT = $__pp ? ((($fp[3] ?? '') === 'p' && ($fp[0] ?? '') === $li && (int)($fp[4] ?? 0) > 0) ? (int)$fp[4] : (int)strtotime((string)$c['last_out_at'])) : $liT;   // the ladder of a person-held chat counts from the person's last message
         if ($cnt >= count($stp) + 1) continue;
