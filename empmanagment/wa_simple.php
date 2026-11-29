@@ -257,6 +257,22 @@ function wsimp_release(PDO $pdo, string $phone, string $why, bool $give): void
     if (function_exists('wa_event')) wa_event($pdo, $phone, '🔓 Bot trial: the bot let this chat go (' . $why . ')' . ($give ? ' — it goes to a salesperson now.' : '.'));
     if ($give && function_exists('waa_give_now')) { try { waa_give_now($pdo, $phone); } catch (Throwable $e) { } }
 }
+/** 🟠 A lane chat the bot handed back to the salespeople (the owner's release, 20 h of silence, a hand-over) that NO salesperson holds a minute later
+ *  - Auto assign does not give a chat in open-market mode, and a silent customer is not in the red list - goes to the orange market like a chat whose
+ *  10 follow-ups ended: anybody who wants to try can take it (live 30 Nov 01:23: the 12 chats the owner gave back were held by nobody). Once a minute at most. */
+function wsimp_lane_market(PDO $pdo): void
+{
+    try { if ((int)setting_get($pdo, 'wsimp_mkt_at', '0') > time() - 60) return; setting_set($pdo, 'wsimp_mkt_at', (string)time());
+        if (!function_exists('wq_tag_put')) return;
+        $q = $pdo->prepare("SELECT phone, why FROM wa_simple_log WHERE lane = 1 AND reserved = 2 AND released_at >= ? AND released_at <= ? AND (why LIKE 'the owner gave%' OR why LIKE 'he went quiet%' OR why LIKE 'hand-over:%') LIMIT 100");
+        $q->execute([date('Y-m-d H:i:s', time() - 6 * 3600), date('Y-m-d H:i:s', time() - 60)]);
+        $cq = $pdo->prepare("SELECT assigned_emp, status FROM wa_contacts WHERE phone = ?"); $tq = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag = 'orange' LIMIT 1");
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $ph = (string)$r['phone']; $cq->execute([$ph]); $c = $cq->fetch(PDO::FETCH_ASSOC); if (!$c || (int)$c['assigned_emp'] > 0 || (string)$c['status'] !== 'open') continue;
+            $tq->execute([$ph]); if ($tq->fetchColumn()) continue;
+            wq_tag_put($pdo, $ph, 'orange'); if (function_exists('wa_mkt_note')) { try { wa_mkt_note($pdo, $ph, 0, 'offered', -1, 'bot lane'); } catch (Throwable $e) { } }
+            if (function_exists('wa_event')) wa_event($pdo, $ph, '🟠 The bot handed this chat back (' . mb_substr((string)$r['why'], 0, 60) . ') and no salesperson got it: it is in OPEN (orange) — anybody who wants to try can take it.'); }
+    } catch (Throwable $e) { error_log('wsimp_lane_market: ' . $e->getMessage()); }
+}
 /** Held chats that waited too long go back to the normal flow (every 30 s at most): no cart in 3 min · no answer to the cart in 30 min · no order 2 h after the link · a person took it · ordered 24 h ago. */
 function wsimp_sweep(PDO $pdo, bool $force = false): void
 {
@@ -279,6 +295,7 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
             elseif (in_array($st, ['asked', 'addon', 'change'], true) && $age > 1800) wsimp_release($pdo, $ph, 'no answer to the cart for 30 minutes', true);
             elseif ($st === 'link' && $age > 7200) wsimp_release($pdo, $ph, 'no order 2 hours after the link', true);
             elseif ($st === 'ordered' && $age > 86400) wsimp_release($pdo, $ph, 'ordered', false); }
+        wsimp_lane_market($pdo);   // a handed-back chat nobody got (open-market mode / nobody free) goes to the orange market
         wsimp_lane_grow($pdo);
     } catch (Throwable $e) { error_log('wsimp_sweep: ' . $e->getMessage()); }
 }
