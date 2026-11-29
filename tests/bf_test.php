@@ -10,7 +10,8 @@ $ok('30 Nov 2026 (Cyber Monday) is in the week', wa_bf_on(strtotime('2026-11-30 
 $ok('22 Nov 2026 is not', !wa_bf_on(strtotime('2026-11-22 12:00:00')));
 $ok('1 Dec 2026 is not', !wa_bf_on(strtotime('2026-12-01 00:30:00')));
 $ok('season text names Black Friday in the week', stripos(wa_style_season(strtotime('2026-11-27')), 'BLACK FRIDAY') !== false);
-$ok('season text after the week is winter / wedding again', stripos(wa_style_season(strtotime('2026-12-02')), 'black friday') === false && stripos(wa_style_season(strtotime('2026-12-02')), 'wedding') !== false);
+$ok('season text 2 Dec names the Post Black Friday Sale (owner 29 Nov)', stripos(wa_style_season(strtotime('2026-12-02')), 'post black friday') !== false);
+$ok('season text after the Post Black Friday week is winter / wedding again', stripos(wa_style_season(strtotime('2026-12-09')), 'black friday') === false && stripos(wa_style_season(strtotime('2026-12-09')), 'wedding') !== false);
 $known = ['20ML', '50ML', '100ML', 'Yes, Order', 'Show Offer', 'BOOK MY COMBO', 'Show more combos', 'For me', 'As a gift', 'Men', 'Women', 'Unisex', 'Order Now', 'Send Details'];
 $defs = wa_bf_defs(); $ok('16 messages, the owner\'s offer first', count($defs) === 16 && array_keys($defs)[0] === 'tmph_bf_11'); $seen = [];
 foreach ($defs as $name => $m) { $b = $m['body'];
