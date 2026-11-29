@@ -1,5 +1,8 @@
 <?php
 /**
+ * ⚠️ THIS FILE IS THE HOT HAND-OVER. Never save another file under this name (28 Nov 2026 the hand-written messages were, and the hand-over was gone
+ *    for 19 hours). The hand-written messages live in wa_rs_hand.php. tests/hand_guard_test.php stops the deploy if these functions disappear.
+ *
  * WhatsApp hand-over (loaded by wa_more.php).  Part of the HRMS WhatsApp section.
  *
  *   A customer who is ready to pay must never wait.  This file
