@@ -420,7 +420,7 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
     $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1 || !in_array((string)$h['stage'], ['reserved', 'asked', 'addon', 'change', 'link'], true)) return '';
     $cfg = wsimp_cfg($pdo); $list = ''; foreach (wsimp_lane_list($pdo) as $i => $x) $list .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n";
     return "SALES LANE (owner, 29 Nov) — THIS CUSTOMER IS YOURS ALONE: no salesperson will step in, you must close the order yourself, exactly like our best salespeople do. These lane rules OVERRIDE every other rule about collecting the name, address, pincode or payment details."
-        . " (1) Talk like our salespeople: warm, short, Hinglish in the customer's style, 'sir / ma'am', one clear question at the end."
+        . " (1) Talk like our salespeople: warm, short, Hinglish in the customer's style, 'sir / ma'am', one clear question at the end. YOU give the price and close the order: never say a team / someone else will tell the price, call him or make the order."
         . " (2) When he asks for the price / an offer / 'best perfume' without naming perfumes, send our promotional list in EXACTLY this style (our salespeople send it in hundreds of chats):\n'There is a promotional offer, sir/ma'am!! 😊\n" . $list . "Reply with the number you like and we will book it for you!'\nThen quote the combo price for the quantity from STORE FACTS. If he gives numbers (\"1, 4, 7\"), those are the perfumes of this list."
         . " (3) Ticket size: our customers usually take a combo of 4-5 bottles; aim for an order of Rs " . number_format($cfg['floor']) . " or more and offer the next bigger combo once, the way the STORE FACTS combos are priced. Never sell a single bottle when a combo fits."
         . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
@@ -560,6 +560,23 @@ function wsimp_lane_nudge(PDO $pdo): int
     return $n;
 }
 
+/** 🔢 Our salespeople send the numbered list until the customer has named his perfumes; the AI often only asked "kaunsa perfume chahiye?" (live 29 Nov 19:27-19:58,
+ *  none of 9 lane replies had the list). A lane reply in the talking stage gets the list (top 5 with hours) + "reply with the numbers" when: it has no numbered list,
+ *  he has named no perfume of ours, and none of our last 6 messages showed one. */
+function wsimp_lane_list_fix(PDO $pdo, string $key, string $text): string
+{
+    try {
+        $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1 || (string)$h['stage'] !== 'reserved' || trim($text) === '') return $text;
+        $isList = function ($t) { return (bool)preg_match('/(^|\n)\s*(?:1[.)]|1\x{FE0F}?\x{20E3})\s*\S[^\n]*\n\s*(?:2[.)]|2\x{FE0F}?\x{20E3})/u', (string)$t); };
+        if ($isList($text)) return $text;
+        $rows = wsimp_rows($pdo, $key); $ours = 0; $cust = '';
+        foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] === 'out') { if (++$ours <= 6 && $isList($x['body'])) return $text; } elseif ((string)$x['mtype'] === 'text') $cust .= ' ' . (string)$x['body']; }
+        if (!function_exists('wa_prod_find_named') && is_file(__DIR__ . '/wa_prod.php')) { try { require_once __DIR__ . '/wa_prod.php'; } catch (Throwable $e) { } }
+        if (trim($cust) !== '' && function_exists('wa_prod_find_named') && wa_prod_find_named($pdo, $cust, 1)) return $text;   // he named a perfume of ours: the list is not needed
+        $l = ''; foreach (array_slice(wsimp_lane_list($pdo), 0, 5) as $i => $x) $l .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n"; if ($l === '') return $text;
+        return rtrim($text) . "\n\n✨ Hamare best-selling perfumes:\n" . $l . "\nBas pasand ke number reply kar dijiye (jaise: 1, 3, 5) 😊";
+    } catch (Throwable $e) { return $text; }
+}
 /** 🎫 A COMPLAINT in a sales-lane chat (owner, 29 Nov: "if a complaint comes, raise it yourself, work it 100% on your own"): the bot raises the ticket itself,
  *  exactly like its complaint sweep (wag_complaint_sweep: cx_raise 'auto' — the Complaint team owns the ticket and the chat, it joins an open ticket of
  *  this customer instead of making a second one), tells the customer the ticket number and lets the lane chat go (to the Complaint team, not a salesperson).

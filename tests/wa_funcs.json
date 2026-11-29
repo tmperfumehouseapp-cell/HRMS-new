@@ -1441,6 +1441,7 @@
         "wsimp_lane_fu_note",
         "wsimp_lane_grow",
         "wsimp_lane_list",
+        "wsimp_lane_list_fix",
         "wsimp_lane_nudge",
         "wsimp_link",
         "wsimp_media_note",
