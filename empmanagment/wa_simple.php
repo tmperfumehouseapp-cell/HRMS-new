@@ -223,7 +223,7 @@ function wsimp_price(PDO $pdo, string $key, array $c, array $items, ?int $agreed
 /** The summary message (Hinglish, the shop's style). $up = [extra, newTotal, size] or null. */
 function wsimp_summary_text(array $items, array $pr, ?array $up): string
 {
-    $l = []; foreach ($items as $it) $l[] = '• ' . $it['title'] . ' (' . $it['size'] . ') × ' . $it['qty'];
+    $l = []; foreach ($items as $it) $l[] = '• ' . $it['title'] . ' (' . $it['size'] . ') × ' . $it['qty'] . (!empty($it['free']) ? ' — *FREE* 🎁' : '');
     $t = "Aapka order taiyar hai ✅\n\n" . implode("\n", $l) . "\n\n" . ($pr['discount'] > 0 ? 'Total: ~' . wsimp_rs($pr['subtotal']) . '~ *' . wsimp_rs($pr['total']) . "* 🎉\n" : '*Total: ' . wsimp_rs($pr['total']) . "*\n");
     if ($up) $t .= "\n💡 Sirf *" . wsimp_rs($up[0]) . '* aur dekar ek aur ' . $up[2] . ' ml perfume add ho jayega (total ' . wsimp_rs($up[1]) . ")\n";
     return $t . "\nIsi ka checkout link bhej du? Link par address bharke online pay ya COD chun sakte hain 👇";
@@ -388,7 +388,20 @@ function wsimp_lane_grow(PDO $pdo): void
 }
 /** The FINAL best price of a total ml (owner, 29 Nov: "the bot may go to 2.8, the same way our salespeople go"): the chart's floor % (2.8) extended from the row's last two
  *  columns, rounded UP to a ..9 price (never below the floor), and always below the row's last column. null = no row / no room. */
+/** 🏷 The lowest DEAL price our salespeople themselves give for a total ml (their offer messages of 29 Nov: "PICK YOUR DEAL", "Special Combo Deals",
+ *  "Today is not a regular day", "160ML @ 1999", the midnight deal). Owner, 29 Nov 22:35: "if they give lower than the chart, fine — do exactly what they do". null = none. */
+function wsimp_deal_floor(int $ml): ?int
+{
+    $d = [160 => 1899, 200 => 1999, 250 => 2499, 300 => 2499, 350 => 2899, 400 => 3299, 500 => 4499, 600 => 4999];
+    return $d[$ml] ?? null;
+}
 function wsimp_floor_price(PDO $pdo, int $ml): ?int
+{
+    $fp = wsimp_floor_price28($pdo, $ml); $dl = wsimp_deal_floor($ml);
+    return ($dl !== null && ($fp === null || $dl < $fp)) ? $dl : $fp;   // the lower of the 2.8 % chart floor and our salespeople's own deal price
+}
+/** The 2.8 % chart floor of a total ml (the last two chart columns extended), rounded up to ..9 and below the last column; null = none. */
+function wsimp_floor_price28(PDO $pdo, int $ml): ?int
 {
     if (!function_exists('pc_prices') && is_file(__DIR__ . '/price_charts.php')) { try { require_once __DIR__ . '/price_charts.php'; } catch (Throwable $e) { } }
     if (!function_exists('pc_prices') || !function_exists('pc_get') || $ml <= 0) return null;
@@ -423,7 +436,7 @@ function wsimp_lane_ask(PDO $pdo, string $key): string
         . " (1) Talk like our salespeople: warm, short, Hinglish in the customer's style, 'sir / ma'am', one clear question at the end. YOU give the price and close the order: never say a team / someone else will tell the price, call him or make the order. Never tell him to see offers on a 'WhatsApp link' / 'hamare WhatsApp link par' (there is no such link): give the offer yourself. Every message on our side of the chat is OURS — the 'Black Friday special' / offer photo messages too: honour their combo and price exactly (it is a chart price), never say you cannot confirm it or that it is not valid."
         . " (2) When he asks for the price / an offer / 'best perfume' without naming perfumes, send our promotional list in EXACTLY this style (our salespeople send it in hundreds of chats):\n'There is a promotional offer, sir/ma'am!! 😊\n" . $list . "Reply with the number you like and we will book it for you!'\nThen quote the combo price for the quantity from STORE FACTS. If he gives numbers (\"1, 4, 7\"), those are the perfumes of this list."
         . " (3) Ticket size: our customers usually take a combo of 4-5 bottles; aim for an order of Rs " . number_format($cfg['floor']) . " or more and offer the next bigger combo once, the way the STORE FACTS combos are priced. Never sell a single bottle when a combo fits."
-        . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
+        . " (4) PRICE LADDER — the owner sets no price rule here: go down EXACTLY the way our salespeople do. Start at the chart price of this chat; every time HE says it is expensive / asks for less / is leaving, go ONE chart column lower for the same combo (7% → 6.5% → 6% → 5% → 4% → 3.5% → 3%, the PRICE CHARTS give every column), and first offer a bigger combo when it gives him better value. CONVINCE FIRST like our salespeople when he says no / costly: value per bottle on the combo, freshly made after the order, the longevity hours, our reviews, tracking in 72 h — then step down. When he is about to leave ('nahi chahiye', 'bahut costly', 'baad me'), you may jump straight to the final best price below (our salespeople's own deal prices), no need to go column by column. LAST CONVINCER (owner, 29 Nov 22:35): when he still says no at the final price, do NOT go lower — offer 1 × 20 ml perfume FREE with his combo (pick one of the list for him) and write it in the CART line as 'FREE <perfume name> 20ml x1' (it goes into his cart at Rs 0; at most one free bottle). When he still pushes after the last chart price, give ONE final best price for that total ml (never lower, say it is our final price): " . wsimp_floor_lines($pdo) . ". Never invent a discount %, free gift, deadline or 'today only'; the goal is the ORDER."
         . " (4b) If he has NOT named his perfumes yet, your reply MUST carry the numbered list above (shortened is fine) so he can answer with numbers — never only ask 'kaunse perfumes chahiye?'. Use our salespeople's own lines (their most used, 29 Nov): 'Do you already have a perfume in mind, or can I suggest you?' and, when you do not know it yet, 'Sir/Ma'am do you want perfumes for men or women? Please let me know so I can suggest you best perfumes ☺🙏🏻'. The size-wise COMBOS price list (20 ml / 50 ml / 100 ml) is sent by the system as its own message right after your first reply: do not write that list yourself, just refer to it ('upar combo list bheji hai')."
         . " (4c) Keep each reply short like them: 1-3 lines plus the list; once he picks a size or quantity, close at once: 'Done kar du sir?' / 'Kitne kar du sir?'."
         . " (4d) FROM THE 188 CHATS OUR SALESPEOPLE CLOSED ON 29 NOV — do it their way: when he has not said a size, ask exactly 'How much ML perfumes you are looking for sir — 20ml, 50ml ya 100ml?'; give the price per quantity in one short line ('10 × 20 ml = ₹2,200'); COD (85 % of their closed chats talk about it) — answer exactly: 'Yes sir, COD available hai — order confirm karne ke liye 35% amount advance dena hota hai, baaki delivery par (COD par ₹100 courier charge). Prepaid order par delivery FREE 🚚'; delivery: 'Every perfume is freshly made after your order — tracking number within 72 hours, delivery within 7 days after dispatch (about 10 days in total)'; 6 in 10 of their buyers bargain: follow the price ladder (4) and say 'Offer price he sir'. PICK FOR HIM like they do ('Yes best', 'Creed aventus', 'Okk done', 'check out link share kar deta hu'): as soon as he has given a size, a quantity or a type (men / women, fresh / sweet, party / daily) — or asks you to suggest — choose the perfumes yourself from the list above (fitting men / women and his taste; a perfume he named stays in), and answer in ONE line like 'Sir aapke liye ye 5 best rahenge: 1. … 2. … = ₹2,750 (offer price). Done kar du? Checkout link bhej du?' — do not ask him to name them again. ONE question per message, never two or three in the same message. When the same combo has two prices in the chat (our offer message and the COMBOS list), quote the LOWER one (it is ours). When he has chosen, ask 'Can I share u checkout link?' and on his yes end with the CART line. If he asks for a UPI id / GPay / PhonePe number / QR / bank account: 'Sir, checkout link par hi UPI / GPay / PhonePe / card se payment ho jata hai (ya COD choose kar sakte hain) — payment hote hi order confirm ho jata hai ✅' — never give a UPI id, QR or account yourself; the link takes the payment and confirms the order by itself."
@@ -450,16 +463,19 @@ function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text
     try {
         $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1) return [0, $clean]; $cfg = wsimp_cfg($pdo);
         if (!wsimp_web_ready($pdo) || !function_exists('wa_prod_find_named')) return [0, $clean];
-        $items = [];
+        $items = []; $nFree = 0;
         foreach (array_slice(array_filter(array_map('trim', explode(';', (string)$cm[1]))), 0, 8) as $part) {
+            $free = (bool)preg_match('/\bfree\b|\bmuft\b|🎁/iu', $part); if ($free) { $part = trim((string)preg_replace('/\bfree\b|\bmuft\b|🎁/iu', '', $part)); if (++$nFree > 1) return [0, $clean]; }   // 🎁 the last convincer: ONE free 20 ml (or 10 ml) bottle at Rs 0
             if (!preg_match('/(?<![0-9])([1-9][0-9]{1,2})\s*ml/iu', $part, $mm)) return [0, $clean]; $ml = (int)$mm[1];
             $qty = preg_match('/x\s*([1-9][0-9]?)\b/iu', $part, $qm) ? (int)$qm[1] : 1; if ($qty < 1 || $qty > 12) return [0, $clean];
+            if ($free && ($qty !== 1 || !in_array($ml, [10, 20], true))) return [0, $clean];
             $ps = wa_prod_find_named($pdo, $part, 1); if (!$ps) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: perfume not known: ' . mb_substr($part, 0, 60)); return [0, $clean]; }
             $v = wsimp_variant($pdo, $ps[0], $ml); if (!$v) { if (function_exists('wag_log')) wag_log($pdo, 'bot', false, $key . ' · sales lane cart: not on the website: ' . mb_substr($part, 0, 60)); return [0, $clean]; }
-            $hit = false; foreach ($items as $i => $it) if ((int)$it['variant_id'] === (int)$v['variant_id']) { $items[$i]['qty'] += $qty; $hit = true; }
-            if (!$hit) $items[] = $v + ['ml' => $ml, 'qty' => $qty, 'name' => (string)$ps[0]['name']]; }
+            $hit = false; if (!$free) foreach ($items as $i => $it) if (empty($it['free']) && (int)$it['variant_id'] === (int)$v['variant_id']) { $items[$i]['qty'] += $qty; $hit = true; }
+            if (!$hit) $items[] = $v + ['ml' => $ml, 'qty' => $qty, 'name' => (string)$ps[0]['name'], 'free' => $free]; }
         if (!$items) return [0, $clean];
-        $total = (int)str_replace(',', '', (string)$cm[2]); $ml = 0; foreach ($items as $it) $ml += $it['ml'] * $it['qty'];
+        $total = (int)str_replace(',', '', (string)$cm[2]); $ml = 0; foreach ($items as $it) if (empty($it['free'])) $ml += $it['ml'] * $it['qty'];   // the price is for the paid bottles; the free one rides at Rs 0 inside the same total
+        if ($ml <= 0) return [0, $clean];
         // the agreed total must be a chart price of this total ml AND one this chat really reached (the chat's level, or an amount our side already wrote) — never a number the AI made up
         $chart = wsimp_chart($pdo, $key, $ml); $ours = ''; foreach (wsimp_rows($pdo, $key) as $x) if ((string)$x['dir'] === 'out') $ours .= ' ' . str_replace(',', '', (string)$x['body']);
         $cells = []; if (function_exists('pc_prices')) { $x = pc_prices($pdo, 'perfume', (float)$ml); foreach ((array)($x['p'] ?? []) as $v0) if ($v0 > 0) $cells[(int)round($v0)] = 1; }
@@ -581,6 +597,11 @@ function wsimp_lane_list_fix(PDO $pdo, string $key, string $text): string
         $l = ''; foreach (array_slice(wsimp_lane_list($pdo), 0, 5) as $i => $x) $l .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n"; if ($l === '') return $text;
         return rtrim($text) . "\n\n✨ Hamare best-selling perfumes:\n" . $l . "\nBas pasand ke number reply kar dijiye (jaise: 1, 3, 5) 😊";
     } catch (Throwable $e) { return $text; }
+}
+/** The text without the lane's own free-bottle promise (the bot puts that bottle in the cart itself): for the unsafe-reply check of a lane chat. */
+function wsimp_free_ok_text(string $t): string
+{
+    return (string)preg_replace('/(?:1\s*[x×]\s*)?(?:10|20)\s*ml[^.!?\n]{0,40}?\b(?:free|muft)\b|\b(?:free|muft)\b[^.!?\n]{0,40}?(?:10|20)\s*ml/iu', '', $t);
 }
 /** 🧴 Our salespeople's size-wise COMBOS list (their quick replies '20ml' / '50ml' / '100ml', the most sent messages after "Ok", 29 Nov: ~200 chats each in 3 days),
  *  sent by the bot as its OWN message right after its first lane reply. Once per chat (none of our messages in the conversation shows "ml COMBOS" yet), only while he has
