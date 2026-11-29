@@ -199,6 +199,9 @@ jobs:
           q('old_gst', "SELECT gst_rate, COALESCE(hsn, '') hsn, COUNT(*) n_lines, SUM(qty) units, SUM(line_total) amt FROM pos_order_items GROUP BY gst_rate, hsn ORDER BY n_lines DESC");
           q('new_gift', "SELECT i.bill_id, b.status, b.biz_date, b.total, i.ml FROM st_bill_items i JOIN st_bills b ON b.bill_id = i.bill_id WHERE i.kind = 'gift'");
           q('new_units_check', "SELECT SUM(bottles) bottles, SUM(testers) testers, (SELECT COUNT(*) FROM st_bill_items i JOIN st_bills b ON b.bill_id = i.bill_id AND b.status = 'ok' WHERE i.kind = 'sale' AND b.biz_date BETWEEN ? AND ?) sale_items FROM st_bills WHERE status = 'ok' AND biz_date BETWEEN ? AND ?", [$from, $today, $from, $today]);
+          // ===== PASS 3: the GST rates the store invoices use (chain / perfume), not secrets =====
+          q('gst_settings', "SELECT setting_key, setting_value FROM hrms_settings WHERE setting_key IN ('wch_b_rate_chain', 'wch_b_rate_perfume', 'wch_b_hsn_chain', 'wch_b_hsn_perfume', 'wch_split_pct')");
+          q('chain_invoices', "SELECT DATE_FORMAT(biz_date, '%Y-%m') m, COUNT(*) chain_bills, SUM(inv_id > 0) with_gst_invoice, SUM(chain_amt) chain_amt, SUM(total) total FROM st_bills WHERE status = 'ok' AND chain_amt > 0 GROUP BY m");
           try { $d->query("ROLLBACK"); } catch (Throwable $e) { }
           echo "##DONE\n";
           PHP
