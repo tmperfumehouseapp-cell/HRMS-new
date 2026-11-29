@@ -1458,6 +1458,7 @@
         "wsimp_lane_nudge",
         "wsimp_lane_pick_fix",
         "wsimp_lane_pick_names",
+        "wsimp_lane_share_take",
         "wsimp_lane_steps",
         "wsimp_link",
         "wsimp_media_note",

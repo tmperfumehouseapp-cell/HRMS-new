@@ -255,6 +255,8 @@ function wsimp_release(PDO $pdo, string $phone, string $why, bool $give): void
 {
     try { $u = $pdo->prepare("UPDATE wa_simple_log SET reserved = 2, released_at = ?, why = IF(why = '', ?, why) WHERE phone = ? AND reserved = 1"); $u->execute([date('Y-m-d H:i:s'), mb_substr($why, 0, 200), $phone]); if ($u->rowCount() < 1) return; } catch (Throwable $e) { return; }
     if (function_exists('wa_event')) wa_event($pdo, $phone, '🔓 Bot trial: the bot let this chat go (' . $why . ')' . ($give ? ' — it goes to a salesperson now.' : '.'));
+    if ($give && function_exists('wa_event')) { try { $lq = $pdo->prepare("SELECT lane, stage, total FROM wa_simple_log WHERE phone = ? ORDER BY id DESC LIMIT 1"); $lq->execute([$phone]); $lr = $lq->fetch(PDO::FETCH_ASSOC);   // 🤖→🧑 what the salesperson needs to go on at once
+        if ($lr && (int)$lr['lane'] === 1) { $hc = wsimp_lane_his_combo($pdo, $phone); wa_event($pdo, $phone, '🤖→🧑 Hand-over from the bot: ' . ($hc ? 'his combo ' . $hc['qty'] . ' x ' . $hc['ml'] . ' ml, our price ' . wsimp_rs($hc['price']) . '. ' : '') . ((int)$lr['total'] > 0 ? 'Cart / link sent at ' . wsimp_rs((float)$lr['total']) . ' (stage ' . $lr['stage'] . '). ' : 'No cart yet. ') . 'The bot sent its follow-ups; please take it on (a call or a voice note helps).'); } } catch (Throwable $e) { } }
     if ($give && function_exists('waa_give_now')) { try { waa_give_now($pdo, $phone); } catch (Throwable $e) { } }
 }
 /** 🟠 A lane chat the bot handed back to the salespeople (the owner's release, 20 h of silence, a hand-over) that NO salesperson holds a minute later
@@ -302,6 +304,13 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
 /** Called by Auto assign before it gives an unassigned chat to a salesperson. true = the bot keeps this chat (do not give it).
  *  A NEW chat is kept when the trial is on and under its limits, the customer wrote in the last 10 minutes, nobody of ours wrote in this conversation,
  *  it is SIMPLE and he typed the perfume(s) with the size. No website call here (this runs inside the webhook). */
+/** 🎲 The lane's share of the buying chats (owner, 30 Nov 01:35: 25 %): the same customer always gets the same answer on the same day (his later messages
+ *  are not a new draw), about $share of every 100 customers are the bot's. 100 = every one (only the daily quota limits). */
+function wsimp_lane_share_take(string $phone, int $share, string $day): bool
+{
+    $share = max(0, min(100, $share)); if ($share >= 100) return true; if ($share <= 0) return false;
+    return (crc32(substr(preg_replace('/\D+/', '', $phone), -10) . '|' . $day) % 100) < $share;
+}
 function wsimp_reserve_check(PDO $pdo, string $phone, string $lastIn = ''): bool
 {
     try {
@@ -319,6 +328,7 @@ function wsimp_reserve_check(PDO $pdo, string $phone, string $lastIn = ''): bool
             if (!wsimp_lane_buyer($lastC, wsimp_rows($pdo, $phone))) return false;   // 🎯 a real buying query, not a tap on our feedback / rating message or a "not now"
             [$simple] = wsimp_simple_lane($conv); if (!$simple) return false;
             if (function_exists('wa_ord_bot_answer') && wa_ord_bot_answer($pdo, $phone, (string)$lastC['body']) !== null) return false;   // an order / delivery question is not a sale
+            if (!wsimp_lane_share_take($phone, (int)setting_get($pdo, 'wsimp_lane_share', '100'), date('Y-m-d'))) return false;   // 🎲 owner, 30 Nov 01:35: "keep 25 % of the chats for yourself, the rest go to the open market as now"
             $now = date('Y-m-d H:i:s'); $pdo->prepare("INSERT INTO wa_simple_log (phone, started_at, updated_at, stage, reserved, lane, msg_id) VALUES (?, ?, ?, 'reserved', 1, 1, ?)")->execute([$phone, $now, $now, (int)$lastC['id']]);
             if (function_exists('wa_event')) wa_event($pdo, $phone, '🤖 Sales lane: the bot keeps this new query and sells to it like our salespeople (cart + checkout link). It is not given to a salesperson; anything it cannot handle comes back at once.');
             return true;
