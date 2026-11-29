@@ -204,7 +204,7 @@ jobs:
               return $f; };
           $rows = $d->prepare("SELECT id, phone, started_at, released_at, stage, reserved, why, total FROM wa_simple_log WHERE lane = 1 AND started_at >= ? ORDER BY id"); $rows->execute([$since]); $rows = $rows->fetchAll();
           $mq = $d->prepare("SELECT dir, who, emp_id, mtype, body, ts, status FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in','out') ORDER BY id LIMIT 90");
-          $ORD = []; foreach ($d->query("SELECT phone, created_at t, total FROM shop_orders WHERE created_at >= '" . date('Y-m-d H:i:s', time() - 40 * 3600) . "' ORDER BY id")->fetchAll() as $x) $ORD[$key($x['phone'])][] = ['website', $x['t'], (int)$x['total']];
+          $ORD = []; foreach ($d->query("SELECT phone, created_at t, total FROM shop_orders WHERE created_at >= '" . date('Y-m-d H:i:s', time() - 40 * 3600) . "'")->fetchAll() as $x) $ORD[$key($x['phone'])][] = ['website', $x['t'], (int)$x['total']];
           try { foreach ($d->query("SELECT phone, COALESCE(created_at, order_date) t FROM manual_orders WHERE COALESCE(created_at, order_date) >= '" . date('Y-m-d', time() - 40 * 3600) . "'")->fetchAll() as $x) $ORD[$key($x['phone'])][] = ['manual', $x['t'], 0]; } catch (Throwable $e) { echo "(manual orders: " . substr($e->getMessage(), 0, 80) . ")\n"; }
           $S = ['lane rows' => count($rows), 'chats the bot talked in' => 0, 'customer answered the bot' => 0, 'customer silent after the bot' => 0, 'ordered after keep' => 0, 'ordered via bot link' => 0, 'a person took it later' => 0, 'ordered after a person took it' => 0];
           $drop = []; $n = 0; $seenPh = [];
