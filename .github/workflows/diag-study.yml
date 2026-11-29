@@ -63,44 +63,54 @@ jobs:
                   'advice'    => '/suggest|recommend|kaun ?sa|kon ?sa|konsa|kaunsa|which one|which is|best (one|perfume|kaun|konsa)|long ?last|kitna (chalta|time|der)|kitne (ghante|hours)|projection|sillage|similar|jaisa|jesa|inspired|clone|difference|fark|farak|फर्क|कौनसा|કયુ|કયો|કયું/iu',
               ];
           }
-          /* $m: [dir, mtype, who, emp_id, ts, body] in time order. Returns the group, the tier, the reasons and the shape. */
+          /* $m: [dir, mtype, who, emp_id, ts, body] in time order (the 72 h before the order). Returns the group, the tier, the reasons and the shape.
+           * Only the SALE part is judged: from the start of this conversation (no 24 h silence between him and the salesperson) up to the first
+           * checkout / payment link. What comes after the link (address, payment screenshot) is counted apart: the website checkout does that part now. */
           function ba_classify(array $msgs, array $N) {
               $sales = ['emp' => 1, 'person' => 1, 'phone' => 1, 'sales' => 1]; $botw = ['bot' => 1, 'auto' => 1, 'flow' => 1];
-              $f = ['in' => 0, 'in_txt' => '', 'voice' => 0, 'image' => 0, 'video' => 0, 'doc' => 0, 'loc' => 0, 'contact' => 0, 'days' => [], 'words' => 0,
-                    'sales' => 0, 'sales_audio' => 0, 'sales_media' => 0, 'link' => 0, 'bot' => 0, 'mkt' => 0, 'sales_txt' => '', 'shape' => []];
+              $L = [];
               foreach ($msgs as $m) { list($dir, $mt, $who, $emp, $ts, $b) = $m; $mt = (string)$mt; $who = (string)$who;
-                  if (in_array($mt, ['reaction', 'system', 'unsupported', 'request_welcome', 'ephemeral', 'revoked', 'errors'], true)) continue;
-                  if ($dir === 'in') { $f['in']++; $f['days'][substr((string)$ts, 0, 10)] = 1;
-                      if ($mt === 'audio' || $mt === 'voice') $f['voice']++; elseif ($mt === 'image') $f['image']++; elseif ($mt === 'video') $f['video']++; elseif ($mt === 'document') $f['doc']++;
-                      elseif ($mt === 'location') $f['loc']++; elseif ($mt === 'contacts') $f['contact']++;
-                      else { $f['in_txt'] .= ' ' . $b; $f['words'] += count(preg_split('/\s+/u', trim((string)$b), -1, PREG_SPLIT_NO_EMPTY)); }
-                      $f['shape'][] = 'C' . ($mt === 'text' ? '' : ':' . $mt);
-                  } else {
-                      $isSales = isset($sales[$who]) || ((int)$emp > 0 && !isset($botw[$who]));
-                      $lk = (bool)preg_match('#/o/[a-z0-9]{6,}|checkout|payment link|pay\.|razorpay|cashfree|phonepe\.com|rzp\.io|myshopify\.com/|tmperfumehouse\.(com|store)/(o|cart|checkouts?)/#i', (string)$b);
-                      if ($isSales) { $f['sales']++; if ($mt === 'audio') $f['sales_audio']++; elseif (in_array($mt, ['image', 'video', 'document'], true)) $f['sales_media']++; if ($lk) $f['link']++; $f['sales_txt'] .= ' ' . $b; $f['shape'][] = 'S' . ($lk ? ':link' : ($mt === 'text' ? '' : ':' . $mt)); }
-                      elseif (isset($botw[$who])) { $f['bot']++; if ($lk) $f['link']++; $f['shape'][] = 'B'; }
-                      else { $f['mkt']++; $f['shape'][] = 'M'; }
-                  } }
-              if ($f['in'] === 0 && $f['sales'] === 0) $g = ($f['bot'] + $f['mkt']) ? 'only our automatic messages, he never wrote' : 'no WhatsApp chat in the 72 h before';
-              elseif ($f['sales'] === 0) $g = 'he wrote, NO salesperson answered (bot / automatic only)';
-              elseif ($f['in'] === 0) $g = 'salesperson wrote, he never wrote back on WhatsApp';
+                  if ($dir === 'sys' || in_array($mt, ['reaction', 'system', 'unsupported', 'request_welcome', 'ephemeral', 'revoked', 'errors'], true)) continue;
+                  $lk = $dir !== 'in' && (bool)preg_match('#/o/[a-z0-9]{6,}|checkout|payment link|pay\.|razorpay|cashfree|phonepe\.com|rzp\.io|myshopify\.com/|tmperfumehouse\.(com|store)/(o|cart|checkouts?)/#i', (string)$b);
+                  $r = $dir === 'in' ? 'C' : ((isset($sales[$who]) || ((int)$emp > 0 && !isset($botw[$who]))) ? 'S' : (isset($botw[$who]) ? 'B' : 'M'));
+                  $L[] = ['r' => $r, 'mt' => $mt, 'ts' => (string)$ts, 'b' => (string)$b, 'lk' => $lk]; }
+              $nC = 0; $nS = 0; $nA = 0; foreach ($L as $x) { if ($x['r'] === 'C') $nC++; elseif ($x['r'] === 'S') $nS++; else $nA++; }
+              if ($nC === 0 && $nS === 0) $g = $nA ? 'only our automatic messages, he never wrote' : 'no WhatsApp chat in the 72 h before';
+              elseif ($nS === 0) $g = 'he wrote, NO salesperson answered (bot / automatic only)';
+              elseif ($nC === 0) $g = 'salesperson wrote, he never wrote back on WhatsApp';
               else $g = 'SALES CHAT';
-              $why = []; $named = ba_named($f['in_txt'], $N); $salesNamed = ba_named($f['sales_txt'], $N);
-              if ($g === 'SALES CHAT') { $kw = ba_kw();
-                  if ($f['voice']) $why[] = 'customer voice note'; if ($f['image']) $why[] = 'customer photo / screenshot'; if ($f['video'] || $f['doc']) $why[] = 'customer video / document';
-                  if ($f['loc'] || $f['contact']) $why[] = 'customer location / contact card';
-                  foreach (['complaint' => 'complaint / tracking / cancel words', 'call' => 'asked for a call', 'bulk' => 'wholesale / business'] as $k => $lab) if (preg_match($kw[$k], $f['in_txt'])) $why[] = $lab;
+              $f = ['in' => 0, 'free_txt' => '', 'all_txt' => '', 'voice' => 0, 'image' => 0, 'video' => 0, 'doc' => 0, 'loc' => 0, 'days' => [], 'sales' => 0, 'sales_audio' => 0, 'sales_txt' => '',
+                    'link' => false, 'post_in' => 0, 'post_img' => 0, 'start_ts' => '', 'end_ts' => '', 'shape' => []];
+              $why = []; $tier = ''; $named = false; $salesNamed = false;
+              if ($g === 'SALES CHAT') {
+                  // start of this conversation: walk back over his and the salesperson's messages until a 24 h silence
+                  $cs = []; foreach ($L as $i => $x) if ($x['r'] === 'C' || $x['r'] === 'S') $cs[] = $i;
+                  $st = $cs[0]; for ($j = count($cs) - 1; $j > 0; $j--) { if (strtotime($L[$cs[$j]]['ts']) - strtotime($L[$cs[$j - 1]]['ts']) > 24 * 3600) { $st = $cs[$j]; break; } }
+                  $en = count($L) - 1; for ($i = $st; $i < count($L); $i++) if ($L[$i]['lk']) { $en = $i; $f['link'] = true; break; }
+                  $f['start_ts'] = $L[$st]['ts']; $f['end_ts'] = $L[$en]['ts'];
+                  for ($i = $st; $i < count($L); $i++) { $x = $L[$i]; $mt = $x['mt'];
+                      if ($i > $en) { if ($x['r'] === 'C') { $f['post_in']++; if ($mt === 'image' || $mt === 'document') $f['post_img']++; } continue; }
+                      if ($x['r'] === 'C') { $f['in']++; $f['days'][substr($x['ts'], 0, 10)] = 1;
+                          if ($mt === 'audio' || $mt === 'voice') $f['voice']++; elseif ($mt === 'image') $f['image']++; elseif ($mt === 'video') $f['video']++; elseif ($mt === 'document') $f['doc']++;
+                          elseif ($mt === 'location' || $mt === 'contacts') $f['loc']++;
+                          else { $f['all_txt'] .= ' ' . $x['b']; if ($mt === 'text') $f['free_txt'] .= ' ' . $x['b']; }
+                      } elseif ($x['r'] === 'S') { $f['sales']++; if ($mt === 'audio') $f['sales_audio']++; $f['sales_txt'] .= ' ' . $x['b']; }
+                      $f['shape'][] = $x['r'] . ($x['lk'] ? ':link' : ($mt === 'text' || $x['r'] === 'M' || $x['r'] === 'B' ? '' : ':' . $mt)); }
+                  $named = ba_named($f['all_txt'], $N); $salesNamed = ba_named($f['sales_txt'], $N); $kw = ba_kw();
+                  if ($f['in'] === 0) $why[] = 'he wrote only after the link';
+                  if ($f['voice']) $why[] = 'customer voice note'; if ($f['image']) $why[] = 'customer photo / screenshot before the link'; if ($f['video'] || $f['doc']) $why[] = 'customer video / document';
+                  if ($f['loc']) $why[] = 'customer location / contact card';
+                  foreach (['complaint' => 'complaint / tracking / cancel words', 'call' => 'asked for a call', 'bulk' => 'wholesale / business'] as $k => $lab) if (preg_match($kw[$k], $f['free_txt'])) $why[] = $lab;
                   if (count($f['days']) > 3) $why[] = 'chat spread over 4+ days';
-                  if ($f['in'] > 20) $why[] = 'long chat (21+ customer messages)';
-                  $hard = $why;   // these need a person (or a much stronger bot)
-                  if (preg_match($kw['bargain'], $f['in_txt'])) $why[] = 'bargaining';
-                  if (preg_match($kw['advice'], $f['in_txt'])) $why[] = 'asked for advice / which perfume';
+                  if ($f['in'] > 20) $why[] = 'long chat (21+ customer messages before the link)';
+                  $hard = $why;
+                  if (preg_match($kw['bargain'], $f['free_txt'])) $why[] = 'bargaining';
+                  if (preg_match($kw['advice'], $f['free_txt'])) $why[] = 'asked for advice / which perfume';
                   if (!$named) $why[] = 'he never typed a perfume name';
-                  if (count($f['days']) > 2 && count($f['days']) <= 3) $why[] = 'chat over 3 days';
-                  if ($f['in'] > 8 && $f['in'] <= 20) $why[] = '9-20 customer messages';
+                  if (count($f['days']) === 3) $why[] = 'chat over 3 days';
+                  if ($f['in'] > 8 && $f['in'] <= 20) $why[] = '9-20 customer messages before the link';
                   $tier = !$why ? 'T1' : (!$hard ? 'T2' : 'T3');
-              } else $tier = '';
+              }
               $sh = []; foreach ($f['shape'] as $s) { if (!$sh || end($sh)[0] !== $s) $sh[] = [$s, 1]; else $sh[count($sh) - 1][1]++; }
               $shape = implode(' ', array_map(function ($x) { return $x[0] . ($x[1] > 1 ? 'x' . $x[1] : ''); }, $sh));
               return ['group' => $g, 'tier' => $tier, 'why' => $why, 'f' => $f, 'named' => $named, 'sales_named' => $salesNamed, 'shape' => $shape];
@@ -120,6 +130,7 @@ jobs:
           // perfume names (to see if the customer typed one)
           $raw = [];
           foreach ($all("SELECT name FROM iv_perfumes") as $r) $raw[] = $r['name'];
+          foreach ($all("SELECT name, title, original_site, original_real FROM wa_prod WHERE kind = 'perfume'") as $r) foreach (['name', 'title', 'original_site', 'original_real'] as $c) if (trim((string)$r[$c]) !== '') $raw[] = $r[$c];
           foreach ($all("SELECT DISTINCT product_name FROM retail_stock_items WHERE product_name <> ''") as $r) $raw[] = $r['product_name'];
           $N = ba_names($raw); echo "perfume names read " . count($raw) . " -> full names " . count($N[0]) . ", distinctive words " . count($N[1]) . "\n";
 
@@ -146,6 +157,8 @@ jobs:
           foreach ($orders as $o) { if (strlen($o['k']) < 10) { $noPhone++; continue; } $t = strtotime($o['at']); $dup = false; foreach (($seen[$o['k']] ?? []) as $t2) if (abs($t2 - $t) < 6 * 3600) { $dup = true; break; } if ($dup) continue; $seen[$o['k']][] = $t; $uniq[] = $o; }
           echo "orders after removing doubles: " . count($uniq) . " (+ $noPhone without a phone number, left out)\n\n";
 
+          $lq = null; try { $lq = $d->prepare("SELECT kind, COUNT(*) n FROM wa_learn WHERE phone IN (?, ?) AND created_at BETWEEN ? AND ? GROUP BY kind"); } catch (Throwable $e) { }
+          $LR = []; $allUsed = []; $postImg = []; $preN = []; $prodNamed = 0;
           $st = $d->prepare("SELECT dir, mtype, who, emp_id, ts, LEFT(COALESCE(body, ''), 800) b FROM wa_messages WHERE phone IN (?, ?) AND id >= ? AND ts BETWEEN ? AND ? ORDER BY id LIMIT 400");
           $G = []; $TR = []; $why = []; $only = []; $inN = []; $shapes = []; $done = 0; $linkT = []; $srcT = []; $wsT = []; $cut = false;
           foreach ($uniq as $o) {
@@ -161,6 +174,12 @@ jobs:
               $wsT[$tr][$c['named'] ? 'he typed a perfume name' : ($c['sales_named'] ? 'only the salesperson named the perfume' : 'no perfume name found')] = ($wsT[$tr][$c['named'] ? 'he typed a perfume name' : ($c['sales_named'] ? 'only the salesperson named the perfume' : 'no perfume name found')] ?? 0) + 1;
               foreach ($c['why'] as $w) $why[$w] = ($why[$w] ?? 0) + 1;
               if (count($c['why']) === 1) $only[$c['why'][0]] = ($only[$c['why'][0]] ?? 0) + 1;
+              $lr = ['used' => 0, 'edited' => 0, 'own' => 0];
+              if ($lq && $c['f']['start_ts'] !== '') { try { $lq->execute([$o['k'], '91' . $o['k'], $c['f']['start_ts'], $c['f']['end_ts']]); foreach ($lq->fetchAll() as $x) if (isset($lr[$x['kind']])) $lr[$x['kind']] += (int)$x['n']; } catch (Throwable $e) { } }
+              foreach ($lr as $kk => $vv) $LR[$tr][$kk] = ($LR[$tr][$kk] ?? 0) + $vv; $tl = array_sum($lr);
+              $ub = !$tl ? 'no bot suggestion logged' : ($lr['used'] === $tl ? 'ALL his replies = the bot suggestion unchanged' : (($lr['used'] + $lr['edited']) / $tl >= 0.8 ? '80%+ = suggestion (used or small edit)' : 'mostly his own words'));
+              $allUsed[$tr][$ub] = ($allUsed[$tr][$ub] ?? 0) + 1;
+              if ($c['f']['link']) $postImg[$tr][$c['f']['post_img'] ? 'photo/screenshot after the link' : 'no photo after the link'] = ($postImg[$tr][$c['f']['post_img'] ? 'photo/screenshot after the link' : 'no photo after the link'] ?? 0) + 1;
               $n = $c['f']['in']; $b = $n <= 2 ? '1-2' : ($n <= 5 ? '3-5' : ($n <= 8 ? '6-8' : ($n <= 15 ? '9-15' : ($n <= 30 ? '16-30' : '31+')))); $inN[$b] = ($inN[$b] ?? 0) + 1;
               if ($tr === 'T1' && count($shapes) < 15) $shapes[] = $c['shape'];
           }
@@ -170,16 +189,19 @@ jobs:
           arsort($G); foreach ($G as $k => $v) echo "  " . str_pad($k, 62) . $v[0] . " (" . $pc($v[0], $done) . ")  Rs " . number_format($v[1]) . "\n";
           $sc = $G['SALES CHAT'][0] ?? 0;
           echo "\n=== 2) the SALES CHAT orders ($sc) by how simple the chat was ===\n";
-          $lab = ['T1' => 'T1 SIMPLE: text only, he typed the perfume, <=8 messages, no bargaining / advice / complaint / call -> a bot can do 100%',
+          $lab = ['T1' => 'T1 SIMPLE (before the link): text/buttons only, he typed the perfume, <=8 messages, no bargaining / advice / complaint / call -> a bot can do 100%',
                   'T2' => 'T2 MEDIUM: text only, no complaint / call / wholesale, but bargaining, advice, no perfume name or 9-20 messages -> a good AI bot can do most',
-                  'T3' => 'T3 HARD: voice note, photo, complaint, call, wholesale, 21+ messages or 4+ days -> needs a person'];
+                  'T3' => 'T3 HARD (before the link): voice note, photo, complaint, call, wholesale, 21+ messages or 4+ days -> needs a person'];
           foreach (['T1', 'T2', 'T3'] as $k) { $v = $TR[$k] ?? [0, 0]; echo "  " . $lab[$k] . "\n      = " . $v[0] . " orders · " . $pc($v[0], $sc) . " of sales chats · " . $pc($v[0], $done) . " of ALL orders · Rs " . number_format($v[1]) . "\n"; }
           echo "\n=== 3) reasons a chat was not T1 (one chat can have several) ===\n"; arsort($why); foreach ($why as $k => $v) echo "  $k: $v (" . $pc($v, $sc) . ")\n";
           echo "\n=== 4) chats with ONLY ONE reason (fix that one thing and they become T1) ===\n"; arsort($only); foreach ($only as $k => $v) echo "  only '$k': $v\n";
-          echo "\n=== 5) customer messages per sales chat ===\n  " . json_encode($inN) . "\n";
+          echo "\n=== 5) customer messages per sales chat (before the link) ===\n  " . json_encode($inN) . "\n";
           echo "\n=== 6) link in the chat, by tier ===\n  " . json_encode($linkT, JSON_UNESCAPED_UNICODE) . "\n";
           echo "\n=== 7) perfume name, by tier ===\n  " . json_encode($wsT, JSON_UNESCAPED_UNICODE) . "\n";
           echo "\n=== 8) by order source, by tier ===\n  " . json_encode($srcT, JSON_UNESCAPED_UNICODE) . "\n";
+          echo "\n=== 8b) salesperson replies vs the bot's own suggestion (wa_learn: used = sent unchanged, edited = small change, own = own words), by tier ===\n  " . json_encode($LR) . "\n";
+          echo "  per order: " . json_encode($allUsed, JSON_UNESCAPED_UNICODE) . "\n";
+          echo "\n=== 8c) orders with a link: did he send a photo / screenshot AFTER the link (payment proof), by tier ===\n  " . json_encode($postImg, JSON_UNESCAPED_UNICODE) . "\n";
           echo "\n=== 9) shape of some T1 chats (C = customer, S = salesperson, B = bot, M = our automatic message; no text) ===\n"; foreach ($shapes as $s) echo "  $s\n";
           echo "\ndone in " . round(microtime(true) - $T0) . " s\n";
           PHP
