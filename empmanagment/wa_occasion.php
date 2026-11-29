@@ -16,6 +16,7 @@ if (!function_exists('wocc_defs')) {
     {
         /* owner 27 Nov 2026 (night): "these are too few - something must run the whole year". 20 occasions, in the order of the calendar; a season counts as an occasion (wedding season, summer, monsoon). approx = 1: the date moves every year and is the owner's to confirm. */
         return [
+            'pbf'    => ['t' => 'Post Black Friday Sale', 'from' => '2026-12-01', 'to' => '2026-12-07', 'e' => '🖤', 'deco' => 'the Black Friday look (black and gold) with a "POST BLACK FRIDAY SALE" banner', 'approx' => 0],   /* owner 29 Nov: "as Black Friday ran, run a Post Black Friday sale for a little time" - 1 to 7 Dec; the price is the shop's own proven combo, a special price is the owner's to give */
             'shaadi' => ['t' => 'Shaadi season',  'from' => '2026-12-01', 'to' => '2026-12-12', 'e' => '💍', 'deco' => 'wedding decoration (marigold flowers, a gift tray)', 'approx' => 0],
             'xmas'   => ['t' => 'Christmas',      'from' => '2026-12-18', 'to' => '2026-12-25', 'e' => '🎄', 'deco' => 'Christmas decoration (red and green, small lights, a little tree)', 'approx' => 0],
             'ny'     => ['t' => 'New Year',       'from' => '2026-12-26', 'to' => '2027-01-02', 'e' => '🎊', 'deco' => 'New Year decoration (golden, sparkle, "2027")', 'approx' => 0],
