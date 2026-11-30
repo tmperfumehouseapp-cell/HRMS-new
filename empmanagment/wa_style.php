@@ -129,21 +129,38 @@ if (!function_exists('wa_style_pack')) {
     }
 }
 if (!function_exists('wa_clr_on')) {
-    /** 🚨 FINAL STOCK CLEARANCE (owner 30 Nov 2026: "put it where the Black Friday offer was, in the modules, and push it as much as possible"): any ONE deal for Rs 1,999 - 10 x 20 ml / 2 x 100 ml / 4 x 50 ml, selected perfumes, limited stock.
-     *  On until the owner stops it: setting wa_clr_on = 0 stops it at once, wa_clr_until = YYYY-MM-DD ends it after that day. The messages name no weekday ("today's offer"), so they stay right on any day. */
+    /** 🚨 FINAL STOCK CLEARANCE (owner 30 Nov 2026): any ONE deal for Rs 1,999 - 10 x 20 ml / 2 x 100 ml / 4 x 50 ml, selected perfumes, limited stock.
+     *  Owner 30 Nov 2026: "every month from the 25th the stock clearance is pushed more, automatically". So it runs BY ITSELF from the 25th (setting wa_clr_from_day) to the last day of every month
+     *  (the business day: the night after the last day still counts until the next day starts) and stops on the 1st.
+     *  Setting wa_clr_on: 'auto' (default) = those days only · '1' = on every day · '0' = off at once. wa_clr_until = YYYY-MM-DD ends a '1' after that day.
+     *  The messages name no weekday ("today's offer"), so the same messages at Meta serve every month. */
+    function wa_clr_day(?PDO $pdo = null): string
+    {
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); $d = '';
+        try { if ($pdo && function_exists('wa_bizday_start')) $d = substr((string)wa_bizday_start($pdo), 0, 10); } catch (Throwable $e) { $d = ''; }
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : date('Y-m-d');
+    }
+    /** true on the clearance days of the month (the 25th .. the last day). */
+    function wa_clr_window(?PDO $pdo = null): bool
+    {
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); $from = 25; try { if ($pdo && function_exists('setting_get')) $from = max(1, min(31, (int)setting_get($pdo, 'wa_clr_from_day', '25'))); } catch (Throwable $e) { }
+        return (int)substr(wa_clr_day($pdo), 8, 2) >= $from;
+    }
     function wa_clr_on(?PDO $pdo = null): bool
     {
         $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); if (!$pdo || !function_exists('setting_get')) return false;
-        try { if ((string)setting_get($pdo, 'wa_clr_on', '1') === '0') return false; $u = trim((string)setting_get($pdo, 'wa_clr_until', '')); if ($u !== '' && date('Y-m-d') > $u) return false; } catch (Throwable $e) { return false; }
+        try { $m = (string)setting_get($pdo, 'wa_clr_on', 'auto'); if ($m === '0') return false;
+            if ($m !== '1') return wa_clr_window($pdo);
+            $u = trim((string)setting_get($pdo, 'wa_clr_until', '')); if ($u !== '' && date('Y-m-d') > $u) return false; } catch (Throwable $e) { return false; }
         return true;
     }
-    /** 🚨 owner 30 Nov 2026 ("today is the last day of the month: ONLY the stock clearance today, as much as possible, in every module"): the days when every module sends ONLY the clearance
-     *  (setting wa_clr_max_days, comma list of business days YYYY-MM-DD; default the 30 Nov 2026 business day). Needs wa_clr_on(). */
+    /** The days when every module sends ONLY the clearance (owner 30 Nov 2026: "today ONLY the stock clearance, as much as possible, in every module"): the clearance days of the month (25th .. end),
+     *  plus any day in wa_clr_max_days (comma list YYYY-MM-DD). Needs wa_clr_on(). */
     function wa_clr_max(?PDO $pdo = null): bool
     {
         $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); if (!$pdo || !wa_clr_on($pdo)) return false;
-        try { $d = function_exists('wa_bizday_start') ? substr((string)wa_bizday_start($pdo), 0, 10) : date('Y-m-d'); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) $d = date('Y-m-d');
-            $days = array_filter(array_map('trim', explode(',', (string)setting_get($pdo, 'wa_clr_max_days', '2026-11-30')))); return in_array($d, $days, true) || in_array(date('Y-m-d'), $days, true); } catch (Throwable $e) { return false; }
+        try { if (wa_clr_window($pdo)) return true; $d = wa_clr_day($pdo);
+            $days = array_filter(array_map('trim', explode(',', (string)setting_get($pdo, 'wa_clr_max_days', '')))); return in_array($d, $days, true) || in_array(date('Y-m-d'), $days, true); } catch (Throwable $e) { return false; }
     }
     /** The clearance as a chat message (free inside the 24-hour window): the owner's words, with TODAY's weekday ("MONDAY OFFER IS LIVE"), never a fixed day. */
     function wa_clr_text(string $name = ''): string
