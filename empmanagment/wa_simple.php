@@ -542,6 +542,16 @@ function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text
     } catch (Throwable $e) { error_log('wsimp_lane_cart: ' . $e->getMessage()); return [0, $clean]; }
 }
 
+/** ⏱ The price offer answers his tap and holds the bot for 4 minutes (offerhold, wa_offer.php). In a sales-lane chat his NEXT message - written after our
+ *  offer - is answered at once: the lane hands the chat to a salesperson when his message waits 3 minutes (live 30 Nov 08:05 and 08:29: both chats the bot
+ *  kept were lost that way - the bot looked at his message only 186-242 s later). True = the hold does not apply to this message. */
+function wsimp_lane_after_offer(PDO $pdo, string $key): bool
+{
+    try { $h = wsimp_held($pdo, $key); if (!$h || (int)($h['lane'] ?? 0) !== 1) return false;
+        $q = $pdo->prepare("SELECT MAX(CASE WHEN dir = 'in' THEN id END) i, MAX(CASE WHEN dir = 'out' AND who = 'offer' THEN id END) o FROM wa_messages WHERE phone = ? AND ts >= ?"); $q->execute([$key, date('Y-m-d H:i:s', time() - 3600)]); $r = $q->fetch(PDO::FETCH_ASSOC);
+        return $r && (int)$r['i'] > 0 && (int)$r['o'] > 0 && (int)$r['i'] > (int)$r['o'];
+    } catch (Throwable $e) { return false; }
+}
 /** His message still holds the order back (a question, a bargain, a doubt, 'later'): the cart is shown with ✅ first instead of the link at once. */
 function wsimp_lane_holdback(string $t): bool
 {
