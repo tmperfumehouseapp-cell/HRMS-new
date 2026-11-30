@@ -137,4 +137,18 @@ if (!function_exists('wa_clr_on')) {
         try { if ((string)setting_get($pdo, 'wa_clr_on', '1') === '0') return false; $u = trim((string)setting_get($pdo, 'wa_clr_until', '')); if ($u !== '' && date('Y-m-d') > $u) return false; } catch (Throwable $e) { return false; }
         return true;
     }
+    /** 🚨 owner 30 Nov 2026 ("today is the last day of the month: ONLY the stock clearance today, as much as possible, in every module"): the days when every module sends ONLY the clearance
+     *  (setting wa_clr_max_days, comma list of business days YYYY-MM-DD; default the 30 Nov 2026 business day). Needs wa_clr_on(). */
+    function wa_clr_max(?PDO $pdo = null): bool
+    {
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); if (!$pdo || !wa_clr_on($pdo)) return false;
+        try { $d = function_exists('wa_bizday_start') ? substr((string)wa_bizday_start($pdo), 0, 10) : date('Y-m-d'); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) $d = date('Y-m-d');
+            $days = array_filter(array_map('trim', explode(',', (string)setting_get($pdo, 'wa_clr_max_days', '2026-11-30')))); return in_array($d, $days, true) || in_array(date('Y-m-d'), $days, true); } catch (Throwable $e) { return false; }
+    }
+    /** The clearance as a chat message (free inside the 24-hour window): the owner's words, with TODAY's weekday ("MONDAY OFFER IS LIVE"), never a fixed day. */
+    function wa_clr_text(string $name = ''): string
+    {
+        $day = strtoupper(date('l')); $hi = trim($name) !== '' && $name !== 'ji' ? 'Hello ' . trim($name) . " 👋\n\n" : '';
+        return $hi . "🚨 *FINAL STOCK CLEARANCE – " . $day . " OFFER IS LIVE!* 🚨\n\n⚠️ NO RESTOCK. NO SECOND CHANCE.\n\nWe're clearing selected perfumes from our stock, and this is your chance to grab them at an unbelievable price!\n\n🔥 *ANY ONE DEAL FOR JUST ₹1,999/-*\n\n💥 10 × 20ml Perfumes\nOR\n💥 2 × 100ml Perfumes\nOR\n💥 4 × 50ml Perfumes\n\n⏳ STRICTLY LIMITED STOCK!\n\nOnce these selected perfumes are sold out, they're GONE. No repeat offer, no price extension, no waiting for the next sale.\n\n❌ No reservations without confirmation.\n❌ No guarantee of availability once stock runs out.\n\n📲 Reply NOW to get the available perfume list and place your order.\n\n🔥 DON'T WAIT. DON'T MISS OUT. GRAB YOUR DEAL BEFORE SOMEONE ELSE DOES!";
+    }
 }
