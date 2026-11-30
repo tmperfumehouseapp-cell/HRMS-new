@@ -100,6 +100,39 @@ if (!function_exists('budget_lock')) {
     }
 }
 $__bg = (string)($action ?? '');
+if (!function_exists('budget_store_diag_lines')) {
+    /** The text of the store check from the bills of budget_store_calc (pure: no database). */
+    function budget_store_diag_lines(array $r, array $ch, array $offers, int $headId, string $from, string $to): array
+    {
+        $m = function ($v) { return number_format((float)$v, 0, '.', ','); }; $pc = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 2) . '%' : '-'; };
+        $top = 0.0; foreach ((array)($ch['cols'] ?? []) as $c) $top = max($top, (float)$c); foreach ($offers as $o) $top = max($top, (float)($o['pct'] ?? 0)); if ($top <= 0) $top = 7.0;
+        $A = ['n' => 0, 's' => 0.0, 'c' => 0.0, 'code' => 0, 'wn' => 0, 'w' => 0.0, 'old' => 0, 'olds' => 0.0, 'nobody' => 0]; $P = []; $D = []; $R = []; $seen = []; $dup = []; $high = []; $zero = 0; $zeroS = 0.0;
+        foreach ((array)($r['bills'] ?? []) as $b) {
+            $tot = (float)$b['total']; $com = (float)$b['com']; $w = (float)($b['com_wait'] ?? 0); $k = (int)$b['emp_id'] > 0 ? (string)(int)$b['emp_id'] : 'n:' . (string)$b['name'];
+            $A['n']++; $A['s'] += $tot; $A['c'] += $com; if (!empty($b['code'])) $A['code']++; if ($w > 0) { $A['wn']++; $A['w'] += $w; } if (($b['src'] ?? '') === 'old_pos') { $A['old']++; $A['olds'] += $tot; } if ((int)($b['employee_id'] ?? 0) <= 0) $A['nobody']++;
+            if (!isset($P[$k])) $P[$k] = ['id' => (int)($b['employee_id'] ?? 0), 'name' => (string)$b['name'], 'pooled' => !empty($b['pooled']), 'n' => 0, 'code' => 0, 's' => 0.0, 'c' => 0.0, 'w' => 0.0];
+            $P[$k]['n']++; $P[$k]['s'] += $tot; $P[$k]['c'] += $com; $P[$k]['w'] += $w; if (!empty($b['code'])) $P[$k]['code']++;
+            $d = (string)$b['day']; if (!isset($D[$d])) $D[$d] = ['n' => 0, 's' => 0.0, 'c' => 0.0, 'w' => 0.0, 'src' => (string)($b['src'] ?? 'new_pos')]; $D[$d]['n']++; $D[$d]['s'] += $tot; $D[$d]['c'] += $com; $D[$d]['w'] += $w;
+            $rl = (string)($b['rule'] ?? ''); if ($rl === '') $rl = '(no rule)'; if ($b['pct'] !== null && (float)$b['pct'] > 0 && strpos($rl, '%') === false) $rl .= ' ' . (float)$b['pct'] . '%'; if (!isset($R[$rl])) $R[$rl] = [0, 0.0, 0.0]; $R[$rl][0]++; $R[$rl][1] += $tot; $R[$rl][2] += $com + $w;
+            $no = trim((string)($b['bill_no'] ?? '')); if ($no !== '') { if (isset($seen[$no])) $dup[] = $no . ' (' . $m($tot) . ', ' . $d . ')'; $seen[$no] = 1; }
+            if ($tot > 0 && ($com + $w) > $tot * ($top + 1) / 100 + 1) $high[] = [($com + $w) / $tot, 'bill ' . ($no !== '' ? $no : $b['bill_id']) . ' | ' . $d . ' | ' . (string)$b['name'] . ' | ' . $m($tot) . ' | paid ' . $m($com + $w) . ' = ' . number_format(($com + $w) / $tot * 100, 1) . '% | ' . $rl];
+            if ($com + $w <= 0) { $zero++; $zeroS += $tot; }
+        }
+        uasort($P, function ($a, $b) { return $b['c'] <=> $a['c']; }); ksort($D); uasort($R, function ($a, $b) { return $b[2] <=> $a[2]; }); usort($high, function ($a, $b) { return $b[0] <=> $a[0]; });
+        $T = ['THE STORE BILLS (' . $from . ' to ' . $to . '; the store day; cancelled bills left out): ' . $A['n'] . ' bills | sales ' . $m($A['s']) . ' | commission ' . $m($A['c']) . ' = ' . $pc($A['c'], $A['s']) . ' of sales | bills with a code ' . $A['code'] . ' (' . ($A['n'] ? round($A['code'] / $A['n'] * 100) : 0) . '%)'];
+        $T[] = 'How it is counted: the same price chart and offers as online, a FLAT % (no code rule, no "no code = half", no over-target extra). A bill whose follow-up is not done yet pays 0 until it is done.';
+        $T[] = 'Commission HELD BACK for a follow-up that is not done: ' . $A['wn'] . ' bills, ' . $m($A['w']) . '   -> it is added when the follow-up is done';
+        $T[] = '(person | in the one store team? | bills | with a code | sales | commission | % of sales | held back)';
+        foreach ($P as $x) $T[] = $x['name'] . ($x['id'] > 0 ? '' : ' (NOT in the employee list)') . ' | ' . ($x['pooled'] ? 'yes' : 'no') . ' | ' . $x['n'] . ' | ' . $x['code'] . ' | ' . $m($x['s']) . ' | ' . $m($x['c']) . ' | ' . $pc($x['c'], $x['s']) . ' | ' . $m($x['w']);
+        $T[] = '(rule the bill was paid by | bills | sales | commission with the held part | %)'; foreach ($R as $k => $v) $T[] = $k . ' | ' . $v[0] . ' | ' . $m($v[1]) . ' | ' . $m($v[2]) . ' | ' . $pc($v[2], $v[1]);
+        $T[] = '(day | bills | sales | commission | % | held back | billing system)'; foreach ($D as $d => $v) $T[] = $d . ' ' . date('D', strtotime($d)) . ' | ' . $v['n'] . ' | ' . $m($v['s']) . ' | ' . $m($v['c']) . ' | ' . $pc($v['c'], $v['s']) . ' | ' . $m($v['w']) . ' | ' . ($v['src'] === 'old_pos' ? 'old billing' : 'new billing');
+        $T[] = 'CHECKS: the same bill number twice: ' . count($dup) . ($dup ? ' | ' . implode(' ; ', array_slice($dup, 0, 30)) : '   -> none');
+        $T[] = 'Bills paid above ' . (float)($top + 1) . '% of their amount: ' . count($high) . ($high ? '' : '   -> none'); foreach (array_slice($high, 0, 30) as $x) $T[] = '  ! ' . $x[1];
+        $T[] = 'Bills that pay nothing at all: ' . $zero . ' (sales ' . $m($zeroS) . ') | of all bills: no ML ' . (int)($r['no_ml'] ?? 0) . ', the chart could not price ' . (int)($r['unpriced'] ?? 0) . ' | from the old billing: ' . $A['old'] . ' (sales ' . $m($A['olds']) . ') | billed by somebody who is not in the employee list: ' . $A['nobody'];
+        $pp = []; foreach ($P as $x) if ($x['id'] > 0) $pp[(string)$x['id']] = round($x['c'], 2); $dd = []; foreach ($D as $d => $v) $dd[$d] = round($v['c'], 2);
+        return ['ok' => true, 'lines' => $T, 'people' => (object)$pp, 'days' => (object)$dd, 'total' => round($A['c'], 2), 'held' => round($A['w'], 2), 'bills' => $A['n'], 'head_id' => $headId];
+    }
+}
 if ($__bg === 'budget.get') {
     $auth = require_auth();
     if (!user_can($auth, 'commission')) json_response(['error' => 'You do not have permission to do this.'], 403);
@@ -175,6 +208,19 @@ if ($__bg === 'budget.store_comm') {
     $pool['sales'] = round($pool['sales'], 2); $pool['commission'] = round($pool['commission'], 2); $pool['pct'] = $pool['sales'] > 0 ? round($pool['commission'] / $pool['sales'] * 100, 2) : 0; $old['sales'] = round($old['sales'], 2);
     ksort($days);
     json_response(['from' => $from, 'to' => $to, 'people' => array_values($by), 'pool' => $pool, 'head_id' => (int)setting_get($pdo, 'store_head', 0), 'old_pos' => $old, 'sources' => $days, 'no_ml_bills' => $r['no_ml'], 'unpriced_bills' => $r['unpriced']]);
+}
+if ($__bg === 'budget.store_diag') {
+    // 🩺 The store commission of a date range checked, as plain text lines (owner, 30 Nov 2026: "how was the store commission counted from the 1st to the 30th?"). Read-only:
+    // every bill by budget_store_calc (the same figures Total Budgeting counts): the totals, person by person, day by day, by which rule the bills were paid,
+    // commission held back for a missing follow-up, bills the chart could not pay, a bill number that is there twice, bills paid far above the chart. No customer data.
+    $auth = require_auth();
+    if (!user_can($auth, 'commission')) json_response(['error' => 'You do not have permission to do this.'], 403);
+    $from = (string)($_GET['date_from'] ?? ''); $to = (string)($_GET['date_to'] ?? '');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $to < $from || (strtotime($to) - strtotime($from)) > 62 * 86400) json_response(['error' => 'date_from and date_to must be YYYY-MM-DD, at most 62 days apart.'], 422);
+    try { if (is_file(__DIR__ . '/budget_cm.php')) require_once __DIR__ . '/budget_cm.php'; } catch (Throwable $e) { error_log('budget.store_diag boss: ' . $e->getMessage()); }
+    if (!function_exists('cm_chart') || !function_exists('budget_store_calc')) json_response(['error' => 'The commission engine is not available on this server.'], 500);
+    try { $r = budget_store_calc($pdo, $from, $to); } catch (Throwable $e) { json_response(['ok' => true, 'lines' => ['The store bills could not be read: ' . $e->getMessage()], 'people' => (object)[], 'days' => (object)[], 'total' => 0]); }
+    json_response(budget_store_diag_lines($r, cm_chart($pdo), function_exists('cm_offers') ? cm_offers($pdo) : [], (int)setting_get($pdo, 'store_head', 0), $from, $to));
 }
 if ($__bg === 'budget.store_head') {
     // The store head: the whole one-team store commission goes to him; the fixed salaries of the others in the team are taken out of it (Total Budgeting). 0 = nobody (everybody is paid his own commission).
