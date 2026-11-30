@@ -124,6 +124,11 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
     if (!$force && wa_cust_age($pdo) < $maxAge) return true;
     try { $got = (int)$pdo->query("SELECT GET_LOCK('wa_cust_refresh', 0)")->fetchColumn(); } catch (Throwable $e) { return false; }
     if ($got !== 1) return false;
+    // 🔓 the rebuild only READS the live tables (INSERT … SELECT from wa_contacts / wa_ctags / wa_messages into the _new tables). Under the default REPEATABLE READ those reads lock every row they pass
+    //    until the statement ends (up to 111 s, 30 Nov), so every incoming message's UPDATE wa_contacts and every tag write waited behind it (16-51 s, some until the 50 s limit).
+    //    READ COMMITTED reads without those locks. The engine's own run already works this way (wa.cron); this covers the rebuild a PAGE starts (wa_cust_ready). Put back when done.
+    $__iso = ''; try { $__iso = (string)$pdo->query('SELECT @@SESSION.transaction_isolation')->fetchColumn(); if ($__iso === 'REPEATABLE-READ' && strtoupper((string)$pdo->query('SELECT @@GLOBAL.binlog_format')->fetchColumn()) !== 'STATEMENT') $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'); else $__iso = ''; } catch (Throwable $e) { $__iso = ''; }
+    $__isoBack = function () use ($pdo, $__iso) { if ($__iso === 'REPEATABLE-READ') { try { $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'); } catch (Throwable $e) { } } };
     $mark = time();   // changes from this moment on belong to the NEXT light update
     // ⚡ light update: between two full rebuilds (one an hour) only the customers who changed are recomputed — the full rebuild of every customer took ~90 s of each engine round
     if (!$force && (int)setting_get($pdo, 'wa_cust_full_at', '0') > time() - 3600) {
@@ -132,7 +137,7 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
         if ($n !== null) {
             setting_set($pdo, 'wa_cust_mark', (string)$mark); setting_set($pdo, 'wa_cust_at', date('Y-m-d H:i:s'));
             if (function_exists('wag_log')) wag_log($pdo, 'engine', true, 'Customer summary: light update of ' . $n . ' customer(s) in ' . round(microtime(true) - $t0, 1) . ' s.');
-            try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+            $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
             return true;
         }
     }
@@ -180,7 +185,7 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
         if (function_exists('wag_log')) wag_log($pdo, 'engine', true, 'Customer summary rebuilt in ' . round(microtime(true) - $t0, 1) . ' s.');
         $ok = true;
     } catch (Throwable $e) { if (function_exists('wag_log')) wag_log($pdo, 'engine', false, 'Customer summary failed: ' . $e->getMessage()); $ok = false; }
-    try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+    $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
     return $ok;
 }
 /** The phone number of an order as the summary keeps it (last 10 digits). */
