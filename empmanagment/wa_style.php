@@ -128,4 +128,13 @@ if (!function_exists('wa_style_pack')) {
         return $o;
     }
 }
-
+if (!function_exists('wa_clr_on')) {
+    /** 🚨 FINAL STOCK CLEARANCE (owner 30 Nov 2026: "put it where the Black Friday offer was, in the modules, and push it as much as possible"): any ONE deal for Rs 1,999 - 10 x 20 ml / 2 x 100 ml / 4 x 50 ml, selected perfumes, limited stock.
+     *  On until the owner stops it: setting wa_clr_on = 0 stops it at once, wa_clr_until = YYYY-MM-DD ends it after that day. The messages name no weekday ("today's offer"), so they stay right on any day. */
+    function wa_clr_on(?PDO $pdo = null): bool
+    {
+        $pdo = $pdo ?: ($GLOBALS['pdo'] ?? null); if (!$pdo || !function_exists('setting_get')) return false;
+        try { if ((string)setting_get($pdo, 'wa_clr_on', '1') === '0') return false; $u = trim((string)setting_get($pdo, 'wa_clr_until', '')); if ($u !== '' && date('Y-m-d') > $u) return false; } catch (Throwable $e) { return false; }
+        return true;
+    }
+}

@@ -203,6 +203,21 @@ if (!function_exists('wa_ordpack_defs')) {
         ];
         $r = []; foreach ($o as $k => $v) $r[$k] = ['body' => $v[0], 'buttons' => $v[1]]; return $r;
     }
+    /** 🚨 FINAL STOCK CLEARANCE PACK (owner 30 Nov 2026, his own offer): any ONE deal for Rs 1,999 - 10 x 20 ml OR 2 x 100 ml OR 4 x 50 ml, selected perfumes, no restock, limited stock.
+     *  tmph_clr_01 is the owner's own text (his "SUNDAY OFFER" says "TODAY'S OFFER": a message at Meta cannot change its words by the day, and "today" is right on every day; "DM" says "reply" on WhatsApp).
+     *  02-06 say the same offer in the shapes that sold most (price as a question, one choice). Made at Meta first while wa_clr_on(); the Cold funnel and After-Order send them FIRST while it is on. */
+    function wa_clr_defs(): array
+    {
+        $o = [
+            'tmph_clr_01' => ["Hello {{1}} 👋\n\n🚨 *FINAL STOCK CLEARANCE – TODAY'S OFFER IS LIVE!* 🚨\n\n⚠️ NO RESTOCK. NO SECOND CHANCE.\n\nWe're clearing selected perfumes from our stock, and this is your chance to grab them at an unbelievable price!\n\n🔥 *ANY ONE DEAL FOR JUST ₹1,999/-*\n\n💥 10 × 20ml Perfumes\nOR\n💥 2 × 100ml Perfumes\nOR\n💥 4 × 50ml Perfumes\n\n⏳ STRICTLY LIMITED STOCK!\n\nOnce these selected perfumes are sold out, they're GONE. No repeat offer, no price extension, no waiting for the next sale.\n\n❌ No reservations without confirmation.\n❌ No guarantee of availability once stock runs out.\n\n📲 Reply NOW to get the available perfume list and place your order.\n\n🔥 DON'T WAIT. DON'T MISS OUT. GRAB YOUR DEAL BEFORE SOMEONE ELSE DOES!", ['Order Now', 'Send Details']],
+            'tmph_clr_02' => ["Hello {{1}} 🚨\n\n*FINAL STOCK CLEARANCE* shuru ho gaya he 🔥\n\nKoi bhi EK deal sirf *₹1,999* me:\n\n💥 10 × 20ml\n💥 2 × 100ml\n💥 4 × 50ml\n\n⚠️ Stock khatam = offer khatam. Restock nahi hoga.\n\nAvailable perfumes ki list ke liye abhi reply kijiye 👇", ['Order Now', 'Send Details']],
+            'tmph_clr_03' => ["Hi {{1}} 😳\n\n*2 × 100ml perfume sirf ₹1,999 me ?*\n\nKya sach me ? 👀\n\nHaan ji ! Final stock clearance: 2 × 100ml ya 4 × 50ml ya 10 × 20ml — koi bhi ek deal ₹1,999 🔥\n\nSirf selected perfumes, limited stock ⏳\n\nList chahiye ? Tap kijiye 👇", ['Order Now', 'Send Details']],
+            'tmph_clr_04' => ["Hello {{1}} ⚠️\n\n*NO RESTOCK. NO SECOND CHANCE.*\n\nHamare stock ke selected perfumes clear ho rahe hain 🔥\n\n10 × 20ml (200 ML) sirf ₹1,999 — ek bottle sirf ₹200 😍\n\nYa 2 × 100ml / 4 × 50ml, same price ✨\n\nStock rehte hi order kijiye 👇", ['Order Now', 'Send Details']],
+            'tmph_clr_05' => ["Hi {{1}} 🎁\n\n*200 ML perfume sirf ₹1,999 ?*\n\nHaan ji ! Final clearance deal 💥\n\n4 × 50ml  ·  2 × 100ml  ·  10 × 20ml\n\nApne liye lijiye ya gift ke liye 🎁\n\n⏳ Jaise hi stock khatam, offer khatam. Abhi reply kijiye 👇", ['Order Now', 'Send Details']],
+            'tmph_clr_06' => ["Hello {{1}} 🔥\n\nEk zaroori baat... hamara *final stock clearance* chal raha he 🚨\n\nKoi bhi ek deal ₹1,999:\n10 × 20ml  ·  2 × 100ml  ·  4 × 50ml\n\n❌ Reservation sirf confirmation ke baad\n❌ Stock khatam hone ke baad koi guarantee nahi\n\nAvailable perfume list ke liye reply kijiye 👇", ['Order Now', 'Send Details']],
+        ];
+        $r = []; foreach ($o as $k => $v) $r[$k] = ['body' => $v[0], 'buttons' => $v[1]]; return $r;
+    }
     /* 🔘 owner 28 Nov 2026 ("the two buttons are great - put them in all the new order-pattern messages and send them to Meta"): the buttons of the new marketing messages are "Haan, order karo" / "Dusra size dikhao" (the same two as under the offers). Off: wa_btn_new = 0 (new messages keep their own buttons), wa_btn_twins = 0 (no twins of the existing ones). */
     function wa_btn_texts(): array { return ['Haan, order karo', 'Dusra size dikhao']; }
     function wa_btn_two(): array { return array_map(function ($t) { return ['type' => 'QUICK_REPLY', 'text' => $t]; }, wa_btn_texts()); }
@@ -302,7 +317,7 @@ if (!function_exists('wa_ordpack_defs')) {
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Order ledger: ' . $mv . ' orders since 25 Nov came after the Module A rescue utility; they are counted apart now (A-rescue)'); } } catch (Throwable $e) { }
         try { wa_ordattr_tick($pdo); } catch (Throwable $e) { }
         $ex = json_decode((string)setting_get($pdo, 'wa_ordl_new', '[]'), true); if (!function_exists('wa_bf_on') && is_file(__DIR__ . '/wa_style.php')) { try { require_once __DIR__ . '/wa_style.php'; } catch (Throwable $e) { } }
-        $all = (function_exists('wa_bf_on') && wa_bf_on() ? wa_bf_defs() : []) + wa_ordpack_defs() + wa_cp_defs();   /* 🖤 in Black Friday week its pack is made first (5 messages a round) */
+        $all = (function_exists('wa_clr_on') && wa_clr_on($pdo) ? wa_clr_defs() : []) + (function_exists('wa_bf_on') && wa_bf_on() ? wa_bf_defs() : []) + wa_ordpack_defs() + wa_cp_defs();   /* 🚨 the stock clearance pack goes to Meta first (owner 30 Nov 2026) */   /* 🖤 in Black Friday week its pack is made first (5 messages a round) */
         try { if (!function_exists('wocc_text_defs') && is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php'; if (function_exists('wocc_text_defs')) $all = wocc_text_defs() + $all; } catch (Throwable $e) { }   /* 📅 the two text messages of an occasion are made 7 days before it (owner 27 Nov 2026) */
         foreach ((array)$ex as $x) if (!empty($x['name']) && !empty($x['body'])) $all[(string)$x['name']] = ['body' => (string)$x['body'], 'buttons' => (array)($x['buttons'] ?? ['Order Now', 'Send Details', 'Not Now'])];
         foreach ($all as $name => $m) {
