@@ -478,8 +478,29 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
             arsort($v['r']); $rs = []; foreach ($v['r'] as $k => $n2) $rs[] = $n2 . ' at ' . $k;
             $T[] = 'offer #' . $id . ' | ' . $pk . ' | ' . $v['n'] . ' | ' . $m($v['s']) . ' | ' . $m($v['p']) . ' | ' . $m($v['a']) . ' | ' . $sg($v['p'] - $v['a']) . ' | ' . implode(', ', $rs) . ' | ' . ($lad !== '' ? $lad : 'no chart row for this ML'); }
     }
+    // 🔢 THE CODE RULE (owner, 30 Nov 2026): who reached the code limit, what was really cut, and what would be cut if every order (website orders too) counted.
+    // Today the engine leaves website / manual orders out of the limit and never halves them, so nearly nothing is cut. Worked out from the day's own order lines; nothing is changed.
+    $lim = (float)($ch['codepct'] ?? 0); $nf = (float)($ch['nocode'] ?? 50) / 100; $P = []; $cutNow = 0.0; $cutNowN = 0; $engOk = 0; $engNo = 0;
+    foreach ($r['rows'] as $x) { if ((int)$x['orders'] <= 0) continue; if (!empty($x['code_ok'])) $engOk++; else $engNo++;
+        $p = ['name' => $x['name'], 'n' => 0, 'c' => 0, 'nc' => 0, 'paid' => 0.0, 'cut' => 0.0];
+        foreach ((array)$x['lines'] as $l) { $rl = (string)$l['rule']; if (strpos($rl, 'offer marketplace') === 0 || $rl === 'birthday') continue;      // these never need a code
+            $p['n']++; if (!empty($l['code'])) { $p['c']++; continue; } $p['nc']++;
+            $full = (float)$l['price'] * (float)$l['pct'] / 100; $com = (float)$l['com']; if (!empty($l['fixed']) || $full <= 0) continue;               // typed by hand / not priced: no rule to apply
+            if ($com < $full * (1 + $nf) / 2 - 0.01 && $nf < 1) { $cutNow += $full - $com; $cutNowN++; continue; }                                        // this order was already paid at the no-code rate
+            $p['paid'] += $com; $p['cut'] += $com * (1 - $nf); }
+        if ($p['n'] > 0) $P[] = $p; }
+    $okN = 0; $noN = 0; $ncN = 0; $ncPaid = 0.0; $would = 0.0; $rowsT = [];
+    foreach ($P as $p) { $pct = $p['c'] / $p['n'] * 100; $ok = $lim > 0 && $pct >= $lim; if ($ok) $okN++; else { $noN++; $ncN += $p['nc']; $ncPaid += $p['paid']; $would += $p['cut']; }
+        $rowsT[] = [$ok ? 0 : $p['cut'], $p['name'] . ' | ' . $p['n'] . ' | ' . $p['c'] . ' | ' . round($pct) . '% | ' . ($ok ? 'YES' : 'no') . ' | ' . $p['nc'] . ' | ' . $m($p['paid']) . ' | ' . ($ok ? '0 (reached the limit)' : $m($p['cut']))]; }
+    usort($rowsT, function ($a, $b) { return $b[0] <=> $a[0]; });
+    $T[] = ''; $T[] = '7. THE CODE RULE   (limit: ' . (float)$lim . '% of a person\'s orders must carry a code; below it an order without a code pays ' . (float)($nf * 100) . '%)';
+    $T[] = 'As the engine counts today (website / manual orders are left out of the limit and are never cut): reached ' . $engOk . ' people | did not ' . $engNo . ' people | really cut on this day: ' . $cutNowN . ' orders, ' . $m($cutNow);
+    $T[] = 'If EVERY order counted (website orders too): reached ' . $okN . ' people | did not ' . $noN . ' people';
+    $T[] = '  those ' . $noN . ' people have ' . $ncN . ' orders without a code, paid ' . $m($ncPaid) . ' in full | by the rule they would pay ' . $m($ncPaid - $would) . ' | NOT CUT today: ' . $m($would) . '   (before bonuses)';
+    $T[] = '(name | orders | with a code | code % | reached ' . (float)$lim . '%? | orders without a code | paid on them | would be cut)';
+    foreach ($rowsT as $x) $T[] = $x[1];
     $T[] = 'END';
-    return ['ok' => true, 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
+    return ['ok' => true, 'code_cut_missed' => round($would), 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
 }
 function cm_recount(PDO $pdo, $days = 10, $end = '') {
     $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $by = []; $err = ''; $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
