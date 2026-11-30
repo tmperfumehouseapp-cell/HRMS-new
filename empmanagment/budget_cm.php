@@ -532,6 +532,42 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     $T[] = 'END';
     return ['ok' => true, 'code_cut_missed' => round($would), 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
 }
+/** 🔢 The code rule over a DATE RANGE (owner, 30 Nov 2026: "not one date at a time"). Read-only, by the live engine (cm_day): every day of the range one under the other
+ *  (is the website rule on, the limit, the commission, who reached the limit, what was cut), then every person over the whole range, then person by day where something was cut.
+ *  "Cut" = what the no-code rate took off the orders without a code (before bonuses). Plain text to copy; at most 31 days. */
+function cm_code_range(PDO $pdo, string $from, string $to): array {
+    @set_time_limit(240); if ($to < $from) { $x = $from; $from = $to; $to = $x; } if ((strtotime($to) - strtotime($from)) / 86400 > 30) $from = date('Y-m-d', strtotime($to . ' -30 day'));
+    $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $nf = (float)($ch['nocode'] ?? 50) / 100; $m = function ($v) { return number_format((float)$v, 0, '.', ','); };
+    $dayL = []; $P = []; $PD = []; $tot = ['sales' => 0.0, 'com' => 0.0, 'cutN' => 0, 'cut' => 0.0];
+    for ($d = $from; $d <= $to; $d = date('Y-m-d', strtotime($d . ' +1 day'))) {
+        $r = cm_day($pdo, $d, $ch, $offers, $boosts); if (!empty($r['error'])) { $dayL[] = $d . ' | could not be counted: ' . $r['error']; continue; }
+        $on = function_exists('cm_web_code_on') && cm_web_code_on($pdo, $d); $lim = function_exists('cm_code_limit') ? cm_code_limit($pdo, $d, (float)($ch['codepct'] ?? 0)) : (float)($ch['codepct'] ?? 0);
+        $ds = 0.0; $dc = 0.0; $okN = 0; $noN = 0; $cutN = 0; $cut = 0.0;
+        foreach ($r['rows'] as $x) { if ((int)$x['orders'] <= 0) continue; $id = (int)$x['id']; $ds += (float)$x['sales']; $dc += (float)$x['total']; if (!empty($x['code_ok'])) $okN++; else $noN++;
+            $n = 0; $c = 0; $nc = 0; $pn = 0; $pc = 0.0;
+            foreach ((array)$x['lines'] as $l) { $rl = (string)$l['rule']; if (strpos($rl, 'offer marketplace') === 0 || $rl === 'birthday') continue; $n++; if (!empty($l['code'])) { $c++; continue; } $nc++;
+                $full = (float)$l['price'] * (float)$l['pct'] / 100; $com = (float)$l['com']; if (!empty($l['fixed']) || $full <= 0 || $nf >= 1) continue;
+                if ($com < $full * (1 + $nf) / 2 - 0.01) { $pn++; $pc += $full - $com; } }
+            if (!isset($P[$id])) $P[$id] = ['name' => $x['name'], 'n' => 0, 'c' => 0, 'nc' => 0, 'pn' => 0, 'pc' => 0.0, 'com' => 0.0, 'days' => 0];
+            $P[$id]['n'] += $n; $P[$id]['c'] += $c; $P[$id]['nc'] += $nc; $P[$id]['pn'] += $pn; $P[$id]['pc'] += $pc; $P[$id]['com'] += (float)$x['total']; $P[$id]['days']++;
+            if ($pn > 0) $PD[] = [$x['name'], $d, $x['name'] . ' | ' . $d . ' | ' . $n . ' | ' . $c . ' | ' . ($n ? round($c / $n * 100) : 0) . '% | ' . (int)($x['code_need'] ?? 0) . ' | ' . $pn . ' | ' . $m($pc) . ' | ' . $m($x['total'])];
+            $cutN += $pn; $cut += $pc; }
+        $dayL[] = $d . ' ' . date('D', strtotime($d)) . ' | ' . ($on ? 'ON' : 'off (website orders exempt)') . ' | ' . (float)$lim . '% | ' . $m($ds) . ' | ' . $m($dc) . ' | ' . $okN . ' / ' . $noN . ' | ' . $cutN . ' | ' . $m($cut);
+        $tot['sales'] += $ds; $tot['com'] += $dc; $tot['cutN'] += $cutN; $tot['cut'] += $cut;
+    }
+    uasort($P, function ($a, $b) { return $b['pc'] <=> $a['pc']; }); usort($PD, function ($a, $b) { return [$a[0], $a[1]] <=> [$b[0], $b[1]]; });
+    $T = ['HRMS CODE RULE - DATE RANGE', 'from ' . $from . ' to ' . $to . ' | business days (Day timing) | an order without a code pays ' . (float)($nf * 100) . '% when the person is below the limit | made ' . date('Y-m-d H:i'), '',
+        'TOTAL: sales ' . $m($tot['sales']) . ' | commission paid ' . $m($tot['com']) . ' | cut by the code rule: ' . $tot['cutN'] . ' orders, ' . $m($tot['cut']) . '   (before bonuses; without the cut the commission would be about ' . $m($tot['com'] + $tot['cut']) . ')', '',
+        '1. DAY BY DAY   (day | code rule on website orders | limit | sales | commission paid | people who reached the limit / did not | orders cut | cut)'];
+    foreach ($dayL as $l) $T[] = $l;
+    $T[] = ''; $T[] = '2. PERSON BY PERSON, the whole range   (name | days | orders | with a code | code % | orders without a code | orders cut | cut | commission paid)';
+    foreach ($P as $p) $T[] = $p['name'] . ' | ' . $p['days'] . ' | ' . $p['n'] . ' | ' . $p['c'] . ' | ' . ($p['n'] ? round($p['c'] / $p['n'] * 100) : 0) . '% | ' . $p['nc'] . ' | ' . $p['pn'] . ' | ' . $m($p['pc']) . ' | ' . $m($p['com']);
+    $T[] = ''; $T[] = '3. PERSON BY DAY, only the days with a cut   (name | day | orders | with a code | code % | codes needed | orders cut | cut | commission paid that day)';
+    foreach ($PD as $l) $T[] = $l[2]; if (!$PD) $T[] = '(nothing was cut in this range)';
+    $T[] = 'END';
+    return ['ok' => true, 'from' => $from, 'to' => $to, 'cut' => round($tot['cut']), 'cut_orders' => $tot['cutN'], 'commission' => round($tot['com']), 'text' => implode("\n", $T)];
+}
+
 function cm_recount(PDO $pdo, $days = 10, $end = '') {
     $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $by = []; $err = ''; $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$end) && $end <= $today) $today = $end;   // the window ends on this day (a past month for Total Budgeting) instead of today
@@ -609,6 +645,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
     case 'cm_view': { $adm(); if (function_exists('price_unify_once')) price_unify_once($pdo); $ch = cm_chart($pdo); $off = cm_offers($pdo); $bo = cm_boosts($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d');
         $dr = cm_day($pdo, $day, $ch, $off, $bo); $ppl = []; foreach (cm_emps($pdo) as $id => $e) $ppl[] = ['id' => $id, 'name' => trim((string)$e['full_name'])];
         json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => $off, 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
+    case 'cm_code_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_code_range($pdo, $f, $t)); }
     case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d'); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
     case 'cm_recount': { $adm(); json_response(cm_recount($pdo, max(1, min(31, (int)($_GET['days'] ?? $in['days'] ?? 10))), (string)($_GET['end'] ?? $in['end'] ?? ''))); }
     case 'cm_chart_save': {   // ONE price chart: prices are edited only in Learn & Setup → Pricing; this saves the commission RULES (and the "I checked" tick)
