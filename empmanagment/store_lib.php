@@ -1714,6 +1714,8 @@ function st_bday_run(PDO $pdo, bool $send = true, ?int $now = null): array
         if ($ins->rowCount()) $out['made']++;
     }
     if ($send && $cfg['auto_wa']) {
+        // a code that FAILED (e.g. the photo was missing, or Meta had not approved yet) is tried again by itself, at most once an hour, while it is still valid
+        $pdo->prepare("UPDATE st_bday_vouchers SET wa_status = 'pending' WHERE status = 'active' AND wa_status = 'failed' AND valid_to >= CURDATE() AND (wa_at IS NULL OR wa_at < ?) AND wa_note NOT LIKE '%opted out%' AND wa_note NOT LIKE '%not an Indian mobile%'")->execute([date('Y-m-d H:i:s', time() - 3600)]);
         foreach ($pdo->query("SELECT * FROM st_bday_vouchers WHERE status = 'active' AND wa_status IN ('pending') AND valid_to >= CURDATE() ORDER BY voucher_id LIMIT 40")->fetchAll() as $v) {
             if (!isset($online[(string)$v['phone']])) {   // a STORE customer: the shop's own birthday template goes out by itself (nobody has to send it); until Meta approves it the code waits (and the cashier can still send by hand)
                 [$ok, $why] = st_bday_send($pdo, $v);
