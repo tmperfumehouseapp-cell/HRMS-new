@@ -772,7 +772,7 @@ function wa_send_text(PDO $pdo, array $c, string $text, string $who, int $empId,
 }
 
 /** A message with up to 3 quick-reply buttons (inside the 24-hour window, free): the customer answers with ONE tap and his tap arrives as a normal text (the button's title). Used by the bot's follow-ups (wording B). Returns [ok, wamid|error]. */
-function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, string $who, int $empId): array
+function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, string $who, int $empId, int $imgLib = 0): array
 {
     if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours()) return [false, 'Quiet hours 03:00-09:00: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
     if ((int)$c['optout'] === 1) return [false, 'This customer opted out.'];
@@ -781,9 +781,12 @@ function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, strin
     if (empty($c['last_in_at']) || strtotime((string)$c['last_in_at']) < time() - 86400) return [false, 'The 24-hour reply window is closed.'];
     $text = mb_substr(trim($text), 0, 1000); $btn = []; foreach (array_slice(array_values($buttons), 0, 3) as $i => $t) $btn[] = ['type' => 'reply', 'reply' => ['id' => 'fu_' . ($i + 1), 'title' => mb_substr((string)$t, 0, 20)]]; if ($text === '' || !$btn) return [false, 'Nothing to send.'];
     $q = $pdo->prepare("SELECT phone_id FROM wa_numbers WHERE id = ?"); $q->execute([(int)$c['last_number_id']]); $pid = (string)$q->fetchColumn(); if ($pid === '') $pid = wa_cfg_val('WA_PHONE_ID'); if ($pid === '') return [false, 'WA_PHONE_ID is missing.'];
-    [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => $text], 'action' => ['buttons' => $btn]]]);
+    $__hdr = null; if ($imgLib > 0) { try { if (!function_exists('wa_lib_row') && is_file(__DIR__ . '/wa_media.php')) require_once __DIR__ . '/wa_media.php'; $__lr = function_exists('wa_lib_row') ? wa_lib_row($pdo, $imgLib) : null; if ($__lr && (string)$__lr['kind'] === 'image') { [$__mid] = wa_lib_media_id($pdo, $__lr, $pid); if ($__mid !== '') $__hdr = ['type' => 'image', 'image' => ['id' => $__mid]]; } } catch (Throwable $e) { $__hdr = null; } }   /* owner 29 Nov: the offer goes with a photo on top (inside the 24-hour window, free) */
+    $__iv = ['type' => 'button', 'body' => ['text' => $text], 'action' => ['buttons' => $btn]]; if ($__hdr) $__iv['header'] = $__hdr;
+    [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => $__iv]);
+    if ($__hdr && ($code < 200 || $code >= 300)) { unset($__iv['header']); $__hdr = null; [$code, $d] = wa_api('POST', '/' . $pid . '/messages', ['messaging_product' => 'whatsapp', 'to' => (string)($c['wa_id'] ?: '91' . $c['phone']), 'type' => 'interactive', 'interactive' => $__iv]); }   // the photo was refused: the same offer without it
     $wamid = (string)($d['messages'][0]['id'] ?? ''); if ($code < 200 || $code >= 300 || $wamid === '') return [false, wa_err($d)];
-    $now = date('Y-m-d H:i:s'); $shown = $text . "\n▫ " . implode(' · ', array_map(fn($b) => (string)$b['reply']['title'], $btn));
+    $now = date('Y-m-d H:i:s'); $shown = ($__hdr ? "[Photo]\n" : '') . $text . "\n▫ " . implode(' · ', array_map(fn($b) => (string)$b['reply']['title'], $btn));
     $pdo->prepare("INSERT INTO wa_messages (wamid, phone, number_id, dir, mtype, body, status, who, emp_id, ts) VALUES (?, ?, ?, 'out', 'text', ?, 'sent', ?, ?, ?)")->execute([$wamid, $c['phone'], (int)$c['last_number_id'], $shown, $who, $empId, $now]);
     $pdo->prepare("UPDATE wa_contacts SET last_out_at = ? WHERE phone = ?")->execute([$now, $c['phone']]);
     return [true, $wamid];
@@ -955,9 +958,21 @@ function wa_mkt_note(PDO $pdo, string $phone, int $emp, string $kind, int $waitS
     if (!$ok) return; if ($kind === 'taken' && $emp > 0) { try { $dq = $pdo->prepare("SELECT 1 FROM wa_mkt WHERE phone = ? AND emp_id = ? AND kind = 'taken' AND at >= ? LIMIT 1"); $dq->execute([$phone, $emp, date('Y-m-d 00:00:00')]); if ($dq->fetchColumn()) return; } catch (Throwable $e) { } }   // the same chat taken again by the same person today is one query
     try { $pdo->prepare("INSERT INTO wa_mkt (phone, emp_id, kind, at, wait_s, note) VALUES (?, ?, ?, ?, ?, ?)")->execute([$phone, $emp, $kind, date('Y-m-d H:i:s'), $waitS, mb_substr($note, 0, 80)]); } catch (Throwable $e) { }
 }
+/** 🤖 wa_simple.php (the bot's sales lane) loaded now if it is not yet: the wq.* actions answer while wq.php is being included, BEFORE wa_more.php reached wa_simple.php,
+ *  so every "is this a chat the bot keeps?" check was skipped there (live 29 Nov 19:05: 17 lane chats were taken from Requests in 5 minutes). The wa.simple_* page actions load it
+ *  at their own place (its router answers them). true = the lane functions are there. */
+function wa_simple_ensure(): bool
+{
+    if (function_exists('wsimp_is_reserved')) return true;
+    $a = (string)($GLOBALS['action'] ?? ($_GET['action'] ?? '')); if (strpos($a, 'wa.simple_') === 0 || !is_file(__DIR__ . '/wa_simple.php')) return false;
+    try { require_once __DIR__ . '/wa_simple.php'; } catch (Throwable $e) { error_log('wa_simple_ensure: ' . $e->getMessage()); return false; }
+    return function_exists('wsimp_is_reserved');
+}
 function wa_assign_to(PDO $pdo, string $key, int $emp, int $by, string $how): void
 {
     $c = wa_contact($pdo, $key); if (!$c) return; $now = date('Y-m-d H:i:s');
+    if ($emp > 0 && (int)$c['assigned_emp'] <= 0 && wa_simple_ensure() && wsimp_is_reserved($pdo, $key)) return;   // 🤖 a chat the bot keeps (sales lane, wa_simple.php) is never given by anyone (owner, 29 Nov: "nobody interferes"); the bot frees it itself the moment a person is needed (handoff, 3 min waiting, 60 min quiet) — switch the lane off on the Simple orders page to stop
+    if ($emp > 0 && $how === 'auto' && (int)$c['assigned_emp'] <= 0 && function_exists('wsimp_held') && wsimp_held($pdo, $key)) return;   // 🟠 the owner's open day (30 Nov): a salesperson may take a lane chat himself, but nothing gives it automatically
     if ($how === 'auto' && $by === 0 && (int)$c['assigned_emp'] > 0 && $emp !== (int)$c['assigned_emp'] && function_exists('wag_meta_get')) { $__mk = wag_meta_get($pdo, 'mklink:' . $key, ''); if ($__mk !== '' && strtotime($__mk) > time() - 3600) return; }   // "Make mine": the holder pressed it after the address — the system never moves this chat for 1 hour (owner, 21 Nov)
     if ($how === 'auto' && $by === 0 && (int)$c['assigned_emp'] > 0 && $emp !== (int)$c['assigned_emp'] && function_exists('wag_order_settled') && wag_order_settled($pdo, $key)) return;   // the order is settled: the system never moves this chat away from its holder (owner, 21 Nov)
     if ($emp > 0 && $by === $emp && in_array($how, ['takeover', 'grab', 'request', 'take', 'rescue'], true)) { try { $pdo->exec("CREATE TABLE IF NOT EXISTS wq_meta (k VARCHAR(40) NOT NULL PRIMARY KEY, v TEXT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $pdo->prepare("INSERT INTO wq_meta (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute(['botoff:' . $key, $now]); } catch (Throwable $e) { } }   // 🤖 the salesperson took the chat (Take over / grab / pick): the bot stops answering it
@@ -1307,7 +1322,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             }
             elseif (!$adm) { $w[] = 'c.assigned_emp = ?'; $p[] = $emp; $w[] = in_array($scope, ['closed', 'history'], true) ? "c.status = 'closed'" : "c.status = 'open'"; if ($scope === 'history') { $w[] = '(c.last_in_at < ? OR c.optout = 1 OR EXISTS (SELECT 1 FROM wa_ctags gd WHERE gd.phone = c.phone AND gd.tag = \'declined\'))'; $p[] = date('Y-m-d H:i:s', time() - 86400); } }
             elseif ($scope === 'mine') { $w[] = 'c.assigned_emp = ?'; $p[] = $emp > 0 ? $emp : -1; $w[] = "c.status = 'open'"; }
-            elseif ($scope === 'unassigned') { $w[] = 'c.assigned_emp = 0'; $w[] = "c.status = 'open'"; $w[] = 'c.optout = 0'; $w[] = "(c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') AND NOT EXISTS (SELECT 1 FROM wa_ctags ctx WHERE ctx.phone = c.phone AND ctx.tag = 'complaint')"; }   // 🙋 Requests: a complaint chat (ticket, complaint tag or complaint customer-tag) is never a request — it belongs to the Complaints desk
+            elseif ($scope === 'unassigned') { if (wa_simple_ensure() && ($__kp = array_keys(wsimp_hidden_set($pdo)))) { $w[] = 'c.phone NOT IN (' . implode(',', array_fill(0, count($__kp), '?')) . ')'; foreach ($__kp as $__x) $p[] = (string)$__x; }   /* 🤖 chats the bot keeps are on the Simple orders page, not here */ $w[] = 'c.assigned_emp = 0'; $w[] = "c.status = 'open'"; $w[] = 'c.optout = 0'; $w[] = "(c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') AND NOT EXISTS (SELECT 1 FROM wa_ctags ctx WHERE ctx.phone = c.phone AND ctx.tag = 'complaint')"; }   // 🙋 Requests: a complaint chat (ticket, complaint tag or complaint customer-tag) is never a request — it belongs to the Complaints desk
             elseif ($scope === 'closed') $w[] = "c.status = 'closed'";
             elseif ($scope === 'history') { $w[] = "c.status = 'closed'"; $w[] = "(c.last_in_at < ? OR c.optout = 1 OR EXISTS (SELECT 1 FROM wa_ctags gd WHERE gd.phone = c.phone AND gd.tag = 'declined'))"; $p[] = date('Y-m-d H:i:s', time() - 86400); }   // 🕘 History: closed + the customer's last message is over 24 hours old (only a template can go now)
             elseif ($scope === 'emp') { $ee = (int)($_GET['emp'] ?? 0); if (!empty($_GET['tag'])) { $w[] = '(c.assigned_emp = ? OR c.phone IN (SELECT l.phone FROM wa_assign_log l WHERE l.to_emp = ?))'; $p[] = $ee; $p[] = $ee; } else { $w[] = 'c.assigned_emp = ?'; $p[] = $ee; $w[] = "c.status = 'open'"; } }   // 🏷 tag=1: every chat this person ever had, wherever it is now
@@ -1365,7 +1380,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             $flt = array_flip(array_filter(explode(',', (string)($_GET['flt'] ?? '')))); $noRep = "(c.last_in_at IS NOT NULL AND c.last_in_at >= '" . date('Y-m-d H:i:s', time() - 86400) . "' AND NOT EXISTS (SELECT 1 FROM wa_messages hm WHERE hm.phone = c.phone AND hm.dir = 'out' AND hm.emp_id > 0 AND hm.ts >= c.last_in_at))";   // 🙅 not responded: the customer wrote (last 24 h) and no SALESPERSON answered after it (a bot / auto message does not count)
             if (isset($flt['waiting'])) $w[] = "(c.last_in_at IS NOT NULL AND (c.last_out_at IS NULL OR c.last_out_at < c.last_in_at) AND c.optout = 0)";   // ⏳ exactly what the "Waiting for a reply" counter counts: the customer wrote last
             if (isset($flt['noreply'])) $w[] = $noRep;
-            if (isset($flt['unassigned'])) $w[] = 'c.assigned_emp = 0';
+            if (isset($flt['unassigned'])) { $w[] = 'c.assigned_emp = 0'; if (wa_simple_ensure() && ($__kp = array_keys(wsimp_hidden_set($pdo)))) { $w[] = 'c.phone NOT IN (' . implode(',', array_fill(0, count($__kp), '?')) . ')'; foreach ($__kp as $__x) $p[] = (string)$__x; } }   // 🤖 not the chats the bot keeps
             if (isset($flt['hot'])) $w[] = "(c.hot = 1 OR c.tag = 'buy' OR EXISTS (SELECT 1 FROM wa_ctags ht WHERE ht.phone = c.phone AND ht.tag = 'hot')) AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint')";   // 🔥 every chat that shows the hot colour: the flag, the ready-to-buy tag, or hot marked by the bot
             if (isset($flt['late'])) { $w[] = $noRep; $w[] = 'c.last_in_at <= ?'; $p[] = date('Y-m-d H:i:s', time() - 60 * (function_exists('wa_team_cfg') ? max(1, (int)(wa_team_cfg($pdo)['unans_min'] ?? 5)) : 5)); }
             if (isset($flt['complaint'])) $w[] = "(c.cx_id > 0 OR c.tag = 'complaint')";
@@ -1621,6 +1636,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $key = wa_key($in['phone'] ?? ''); $emp = max(0, (int)($in['emp_id'] ?? 0)); $c0 = $key ? wa_contact($pdo, $key) : null;
             if (!$c0) json_response(['error' => 'Chat not found.'], 404);
+            if ($emp > 0 && (int)$c0['assigned_emp'] <= 0 && wa_simple_ensure() && wsimp_is_reserved($pdo, $key)) json_response(['error' => '🤖 The bot is selling in this chat (Sales lane). It comes back to the team by itself the moment a person is needed.', 'bot_lane' => 1], 423);
             if (!wa_is_admin($pdo, $auth) && $emp > 0 && wa_can_assign($pdo, $auth) && !((int)($c0['cx_id'] ?? 0) > 0)) { if (!isset(employee_names_by_id($pdo)[$emp])) json_response(['error' => 'That person was not found.'], 422); wa_assign_to($pdo, $key, $emp, (int)($auth['employee_id'] ?? 0), 'manual'); json_response(['ok' => true]); }   // 👤 the people who may ASSIGN give any chat to anybody (no Take over needed)
             if (!wa_is_admin($pdo, $auth)) {   // a salesperson may only take an unassigned chat for themselves ("Take it")
                 $me = (int)($auth['employee_id'] ?? 0);

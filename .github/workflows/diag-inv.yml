@@ -17,4 +17,4 @@ jobs:
           printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
-          ssh "$STAGING_USER@$STAGING_HOST" "timeout 240 php ${STAGING_PATH}empmanagment/diag_inv.php ${STAGING_PATH}" || true
+          ssh "$STAGING_USER@$STAGING_HOST" "timeout 420 php ${STAGING_PATH}empmanagment/diag_inv.php ${STAGING_PATH}" || true

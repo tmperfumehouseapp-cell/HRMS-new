@@ -396,6 +396,7 @@
   .tgt-edit button.ok{background:var(--accent); color:#fff; border-color:var(--accent);}
   .stedit{border:none; background:none; color:var(--accent); cursor:pointer; font-size:13px; padding:0 2px; min-height:0; width:auto; vertical-align:middle;}
   /* Panel boxes: Target (sum of the panel's employee targets, or set by hand), ring, Achieved and Pending */
+  #btnCal.cal-on{background:#fff4e5; border-color:#f59e0b; color:#92400e; font-weight:700;}
   .pt-box{margin-top:10px; padding-top:9px; border-top:1px dashed var(--line); font-size:12.5px;}
   .pt-top{display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; color:var(--muted); white-space:nowrap;}
   .pt-top b{color:var(--ink); font-size:14px;} .pt-top .tgt-chip{padding:2px 8px; font-size:12.5px;}
@@ -749,6 +750,8 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
             </div>
             <button class="btn secondary" id="btnToday">Today</button>
             <button class="btn secondary" id="btnYesterday" type="button" title="Show yesterday's business day">Yesterday</button>
+            <button class="btn secondary" id="btnCal" type="button" aria-pressed="false" title="Only for looking: count every day from 12 AM to 12 AM (like TM Admin). Nothing is saved; the real day timing stays.">12 AM – 12 AM</button>
+            <button class="btn secondary" id="btnDiag" type="button" title="Every order of these dates as text to copy (no names, no mobile numbers). Changes nothing.">🩺 Diagnose</button>
             <button class="btn secondary" id="btnTiming" type="button" title="Set when each business day starts">Day timing</button>
             <button class="btn secondary" id="btnRule" type="button" title="How daily targets are set automatically">Target rule</button>
             <span id="loadingHint" style="display:none; font-size:13px; color:var(--muted); align-self:center;">Loading...</span>
@@ -929,6 +932,16 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 <style>
   .mo-seg{display:flex;gap:6px;flex-wrap:wrap}.mo-seg button{flex:1 1 0;min-width:110px;min-height:42px;border:1.5px solid var(--line,#d1d7db);border-radius:12px;background:#fff;font-weight:700;cursor:pointer;color:inherit}.mo-seg button.on{background:#dff3e8;border-color:#1aa37a;color:#0b6b4b}
   html[data-theme=dark] .mo-seg button{background:#1f2430}html[data-theme=dark] .mo-seg button.on{background:#12382a}
+  /* phone: iPhone draws the date & time box wider than the screen and the round assistant button of the Sales screen sits over the bottom of the form */
+  .modal .field{min-width:0}
+  .modal input[type=datetime-local], .modal input[type=date]{-webkit-appearance:none; appearance:none; display:block; width:100%; min-width:0; max-width:100%; box-sizing:border-box; min-height:46px; text-align:left;}
+  .modal input[type=datetime-local]::-webkit-date-and-time-value, .modal input[type=date]::-webkit-date-and-time-value{text-align:left; margin:0;}
+  @media (max-width:820px){
+    #orderModal .field-grid{grid-template-columns:minmax(0, 1fr);}
+    #orderModal .modal{padding-bottom:96px;}
+    #orderModal .mo-seg button{min-width:0; flex:1 1 30%; padding:6px 8px;}
+    #orderModal #moChan button{flex:1 1 30%;}
+  }
 </style>
 <div class="modal-overlay" id="orderModal">
   <div class="modal">
@@ -989,6 +1002,8 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     document.querySelector('.topbar h1').textContent = 'My Orders';
     document.getElementById('btnAddOrder').style.display = 'none';
     document.getElementById('btnTiming').style.display = 'none';
+    document.getElementById('btnCal').style.display = 'none';
+    document.getElementById('btnDiag').style.display = 'none';
   }
 
   const alertBox = document.getElementById('alertBox');
@@ -1022,6 +1037,51 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   }
   function todayStr() { return bizDayOf(new Date()); }
   timingReady.then(() => { const el = document.getElementById('dayNote'); if (el) el.textContent = '(day = ' + dayWindowText() + ')'; });
+
+  // ---------- 12 AM – 12 AM view (owner, 30 Nov 2026): ONLY for looking, e.g. to match TM Admin ----------
+  // While it is on, the orders, totals, Employee sheet and commission columns of this page count every day from midnight
+  // to midnight. Nothing is saved: the real Day timing stays for everything else, and the page opens in the normal view again.
+  let CAL_VIEW = false, CAL_KEEP = null;
+  const CAL_ACTIONS = new Set(['shopify.orders', 'team.sheet', 'psum.day', 'queries.platform_totals']);
+  { const g = api.get.bind(api); api.get = (a, p = {}) => g(a, CAL_VIEW && CAL_ACTIONS.has(a) ? Object.assign({}, p, { cal: 1 }) : p); }
+  function setCalView(on) {
+    if (on === CAL_VIEW) return;
+    CAL_VIEW = on;
+    if (on) { CAL_KEEP = [DAY_START, DAY_OV]; DAY_START = Array(7).fill('00:00'); DAY_OV = {}; }
+    else if (CAL_KEEP) { [DAY_START, DAY_OV] = CAL_KEEP; CAL_KEEP = null; }
+    const b = document.getElementById('btnCal');
+    b.classList.toggle('cal-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? '✓ 12 AM – 12 AM (view only)' : '12 AM – 12 AM';
+    const el = document.getElementById('dayNote');
+    if (el) el.textContent = on ? '(day = 12 AM to 12 AM · view only, nothing saved)' : '(day = ' + dayWindowText() + ')';
+    loadOrders();
+  }
+  // ---------- 🩺 Diagnose (owner, 30 Nov 2026): every order this page loaded for the dates, as plain text to copy and compare with TM Admin's Diagnose ----------
+  // Read only. No customer names, no mobile numbers. One line per order: number, time, amount, to collect, payment, where it came from, counted or why not.
+  function diagText() {
+    const from = document.getElementById('dateFrom').value, to = document.getElementById('dateTo').value, m = (v) => (Number(v) || 0).toFixed(2);
+    const G = {}, add = (k, o, a) => { G[k] = G[k] || [0, 0]; G[k][0]++; G[k][1] += a; };
+    const lines = [...allOrders].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))).map(o => {
+      const amt = Number(o.total) || 0, due = orderOutstanding(o, amt);
+      const src = o.store_key === 'manual' ? (o.web ? 'website' : 'manual:' + (o.channel || o.source_label || 'quick entry')) : 'shopify:' + (o.store_key || '');
+      const st = o.cancelled ? 'CANCELLED (not counted)' : !isCounted(o) ? 'NOT ALLOCATED (not counted)' : 'counted';
+      add(st + ' | ' + src.split(':')[0], o, amt); if (st === 'counted') add('COUNTED TOTAL', o, amt);
+      const d = new Date(o.created_at), t = isNaN(d) ? String(o.created_at) : ymdOf(d).slice(5) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      return [o.order_name || o.id, 'time ' + t, 'total ' + m(amt) + (o._adIn ? ' (order ' + m(o._baseTotal) + ' + add-on)' : ''), 'to-collect ' + m(due), 'pay ' + (o.financial_status || '-'), 'src ' + src, st, o.salesman ? 'given' : 'no-salesperson'].join(' | ');
+    });
+    const T = ['HRMS SALES ORDERS DIAGNOSE', 'dates ' + from + ' to ' + to + ' | day = ' + (CAL_VIEW ? '12 AM to 12 AM' : dayWindowText()) + ' | store ' + (storeVal() || 'all') + ' | made ' + new Date().toString().slice(0, 24), '', 'SUMMARY (orders / value)'];
+    Object.keys(G).sort().forEach(k => T.push(k + ': ' + G[k][0] + ' / ' + m(G[k][1])));
+    T.push('', 'ORDERS: ' + lines.length, ...lines, 'END');
+    return T.join('\n');
+  }
+  document.getElementById('btnDiag').addEventListener('click', () => {
+    const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:#0009;z-index:400;display:flex;align-items:center;justify-content:center;padding:12px';
+    ov.innerHTML = '<div style="background:var(--card,#fff);color:inherit;border-radius:14px;padding:12px;width:100%;max-width:760px;max-height:92vh;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="margin-right:auto">🩺 Diagnose: every order of these dates</b><button type="button" class="btn" id="dgCopy" style="width:auto">Copy</button><button type="button" class="btn secondary" id="dgClose" style="width:auto">Close</button></div><textarea id="dgOut" readonly style="width:100%;min-height:55vh;font:12px/1.4 monospace;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:8px"></textarea></div>';
+    document.body.appendChild(ov); const ta = ov.querySelector('#dgOut'); ta.value = diagText();
+    ov.querySelector('#dgClose').onclick = () => ov.remove(); ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    ov.querySelector('#dgCopy').onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand('copy'); } ov.querySelector('#dgCopy').textContent = 'Copied ✓'; };
+  });
+  document.getElementById('btnCal').addEventListener('click', async () => { await timingReady; setCalView(!CAL_VIEW); });
 
   function fmtMoney(v, cur) {
     const n = Number(v || 0);
@@ -3272,7 +3332,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
       el.style.color = (v[i] !== '10:00' || v[n] !== '10:00') ? 'var(--accent)' : 'var(--muted)';
     });
   }
-  document.getElementById('btnTiming').addEventListener('click', async () => { await timingFresh(); document.getElementById('timingAlert').innerHTML = timingLastHtml(); renderTiming(DAY_START); timingModal.classList.add('open'); });
+  document.getElementById('btnTiming').addEventListener('click', async () => { setCalView(false); await timingFresh(); document.getElementById('timingAlert').innerHTML = timingLastHtml(); renderTiming(DAY_START); timingModal.classList.add('open'); });
   document.getElementById('timingCancel').addEventListener('click', () => timingModal.classList.remove('open'));
   timingModal.addEventListener('click', (e) => { if (e.target === timingModal) timingModal.classList.remove('open'); });
   timingModal.addEventListener('input', (e) => { if (e.target.classList.contains('timing-in')) paintWindows(); });

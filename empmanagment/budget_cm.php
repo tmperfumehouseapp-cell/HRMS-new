@@ -415,6 +415,72 @@ function cm_paid_day(PDO $pdo, $day) {
     return $mem[$day] = $out;
 }
 /** the last N days with the new rules next to the old figures. Preview only. */
+/** 🩺 Why is one day's commission high? (owner, 30 Nov 2026) Read-only: the day beside the average of the $n days before it, by the same live engine (cm_day).
+ *  "Usual rate" = commission ÷ sales over the other days. What the day would pay at that rate, the extra, which part of the commission it came from,
+ *  who was paid above their own usual rate and why (bonus / boost / ticket bonus / offers), and which rules the day's orders were paid by. Plain text to copy. */
+function cm_compare(PDO $pdo, string $day, int $n = 10): array {
+    @set_time_limit(180);
+    $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo);
+    $parts = ['chart_com' => 'Chart commission', 'offer_com' => 'Offers', 'x_com' => 'Gel / attar / others / combos', 'extra' => 'Target bonus / boost / over-target extra', 'tk_extra' => 'Ticket bonus', 'fix_com' => 'Typed by hand'];
+    $m = function ($v) { return number_format((float)$v, 0, '.', ','); }; $pc = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 2) . '%' : '-'; };
+    $sum = function (array $rows) use ($parts) { $t = ['sales' => 0.0, 'orders' => 0, 'total' => 0.0]; foreach ($parts as $k => $_) $t[$k] = 0.0;
+        foreach ($rows as $x) { $t['sales'] += (float)$x['sales']; $t['orders'] += (int)$x['orders']; $t['total'] += (float)$x['total']; foreach ($parts as $k => $_) $t[$k] += (float)($x[$k] ?? 0); } return $t; };
+    $r = cm_day($pdo, $day, $ch, $offers, $boosts); if (!empty($r['error'])) return ['ok' => false, 'error' => $r['error'], 'text' => 'Could not count ' . $day . ': ' . $r['error']];
+    $D = $sum($r['rows']); $base = ['sales' => 0.0, 'orders' => 0, 'total' => 0.0]; foreach ($parts as $k => $_) $base[$k] = 0.0; $own = []; $days = []; $used = 0;
+    for ($i = 1; $i <= $n; $i++) {
+        $d = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); $o = cm_day($pdo, $d, $ch, $offers, $boosts); if (!empty($o['error'])) continue;
+        $t = $sum($o['rows']); $days[] = [$d, $t]; if ($t['sales'] <= 0) continue; $used++;
+        foreach ($base as $k => $_) $base[$k] += $t[$k];
+        foreach ($o['rows'] as $x) { if ((float)$x['sales'] <= 0) continue; $id = (int)$x['id']; if (!isset($own[$id])) $own[$id] = [0.0, 0.0]; $own[$id][0] += (float)$x['sales']; $own[$id][1] += (float)$x['total']; }
+    }
+    $rate = $base['sales'] > 0 ? $base['total'] / $base['sales'] : 0.0; $ideal = $D['sales'] * $rate; $T = [];
+    $T[] = 'HRMS COMMISSION COMPARE'; $T[] = 'day ' . $day . ' (' . date('D', strtotime($day)) . ') beside the ' . $used . ' selling days before it | business days (Day timing) | made ' . date('Y-m-d H:i');
+    $T[] = ''; $T[] = '1. THE DAY BESIDE THE USUAL RATE';
+    $T[] = 'This day: sales ' . $m($D['sales']) . ' | orders ' . $D['orders'] . ' | commission ' . $m($D['total']) . ' = ' . $pc($D['total'], $D['sales']) . ' of sales';
+    $T[] = 'Usual (the other days together): sales ' . $m($base['sales']) . ' | commission ' . $m($base['total']) . ' = ' . $pc($base['total'], $base['sales']) . ' of sales';
+    $T[] = 'At the usual rate this day would pay: ' . $m($ideal); $T[] = 'EXTRA paid on this day: ' . ($D['total'] - $ideal >= 0 ? '+' : '') . $m($D['total'] - $ideal);
+    // 🧮 the same day with NO offers at all: every order paid by the price chart only (the same engine, the offers list left empty). Marketplace orders keep their flat %.
+    $noR = cm_day($pdo, $day, $ch, [], $boosts); $noOk = empty($noR['error']); $N = $noOk ? $sum($noR['rows']) : null; $sg = function ($v) use ($m) { return ($v >= 0 ? '+' : '') . $m($v); };
+    if ($noOk) $T[] = 'With NO offers (price chart only) this day would pay: ' . $m($N['total']) . ' | the offers cost: ' . $sg($D['total'] - $N['total']) . '   (details in part 6)';
+    $T[] = ''; $T[] = '2. WHICH PART OF THE COMMISSION THE EXTRA IS IN   (part | this day | % of sales | usual % | extra)';
+    foreach ($parts as $k => $lab) { $u = $base['sales'] > 0 ? $base[$k] / $base['sales'] : 0.0; $ex = $D[$k] - $D['sales'] * $u; if (abs($D[$k]) < 0.5 && abs($base[$k]) < 0.5) continue;
+        $T[] = $lab . ' | ' . $m($D[$k]) . ' | ' . $pc($D[$k], $D['sales']) . ' | ' . number_format($u * 100, 2) . '% | ' . ($ex >= 0 ? '+' : '') . $m($ex); }
+    $T[] = ''; $T[] = '3. WHO WAS PAID ABOVE THEIR OWN USUAL RATE   (name | sales | target | commission | % | own usual % | extra | why)';
+    $ppl = []; foreach ($r['rows'] as $x) { if ((float)$x['sales'] <= 0 && (float)$x['total'] <= 0) continue; $id = (int)$x['id']; $has = isset($own[$id]) && $own[$id][0] > 0; $ur = $has ? $own[$id][1] / $own[$id][0] : $rate;
+        $why = []; if ((float)$x['bonus'] > 0) $why[] = '+' . (float)$x['bonus'] . '% ' . ($x['bonus_rule'] !== '' ? 'target bonus "' . $x['bonus_rule'] . '"' : ($x['boost'] !== '' ? 'boost "' . $x['boost'] . '"' : 'over-target extra')) . ' = ' . $m($x['extra']);
+        if ((float)($x['tk_pct'] ?? 0) > 0) $why[] = '+' . (float)$x['tk_pct'] . '% ticket bonus = ' . $m($x['tk_extra']); if ((float)$x['offer_com'] > 0) $why[] = 'offers ' . $m($x['offer_com']); if ((float)$x['x_com'] > 0) $why[] = 'gel/attar/others ' . $m($x['x_com']);
+        if ((float)($x['fix_com'] ?? 0) > 0) $why[] = 'typed by hand ' . $m($x['fix_com']); if ((int)$x['orders'] > 0 && empty($x['code_ok'])) $why[] = 'below the code limit';
+        $ppl[] = [(float)$x['total'] - (float)$x['sales'] * $ur, $x['name'] . ' | ' . $m($x['sales']) . ' | ' . $m($x['target']) . ' | ' . $m($x['total']) . ' | ' . $pc($x['total'], $x['sales']) . ' | ' . number_format($ur * 100, 2) . '%' . ($has ? '' : ' (team rate: no sales on the other days)') . ' | %EX% | ' . ($why ? implode('; ', $why) : 'chart only')]; }
+    usort($ppl, function ($a, $b) { return $b[0] <=> $a[0]; });
+    foreach ($ppl as $p) $T[] = str_replace('%EX%', ($p[0] >= 0 ? '+' : '') . $m($p[0]), $p[1]);
+    $T[] = ''; $T[] = '4. THE RULES THIS DAY\'S ORDERS WERE PAID BY   (rule | orders | sales | commission | %)';
+    $g = []; foreach ($r['rows'] as $x) foreach ((array)$x['lines'] as $l) { $k = (string)$l['rule']; if ($k === 'chart') $k = 'chart ' . (float)$l['pct'] . '%'; elseif ((float)$l['pct'] > 0) $k .= ' (' . (float)$l['pct'] . '%)'; if (empty($l['code']) && empty($x['code_ok']) && $l['rule'] === 'chart') $k .= ' · no code';
+        if (!isset($g[$k])) $g[$k] = [0, 0.0, 0.0]; $g[$k][0]++; $g[$k][1] += (float)$l['price']; $g[$k][2] += (float)($l['paid'] ?? $l['com']); }
+    uasort($g, function ($a, $b) { return $b[2] <=> $a[2]; }); foreach ($g as $k => $v) $T[] = $k . ' | ' . $v[0] . ' | ' . $m($v[1]) . ' | ' . $m($v[2]) . ' | ' . $pc($v[2], $v[1]);
+    $T[] = ''; $T[] = '5. DAY BY DAY   (day | sales | orders | commission | % | of it bonus + ticket bonus)';
+    $T[] = $day . ' ' . date('D', strtotime($day)) . ' | ' . $m($D['sales']) . ' | ' . $D['orders'] . ' | ' . $m($D['total']) . ' | ' . $pc($D['total'], $D['sales']) . ' | ' . $m($D['extra'] + $D['tk_extra']) . '   <- this day';
+    foreach ($days as $x) $T[] = $x[0] . ' ' . date('D', strtotime($x[0])) . ' | ' . $m($x[1]['sales']) . ' | ' . $x[1]['orders'] . ' | ' . $m($x[1]['total']) . ' | ' . $pc($x[1]['total'], $x[1]['sales']) . ' | ' . $m($x[1]['extra'] + $x[1]['tk_extra']);
+    if ($noOk) {
+        $alt = []; foreach ($noR['rows'] as $x) foreach ((array)$x['lines'] as $l) if ((string)($l['key'] ?? '') !== '') $alt[(string)$l['key']] = $l;
+        $byId = []; foreach ((array)$offers as $o) $byId[(int)$o['id']] = $o; $G = []; $c = ['n' => 0, 'less' => 0, 'lessA' => 0.0, 'more' => 0, 'moreA' => 0.0, 'same' => 0, 'np' => 0, 'npA' => 0.0];
+        foreach ($r['rows'] as $x) foreach ((array)$x['lines'] as $l) { if (!preg_match('/^offer #(\d+)/', (string)$l['rule'], $mm)) continue; $id = (int)$mm[1]; $a = $alt[(string)($l['key'] ?? '')] ?? null;
+            $paid = (float)($l['paid'] ?? $l['com']); $ap = $a ? (float)($a['paid'] ?? $a['com']) : 0.0; $np = !$a || (string)$a['rule'] === 'ML not priced'; $d = $paid - $ap; $ar = $np ? 'chart cannot price' : ((float)$a['pct'] > 0 ? (float)$a['pct'] . '%' : (string)$a['rule']);
+            if (!isset($G[$id])) $G[$id] = ['n' => 0, 's' => 0.0, 'p' => 0.0, 'a' => 0.0, 'r' => []]; $G[$id]['n']++; $G[$id]['s'] += (float)$l['price']; $G[$id]['p'] += $paid; $G[$id]['a'] += $ap; $G[$id]['r'][$ar] = ($G[$id]['r'][$ar] ?? 0) + 1;
+            $c['n']++; if ($np) { $c['np']++; $c['npA'] += $paid; } elseif ($d > 0.5) { $c['less']++; $c['lessA'] += $d; } elseif ($d < -0.5) { $c['more']++; $c['moreA'] -= $d; } else $c['same']++; }
+        uasort($G, function ($a, $b) { return ($b['p'] - $b['a']) <=> ($a['p'] - $a['a']); });
+        $T[] = ''; $T[] = '6. IF THERE WERE NO OFFERS   (every order paid by the price chart only; bonuses counted again on the new amounts)';
+        $T[] = 'Commission as it is: ' . $m($D['total']) . ' | with no offers: ' . $m($N['total']) . ' | the offers cost: ' . $sg($D['total'] - $N['total']);
+        $T[] = 'Orders paid by an offer: ' . $c['n'] . ' | the chart would pay LESS on ' . $c['less'] . ' (the offer gives ' . $m($c['lessA']) . ' more) | the chart would pay MORE on ' . $c['more'] . ' (the offer gives ' . $m($c['moreA']) . ' less) | the same on ' . $c['same']
+            . ' | the chart has no price for ' . $c['np'] . ' (they would pay 0 without the offer; the offer pays ' . $m($c['npA']) . ')';
+        $T[] = '(offer | its pack | orders | sales | the offer paid | the chart would pay | the offer costs | what the chart gives these orders | chart prices for this ML)';
+        foreach ($G as $id => $v) { $o = $byId[$id] ?? null; $pk = $o ? (int)$o['ml'] . ' ml at ' . $m($o['price']) . ' = ' . (float)$o['pct'] . '%' : '?'; $lad = '';
+            if ($o && function_exists('cm_row_prices')) { $pr = cm_row_prices($ch, (int)$o['ml']); if ($pr) { $z = []; foreach ($pr as $j => $pv) if ($pv > 0) $z[] = $m($pv) . '=' . (float)($ch['cols'][$j] ?? 0) . '%'; $lad = implode(' ', $z); } }
+            arsort($v['r']); $rs = []; foreach ($v['r'] as $k => $n2) $rs[] = $n2 . ' at ' . $k;
+            $T[] = 'offer #' . $id . ' | ' . $pk . ' | ' . $v['n'] . ' | ' . $m($v['s']) . ' | ' . $m($v['p']) . ' | ' . $m($v['a']) . ' | ' . $sg($v['p'] - $v['a']) . ' | ' . implode(', ', $rs) . ' | ' . ($lad !== '' ? $lad : 'no chart row for this ML'); }
+    }
+    $T[] = 'END';
+    return ['ok' => true, 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
+}
 function cm_recount(PDO $pdo, $days = 10, $end = '') {
     $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $by = []; $err = ''; $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$end) && $end <= $today) $today = $end;   // the window ends on this day (a past month for Total Budgeting) instead of today
@@ -492,6 +558,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
     case 'cm_view': { $adm(); if (function_exists('price_unify_once')) price_unify_once($pdo); $ch = cm_chart($pdo); $off = cm_offers($pdo); $bo = cm_boosts($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d');
         $dr = cm_day($pdo, $day, $ch, $off, $bo); $ppl = []; foreach (cm_emps($pdo) as $id => $e) $ppl[] = ['id' => $id, 'name' => trim((string)$e['full_name'])];
         json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => $off, 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
+    case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d'); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
     case 'cm_recount': { $adm(); json_response(cm_recount($pdo, max(1, min(31, (int)($_GET['days'] ?? $in['days'] ?? 10))), (string)($_GET['end'] ?? $in['end'] ?? ''))); }
     case 'cm_chart_save': {   // ONE price chart: prices are edited only in Learn & Setup → Pricing; this saves the commission RULES (and the "I checked" tick)
         $adm(); $post(); $cur = cm_chart($pdo);

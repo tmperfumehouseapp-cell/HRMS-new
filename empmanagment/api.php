@@ -1749,9 +1749,19 @@ function day_timing_get(PDO $pdo): array
     } catch (PDOException $e) {}
     return $cache = $out;
 }
+/** Owner (30 Nov 2026): Sales page "12 AM – 12 AM" view, ONLY for looking. When the page asks with cal=1, these read-only
+ *  questions count every day from midnight to midnight (like TM Admin), so the numbers can be matched. Nothing is saved
+ *  with it and the real Day timing (10 AM …) stays for targets, commission and every other page. */
+function cal_view(): bool
+{
+    static $on = null; if ($on !== null) return $on;
+    return $on = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && (string)($_GET['cal'] ?? '') === '1'
+        && in_array((string)($_GET['action'] ?? ''), ['shopify.orders', 'team.sheet', 'psum.day', 'queries.platform_totals'], true);
+}
 /** Start-of-day time for a calendar date, 'HH:MM'. */
 function day_start_for(PDO $pdo, string $date): string
 {
+    if (cal_view()) return '00:00';
     $ov = day_timing_overrides($pdo);
     if (isset($ov[$date])) return $ov[$date];
     return day_timing_get($pdo)[(int)date('w', strtotime($date))];
@@ -2704,6 +2714,7 @@ function hrms_release(): void
  *  database query. While one request recounts, the others keep using the last answer. Only for answers that may be a few seconds old; anything that is not JSON-able is not remembered. */
 function hrms_memo(string $key, int $ttl, callable $fn)
 {
+    if (function_exists('cal_view') && cal_view()) $key = 'cal:' . $key;   // the 12 AM – 12 AM view never shares a saved answer with the normal day
     static $mem = []; if (isset($mem[$key]) && time() - $mem[$key][0] < $ttl) return $mem[$key][1];      // inside one long job the answer also ages
     $f = rtrim(sys_get_temp_dir(), '/') . '/hrms_memo_' . substr(md5(__DIR__), 0, 6) . '_' . md5($key) . '.json'; $now = time(); $old = null;
     $raw = @file_get_contents($f);
@@ -10619,6 +10630,7 @@ function lib_bot_reply(PDO $pdo, array $guide, array $msgs, int $exclude = 0, bo
     if (!empty($GLOBALS['lib_fast']) && function_exists('wag_trust_context')) { try { $__tc = wag_trust_context($pdo, $msgs); if ($__tc !== '') { $ask .= "\n" . $__tc; $allowed += teach_nums($__tc); } } catch (Throwable $e) { } }   // "I want to check the fragrance": reviews + try it, no price, no discount
     if (!empty($GLOBALS['lib_fast']) && function_exists('wag_price_context')) { try { $__pq = wag_price_context($pdo, (string)($GLOBALS['lib_phone'] ?? ''), $msgs); if ($__pq !== '') { $ask .= "\n" . $__pq; $allowed += teach_nums($__pq); } } catch (Throwable $e) { } }   // the exact chart price for the quantity the customer chose, starting at the 6.5% level
     if (!empty($GLOBALS['lib_fast'])) { $__c10 = ''; foreach ($msgs as $__m) if (($__m['who'] ?? '') === 'customer') $__c10 .= ' ' . mb_strtolower((string)$__m['text']); if (!preg_match('/10 ?ml/', $__c10)) $ask .= " 10 ML RULE (owner): never mention 10 ml, samples or small bottles yourself. The main offer is the 50 ml / 100 ml combos (20 ml only as 5 x 20 ml). A 10 ml is only a small ADD-ON on top of a combo, and only if the customer asks for it."; }
+    if (!empty($GLOBALS['lib_extra_ask'])) { $ask .= ' ' . (string)$GLOBALS['lib_extra_ask']; if (function_exists('teach_nums')) $allowed += teach_nums((string)$GLOBALS['lib_extra_ask']); }   // 🤖 sales lane playbook (wa_simple.php wsimp_lane_ask), set by the 24/7 bot for a lane chat
     if (!empty($GLOBALS['lib_order_mode'])) $ask .= " ORDER MODE: the customer wants to order or pay. In the customer's language, ONE short step at a time, collect: which perfume(s), size and quantity (repeat the choice back with the store-fact price only); never ask for the name, address, e-mail or phone in the same message as the price or before he has named his perfumes (owner, 27 Nov); then, instead of asking the details one by one, send the shop's ORDER DETAILS FORM in ONE message, in these words: \"Please provide full details for the order as below: 1. Full Name 2. Address 3. Near By Landmark 4. City 5. State 6. Pincode 7. Email 8. Primary No 9. Alternate No\" (answer in the customer's language; he may send them in one message). When the address is complete send the shop's ADDRESS CHECK (both points, English and Hindi are fine): \"(1) Kindly recheck your delivery address before making payment, as the system may fetch your saved address. (2) If you see an old or incorrect address at the checkout link, select Change Address / Add New Address and update your correct delivery address.\" If he asks about COD say: COD is available, but 35% of the amount must be paid in advance to confirm the order, the rest on delivery (a team member sends the payment link). NEVER ask for, give or confirm payment, never say the order is confirmed, placed, done or dispatched (do not start with \"done\" / \"ok done\"), never invent offers; if the customer's message is about something else (change address, status, price doubt), answer THAT question instead of asking for order details: once the address is complete say a team member will send the payment link and confirm shortly. If they ask for UPI / QR / payment link, say it comes right after the details and address. handoff = false while you are collecting.";
     if ($judgeOn) $ask .= " Write 3 DIFFERENT candidate replies (for example: one short and direct, one that leads with the benefit or offer, one that asks a single smart question). All three must follow the lessons and the facts.";
     // 💾 PROMPT CACHING. The guidebook + owner corrections are the same for every customer and are ~3/4 of the whole prompt (≈19,000 tokens a call). They were sent inside the
@@ -32156,10 +32168,17 @@ switch ($action) {
         if ($source === 'manual') {   // a quick-entry order: its salesperson / panel / type live on the order itself
             if (!ctype_digit($orderId)) json_response(['error' => 'Bad order id.'], 422);
             try { if (!$pdo->query("SHOW COLUMNS FROM manual_orders LIKE 'is_direct'")->fetch()) $pdo->exec("ALTER TABLE manual_orders ADD COLUMN is_direct TINYINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
-            if ($house === '') { $pdo->prepare("UPDATE manual_orders SET employee_id = 0, is_direct = 0 WHERE manual_order_id = ?")->execute([(int)$orderId]); json_response(['message' => 'Quick-entry order allocation removed.']); }
+            // 📝 owner (28 Nov): who gave a quick-entry / website order to whom and when was not kept anywhere: every change on the Allocation page is written to manual_alloc_log
+            $mlog = function (int $emp, string $hs, string $ot, int $dir, string $what) use ($pdo, $orderId, $auth) { try {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS manual_alloc_log (id INT AUTO_INCREMENT PRIMARY KEY, manual_order_id INT NOT NULL, mp_no VARCHAR(60) NOT NULL DEFAULT '', what VARCHAR(12) NOT NULL DEFAULT '', from_emp INT NOT NULL DEFAULT 0, emp_id INT NOT NULL DEFAULT 0, house VARCHAR(12) NOT NULL DEFAULT '', order_type VARCHAR(10) NOT NULL DEFAULT '', is_direct TINYINT NOT NULL DEFAULT 0, by_user VARCHAR(100) NOT NULL DEFAULT '', at DATETIME NOT NULL, KEY (manual_order_id), KEY (mp_no)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                $o = $pdo->prepare("SELECT COALESCE(mp_no, '') mp, employee_id FROM manual_orders WHERE manual_order_id = ?"); $o->execute([(int)$orderId]); $or = $o->fetch() ?: ['mp' => '', 'employee_id' => 0];
+                $pdo->prepare("INSERT INTO manual_alloc_log (manual_order_id, mp_no, what, from_emp, emp_id, house, order_type, is_direct, by_user, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")->execute([(int)$orderId, (string)$or['mp'], $what, (int)$or['employee_id'], $emp, $hs, $ot, $dir, mb_substr((string)($auth['username'] ?? ''), 0, 100), date('Y-m-d H:i:s')]);
+            } catch (Throwable $e) { error_log('manual_alloc_log: ' . $e->getMessage()); } };
+            if ($house === '') { $mlog(0, '', '', 0, 'removed'); $pdo->prepare("UPDATE manual_orders SET employee_id = 0, is_direct = 0 WHERE manual_order_id = ?")->execute([(int)$orderId]); json_response(['message' => 'Quick-entry order allocation removed.']); }
             if (strcasecmp(trim((string)($auth['role'] ?? '')), 'Employee') === 0) { $mx = $pdo->prepare("SELECT employee_id, is_direct FROM manual_orders WHERE manual_order_id = ?"); $mx->execute([(int)$orderId]); $mr = $mx->fetch(); if ($mr && ((int)$mr['employee_id'] > 0 || (int)$mr['is_direct'] === 1)) json_response(['error' => 'This order is already allocated — only Admin or Sales Head can change it.'], 403); }
             if (!$direct && $empId <= 0) json_response(['error' => 'Choose an employee.'], 422);
             $en = ''; if (!$direct) { $chk = $pdo->prepare("SELECT full_name FROM employees WHERE employee_id = ? AND status != 'ex'"); $chk->execute([$empId]); $en = (string)$chk->fetchColumn(); if ($en === '') json_response(['error' => 'Unknown employee.'], 422); }
+            $mlog($empId, $house, (string)$type, $direct ? 1 : 0, 'given');
             $pdo->prepare("UPDATE manual_orders SET employee_id = ?, house = ?, order_type = ?, is_direct = ? WHERE manual_order_id = ?")->execute([$empId, $house, $type, $direct ? 1 : 0, (int)$orderId]);
             json_response(['message' => 'Quick-entry order → ' . ($direct ? 'Direct order' : $en) . ' · ' . house_labels()[$house] . ($type ? ' · ' . ucfirst($type) : '') . '.', 'allocated_by' => (string)($auth['username'] ?? ''), 'allocated_at' => date('Y-m-d H:i:s'), 'employee_name' => $direct ? 'Direct order' : $en, 'direct' => $direct ? 1 : 0]);
         }

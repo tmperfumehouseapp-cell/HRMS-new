@@ -1178,6 +1178,44 @@ function st_proof_done_ids(PDO $pdo): array
 {
     try { if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return []; return array_map('intval', $pdo->query("SELECT bill_id FROM st_bill_proofs GROUP BY bill_id HAVING COUNT(DISTINCT kind) >= 2")->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { return []; }
 }
+/** ↺ RETURNING CUSTOMER (owner 29 Nov): a customer whose number was already saved AND who was already added to the community on an EARLIER bill (that bill has both
+ *  screenshots) does not need them again — the new bill is counted in the commission by itself. [bill_id => first earlier bill that proved it] */
+function st_returning_ok(PDO $pdo): array
+{
+    /* Fix 30 Nov: before, only an earlier bill WITH both screenshots counted. A customer whose earlier visit was in the OLD POS, or on a new bill made BEFORE the
+     * screenshot rule started (nobody attached screenshots then), was shown as "returning" at billing but his new bill still waited for screenshots.
+     * Now an earlier visit counts when: (a) that bill has both screenshots, or (b) it was made before the screenshot rule started, or (c) the number is an old-POS customer.
+     * [bill_id => the earlier bill that proved it, or -1 = old POS] */
+    static $memo = null; if ($memo !== null) return $memo; $memo = [];
+    try {
+        $done = array_flip(st_proof_done_ids($pdo)); $fFrom = st_follow_from($pdo);
+        $ph = []; $day = [];      // bill_id => [10-digit phones], bill_id => biz_date
+        foreach ($pdo->query("SELECT bill_id, biz_date, customer_phone FROM st_bills WHERE status = 'ok'")->fetchAll() as $r) { $bid = (int)$r['bill_id']; $day[$bid] = (string)$r['biz_date']; $p = substr(preg_replace('/\D/', '', (string)$r['customer_phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; }
+        try { foreach ($pdo->query("SELECT bill_id, phone FROM st_bill_people WHERE phone <> '' AND COALESCE(declined, 0) = 0")->fetchAll() as $r) { $bid = (int)$r['bill_id']; if (!isset($day[$bid])) continue; $p = substr(preg_replace('/\D/', '', (string)$r['phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; } } catch (Throwable $e) { }
+        $pos = [];      // old POS customers who bought there
+        try { foreach ($pdo->query("SELECT c.phone FROM pos_customers c WHERE c.phone <> '' AND EXISTS (SELECT 1 FROM pos_orders o WHERE o.customer_id = c.id)")->fetchAll(PDO::FETCH_COLUMN) as $x) { $p = substr(preg_replace('/\D/', '', (string)$x), -10); if (strlen($p) === 10) $pos[$p] = 1; } } catch (Throwable $e) { /* no old POS tables */ }
+        $first = [];      // phone => the first bill that proves him (screenshots, or before the rule)
+        ksort($ph);
+        foreach ($ph as $bid => $ps) { $proves = isset($done[$bid]) || ($fFrom === '' || ($day[$bid] ?? '') < $fFrom); if ($proves) foreach ($ps as $p => $_) if (!isset($first[$p])) $first[$p] = $bid; }
+        foreach ($ph as $bid => $ps) foreach ($ps as $p => $_) {
+            if (isset($first[$p]) && $first[$p] < $bid) { $memo[$bid] = $first[$p]; break; }
+            if (isset($pos[$p])) { $memo[$bid] = -1; break; }
+        }
+    } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
+    return $memo;
+}
+/** ↩ The refund / cancel details on a bill + the list of returns (made once, before any transaction). */
+function st_ret_cols(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true; $flag = sys_get_temp_dir() . '/hrms_st_ret_v1'; if (is_file($flag)) return;
+    try {
+        foreach (['refund_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'refund_mode' => "VARCHAR(8) NOT NULL DEFAULT ''", 'cancel_reason' => "VARCHAR(160) NOT NULL DEFAULT ''", 'cancel_by' => "VARCHAR(120) NOT NULL DEFAULT ''", 'cancel_at' => 'DATETIME NULL'] as $c => $d)
+            if (!$pdo->query("SHOW COLUMNS FROM st_bills LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE st_bills ADD COLUMN $c $d");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_bill_returns (id INT AUTO_INCREMENT PRIMARY KEY, bill_id INT NOT NULL, kind VARCHAR(8) NOT NULL, bottle_id INT NOT NULL DEFAULT 0, ml INT NOT NULL DEFAULT 0,
+            refund DECIMAL(10,2) NOT NULL DEFAULT 0, mode VARCHAR(8) NOT NULL DEFAULT '', cond VARCHAR(12) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, KEY idx_st_ret_bill (bill_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        @touch($flag);
+    } catch (Throwable $e) { error_log('st_ret_cols: ' . $e->getMessage()); }
+}
 function st_vcf_esc(string $t): string { return str_replace(["\\", ",", ";", "\r", "\n"], ["\\\\", "\\,", "\\;", '', "\\n"], $t); }
 
 /** One .vcf with every store contact (the store number + each salesperson): opening it on a phone offers "Add contacts". */
@@ -1697,6 +1735,8 @@ function st_bday_run(PDO $pdo, bool $send = true, ?int $now = null): array
         if ($ins->rowCount()) $out['made']++;
     }
     if ($send && $cfg['auto_wa']) {
+        // a code that FAILED (e.g. the photo was missing, or Meta had not approved yet) is tried again by itself, at most once an hour, while it is still valid
+        $pdo->prepare("UPDATE st_bday_vouchers SET wa_status = 'pending' WHERE status = 'active' AND wa_status = 'failed' AND valid_to >= CURDATE() AND (wa_at IS NULL OR wa_at < ?) AND wa_note NOT LIKE '%opted out%' AND wa_note NOT LIKE '%not an Indian mobile%'")->execute([date('Y-m-d H:i:s', time() - 3600)]);
         foreach ($pdo->query("SELECT * FROM st_bday_vouchers WHERE status = 'active' AND wa_status IN ('pending') AND valid_to >= CURDATE() ORDER BY voucher_id LIMIT 40")->fetchAll() as $v) {
             if (!isset($online[(string)$v['phone']])) {   // a STORE customer: the shop's own birthday template goes out by itself (nobody has to send it); until Meta approves it the code waits (and the cashier can still send by hand)
                 [$ok, $why] = st_bday_send($pdo, $v);
@@ -1737,9 +1777,21 @@ function st_bday_send(PDO $pdo, array $v): array
     try {
         if (!st_wa_load() || !wa_tpl_tables($pdo)) return $note(false, 'WhatsApp is not available on this server', 'pending');
         $key = wa_key((string)$v['phone']); if ($key === '' || strlen($key) !== 10) return $note(false, 'not an Indian mobile number', 'failed');
-        $t = st_wa_tpl($pdo, 'tmph_store_bday_v2') ?: st_wa_tpl($pdo, 'tmph_store_bday'); if (!$t) return $note(false, 'birthday template not approved yet', 'pending');
-        [$num, $own, $why] = st_wa_number_for($pdo, $t);
-        if (!$num) return $note(false, $why, 'pending');
+        // the birthday message that can go NOW: the photo version first, else the plain one — the first approved on the number it goes from (the Store's own number when one is set).
+        // A photo version with no photo chosen yet gets the Store's birthday picture (Store → Messages) — before, it could not go at all and stayed in "To send today".
+        $t = null; $num = null; $own = false; $why = 'birthday template not approved yet';
+        foreach (['tmph_store_bday_v2', 'tmph_store_bday'] as $nm) {
+            $c2 = st_wa_tpl($pdo, $nm); if (!$c2) continue;
+            if (strtoupper((string)($c2['header_format'] ?? '')) === 'IMAGE' && (int)($c2['header_lib_id'] ?? 0) <= 0) {
+                try { if (!function_exists('swt_photo_from_store') && is_file(__DIR__ . '/store_wa_tpl.php')) require_once __DIR__ . '/store_wa_tpl.php';
+                    if (function_exists('swt_photo_from_store')) { [$lib] = swt_photo_from_store($pdo, 'bday', 0); if ((int)$lib > 0) { $pdo->prepare("UPDATE wa_templates SET header_lib_id = ? WHERE id = ? AND COALESCE(header_lib_id, 0) <= 0")->execute([(int)$lib, (int)$c2['id']]); $c2['header_lib_id'] = (int)$lib; } } }
+                catch (Throwable $e) { error_log('st_bday_send photo: ' . $e->getMessage()); }
+                if ((int)($c2['header_lib_id'] ?? 0) <= 0) { $why = 'the birthday message has a photo on top but no photo is saved (Store → Messages → birthday picture)'; continue; }
+            }
+            [$n2, $o2, $w2] = st_wa_number_for($pdo, $c2); if (!$n2) { $why = $w2 . ' (' . $nm . ')'; continue; }
+            $t = $c2; $num = $n2; $own = $o2; break;
+        }
+        if (!$t || !$num) return $note(false, $why, 'pending');
         $c = null; try { $q = $pdo->prepare("SELECT * FROM wa_contacts WHERE phone = ?"); $q->execute([$key]); $c = $q->fetch() ?: null; } catch (Throwable $e) { }
         if ($c && (int)($c['optout'] ?? 0) === 1) return $note(false, 'customer opted out of WhatsApp', 'failed');
         if (!$c && !$own) { $pdo->prepare("INSERT INTO wa_contacts (phone, wa_id, name, first_seen, state, status, source) VALUES (?, ?, ?, ?, 'unassigned', 'open', '')")->execute([$key, '91' . $key, mb_substr((string)$v['name'], 0, 120), date('Y-m-d H:i:s')]); }
@@ -1940,7 +1992,7 @@ if (!function_exists('budget_store_calc')) {
         $newDays = []; foreach ($all as $b) if ((string)$b['biz_date'] >= $newFrom) $newDays[(string)$b['biz_date']] = 1;      // before the new billing really started, a day takes the bills of BOTH: the old POS and whatever was already made in the new billing; from that day on, a day with a new bill is read from the new billing only
         foreach (budget_oldpos_rows($pdo, $from, $to, $newDays) as $b) $all[] = $b;     // days with no bill in the new POS come from the old POS
         $fFrom = st_follow_from($pdo);      // the owner's rule: a bill pays the salesperson only after BOTH screenshots (number saved + community) are attached; only bills of the new billing from that day on
-        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }
+        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); $fRet = st_returning_ok($pdo); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']]) && !isset($fRet[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }      // ↺ a returning customer already saved + in the community: no screenshots needed
         foreach ($all as $i => $b) { $rows[$i] = $b; $eid = (int)$b['emp_id']; $gk = isset($pool[$eid]) ? 'pool' : ($eid > 0 ? (string)$eid : 'n:' . $b['emp_name']); $groups[$gk . '|' . $b['biz_date']][] = $i; }
         $out = [];
         foreach ($groups as $k => $idx) {
