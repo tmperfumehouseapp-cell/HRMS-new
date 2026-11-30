@@ -248,6 +248,11 @@ function sw_handle(PDO $pdo, string $action): void
         if ($code < 200 || $code >= 300 || $wamid === '') { $e = wa_err(is_array($d) ? $d : null); wa_log($pdo, 'send', false, 'store · ' . $p . ' · ' . $e); json_response(['error' => $e], 422); }
         sw_log_out($pdo, $wamid, $p, $nid, 'text', $text, '', '', $me); sw_chat_touch($pdo, $p, 'last_out_at', date('Y-m-d H:i:s')); json_response(['ok' => true, 'wamid' => $wamid]);
     }
+    if ($action === 'st_wa.review_gift') {      // ⭐ the customer's Google review screenshot → a FREE 10 ml code, sent back to him on WhatsApp
+        if (!$post) json_response(['error' => 'Method not allowed.'], 405); $need(); $in = json_input(); $p = wa_key($in['phone'] ?? ''); if ($p === '') json_response(['error' => 'No customer.'], 422);
+        require_once __DIR__ . '/store_flyer.php'; $r = srv_give($pdo, $num, $p, (string)($in['wamid'] ?? ''), $me, (string)($auth['full_name'] ?? $auth['username'] ?? ''));
+        json_response($r, isset($r['error']) ? 422 : 200);
+    }
     if ($action === 'st_wa.tpl_list') { $need(); json_response(['templates' => sw_tpl_rows($pdo, $num)]); }
     if ($action === 'st_wa.tpl_send') {
         if (!$post) json_response(['error' => 'Method not allowed.'], 405); $need(); $in = json_input(); $p = wa_key($in['phone'] ?? ''); $t = wa_tpl_row($pdo, (int)($in['id'] ?? 0)); if ($p === '' || !$t) json_response(['error' => 'Customer or message not found.'], 404);

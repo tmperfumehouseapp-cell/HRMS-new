@@ -189,8 +189,8 @@
         <div id="gcOut"></div>
       </div>
       <div class="gcode" style="margin-top:10px">
-        <div class="sx-f">🎁 Flyer FREE 20 ml code <span style="font-weight:600">(the customer got it on WhatsApp after scanning the counter QR)</span> <button type="button" class="lnk" id="flyQr" style="margin-left:6px">🖨 Counter QR poster</button></div>
-        <div class="row"><input class="sx-in" id="flyIn" placeholder="RI-3210" maxlength="16" autocomplete="off"><button type="button" class="lnk" id="flyBtn">Check</button></div>
+        <div class="sx-f">🎁 Flyer 20 ml / ⭐ Google review 10 ml code <span style="font-weight:600">(the customer got it on WhatsApp)</span> <button type="button" class="lnk" id="flyQr" style="margin-left:6px">🖨 Counter QR poster</button></div>
+        <div class="row"><input class="sx-in" id="flyIn" placeholder="RI-3210 or RV-3210" maxlength="16" autocomplete="off"><button type="button" class="lnk" id="flyBtn">Check</button></div>
         <div id="flyOut"></div>
       </div>
     </div>
@@ -333,7 +333,7 @@
   const giftOk = (p) => !p.declined && phoneOk(p.phone) && p.bday && p.bday === todayMD() && p.lk && !p.lk.gifted_year && (p.lk.bday === todayMD() || isManager);
   let bv = null;      // the birthday code the customer showed (checked by the server)
   let fv = null;      // 🎁 the flyer code (ONE 20 ml, ₹0)
-  function renderFly() { $('flyOut').innerHTML = fv ? `<div class="gok">✅ <b>${esc(fv.name || 'Customer')}</b> · ${esc(fv.phone)} · code <b>${esc(fv.code)}</b><br>Scan <b>ONE 20 ml</b> bottle — the bill is <b>₹0</b>. <button type="button" class="lnk" id="flyClear">Remove</button></div>` : ''; }
+  function renderFly() { $('flyOut').innerHTML = fv ? `<div class="gok">✅ <b>${esc(fv.name || 'Customer')}</b> · ${esc(fv.phone)} · code <b>${esc(fv.code)}</b><br>${fv.kind === 'review' ? '⭐ Google review gift · ' : '🎁 Flyer gift · '}Scan <b>ONE ${fv.ml || 20} ml</b> bottle — the bill is <b>₹0</b>. <button type="button" class="lnk" id="flyClear">Remove</button></div>` : ''; }
   const flyCheck = async () => {
     const code = $('flyIn').value.trim(); if (!code) { fv = null; renderFly(); refresh(); return; }
     $('flyBtn').disabled = true;
@@ -451,7 +451,7 @@
     $('chainBox').innerHTML = chainInfo(t);
     $('splitRow').style.display = $('pay').value === 'split' ? '' : 'none';
     $('btnBill').textContent = t > 0 ? 'Make bill · ' + inr(t) : 'Make bill';
-    $('btnBill').disabled = fv ? !(cart.length === 1 && Number(cart[0].ml) === 20 && !xg && !xa && !xp.length && !chain && +$('emp').value) : !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
+    $('btnBill').disabled = fv ? !(cart.length === 1 && Number(cart[0].ml) === (fv.ml || 20) && !xg && !xa && !xp.length && !chain && +$('emp').value) : !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
     $('btnBill').title = custOk() ? '' : 'Add each customer’s mobile number first';
   }
   // the Order code box fills itself with the next code of the person who bills (KC00061); the cashier can still type another one
