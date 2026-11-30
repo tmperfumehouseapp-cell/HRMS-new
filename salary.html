@@ -48,16 +48,22 @@
 
       <div class="card">
         <div class="card-head"><h2>➕ Extra pay <span style="font-size:12px; color:var(--muted); font-weight:500;">— overtime, holiday worked, offer… added by hand</span></h2></div>
+        <div style="padding:12px 20px 0; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" data-xmode="auto" class="btn secondary" style="width:auto;">🤖 Auto — everyone who punched in</button>
+          <button type="button" data-xmode="manual" class="btn secondary" style="width:auto;">✋ Manual — I pick the people</button>
+        </div>
         <div style="padding:12px 20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
-          <div class="field" style="margin:0; grid-column:1/-1;"><label>Who <span style="font-weight:400; color:var(--muted);">(tick one or more)</span></label>
+          <div id="xAutoBox" style="grid-column:1/-1; display:none; font-size:12.5px; color:var(--muted);">Choose the days, ₹ and reason, then <b>Show who punched in</b>: the people who punched in HRMS on each day are listed date-wise, all ticked. Untick anyone you do not want, then Add.</div>
+          <div class="field" id="xWhoBox" style="margin:0; grid-column:1/-1;"><label>Who <span style="font-weight:400; color:var(--muted);">(tick one or more)</span></label>
             <input id="xSearch" placeholder="Search name…" style="margin-bottom:6px;">
             <div id="xPeople" style="display:flex; flex-wrap:wrap; gap:6px; max-height:130px; overflow-y:auto;"></div></div>
           <div class="field" style="margin:0;"><label for="xFrom">Day</label><input type="date" id="xFrom"></div>
           <div class="field" style="margin:0;"><label for="xTo">To <span style="font-weight:400; color:var(--muted);">(optional, more days)</span></label><input type="date" id="xTo"></div>
           <div class="field" style="margin:0;"><label for="xAmt">₹ per day</label><input type="number" id="xAmt" min="1" step="1" placeholder="500"></div>
           <div class="field" style="margin:0;"><label for="xWhy">Reason</label><input id="xWhy" maxlength="200" placeholder="Diwali holiday worked" list="xWhyList"><datalist id="xWhyList"><option value="Diwali holiday worked"><option value="Holiday worked"><option value="Overtime"><option value="Offer / incentive"></datalist></div>
-          <div style="grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><button class="btn" id="xAdd" style="width:auto;">Add to salary</button><span id="xSum" style="font-size:13px; color:var(--muted);"></span><span id="xErr" style="font-size:12.5px; color:var(--bad-fg);"></span></div>
+          <div style="grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><button type="button" class="btn secondary" id="xShow" style="width:auto; display:none;">🔍 Show who punched in</button><button class="btn" id="xAdd" style="width:auto;">Add to salary</button><span id="xSum" style="font-size:13px; color:var(--muted);"></span><span id="xErr" style="font-size:12.5px; color:var(--bad-fg);"></span></div>
         </div>
+        <div id="xAuto" style="padding:0 20px;"></div>
         <div id="xList"></div>
       </div>
 
@@ -349,27 +355,72 @@
   });
 
   // ---------- ➕ Extra pay by hand ----------
-  let xEmps = [], xSel = new Set();
+  let xEmps = [], xSel = new Set(), xRows = [];
   const xDays = () => { const f = document.getElementById('xFrom').value, t = document.getElementById('xTo').value || f; if (!f || t < f) return []; const out = []; for (let d = new Date(f + 'T00:00:00'); d <= new Date(t + 'T00:00:00') && out.length < 32; d.setDate(d.getDate() + 1)) out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); return out; };
-  function xSumDraw() { const n = xSel.size, dd = xDays().length, a = +document.getElementById('xAmt').value || 0; document.getElementById('xSum').innerHTML = n && dd && a ? `${n} ${n === 1 ? 'person' : 'people'} × ${dd} day${dd === 1 ? '' : 's'} × ${inr(a)} = <b style="color:#0f7a41;">${inr(n * dd * a)}</b>` : ''; }
+  let xMode = 'manual', xAuto = null;      // xAuto: [{date, people:[{id,name,done,on}]}]
+  const xPairs = () => xAuto ? xAuto.flatMap(d => d.people.filter(p => p.on && !p.done).map(p => [p.id, d.date])) : [];
+  function xModeDraw() {
+    document.querySelectorAll('[data-xmode]').forEach(b => { const on = b.dataset.xmode === xMode; b.classList.toggle('secondary', !on); });
+    document.getElementById('xWhoBox').style.display = xMode === 'manual' ? '' : 'none';
+    document.getElementById('xAutoBox').style.display = xMode === 'auto' ? '' : 'none';
+    document.getElementById('xShow').style.display = xMode === 'auto' ? '' : 'none';
+    if (xMode === 'manual') { xAuto = null; document.getElementById('xAuto').innerHTML = ''; } xSumDraw();
+  }
+  function xAutoDraw() {
+    const box = document.getElementById('xAuto'); if (!xAuto) { box.innerHTML = ''; return; }
+    box.innerHTML = xAuto.map((d, i) => `<div style="border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin-bottom:8px;">
+      <div style="display:flex; justify-content:space-between; gap:8px; font-size:13px;"><b>${new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</b><span style="color:var(--muted);">${d.people.length} punched in${d.people.length ? ` · <a href="#" data-xall="${i}">tick all</a> · <a href="#" data-xnone="${i}">untick all</a>` : ''}</span></div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">${d.people.map((p, j) => p.done ? `<span style="font-size:12px; padding:4px 9px; border-radius:14px; background:#eef2f5; color:var(--muted);">✓ ${escH(p.name)} · already given</span>`
+        : `<button type="button" data-xpt="${i}|${j}" style="width:auto; min-height:0; padding:4px 10px; border-radius:14px; font-size:12.5px; border:1px solid ${p.on ? '#0f7a41' : 'var(--line)'}; background:${p.on ? '#e7f7ee' : 'var(--bg)'}; color:${p.on ? '#0f7a41' : 'var(--muted)'}; cursor:pointer;">${p.on ? '✓' : '○'} ${escH(p.name)}</button>`).join('') || '<span style="font-size:12px; color:var(--muted);">Nobody punched in.</span>'}</div></div>`).join('');
+    xSumDraw();
+  }
+  function xSumDraw() {
+    if (xMode === 'auto') { const n = xPairs().length, a = +document.getElementById('xAmt').value || 0; document.getElementById('xSum').innerHTML = xAuto ? (n && a ? `${n} punch-days × ${inr(a)} = <b style="color:#0f7a41;">${inr(n * a)}</b>` : (n ? 'Type the ₹.' : 'Nobody ticked.')) : ''; return; } const n = xSel.size, dd = xDays().length, a = +document.getElementById('xAmt').value || 0; document.getElementById('xSum').innerHTML = n && dd && a ? `${n} ${n === 1 ? 'person' : 'people'} × ${dd} day${dd === 1 ? '' : 's'} × ${inr(a)} = <b style="color:#0f7a41;">${inr(n * dd * a)}</b>` : ''; }
   function xPeopleDraw() { const q = document.getElementById('xSearch').value.trim().toLowerCase();
     document.getElementById('xPeople').innerHTML = xEmps.filter(e => !q || e.name.toLowerCase().includes(q) || xSel.has(e.id)).map(e => `<button type="button" data-xp="${e.id}" style="width:auto; min-height:0; padding:5px 10px; border-radius:14px; font-size:12.5px; border:1px solid ${xSel.has(e.id) ? 'var(--accent)' : 'var(--line)'}; background:${xSel.has(e.id) ? 'var(--accent)' : 'var(--bg)'}; color:${xSel.has(e.id) ? '#fff' : 'inherit'}; cursor:pointer;">${xSel.has(e.id) ? '✓ ' : ''}${escH(e.name)}</button>`).join(''); xSumDraw(); }
   async function loadExtras() {
     const box = document.getElementById('xList');
     try { const d = await api.get('salary_extra.list', { month: month() }); xEmps = d.employees || []; xPeopleDraw();
-      const rows = d.rows || [];
-      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>Reason</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${escH(r.reason)}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by || '—')}</div></td><td style="color:#0f7a41; font-weight:700;">+ ${inr(r.amount)}</td><td><button class="danger-link" data-xdel="${r.id}" style="width:auto; min-height:0;">Remove</button></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Total this month</td><td style="font-weight:700; color:#0f7a41;">${inr(d.total)}</td><td></td></tr></tbody></table>`
+      const rows = d.rows || []; xRows = rows;
+      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>Reason</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${escH(r.reason)}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by || '—')}</div></td><td style="color:#0f7a41; font-weight:700;">+ ${inr(r.amount)}</td><td style="white-space:nowrap;"><button data-xed="${r.id}" style="width:auto; min-height:0;">Edit</button> <button class="danger-link" data-xdel="${r.id}" style="width:auto; min-height:0;">Remove</button></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Total this month</td><td style="font-weight:700; color:#0f7a41;">${inr(d.total)}</td><td></td></tr></tbody></table>`
         : '<div class="empty-state" style="padding:14px; text-align:center;">No extra pay this month yet.</div>';
     } catch (err) { box.innerHTML = `<div style="padding:16px 20px;"><div class="alert error">${escH(err.message)}</div></div>`; }
   }
   document.getElementById('xSearch').addEventListener('input', xPeopleDraw);
   ['xFrom', 'xTo', 'xAmt'].forEach(i => document.getElementById(i).addEventListener('input', xSumDraw));
+  ['xFrom', 'xTo'].forEach(i => document.getElementById(i).addEventListener('change', () => { if (xMode === 'auto' && xAuto) { xAuto = null; xAutoDraw(); } }));
+  xModeDraw();
   document.addEventListener('click', async (ev) => {
+    const md = ev.target.closest('[data-xmode]'); if (md) { xMode = md.dataset.xmode; xModeDraw(); return; }
+    const pt = ev.target.closest('[data-xpt]'); if (pt && xAuto) { const [i, j] = pt.dataset.xpt.split('|').map(Number); xAuto[i].people[j].on = !xAuto[i].people[j].on; xAutoDraw(); return; }
+    const al = ev.target.closest('[data-xall],[data-xnone]'); if (al && xAuto) { ev.preventDefault(); const i = +(al.dataset.xall ?? al.dataset.xnone); xAuto[i].people.forEach(p => p.on = al.dataset.xall !== undefined); xAutoDraw(); return; }
     const p = ev.target.closest('[data-xp]'); if (p) { const id = +p.dataset.xp; xSel.has(id) ? xSel.delete(id) : xSel.add(id); xPeopleDraw(); return; }
+    const ed = ev.target.closest('[data-xed]');
+    if (ed) { const r = xRows.find(x => x.id === +ed.dataset.xed); if (!r) return; const tr = ed.closest('tr');
+      tr.innerHTML = `<td><input type="date" data-f="d" value="${r.date}" style="width:auto;"></td><td><b>${escH(r.name)}</b></td><td><input data-f="w" value="${escH(r.reason)}" maxlength="200"></td><td><input type="number" data-f="a" value="${r.amount}" min="1" style="width:90px;"></td><td style="white-space:nowrap;"><button data-xsave="${r.id}" class="btn" style="width:auto; min-height:0; padding:5px 10px;">Save</button> <button data-xcancel="1" style="width:auto; min-height:0;">Cancel</button></td>`; return; }
+    if (ev.target.closest('[data-xcancel]')) { loadExtras(); return; }
+    const sv = ev.target.closest('[data-xsave]');
+    if (sv) { const tr = sv.closest('tr'), g = (f) => tr.querySelector(`[data-f="${f}"]`).value; sv.disabled = true;
+      try { const r = await api.post('salary_extra.edit', { id: +sv.dataset.xsave, date: g('d'), reason: g('w'), amount: +g('a') || 0 }); showAlert(escH(r.message)); loadExtras(); loadOverview(); }
+      catch (e) { showAlert(escH(e.message), 'error'); sv.disabled = false; } return; }
     const del = ev.target.closest('[data-xdel]'); if (del) { if (!confirm('Remove this extra pay?')) return; try { await api.post('salary_extra.delete', { id: +del.dataset.xdel }); loadExtras(); loadOverview(); } catch (err) { showAlert(escH(err.message), 'error'); } }
+  });
+  document.getElementById('xShow').addEventListener('click', async () => {
+    const err = document.getElementById('xErr'); err.textContent = ''; const f = document.getElementById('xFrom').value, t = document.getElementById('xTo').value || f;
+    if (!f) { err.textContent = 'Choose the Day (and To for more days).'; return; }
+    try { const d = await api.get('salary_extra.punched', { from: f, to: t, reason: document.getElementById('xWhy').value.trim() }); xAuto = (d.days || []).map(x => ({ date: x.date, people: x.people.map(p => Object.assign({ on: !p.done }, p)) })); xAutoDraw(); }
+    catch (e) { err.textContent = e.message; }
   });
   document.getElementById('xAdd').addEventListener('click', async () => {
     const btn = document.getElementById('xAdd'), err = document.getElementById('xErr'); err.textContent = '';
+    if (xMode === 'auto') {
+      if (!xAuto) { err.textContent = 'First click “Show who punched in”.'; return; } const pairs = xPairs(); if (!pairs.length) { err.textContent = 'Nobody ticked.'; return; }
+      btn.disabled = true;
+      try { const r = await api.post('salary_extra.add', { pairs, amount: +document.getElementById('xAmt').value || 0, reason: document.getElementById('xWhy').value });
+        showAlert(escH(r.message)); xAuto = null; xAutoDraw(); loadExtras(); loadOverview(); }
+      catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
+      return;
+    }
     if (!xSel.size) { err.textContent = 'Tick who gets it.'; return; } if (!xDays().length) { err.textContent = 'Choose the day (To must be after the Day).'; return; }
     btn.disabled = true;
     try { const r = await api.post('salary_extra.add', { employee_ids: [...xSel], dates: xDays(), amount: +document.getElementById('xAmt').value || 0, reason: document.getElementById('xWhy').value });

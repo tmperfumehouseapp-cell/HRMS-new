@@ -112,7 +112,9 @@
       + '</tbody></table></div>' + (rows.length ? '<div class="cm-note">Click a name to see every order. Prepaid orders are counted at the price before the 2% discount. “Old” is what the current commission page works out for the same day.</div>' : '<div class="bd-empty"><b>No sales people or orders for this day</b></div>');
     h += card('Day result', 'Targets, sales and commission by the new rules.', body, '<input type="date" id="cmDay" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '">');
     h += card('🩺 Why is this day\'s commission high?', 'The day above beside the usual rate of the 10 days before it: what it would pay at the usual rate, the extra, who got it and by which bonus or offer. Text to copy. Nothing is changed.',
-      '<button class="bd-btn pri" id="cmCmp" type="button">Compare ' + esc(D.day) + ' with the usual</button>');
+      '<button class="bd-btn pri" id="cmCmp" type="button">Compare ' + esc(D.day) + ' with the usual</button>'
+      + '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #d5d9e0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🔢 Code rule for a date range</b> <input type="date" id="cmCrF" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> to <input type="date" id="cmCrT" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> <button class="bd-btn pri" id="cmCr" type="button">Show the range</button> <button class="bd-btn pri" id="cmOr" type="button" title="Which offers paid in these dates, what the price chart would have paid, and the orders by ticket size">🏷 Offers in this range</button></div>'
+      + '<div class="bd-sub" style="margin-top:6px">Every day of the range, every person: orders, codes, what the code rule cut. At most 31 days. Nothing is changed.</div>');
     h += card('Recount the last 10 days', 'Shows targets, best day and the new commission next to the old one. Nothing is changed.',
       RC ? rcHtml() : '<button class="bd-btn pri" id="cmRc" type="button">Recount last 10 days</button>');
     return h;
@@ -257,6 +259,25 @@
     document.querySelectorAll('[data-ddn]').forEach((b) => b.onclick = () => { DDM = false; DDN = Number(b.dataset.ddn); DD = null; render(); });
     { const q = document.getElementById('cmDdQ'); if (q) q.oninput = () => { DDQ = q.value.trim(); const w = DDQ.toLowerCase(); let n = 0; document.querySelectorAll('.cm-dd tr[data-nm]').forEach((tr) => { const ok = !w || tr.dataset.nm.indexOf(w) > -1; tr.hidden = !ok; if (ok) n++; }); q.title = n + ' employee' + (n === 1 ? '' : 's') + ' shown'; }; }   // 🔍 type a name: only the matching people stay (the Team line keeps everyone's total)
     document.querySelectorAll('[data-ddm]').forEach((b) => b.onclick = () => { DDM = true; DDN = Math.max(0, Number(today().slice(8, 10)) - 1); DD = null; render(); });   // 📆 14 Nov → today + the 13 days back to 1 Nov
+    const cmText = (title, t) => {      // a report as text to copy
+      const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:#0009;z-index:400;display:flex;align-items:center;justify-content:center;padding:12px';
+      ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:14px;padding:12px;width:100%;max-width:820px;max-height:92vh;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="margin-right:auto">' + esc(title) + '</b><button type="button" class="bd-btn pri" data-cp="1">Copy</button><button type="button" class="bd-btn" data-cl="1">Close</button></div><textarea readonly style="width:100%;min-height:60vh;font:12px/1.45 monospace;box-sizing:border-box;border:1px solid #d5d9e0;border-radius:8px;padding:8px"></textarea></div>';
+      document.body.appendChild(ov); const ta = ov.querySelector('textarea'); ta.value = t;
+      ov.querySelector('[data-cl]').onclick = () => ov.remove(); ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+      ov.querySelector('[data-cp]').onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand('copy'); } ov.querySelector('[data-cp]').textContent = 'Copied ✓'; };
+    };
+    if ($('cmCr')) $('cmCr').onclick = async () => {   // 🔢 the code rule over a date range (read only)
+      const b = $('cmCr'), lab = b.textContent, f = $('cmCrF').value, to = $('cmCrT').value; if (!f || !to) { toast('Pick both dates.', true); return; }
+      b.disabled = true; b.textContent = 'Counting… (a few seconds a day)'; let t = '';
+      try { const r = await B2.get('budget.cm_code_range', { from: f, to }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not count the range: ' + (e.message || ''); }
+      b.disabled = false; b.textContent = lab; cmText('🔢 Code rule · ' + f + ' to ' + to, t);
+    };
+    if ($('cmOr')) $('cmOr').onclick = async () => {   // 🏷 the offers over the same date range (read only)
+      const b = $('cmOr'), lab = b.textContent, f = $('cmCrF').value, to = $('cmCrT').value; if (!f || !to) { toast('Pick both dates.', true); return; }
+      b.disabled = true; b.textContent = 'Counting… (a few seconds a day)'; let t = '';
+      try { const r = await B2.get('budget.cm_offer_range', { from: f, to }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not count the offers: ' + (e.message || ''); }
+      b.disabled = false; b.textContent = lab; cmText('🏷 Offers · ' + f + ' to ' + to, t);
+    };
     if ($('cmCmp')) $('cmCmp').onclick = async () => {   // 🩺 the day beside the usual rate, as text to copy (read only)
       const b = $('cmCmp'), lab = b.textContent; b.disabled = true; b.textContent = 'Counting… (up to a minute)'; let t = '';
       try { const r = await B2.get('budget.cm_compare', { day: D.day, days: 10 }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not compare: ' + (e.message || ''); }
