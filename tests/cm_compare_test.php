@@ -24,6 +24,8 @@ foreach (['beside the 4 selling days', 'EXTRA paid on this day: +320', 'With NO 
     'Asha | 20,000 | 10,000 | 1,320 | 6.60% | 5.00% | +320 | +10% target bonus "Saturday rule" = 120; offers 1,200', 'Ravi | 10,000 | 10,000 | 500 | 5.00% | 5.00% | +0 | chart only', 'offer #3 (6%) | 1 | 20,000 | 1,200 | 6.00%',
     'Orders paid by an offer: 1 | the chart would pay LESS on 1 (the offer gives 600 more) | the chart would pay MORE on 0', 'offer #3 | 100 ml at 20,000 = 6% | 1 | 20,000 | 1,200 | 600 | +600 | 1 at 3% | 25,000=7% 22,000=6.5%', '<- this day',
     '7. THE CODE RULE   (limit: 65% of a person\'s orders must carry a code; below it an order without a code pays 50%)', 'If EVERY order counted (website orders too): reached 1 people | did not 1 people',
-    'those 1 people have 1 orders without a code, paid 500 in full | by the rule they would pay 250 | NOT CUT today: 250', 'Ravi | 1 | 0 | 0% | no | 1 | 500 | 250', 'Asha | 1 | 1 | 100% | YES | 0 | 0 | 0 (reached the limit)'] as $w)
+    'those 1 people have 1 orders without a code, paid 500 in full | by the rule they would pay 250 | NOT CUT today: 250', 'Ravi | 1 | 0 | 0% | no | 1 | 500 | 250', 'Asha | 1 | 1 | 100% | YES | 0 | 0 | 0 (reached the limit)',
+    '0. SHORT ANSWER', '  +660 | Offers: packs sold below the chart price but paid a flat % (1 orders) - part 6', '  +250 | Code rule not applied: 1 orders without a code paid in full - part 7', '  +120 | Target bonus / boost / over-target extra (1 people) - part 9',
+    'All of these together: +1,030 | with none of them the day would pay about 790', '8. COMMISSION TYPED BY HAND   (0 orders', 'target bonus "Saturday rule": 1 people, 120', 'Offers switched on: 0 | offers that paid on this day: 1'] as $w)
     if (strpos($t, $w) === false) { echo "FAIL: text lacks: $w\n"; $bad++; }
-if ($bad) echo $t . "\n"; echo $bad ? "cm compare test: $bad problem(s)\n" : "cm compare test: ok\n"; exit($bad ? 1 : 0);
+if ($bad || getenv("SHOW")) echo $t . "\n"; echo $bad ? "cm compare test: $bad problem(s)\n" : "cm compare test: ok\n"; exit($bad ? 1 : 0);
