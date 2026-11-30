@@ -1,0 +1,78 @@
+# READ-ONLY: the stock clearance report - how many customers got a clearance message (by module and status), how many replied and what (the commonest replies,
+# no phone numbers), and the orders those customers placed after it. Changes nothing.
+name: Stock clearance report (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'From (IST), e.g. 2026-11-30T14:00'
+        required: true
+        default: '2026-11-30T14:00'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Report (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          S=$(printf '%s' "$SINCE" | tr -cd '0-9T:-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$S" <<'REMOTE' || true
+          P="$1"; S="$2"
+          cat > /tmp/clr_rep.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata"); ini_set("memory_limit", "1024M");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $since = date("Y-m-d H:i:s", strtotime(str_replace("T", " ", $argv[2]))); $now = date("Y-m-d H:i:s");
+          echo "STOCK CLEARANCE REPORT · from $since to $now (IST)\n\n";
+          $max = (int)$d->query("SELECT MAX(id) FROM wa_messages")->fetchColumn(); $lo = $max;
+          // the first id at or after $since (walk back by id: there is no index on ts)
+          for ($step = 20000; $lo > 0; $lo -= $step) { $q = $d->prepare("SELECT ts FROM wa_messages WHERE id = (SELECT MIN(id) FROM wa_messages WHERE id >= ?)"); $q->execute([max(1, $lo - $step)]); $t = (string)$q->fetchColumn(); if ($t !== "" && $t < $since) { $lo = max(1, $lo - $step); break; } }
+          $isClr = function ($b) { return (bool)preg_match("/stock clearance|no restock|restock nahi|clearance deal|final clearance/iu", (string)$b); };
+          $first = []; $byWho = []; $byStatus = []; $byHour = []; $msgs = 0; $kind = [];
+          $in = [];
+          for ($a = $lo; $a <= $max; $a += 50000) {
+            $q = $d->prepare("SELECT id, phone, dir, mtype, who, status, ts, LEFT(COALESCE(body, ''), 400) b FROM wa_messages WHERE id >= ? AND id < ? AND ts >= ?"); $q->execute([$a, $a + 50000, $since]);
+            while ($r = $q->fetch(PDO::FETCH_ASSOC)) { $p = substr(preg_replace("/\D+/", "", (string)$r["phone"]), -10); if (strlen($p) < 10) continue;
+              if ($r["dir"] === "out" && $isClr($r["b"])) { $msgs++; $w = (string)$r["who"] . " / " . (string)$r["mtype"]; $byWho[$w] = ($byWho[$w] ?? 0) + 1; $byStatus[(string)$r["status"]] = ($byStatus[(string)$r["status"]] ?? 0) + 1; $h = substr((string)$r["ts"], 0, 13); $byHour[$h] = ($byHour[$h] ?? 0) + 1;
+                if (!isset($first[$p]) || $r["ts"] < $first[$p][0]) $first[$p] = [(string)$r["ts"], $w]; }
+              elseif ($r["dir"] === "in") $in[] = [$p, (string)$r["ts"], (string)$r["mtype"], (string)$r["b"]]; } }
+          $cust = count($first);
+          echo "MESSAGES SENT: $msgs · CUSTOMERS REACHED: $cust\n\nby module (who / kind):\n"; arsort($byWho); foreach ($byWho as $k => $v) echo "  " . str_pad($k, 26) . " $v\n";
+          echo "\nby status (delivery):\n"; arsort($byStatus); foreach ($byStatus as $k => $v) echo "  " . str_pad($k, 12) . " $v\n";
+          echo "\nby hour:\n"; ksort($byHour); foreach ($byHour as $k => $v) echo "  " . substr($k, 11) . ":00  $v\n";
+          // replies: the first message of each customer after his first clearance message
+          $rep = []; $texts = []; $cat = ["order / yes buttons" => 0, "details / list / size buttons" => 0, "stop / not now" => 0, "typed a message" => 0, "media / other" => 0];
+          foreach ($in as $m) { [$p, $ts, $mt, $b] = $m; if (!isset($first[$p]) || $ts <= $first[$p][0] || isset($rep[$p])) continue; $rep[$p] = $ts;
+            $t = mb_strtolower(trim(preg_replace("/\s+/u", " ", $b)));
+            if (preg_match("/^(order now|haan, order karo|yes, order|book my combo|order)$/u", $t)) $cat["order / yes buttons"]++;
+            elseif (preg_match("/^(send details|dusra size dikhao|send the list|yes, share it|show more combos|20ml|50ml|100ml)$/u", $t)) $cat["details / list / size buttons"]++;
+            elseif (preg_match("/stop|unsubscribe|not now|no thanks|nahi chahiye|mat bhejo/u", $t)) $cat["stop / not now"]++;
+            elseif ($t !== "" && in_array($mt, ["text", "button", "interactive"], true)) $cat["typed a message"]++; else $cat["media / other"]++;
+            if ($t !== "") { $k = mb_substr($t, 0, 40); $texts[$k] = ($texts[$k] ?? 0) + 1; } }
+          $nr = count($rep); echo "\nREPLIED: $nr customers (" . ($cust ? round(100 * $nr / $cust, 1) : 0) . "% of those reached)\n"; foreach ($cat as $k => $v) echo "  " . str_pad($k, 32) . " $v\n";
+          echo "\ncommonest first replies (2+ times; words only, no numbers):\n"; arsort($texts); $i = 0; foreach ($texts as $k => $v) { if ($v < 2 || $i++ >= 20) continue; echo "  " . str_pad((string)$v, 6) . preg_replace("/\d{6,}/", "#", $k) . "\n"; }
+          // orders after the clearance message
+          $oc = 0; $oa = 0; $o1999 = 0; $chan = [];
+          try { $q = $d->prepare("SELECT phone, order_date, total, channel FROM manual_orders WHERE order_date >= ?"); $q->execute([$since]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $p = substr(preg_replace("/\D+/", "", (string)$o["phone"]), -10); if (!isset($first[$p]) || (string)$o["order_date"] < $first[$p][0]) continue; $oc++; $oa += (float)$o["total"]; if (abs((float)$o["total"] - 1999) < 1) $o1999++; $c = (string)$o["channel"] ?: "manual"; $chan[$c] = ($chan[$c] ?? 0) + 1; } } catch (Throwable $e) { echo "manual orders n/a\n"; }
+          try { $q = $d->prepare("SELECT phone, created_at, total FROM shop_orders WHERE created_at >= ? AND total > 0 AND (tags IS NULL OR tags NOT LIKE '%cancel%')"); $q->execute([$since]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $p = substr(preg_replace("/\D+/", "", (string)$o["phone"]), -10); if (!isset($first[$p]) || (string)$o["created_at"] < $first[$p][0]) continue; $oc++; $oa += (float)$o["total"]; if (abs((float)$o["total"] - 1999) < 1) $o1999++; $chan["Shopify"] = ($chan["Shopify"] ?? 0) + 1; } } catch (Throwable $e) { }
+          echo "\nORDERS by these customers after the clearance message: $oc · Rs " . number_format($oa) . " · of them exactly Rs 1,999: $o1999\n"; foreach ($chan as $k => $v) echo "  $k: $v\n";
+          PHP
+          php /tmp/clr_rep.php "$P" "$S"; rm -f /tmp/clr_rep.php
+          REMOTE
