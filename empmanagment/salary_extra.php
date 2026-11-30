@@ -35,6 +35,16 @@ function sx_handle(PDO $pdo, string $action): void
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input();
     if ($action === 'salary_extra.delete') { $pdo->prepare("DELETE FROM salary_extras WHERE id = ?")->execute([(int)($in['id'] ?? 0)]); json_response(['ok' => true, 'message' => 'Removed.']); }
+    if ($action === 'salary_extra.edit') {      // fix a mistake: the ₹, the reason or the day
+        $id = (int)($in['id'] ?? 0); $q = $pdo->prepare("SELECT * FROM salary_extras WHERE id = ?"); $q->execute([$id]); $r = $q->fetch(); if (!$r) json_response(['error' => 'Not found (maybe already removed).'], 404);
+        $amt = round((float)($in['amount'] ?? $r['amount']), 2); $why = trim(mb_substr((string)($in['reason'] ?? $r['reason']), 0, 200)); $d = (string)($in['date'] ?? $r['on_date']);
+        if ($amt <= 0 || $amt > 100000) json_response(['error' => 'Type the ₹ amount.'], 422);
+        if ($why === '') json_response(['error' => 'Write the reason.'], 422);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) json_response(['error' => 'Choose the day.'], 422);
+        $by = (string)($auth['full_name'] ?? $auth['username'] ?? '');
+        $pdo->prepare("UPDATE salary_extras SET amount = ?, reason = ?, on_date = ?, by_name = ? WHERE id = ?")->execute([$amt, $why, $d, $by, $id]);
+        json_response(['ok' => true, 'message' => 'Changed: ₹' . number_format($amt, 0) . ' · ' . $why . '.']);
+    }
     if ($action === 'salary_extra.add') {
         $ids = array_values(array_unique(array_filter(array_map('intval', (array)($in['employee_ids'] ?? [])))));
         $dates = array_values(array_unique(array_filter(array_map('strval', (array)($in['dates'] ?? [])), fn($d) => (bool)preg_match('/^\d{4}-\d{2}-\d{2}$/', $d))));

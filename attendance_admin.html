@@ -821,7 +821,7 @@
   const xEsc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function xpayHtml(r) {
     const xs = Array.isArray(r.extras) ? r.extras : [];
-    return xs.map(x => `<div style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:700; color:#0f7a41; background:#e7f7ee; border-radius:12px; padding:2px 8px; margin:0 4px 4px 0;" title="${xEsc(x.reason)}">+₹${Number(x.amount).toLocaleString('en-IN')} <span style="font-weight:500;">${xEsc(String(x.reason).slice(0, 18))}</span><a href="#" data-xdel="${x.id}" title="Remove" style="color:#b42318; text-decoration:none; margin-left:2px;">×</a></div>`).join('')
+    return xs.map(x => `<div style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:700; color:#0f7a41; background:#e7f7ee; border-radius:12px; padding:2px 8px; margin:0 4px 4px 0;" title="Click to change · ${xEsc(x.reason)}"><a href="#" data-xed="${x.id}" data-xamt="${x.amount}" data-xwhy="${xEsc(x.reason)}" style="color:inherit; text-decoration:none;">+₹${Number(x.amount).toLocaleString('en-IN')} <span style="font-weight:500;">${xEsc(String(x.reason).slice(0, 18))}</span> ✎</a><a href="#" data-xdel="${x.id}" title="Remove" style="color:#b42318; text-decoration:none; margin-left:2px;">×</a></div>`).join('')
       + `<button type="button" data-xadd="${r.employee_id}" data-xname="${xEsc(r.full_name)}" style="width:auto; min-height:0; padding:3px 9px; font-size:12px; border:1px dashed #0f7a41; color:#0f7a41; background:#fff; border-radius:12px; cursor:pointer;">➕ ₹</button>`;
   }
   let xLastAmt = '500', xLastWhy = 'Holiday worked';
@@ -837,6 +837,12 @@
       catch (e) { alert(e.message); a.disabled = false; }
       return;
     }
+    const ed = ev.target.closest('[data-xed]');
+    if (ed) { ev.preventDefault();
+      const amt = prompt('Change the ₹ amount:', ed.dataset.xamt); if (amt === null) return; if (!(+amt > 0)) { alert('Type the ₹ amount.'); return; }
+      const why = prompt('Change the reason:', ed.dataset.xwhy); if (why === null || !why.trim()) return;
+      try { await api.post('salary_extra.edit', { id: +ed.dataset.xed, amount: +amt, reason: why.trim() }); load(); } catch (e) { alert(e.message); }
+      return; }
     const d = ev.target.closest('[data-xdel]');
     if (d) { ev.preventDefault(); if (!confirm('Remove this extra pay?')) return; try { await api.post('salary_extra.delete', { id: +d.dataset.xdel }); load(); } catch (e) { alert(e.message); } }
   });

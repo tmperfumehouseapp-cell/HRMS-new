@@ -349,7 +349,7 @@
   });
 
   // ---------- ➕ Extra pay by hand ----------
-  let xEmps = [], xSel = new Set();
+  let xEmps = [], xSel = new Set(), xRows = [];
   const xDays = () => { const f = document.getElementById('xFrom').value, t = document.getElementById('xTo').value || f; if (!f || t < f) return []; const out = []; for (let d = new Date(f + 'T00:00:00'); d <= new Date(t + 'T00:00:00') && out.length < 32; d.setDate(d.getDate() + 1)) out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); return out; };
   function xSumDraw() { const n = xSel.size, dd = xDays().length, a = +document.getElementById('xAmt').value || 0; document.getElementById('xSum').innerHTML = n && dd && a ? `${n} ${n === 1 ? 'person' : 'people'} × ${dd} day${dd === 1 ? '' : 's'} × ${inr(a)} = <b style="color:#0f7a41;">${inr(n * dd * a)}</b>` : ''; }
   function xPeopleDraw() { const q = document.getElementById('xSearch').value.trim().toLowerCase();
@@ -357,8 +357,8 @@
   async function loadExtras() {
     const box = document.getElementById('xList');
     try { const d = await api.get('salary_extra.list', { month: month() }); xEmps = d.employees || []; xPeopleDraw();
-      const rows = d.rows || [];
-      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>Reason</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${escH(r.reason)}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by || '—')}</div></td><td style="color:#0f7a41; font-weight:700;">+ ${inr(r.amount)}</td><td><button class="danger-link" data-xdel="${r.id}" style="width:auto; min-height:0;">Remove</button></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Total this month</td><td style="font-weight:700; color:#0f7a41;">${inr(d.total)}</td><td></td></tr></tbody></table>`
+      const rows = d.rows || []; xRows = rows;
+      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>Reason</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${escH(r.reason)}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by || '—')}</div></td><td style="color:#0f7a41; font-weight:700;">+ ${inr(r.amount)}</td><td style="white-space:nowrap;"><button data-xed="${r.id}" style="width:auto; min-height:0;">Edit</button> <button class="danger-link" data-xdel="${r.id}" style="width:auto; min-height:0;">Remove</button></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Total this month</td><td style="font-weight:700; color:#0f7a41;">${inr(d.total)}</td><td></td></tr></tbody></table>`
         : '<div class="empty-state" style="padding:14px; text-align:center;">No extra pay this month yet.</div>';
     } catch (err) { box.innerHTML = `<div style="padding:16px 20px;"><div class="alert error">${escH(err.message)}</div></div>`; }
   }
@@ -366,6 +366,14 @@
   ['xFrom', 'xTo', 'xAmt'].forEach(i => document.getElementById(i).addEventListener('input', xSumDraw));
   document.addEventListener('click', async (ev) => {
     const p = ev.target.closest('[data-xp]'); if (p) { const id = +p.dataset.xp; xSel.has(id) ? xSel.delete(id) : xSel.add(id); xPeopleDraw(); return; }
+    const ed = ev.target.closest('[data-xed]');
+    if (ed) { const r = xRows.find(x => x.id === +ed.dataset.xed); if (!r) return; const tr = ed.closest('tr');
+      tr.innerHTML = `<td><input type="date" data-f="d" value="${r.date}" style="width:auto;"></td><td><b>${escH(r.name)}</b></td><td><input data-f="w" value="${escH(r.reason)}" maxlength="200"></td><td><input type="number" data-f="a" value="${r.amount}" min="1" style="width:90px;"></td><td style="white-space:nowrap;"><button data-xsave="${r.id}" class="btn" style="width:auto; min-height:0; padding:5px 10px;">Save</button> <button data-xcancel="1" style="width:auto; min-height:0;">Cancel</button></td>`; return; }
+    if (ev.target.closest('[data-xcancel]')) { loadExtras(); return; }
+    const sv = ev.target.closest('[data-xsave]');
+    if (sv) { const tr = sv.closest('tr'), g = (f) => tr.querySelector(`[data-f="${f}"]`).value; sv.disabled = true;
+      try { const r = await api.post('salary_extra.edit', { id: +sv.dataset.xsave, date: g('d'), reason: g('w'), amount: +g('a') || 0 }); showAlert(escH(r.message)); loadExtras(); loadOverview(); }
+      catch (e) { showAlert(escH(e.message), 'error'); sv.disabled = false; } return; }
     const del = ev.target.closest('[data-xdel]'); if (del) { if (!confirm('Remove this extra pay?')) return; try { await api.post('salary_extra.delete', { id: +del.dataset.xdel }); loadExtras(); loadOverview(); } catch (err) { showAlert(escH(err.message), 'error'); } }
   });
   document.getElementById('xAdd').addEventListener('click', async () => {
