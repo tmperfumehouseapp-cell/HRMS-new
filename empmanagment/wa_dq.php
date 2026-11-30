@@ -155,12 +155,12 @@ function wa_dq_auto_eval(PDO $pdo): void
 function wa_dq_hour_scores(PDO $pdo): array
 {
     try { $hit = json_decode((string)setting_get($pdo, 'wa_dq_scores', ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 1800) return $hit;   // 10 -> 30 minutes: a 14-day average per hour of the day (up to 36 s to count), it does not move in 10 minutes
-        if (is_array($hit) && (int)setting_get($pdo, 'wa_dq_scores_lock', '0') > time() - 90) return $hit;   // another request is already recounting: use the last copy (six copies at once were freezing the database)
+        if (is_array($hit) && (int)setting_get($pdo, 'wa_dq_scores_lock', '0') > time() - 600) return $hit;   // 90 -> 600 s: under a slow server the count ran 458 s, the lock ran out after 90 s and a new copy started every 90 s   // another request is already recounting: use the last copy (six copies at once were freezing the database)
         setting_set($pdo, 'wa_dq_scores_lock', (string)time()); } catch (Throwable $e) { }
     $o = ['t' => time(), 'hours' => [], 'overall' => 0.0, 'measured' => 0, 'learning' => true];
     try {
         $today = function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('Y-m-d 10:00:00');
-        $q = $pdo->prepare("SELECT HOUR(ts) AS h, COUNT(*) AS n, SUM(IF(ts >= ?, 2, 1)) AS wn, SUM(IF(ts >= ?, 2, 1) * ((status IN ('delivered', 'read')) + (status = 'read'))) AS wd, SUM(IF(ts >= ?, 2, 1) * (status IN ('delivered', 'read'))) AS wdel FROM wa_messages WHERE dir = 'out' AND who = 'campaign' AND mtype = 'template' AND ts >= ? AND ts < ? GROUP BY HOUR(ts)");
+        $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(120000) */ HOUR(ts) AS h, COUNT(*) AS n, SUM(IF(ts >= ?, 2, 1)) AS wn, SUM(IF(ts >= ?, 2, 1) * ((status IN ('delivered', 'read')) + (status = 'read'))) AS wd, SUM(IF(ts >= ?, 2, 1) * (status IN ('delivered', 'read'))) AS wdel FROM wa_messages WHERE dir = 'out' AND who = 'campaign' AND mtype = 'template' AND ts >= ? AND ts < ? GROUP BY HOUR(ts)");
         $q->execute([$today, $today, $today, date('Y-m-d H:i:s', time() - 14 * 86400), date('Y-m-d H:i:s', time() - 7200)]); $sn = 0.0; $sd = 0.0; $rows = [];
         foreach ($q->fetchAll() as $r) { $rows[(int)$r['h']] = $r; if ((int)$r['n'] >= 300) { $sn += (float)$r['wn']; $sd += (float)$r['wd']; $o['measured']++; } }
         $overall = $sn > 0 ? $sd / $sn : 0.0; $o['overall'] = round($overall, 3); $o['learning'] = $o['measured'] < 4 || $overall <= 0;
@@ -284,10 +284,10 @@ function wa_msg_rank_run(PDO $pdo, int $days, int $maxAge, bool $orders, string 
 function wa_dq_range(PDO $pdo): array
 {
     try { $hit = json_decode((string)setting_get($pdo, 'wa_dq_range', ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 600) return $hit;
-        if (is_array($hit) && (int)setting_get($pdo, 'wa_dq_range_lock', '0') > time() - 90) return $hit;   // another request is already recounting: use the last copy (seven copies at once were freezing the database)
+        if (is_array($hit) && (int)setting_get($pdo, 'wa_dq_range_lock', '0') > time() - 600) return $hit;   // another request is already recounting: use the last copy (seven copies at once were freezing the database)
         setting_set($pdo, 'wa_dq_range_lock', (string)time()); } catch (Throwable $e) { }
     $o = ['t' => time(), 'p25' => 0.0, 'p50' => 0.0, 'p75' => 0.0, 'n' => 0];
-    try { $q = $pdo->prepare("SELECT COUNT(*) AS n, SUM(status IN ('delivered', 'read')) AS d FROM wa_messages WHERE dir = 'out' AND who = 'campaign' AND mtype = 'template' AND ts >= ? AND ts < ? GROUP BY DATE(ts), HOUR(ts) HAVING n >= 300");
+    try { $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(120000) */ COUNT(*) AS n, SUM(status IN ('delivered', 'read')) AS d FROM wa_messages WHERE dir = 'out' AND who = 'campaign' AND mtype = 'template' AND ts >= ? AND ts < ? GROUP BY DATE(ts), HOUR(ts) HAVING n >= 300");
         $q->execute([date('Y-m-d H:i:s', time() - 7 * 86400), date('Y-m-d H:i:s', time() - 7200)]); $r = []; foreach ($q->fetchAll() as $x) $r[] = (int)$x['d'] / max(1, (int)$x['n']); sort($r);
         if (count($r) >= 8) { $pc = function (float $p) use ($r) { return $r[(int)max(0, min(count($r) - 1, round($p * (count($r) - 1))))]; }; $o = ['t' => time(), 'p25' => round($pc(0.25), 3), 'p50' => round($pc(0.5), 3), 'p75' => round($pc(0.75), 3), 'n' => count($r)]; } } catch (Throwable $e) { }
     try { setting_set($pdo, 'wa_dq_range', json_encode($o)); } catch (Throwable $e) { }
