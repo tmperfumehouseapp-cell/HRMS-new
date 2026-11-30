@@ -1195,6 +1195,18 @@ function st_returning_ok(PDO $pdo): array
     } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
     return $memo;
 }
+/** ↩ The refund / cancel details on a bill + the list of returns (made once, before any transaction). */
+function st_ret_cols(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true; $flag = sys_get_temp_dir() . '/hrms_st_ret_v1'; if (is_file($flag)) return;
+    try {
+        foreach (['refund_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'refund_mode' => "VARCHAR(8) NOT NULL DEFAULT ''", 'cancel_reason' => "VARCHAR(160) NOT NULL DEFAULT ''", 'cancel_by' => "VARCHAR(120) NOT NULL DEFAULT ''", 'cancel_at' => 'DATETIME NULL'] as $c => $d)
+            if (!$pdo->query("SHOW COLUMNS FROM st_bills LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE st_bills ADD COLUMN $c $d");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_bill_returns (id INT AUTO_INCREMENT PRIMARY KEY, bill_id INT NOT NULL, kind VARCHAR(8) NOT NULL, bottle_id INT NOT NULL DEFAULT 0, ml INT NOT NULL DEFAULT 0,
+            refund DECIMAL(10,2) NOT NULL DEFAULT 0, mode VARCHAR(8) NOT NULL DEFAULT '', cond VARCHAR(12) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, KEY idx_st_ret_bill (bill_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        @touch($flag);
+    } catch (Throwable $e) { error_log('st_ret_cols: ' . $e->getMessage()); }
+}
 function st_vcf_esc(string $t): string { return str_replace(["\\", ",", ";", "\r", "\n"], ["\\\\", "\\,", "\\;", '', "\\n"], $t); }
 
 /** One .vcf with every store contact (the store number + each salesperson): opening it on a phone offers "Add contacts". */
