@@ -46,8 +46,18 @@ jobs:
           $byPhone = [];
           foreach ($q->fetchAll() as $r) { $k = $kind($r["ty"], $r["src"]); $e = (int)$r["emp_id"]; $P[$e] = $P[$e] ?? ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0]; $P[$e][$k]++; $T[$k]++; $raw = $r["ty"] !== "" ? $r["ty"] : "no type (" . ($r["src"] ?: "-") . ")"; $T["raw"][$raw] = ($T["raw"][$raw] ?? 0) + 1; $byPhone[$r["phone"]] = $k; }
           $L = $d->prepare("SELECT l.phone, l.to_emp, l.at, COALESCE(c.source, '') src FROM wa_assign_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.how = 'request' AND l.at >= ?"); $L->execute([$since]);
-          $qt = $d->prepare("SELECT type FROM wq_qtype WHERE phone = ? AND opened_at <= ? ORDER BY opened_at DESC LIMIT 1");
-          foreach ($L->fetchAll() as $r) { $qt->execute([$r["phone"], date("Y-m-d H:i:s", strtotime($r["at"]) + 60)]); $ty = (string)$qt->fetchColumn(); $k = "r" . $kind($ty, $r["src"]); $e = (int)$r["to_emp"]; $P[$e] = $P[$e] ?? ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0]; $P[$e][$k]++; $T[$k]++; }
+          $qq = $d->prepare("SELECT q.id, q.opened_at, q.emp_id, COALESCE(t.type, '') ty FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.phone = ? AND q.opened_at <= ? ORDER BY q.opened_at DESC LIMIT 1");
+          $st = ["today_self" => 0, "today_other" => 0, "before_10" => 0, "missing" => 0];
+          foreach ($L->fetchAll() as $r) { $qq->execute([$r["phone"], date("Y-m-d H:i:s", strtotime($r["at"]) + 60)]); $qr = $qq->fetch(); $e = (int)$r["to_emp"];
+            $k = $kind($qr ? $qr["ty"] : "", $r["src"]); $P[$e] = $P[$e] ?? ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0]; $P[$e]["r" . $k]++; $T["r" . $k]++;
+            if (!$qr) $w = "missing"; elseif ((string)$qr["opened_at"] < $since) $w = "before_10"; elseif ((int)$qr["emp_id"] === $e) $w = "today_self"; else $w = "today_other";
+            $st[$w]++; $P[$e][$w] = ($P[$e][$w] ?? 0) + 1; if ($w === "missing" || $w === "before_10") { $P[$e]["add" . $k] = ($P[$e]["add" . $k] ?? 0) + 1; $T["add" . $k] = ($T["add" . $k] ?? 0) + 1; } }
+          echo "REQUEST TAKES vs TODAY'S TEAM PERFORMANCE: already counted today for the taker " . $st["today_self"] . " · counted today for someone else (moved after) " . $st["today_other"] . " · the query came BEFORE 10:00 (counted on the previous day, not today) " . $st["before_10"] . " · no query row at all " . $st["missing"] . "\n";
+          echo "TO ADD (before 10:00 + missing): Fresh " . ($T["addF"] ?? 0) . " · Campaign " . ($T["addC"] ?? 0) . "\n";
+          echo "\nFINAL|NAME|TODAY FRESH|TODAY CAMPAIGN|ADD FRESH|ADD CAMPAIGN|FINAL FRESH|FINAL CAMPAIGN|FINAL TOTAL|FRESH %|REQ already today|REQ before 10|REQ missing|REQ moved\n";
+          $FP = $P; uasort($FP, function ($a, $b) { return ($b["F"] + $b["C"] + ($b["addF"] ?? 0) + ($b["addC"] ?? 0)) <=> ($a["F"] + $a["C"] + ($a["addF"] ?? 0) + ($a["addC"] ?? 0)); });
+          $GF = 0; $GC = 0; foreach ($FP as $e => $x) { $ff = $x["F"] + ($x["addF"] ?? 0); $fc = $x["C"] + ($x["addC"] ?? 0); $GF += $ff; $GC += $fc; echo "FINAL|" . ($nm[$e] ?? "#$e") . "|" . $x["F"] . "|" . $x["C"] . "|" . ($x["addF"] ?? 0) . "|" . ($x["addC"] ?? 0) . "|$ff|$fc|" . ($ff + $fc) . "|" . (($ff + $fc) ? round(100 * $ff / ($ff + $fc)) : 0) . "|" . ($x["today_self"] ?? 0) . "|" . ($x["before_10"] ?? 0) . "|" . ($x["missing"] ?? 0) . "|" . ($x["today_other"] ?? 0) . "\n"; }
+          echo "FINAL TEAM: Fresh $GF · Campaign $GC · total " . ($GF + $GC) . " · Fresh " . (($GF + $GC) ? round(100 * $GF / ($GF + $GC), 1) : 0) . "%\n";
           echo "query types as stored: " . json_encode($T["raw"]) . "\n";
           $tt = $T["F"] + $T["C"]; echo "\nTEAM: total queries $tt · Fresh " . $T["F"] . " (" . ($tt ? round(100 * $T["F"] / $tt, 1) : 0) . "%) · Campaign+Community " . $T["C"] . " (" . ($tt ? round(100 * $T["C"] / $tt, 1) : 0) . "%) · from Requests: Fresh " . $T["rF"] . " · Campaign " . $T["rC"] . "\n\n";
           uasort($P, function ($a, $b) { return ($b["F"] + $b["C"]) <=> ($a["F"] + $a["C"]); });
