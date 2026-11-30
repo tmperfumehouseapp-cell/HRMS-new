@@ -896,7 +896,10 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
         }
         case 'wa.callnow': {
             $cronOk = (string)setting_get($pdo, 'wa_cron_at', '') >= date('Y-m-d H:i:s', time() - 150);   // the minute cron is running: pages never run the engine
-            if ($me <= 0) { wa_reply_early(['items' => []]); if (!$cronOk) wa_tick($pdo); exit; }
+            // ⚡ the stand-in engine run (only when the cron's last FINISHED run is older than 150 s) starts only when no engine run holds the cron's own lock — the same rule wa.g_inbox has.
+            //    Before: on a slow server the cron's run took longer than 150 s, so every open phone started ANOTHER full engine run next to it (27-77 s each, 30 Nov) and made the server slower still.
+            $__standIn = function () use ($pdo) { try { if ((int)$pdo->query("SELECT GET_LOCK('hrms_wa_cron', 0)")->fetchColumn()) wa_tick($pdo); } catch (Throwable $e) { } };
+            if ($me <= 0) { wa_reply_early(['items' => []]); if (!$cronOk) $__standIn(); exit; }
             $st = $pdo->prepare("SELECT phone, name, summary, callnow, callnow_at FROM wa_contacts WHERE assigned_emp = ? AND callnow IN (1, 2) AND status = 'open' ORDER BY callnow_at"); $st->execute([$me]);
             $items = array_map(fn($r) => ['phone' => $r['phone'], 'name' => $r['name'], 'summary' => $r['summary'], 'tel' => '+91' . $r['phone'], 'since_sec' => max(0, time() - strtotime((string)$r['callnow_at'])), 'escalated' => (int)$r['callnow'] === 2], $st->fetchAll());
             try {   // reminders that are due ("Remind me in 1 h")
@@ -906,7 +909,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             wa_reply_early(['items' => $items, 'escalate_min' => wa_team_cfg($pdo)['escalate_min']]);
             if (function_exists('cfun_fast')) { try { cfun_fast($pdo, 1500, 5, 25); } catch (Throwable $e) { } }   // ⚡ the funnel follows delivered messages / replies within seconds while people are online
             if (function_exists('waa_catchup')) waa_catchup($pdo);   // 🏪 Auto assign: a query nobody could take yet is given within seconds (answered first; at most one pass every 8 s)
-            if (!$cronOk) wa_tick($pdo);   // only when the cron is NOT running (a backup) — and AFTER the answer, so the page never waits for it
+            if (!$cronOk) $__standIn();   // only when the cron is NOT running (a backup) — and AFTER the answer, so the page never waits for it
             exit;
         }
         case 'wa.suggest': {
