@@ -439,6 +439,9 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     $T[] = 'This day: sales ' . $m($D['sales']) . ' | orders ' . $D['orders'] . ' | commission ' . $m($D['total']) . ' = ' . $pc($D['total'], $D['sales']) . ' of sales';
     $T[] = 'Usual (the other days together): sales ' . $m($base['sales']) . ' | commission ' . $m($base['total']) . ' = ' . $pc($base['total'], $base['sales']) . ' of sales';
     $T[] = 'At the usual rate this day would pay: ' . $m($ideal); $T[] = 'EXTRA paid on this day: ' . ($D['total'] - $ideal >= 0 ? '+' : '') . $m($D['total'] - $ideal);
+    // 🧮 the same day with NO offers at all: every order paid by the price chart only (the same engine, the offers list left empty). Marketplace orders keep their flat %.
+    $noR = cm_day($pdo, $day, $ch, [], $boosts); $noOk = empty($noR['error']); $N = $noOk ? $sum($noR['rows']) : null; $sg = function ($v) use ($m) { return ($v >= 0 ? '+' : '') . $m($v); };
+    if ($noOk) $T[] = 'With NO offers (price chart only) this day would pay: ' . $m($N['total']) . ' | the offers cost: ' . $sg($D['total'] - $N['total']) . '   (details in part 6)';
     $T[] = ''; $T[] = '2. WHICH PART OF THE COMMISSION THE EXTRA IS IN   (part | this day | % of sales | usual % | extra)';
     foreach ($parts as $k => $lab) { $u = $base['sales'] > 0 ? $base[$k] / $base['sales'] : 0.0; $ex = $D[$k] - $D['sales'] * $u; if (abs($D[$k]) < 0.5 && abs($base[$k]) < 0.5) continue;
         $T[] = $lab . ' | ' . $m($D[$k]) . ' | ' . $pc($D[$k], $D['sales']) . ' | ' . number_format($u * 100, 2) . '% | ' . ($ex >= 0 ? '+' : '') . $m($ex); }
@@ -457,8 +460,26 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     $T[] = ''; $T[] = '5. DAY BY DAY   (day | sales | orders | commission | % | of it bonus + ticket bonus)';
     $T[] = $day . ' ' . date('D', strtotime($day)) . ' | ' . $m($D['sales']) . ' | ' . $D['orders'] . ' | ' . $m($D['total']) . ' | ' . $pc($D['total'], $D['sales']) . ' | ' . $m($D['extra'] + $D['tk_extra']) . '   <- this day';
     foreach ($days as $x) $T[] = $x[0] . ' ' . date('D', strtotime($x[0])) . ' | ' . $m($x[1]['sales']) . ' | ' . $x[1]['orders'] . ' | ' . $m($x[1]['total']) . ' | ' . $pc($x[1]['total'], $x[1]['sales']) . ' | ' . $m($x[1]['extra'] + $x[1]['tk_extra']);
+    if ($noOk) {
+        $alt = []; foreach ($noR['rows'] as $x) foreach ((array)$x['lines'] as $l) if ((string)($l['key'] ?? '') !== '') $alt[(string)$l['key']] = $l;
+        $byId = []; foreach ((array)$offers as $o) $byId[(int)$o['id']] = $o; $G = []; $c = ['n' => 0, 'less' => 0, 'lessA' => 0.0, 'more' => 0, 'moreA' => 0.0, 'same' => 0, 'np' => 0, 'npA' => 0.0];
+        foreach ($r['rows'] as $x) foreach ((array)$x['lines'] as $l) { if (!preg_match('/^offer #(\d+)/', (string)$l['rule'], $mm)) continue; $id = (int)$mm[1]; $a = $alt[(string)($l['key'] ?? '')] ?? null;
+            $paid = (float)($l['paid'] ?? $l['com']); $ap = $a ? (float)($a['paid'] ?? $a['com']) : 0.0; $np = !$a || (string)$a['rule'] === 'ML not priced'; $d = $paid - $ap; $ar = $np ? 'chart cannot price' : ((float)$a['pct'] > 0 ? (float)$a['pct'] . '%' : (string)$a['rule']);
+            if (!isset($G[$id])) $G[$id] = ['n' => 0, 's' => 0.0, 'p' => 0.0, 'a' => 0.0, 'r' => []]; $G[$id]['n']++; $G[$id]['s'] += (float)$l['price']; $G[$id]['p'] += $paid; $G[$id]['a'] += $ap; $G[$id]['r'][$ar] = ($G[$id]['r'][$ar] ?? 0) + 1;
+            $c['n']++; if ($np) { $c['np']++; $c['npA'] += $paid; } elseif ($d > 0.5) { $c['less']++; $c['lessA'] += $d; } elseif ($d < -0.5) { $c['more']++; $c['moreA'] -= $d; } else $c['same']++; }
+        uasort($G, function ($a, $b) { return ($b['p'] - $b['a']) <=> ($a['p'] - $a['a']); });
+        $T[] = ''; $T[] = '6. IF THERE WERE NO OFFERS   (every order paid by the price chart only; bonuses counted again on the new amounts)';
+        $T[] = 'Commission as it is: ' . $m($D['total']) . ' | with no offers: ' . $m($N['total']) . ' | the offers cost: ' . $sg($D['total'] - $N['total']);
+        $T[] = 'Orders paid by an offer: ' . $c['n'] . ' | the chart would pay LESS on ' . $c['less'] . ' (the offer gives ' . $m($c['lessA']) . ' more) | the chart would pay MORE on ' . $c['more'] . ' (the offer gives ' . $m($c['moreA']) . ' less) | the same on ' . $c['same']
+            . ' | the chart has no price for ' . $c['np'] . ' (they would pay 0 without the offer; the offer pays ' . $m($c['npA']) . ')';
+        $T[] = '(offer | its pack | orders | sales | the offer paid | the chart would pay | the offer costs | what the chart gives these orders | chart prices for this ML)';
+        foreach ($G as $id => $v) { $o = $byId[$id] ?? null; $pk = $o ? (int)$o['ml'] . ' ml at ' . $m($o['price']) . ' = ' . (float)$o['pct'] . '%' : '?'; $lad = '';
+            if ($o && function_exists('cm_row_prices')) { $pr = cm_row_prices($ch, (int)$o['ml']); if ($pr) { $z = []; foreach ($pr as $j => $pv) if ($pv > 0) $z[] = $m($pv) . '=' . (float)($ch['cols'][$j] ?? 0) . '%'; $lad = implode(' ', $z); } }
+            arsort($v['r']); $rs = []; foreach ($v['r'] as $k => $n2) $rs[] = $n2 . ' at ' . $k;
+            $T[] = 'offer #' . $id . ' | ' . $pk . ' | ' . $v['n'] . ' | ' . $m($v['s']) . ' | ' . $m($v['p']) . ' | ' . $m($v['a']) . ' | ' . $sg($v['p'] - $v['a']) . ' | ' . implode(', ', $rs) . ' | ' . ($lad !== '' ? $lad : 'no chart row for this ML'); }
+    }
     $T[] = 'END';
-    return ['ok' => true, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
+    return ['ok' => true, 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
 }
 function cm_recount(PDO $pdo, $days = 10, $end = '') {
     $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $by = []; $err = ''; $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
