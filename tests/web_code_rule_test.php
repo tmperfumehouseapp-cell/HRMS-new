@@ -7,7 +7,8 @@ $bad = 0; $run = function (string $setting, string $day) use ($m) {      // each
     $f = tempnam(sys_get_temp_dir(), 'wc'); file_put_contents($f, '<?php function setting_get($p, $k, $d = null) { $v = ' . var_export($setting, true) . '; return $v === "(default)" ? $d : $v; }' . $m[0] . ' $p = new PDO("sqlite::memory:"); echo (cm_web_code_on($p, ' . var_export($day, true) . ') ? "on" : "off") . " " . cm_code_limit($p, ' . var_export($day, true) . ', 70);');
     $o = trim((string)shell_exec('php ' . escapeshellarg($f))); unlink($f); return $o; };
 // the three past days the owner named are counted by the rule at 65%; 25, 29 and 30 Nov are not (their limit stays the Commission page's 70); from 1 Dec every day is
-foreach ([['(default)', '2026-11-25', 'off 70'], ['(default)', '2026-11-26', 'on 65'], ['(default)', '2026-11-27', 'on 65'], ['(default)', '2026-11-28', 'on 65'], ['(default)', '2026-11-29', 'off 70'], ['(default)', '2026-11-30', 'off 70'], ['(default)', '2026-12-01', 'on 65'], ['(default)', '2026-12-15', 'on 65'],
+// the limit: 65% on every day from 1 Nov 2026 (owner: "the whole month by 65%"), the Commission page's 70 before it
+foreach ([['(default)', '2026-10-31', 'off 70'], ['(default)', '2026-11-01', 'off 65'], ['(default)', '2026-11-25', 'off 65'], ['(default)', '2026-11-26', 'on 65'], ['(default)', '2026-11-27', 'on 65'], ['(default)', '2026-11-28', 'on 65'], ['(default)', '2026-11-29', 'off 65'], ['(default)', '2026-11-30', 'off 65'], ['(default)', '2026-12-01', 'on 65'], ['(default)', '2026-12-15', 'on 65'],
     ['off', '2026-12-15', 'off 70'], ['', '2026-11-28', 'off 70'], ['2026-12-10', '2026-12-09', 'off 70'], ['2026-12-10', '2026-12-10', 'on 65']] as $c)
     if (($g = $run($c[0], $c[1])) !== $c[2]) { echo "FAIL: setting {$c[0]} day {$c[1]} = $g, want {$c[2]}\n"; $bad++; }
 // the paying engine: a website order counts for the limit and loses its exemption only when the rule is on

@@ -2246,12 +2246,17 @@ function cm_web_code_on(PDO $pdo, $day): bool
     }
     return isset($days[(string)$day]) || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from);
 }
-/** The code limit of a day: on the days the website rule runs it is the owner's 65% (30 Nov 2026: "by 65%"; setting cm_web_code_pct), on every older day the limit set on the Commission page (so the old days are not counted differently). */
+/** The code limit of a day. Owner (30 Nov 2026): "the whole month by 65%" — from 1 Nov 2026 every day is counted with a 65% limit (setting cm_code_pct_from = the first such day, cm_web_code_pct = the %),
+ *  and so is every day the website rule runs. Days before it keep the limit set on the Commission page, so older months are not counted differently. */
 function cm_code_limit(PDO $pdo, $day, $default): float
 {
-    if (!cm_web_code_on($pdo, $day)) return (float)$default;
-    static $p = null; if ($p === null) { try { $v = trim((string)setting_get($pdo, 'cm_web_code_pct', '65')); } catch (Throwable $e) { $v = '65'; } $p = is_numeric($v) ? max(0.0, min(100.0, (float)$v)) : 65.0; }
-    return $p;
+    static $p = null, $from = null;
+    if ($p === null) {
+        try { $v = trim((string)setting_get($pdo, 'cm_web_code_pct', '65')); } catch (Throwable $e) { $v = '65'; } $p = is_numeric($v) ? max(0.0, min(100.0, (float)$v)) : 65.0;
+        try { $from = trim((string)setting_get($pdo, 'cm_code_pct_from', '2026-11-01')); } catch (Throwable $e) { $from = '2026-11-01'; }
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from) return $p;
+    return cm_web_code_on($pdo, $day) ? $p : (float)$default;
 }
 function order_code_for(PDO $pdo, string $source, $orderId, string $tags = ''): string
 {
