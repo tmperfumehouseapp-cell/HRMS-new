@@ -113,7 +113,7 @@
     h += card('Day result', 'Targets, sales and commission by the new rules.', body, '<input type="date" id="cmDay" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '">');
     h += card('🩺 Why is this day\'s commission high?', 'The day above beside the usual rate of the 10 days before it: what it would pay at the usual rate, the extra, who got it and by which bonus or offer. Text to copy. Nothing is changed.',
       '<button class="bd-btn pri" id="cmCmp" type="button">Compare ' + esc(D.day) + ' with the usual</button>'
-      + '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #d5d9e0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🔢 Code rule for a date range</b> <input type="date" id="cmCrF" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> to <input type="date" id="cmCrT" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> <button class="bd-btn pri" id="cmCr" type="button">Show the range</button></div>'
+      + '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed #d5d9e0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>🔢 Code rule for a date range</b> <input type="date" id="cmCrF" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> to <input type="date" id="cmCrT" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '"> <button class="bd-btn pri" id="cmCr" type="button">Show the range</button> <button class="bd-btn pri" id="cmOr" type="button" title="Which offers paid in these dates, what the price chart would have paid, and the orders by ticket size">🏷 Offers in this range</button></div>'
       + '<div class="bd-sub" style="margin-top:6px">Every day of the range, every person: orders, codes, what the code rule cut. At most 31 days. Nothing is changed.</div>');
     h += card('Recount the last 10 days', 'Shows targets, best day and the new commission next to the old one. Nothing is changed.',
       RC ? rcHtml() : '<button class="bd-btn pri" id="cmRc" type="button">Recount last 10 days</button>');
@@ -271,6 +271,12 @@
       b.disabled = true; b.textContent = 'Counting… (a few seconds a day)'; let t = '';
       try { const r = await B2.get('budget.cm_code_range', { from: f, to }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not count the range: ' + (e.message || ''); }
       b.disabled = false; b.textContent = lab; cmText('🔢 Code rule · ' + f + ' to ' + to, t);
+    };
+    if ($('cmOr')) $('cmOr').onclick = async () => {   // 🏷 the offers over the same date range (read only)
+      const b = $('cmOr'), lab = b.textContent, f = $('cmCrF').value, to = $('cmCrT').value; if (!f || !to) { toast('Pick both dates.', true); return; }
+      b.disabled = true; b.textContent = 'Counting… (a few seconds a day)'; let t = '';
+      try { const r = await B2.get('budget.cm_offer_range', { from: f, to }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not count the offers: ' + (e.message || ''); }
+      b.disabled = false; b.textContent = lab; cmText('🏷 Offers · ' + f + ' to ' + to, t);
     };
     if ($('cmCmp')) $('cmCmp').onclick = async () => {   // 🩺 the day beside the usual rate, as text to copy (read only)
       const b = $('cmCmp'), lab = b.textContent; b.disabled = true; b.textContent = 'Counting… (up to a minute)'; let t = '';
