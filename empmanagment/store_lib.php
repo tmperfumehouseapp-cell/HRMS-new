@@ -1182,16 +1182,25 @@ function st_proof_done_ids(PDO $pdo): array
  *  screenshots) does not need them again — the new bill is counted in the commission by itself. [bill_id => first earlier bill that proved it] */
 function st_returning_ok(PDO $pdo): array
 {
+    /* Fix 30 Nov: before, only an earlier bill WITH both screenshots counted. A customer whose earlier visit was in the OLD POS, or on a new bill made BEFORE the
+     * screenshot rule started (nobody attached screenshots then), was shown as "returning" at billing but his new bill still waited for screenshots.
+     * Now an earlier visit counts when: (a) that bill has both screenshots, or (b) it was made before the screenshot rule started, or (c) the number is an old-POS customer.
+     * [bill_id => the earlier bill that proved it, or -1 = old POS] */
     static $memo = null; if ($memo !== null) return $memo; $memo = [];
     try {
-        if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return $memo;
-        $done = array_flip(st_proof_done_ids($pdo)); if (!$done) return $memo;
-        $ph = [];      // bill_id => [10-digit phones]
-        foreach ($pdo->query("SELECT bill_id, customer_phone FROM st_bills WHERE status = 'ok' AND customer_phone <> ''")->fetchAll() as $r) { $p = substr(preg_replace('/\D/', '', (string)$r['customer_phone']), -10); if (strlen($p) === 10) $ph[(int)$r['bill_id']][$p] = 1; }
-        try { foreach ($pdo->query("SELECT bill_id, phone FROM st_bill_people WHERE phone <> '' AND COALESCE(declined, 0) = 0")->fetchAll() as $r) { $p = substr(preg_replace('/\D/', '', (string)$r['phone']), -10); if (strlen($p) === 10) $ph[(int)$r['bill_id']][$p] = 1; } } catch (Throwable $e) { }
-        $first = [];      // phone => the first bill that had both screenshots
-        foreach ($ph as $bid => $ps) if (isset($done[$bid])) foreach ($ps as $p => $_) if (!isset($first[$p]) || $bid < $first[$p]) $first[$p] = $bid;
-        foreach ($ph as $bid => $ps) foreach ($ps as $p => $_) if (isset($first[$p]) && $first[$p] < $bid) { $memo[$bid] = $first[$p]; break; }
+        $done = array_flip(st_proof_done_ids($pdo)); $fFrom = st_follow_from($pdo);
+        $ph = []; $day = [];      // bill_id => [10-digit phones], bill_id => biz_date
+        foreach ($pdo->query("SELECT bill_id, biz_date, customer_phone FROM st_bills WHERE status = 'ok'")->fetchAll() as $r) { $bid = (int)$r['bill_id']; $day[$bid] = (string)$r['biz_date']; $p = substr(preg_replace('/\D/', '', (string)$r['customer_phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; }
+        try { foreach ($pdo->query("SELECT bill_id, phone FROM st_bill_people WHERE phone <> '' AND COALESCE(declined, 0) = 0")->fetchAll() as $r) { $bid = (int)$r['bill_id']; if (!isset($day[$bid])) continue; $p = substr(preg_replace('/\D/', '', (string)$r['phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; } } catch (Throwable $e) { }
+        $pos = [];      // old POS customers who bought there
+        try { foreach ($pdo->query("SELECT c.phone FROM pos_customers c WHERE c.phone <> '' AND EXISTS (SELECT 1 FROM pos_orders o WHERE o.customer_id = c.id)")->fetchAll(PDO::FETCH_COLUMN) as $x) { $p = substr(preg_replace('/\D/', '', (string)$x), -10); if (strlen($p) === 10) $pos[$p] = 1; } } catch (Throwable $e) { /* no old POS tables */ }
+        $first = [];      // phone => the first bill that proves him (screenshots, or before the rule)
+        ksort($ph);
+        foreach ($ph as $bid => $ps) { $proves = isset($done[$bid]) || ($fFrom === '' || ($day[$bid] ?? '') < $fFrom); if ($proves) foreach ($ps as $p => $_) if (!isset($first[$p])) $first[$p] = $bid; }
+        foreach ($ph as $bid => $ps) foreach ($ps as $p => $_) {
+            if (isset($first[$p]) && $first[$p] < $bid) { $memo[$bid] = $first[$p]; break; }
+            if (isset($pos[$p])) { $memo[$bid] = -1; break; }
+        }
     } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
     return $memo;
 }
