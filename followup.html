@@ -520,7 +520,7 @@ guardPage(); renderSidebar('followup');
     let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
     b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
   }
-  const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) btn.disabled = false; };
+  const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); const bt = btn ? btn.textContent : ''; if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) { btn.disabled = false; btn.textContent = bt; } };
 
   /* ---------------- one day's update of one topic. id = 0: choose the topic too (the "＋ Add update / number" button). The date can be chosen:
      the Admin / HR any earlier date, everybody else today or yesterday. ---------------- */
@@ -618,6 +618,22 @@ guardPage(); renderSidebar('followup');
     // ⚠ every message of this Save is shown IN the box, right above Save (the small black message at the bottom of the screen used to sit BEHIND the box on phones,
     // so a Save that was refused — a word in a number box, a required box empty — looked like "nothing happened, not saved")
     const uSay = (msg, bad) => { const e = q('#uErr'); if (e) { e.textContent = msg; e.style.display = msg ? '' : 'none'; try { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (x) { /* fine */ } } toast(msg, bad); };
+    // ✅ ONE press of Save saves (owner 30 Nov): a lost answer (weak internet, the server slow) is checked by reading the row back, and Save is tried once more by itself.
+    //    A real refusal (a box empty, a word in a number box) is shown at once, as before.
+    const saveSure = async (body) => {
+      const t0 = Math.floor(Date.now() / 1000), same = (row) => row && (body.text === '' || String(row.txt || '').trim() === body.text.trim());
+      const check = async () => { try { const x = await api.get('fup.update_one', { topic_id: body.topic_id, day: body.day }); if (x.row && x.row.ts >= Math.min(t0, x.now) - 5 && same(x.row)) return { ok: true, saved: { day: body.day, at: String(x.row.at).slice(11, 16) } }; } catch (e) { /* fine */ } return null; };
+      for (let i = 0; i < 2; i++) {
+        let r = null, er = null;
+        try { r = await api.post('fup.update_save', body); } catch (e) { er = e; }
+        if (r && r.ok && r.saved) return r;
+        if (er && er.data && er.data.error && !er.data.retry) { uSay(er.message, true); return null; }      // the server said no and why: tell it
+        q('#uOk').textContent = 'Checking…'; await new Promise((ok) => setTimeout(ok, 1200));
+        const c = await check(); if (c) return c;
+        q('#uOk').textContent = 'Saving again…';
+      }
+      uSay('Not saved — the internet or the server did not answer. Your writing is still here: press Save again.', true); return null;
+    };
     q('#uOk').onclick = () => run(q('#uOk'), async () => { q('#uErr').style.display = 'none'; try {
       const d = q('#uD').value, text = q('#uT').value.trim(), v = q('#uV').value.trim(), p = q('#uP').value.trim();
       if (!d) { uSay('Choose the date.'); return; }
@@ -632,8 +648,7 @@ guardPage(); renderSidebar('followup');
       if ((t.min_words || 0) > 0 && wc(text) < t.min_words) { uSay('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wc(text) + '.', true); q('#uT').focus(); return; }
       if (need.length) { uSay('Fill ' + need.map((f) => f.label).join(', ') + (need.some((f) => f.type === 'num') ? ' (write 0 if there is none)' : '') + ' — then Save.'); return; }
       const body = { topic_id: t.id, day: d, text: text, pct: p }; if (v !== '' || !t.source) body.value = v; if (t.fields.length) body.fields = fv;
-      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) { r = await api.post('fup.update_save', body);
-        if (!r || !r.ok || !r.saved) { uSay('Not saved — no answer from the server. Your writing is still here: press Save again.', true); return; } }
+      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) { r = await saveSure(body); if (!r) return; }
       let sent = 0; for (const [k, file] of files) { sent++; q('#uOk').textContent = 'Sending file ' + sent + ' of ' + files.length + '…'; const fd = new FormData(); fd.append('topic_id', t.id); fd.append('day', d); fd.append('key', k); fd.append('file', file); await api.upload('fup.file_put', fd); }
       try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); localStorage.removeItem('fup_draft2_' + t.id + '_' + d); } catch (e) { /* fine */ }
       BD.close(); await load(true);
