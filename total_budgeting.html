@@ -218,7 +218,7 @@ body.emb .tabs{display:none;}
   <main class="main">
     <div class="topbar">
       <div><h1>Total Budgeting</h1><div class="sub">Commission, leaders, salary ÷ 30, fixed expenses and penalties, day by day</div></div>
-      <div style="display:flex; gap:10px; align-items:center;"><input type="month" id="mon" style="font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px;"><button class="btn secondary" id="btnReload" type="button">↻ Refresh</button></div>
+      <div style="display:flex; gap:10px; align-items:center;"><input type="month" id="mon" style="font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px;"><button class="btn secondary" id="btnReload" type="button">↻ Refresh</button><button class="btn secondary" id="btnDiag" type="button" title="The whole month checked: where it is heading, penalties cut or not, anything counted twice. Text to copy. Changes nothing.">🩺 Diagnose month</button></div>
     </div>
     <div class="content">
       <div id="tb"><div class="card"><div class="empty">Loading…</div></div></div>
@@ -367,6 +367,70 @@ body.emb .tabs{display:none;}
     render(); askClaude();
     if (!firstLoad) { const back = () => { window.scrollTo(0, keepY); if (mainEl) mainEl.scrollTop = keepM; }; back(); requestAnimationFrame(back); setTimeout(back, 120); }
   }
+
+  /* ---------- 🩺 Diagnose month (owner, 30 Nov 2026): the whole month checked, as text to copy. Read only: made from the numbers this page already shows + one orders check by the commission engine ---------- */
+  async function monthDiag() {
+    const M = S.M; if (!M) return 'The month is still loading.';
+    const F = figures(), m0 = (v) => Math.round(Number(v) || 0).toLocaleString('en-IN'), sg = (v) => (v >= 0 ? '+' : '−') + m0(Math.abs(v)), D = M.days.slice().reverse(), T = [];
+    const parts = [['leaders', 'Leaders'], ['comm', 'Online sales commission'], ['scomm', 'Store commission'], ['rcomm', 'Retail commission'], ['hpay', 'Leaders Helper pay'], ['salary', 'Salaries'], ['fixed', 'Fixed expenses'], ['pen', 'Penalties (taken off)']];
+    T.push('HRMS TOTAL BUDGETING DIAGNOSE', 'month ' + M.month + ' | counted up to ' + M.shown + ' (' + F.elapsed + ' of ' + PAYDAYS + ' pay days) | salary mode: ' + (S.salMode === 'page' ? 'as the Salary page pays' : 'flat ÷ 30') + ' | made ' + new Date().toString().slice(0, 24), '');
+    T.push('1. WHERE THE MONTH IS HEADING', 'Spent so far: ' + m0(F.spent) + ' | AT THIS PACE THE MONTH ENDS AT: ' + m0(F.projected) + (F.elapsed >= PAYDAYS ? '   (the month is complete: this is the final figure)' : ''));
+    T.push('(part | so far | a day | at this pace for the month)');
+    parts.forEach(([k, lab]) => { const v = F.tot[k], sgn = k === 'pen' ? -1 : 1; T.push(lab + ' | ' + (sgn < 0 ? '−' : '') + m0(v) + ' | ' + m0(F.elapsed ? v / F.elapsed : 0) + ' | ' + (sgn < 0 ? '−' : '') + m0(F.elapsed ? v / F.elapsed * PAYDAYS : 0)); });
+    T.push('(line | goal | so far, after penalties | the month before penalties | penalties | heading for | against the goal)');
+    GK.forEach(k => { const x = F.L[k]; if (!x.gross && !x.goal && !x.fixFull) return; T.push(GN[k] + ' | ' + (x.goal ? m0(x.goal) : 'no goal') + ' | ' + m0(x.net) + ' | ' + m0(x.official) + ' | −' + m0(x.pen + x.pendCut) + ' | ' + m0(x.proj) + ' | ' + (x.goal ? sg(x.projGap) + (x.projGap > 0 ? ' OVER' : ' under') : '-')); });
+    // 2. day by day, with the days that look wrong
+    const nets = D.map(d => F.by[d].net).filter(v => v > 0).sort((a, b) => a - b), med = nets.length ? nets[Math.floor(nets.length / 2)] : 0, odd = [];
+    T.push('', '2. DAY BY DAY   (day | leaders | online commission | store | retail | helper | salaries | fixed | penalties | the day)');
+    D.forEach(d => { const b = F.by[d]; let flag = '';
+      if (d !== M.today && !b.comm) flag = '   <- no online commission on this day'; else if (med && b.net > med * 1.6) flag = '   <- much higher than a usual day (' + m0(med) + ')'; else if (med && d !== M.today && b.net < med * 0.5) flag = '   <- much lower than a usual day (' + m0(med) + ')';
+      if (flag) odd.push(d); T.push(d + ' ' + wdOf(d) + ' | ' + [b.leaders, b.comm, b.scomm, b.rcomm, b.hpay, b.salary, b.fixed].map(m0).join(' | ') + ' | −' + m0(b.pen) + ' | ' + m0(b.net) + flag); });
+    T.push('Days to look at: ' + (odd.length ? odd.join(', ') : 'none'));
+    // 3. penalties: logged, cut the next day, waiting, and the ones that reach nobody on this page
+    const pens = (M.rawPen || []).filter(x => Number(x.amount) > 0), inM = pens.filter(x => String(x.penalty_date).slice(0, 7) === M.month && String(x.penalty_date) <= M.shown), carried = pens.filter(x => String(x.penalty_date) === addDay(M.from, -1));
+    const sumA = (L) => L.reduce((a, x) => a + (Number(x.amount) || 0), 0), who = (x) => (M.rowBy[Number(x.employee_id)] || {}).name || ('employee #' + x.employee_id);
+    const lost = inM.concat(carried).filter(x => !M.rowBy[Number(x.employee_id)]), waiting = inM.filter(x => String(x.penalty_date) === M.shown), shouldCut = sumA(inM.concat(carried).filter(x => M.rowBy[Number(x.employee_id)] && String(x.penalty_date) < M.shown));
+    const seenP = {}, dupP = []; inM.forEach(x => { const k = [x.employee_id, x.penalty_date, Number(x.amount), x.title || x.category || ''].join('|'); if (seenP[k]) dupP.push(x); seenP[k] = 1; });
+    T.push('', '3. PENALTIES   (a penalty logged on a day is cut the next day)');
+    T.push('Logged this month: ' + inM.length + ' penalties, ' + m0(sumA(inM)) + ' | carried in from the last day of the month before: ' + m0(sumA(carried)) + ' | cut so far on this page: ' + m0(F.tot.pen) + ' | logged on ' + M.shown + ', cut the next day: ' + m0(sumA(waiting)));
+    T.push(Math.abs(shouldCut - F.tot.pen) < 1 ? 'CHECK: every penalty that was due is cut (' + m0(shouldCut) + ' due, ' + m0(F.tot.pen) + ' cut).' : '! CHECK FAILED: ' + m0(shouldCut) + ' was due but ' + m0(F.tot.pen) + ' is cut: a difference of ' + m0(shouldCut - F.tot.pen) + '.');
+    T.push('Penalties that reach NOBODY on this page (the person is not in the employee list: not cut): ' + lost.length + (lost.length ? ', ' + m0(sumA(lost)) : '')); lost.slice(0, 40).forEach(x => T.push('  ! employee #' + x.employee_id + ' | ' + x.penalty_date + ' | ' + m0(x.amount) + ' | ' + (x.title || x.category || 'Penalty')));
+    T.push('The same penalty entered twice (same person, day, amount and reason): ' + dupP.length); dupP.slice(0, 40).forEach(x => T.push('  ! ' + who(x) + ' | ' + x.penalty_date + ' | ' + m0(x.amount) + ' | ' + (x.title || x.category || 'Penalty')));
+    const byP = {}; inM.forEach(x => { const n = who(x); byP[n] = byP[n] || [0, 0]; byP[n][0]++; byP[n][1] += Number(x.amount) || 0; });
+    T.push('(person | penalties | amount)   the 15 biggest'); Object.entries(byP).sort((a, b) => b[1][1] - a[1][1]).slice(0, 15).forEach(([n, v]) => T.push(n + ' | ' + v[0] + ' | ' + m0(v[1])));
+    // 4. double counting on this page
+    const both = [], ghost = [], names = {}, sameName = [];
+    M.all.forEach(r => { D.forEach(d => { if ((r.comm[d] || 0) > 0 && (r.scomm[d] || 0) > 0) both.push(r.name + ' | ' + d + ' | online ' + m0(r.comm[d]) + ' + store ' + m0(r.scomm[d])); });
+      if (!r.empId && D.some(d => r.comm[d])) ghost.push(r.name + ' | online commission ' + m0(D.reduce((a, d) => a + (r.comm[d] || 0), 0)) + ' | no employee with this exact name: no salary, no penalty can reach this row'); });
+    (M.empAllLite || []).forEach(e => { const k = nk(e.name); if (names[k]) sameName.push(e.name + ' (employee #' + names[k] + ' and #' + e.id + ')'); names[k] = e.id; });
+    const leadSal = M.all.filter(r => r.leader && D.some(d => perDayAt(r, d) > 0)).map(r => r.name);
+    T.push('', '4. COUNTED TWICE ON THIS PAGE?');
+    T.push('A person paid online AND store commission on the same day: ' + both.length + (both.length ? '' : '   -> none')); both.slice(0, 40).forEach(x => T.push('  ! ' + x));
+    T.push('A leader who also gets a fixed salary counted: ' + leadSal.length + (leadSal.length ? ' | ' + leadSal.join(', ') : '   -> none'));
+    T.push('Two employees with the very same name (the commission of one could land on the other): ' + sameName.length + (sameName.length ? ' | ' + sameName.join(' ; ') : '   -> none'));
+    T.push('Commission names that match no employee: ' + ghost.length + (ghost.length ? '' : '   -> none')); ghost.forEach(x => T.push('  ! ' + x));
+    // 5. the orders themselves, by the commission engine
+    T.push('', '5. THE ORDERS BEHIND THE ONLINE COMMISSION');
+    try {
+      const c = await api.get('budget.cm_month_check', { from: M.from, to: M.shown }); (c.lines || []).forEach(l => T.push(l));
+      const pageT = F.tot.comm, engT = D.reduce((a, d) => a + (((c.days || {})[d] || {}).total || 0), 0), diff = engT - pageT;
+      T.push('The engine worked out ' + m0(engT) + ' | this page counts ' + m0(pageT) + ' as online commission | difference ' + m0(diff) + (Math.abs(diff) < 2 ? '   -> the same' : '   (commission NOT counted here on purpose: leaders, people set to "no pay", and days moved to the store; a number that does not fit those is worth a look)'));
+      const dd = D.filter(d => Math.abs((((c.days || {})[d] || {}).total || 0) - F.by[d].comm) >= 2); if (dd.length) { T.push('(day | the engine | this page | difference)'); dd.forEach(d => T.push(d + ' | ' + m0(((c.days || {})[d] || {}).total) + ' | ' + m0(F.by[d].comm) + ' | ' + m0((((c.days || {})[d] || {}).total || 0) - F.by[d].comm))); }
+    } catch (e) { T.push('! The orders check could not run: ' + (e.message || '') + ' (it needs the Admin login).'); }
+    (S.warn || []).forEach(w => T.push('! ' + w));
+    T.push('END'); return T.join('\n');
+  }
+  function showDiag(t) {
+    const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:#0009;z-index:400;display:flex;align-items:center;justify-content:center;padding:12px';
+    ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:14px;padding:12px;width:100%;max-width:860px;max-height:92vh;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="margin-right:auto">🩺 Diagnose month</b><button type="button" class="btn" data-cp="1" style="width:auto">Copy</button><button type="button" class="btn secondary" data-cl="1" style="width:auto">Close</button></div><textarea readonly style="width:100%;min-height:62vh;font:12px/1.45 monospace;box-sizing:border-box;border:1px solid #d5d9e0;border-radius:8px;padding:8px"></textarea></div>';
+    document.body.appendChild(ov); const ta = ov.querySelector('textarea'); ta.value = t;
+    ov.querySelector('[data-cl]').onclick = () => ov.remove(); ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    ov.querySelector('[data-cp]').onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand('copy'); } ov.querySelector('[data-cp]').textContent = 'Copied ✓'; };
+  }
+  document.getElementById('btnDiag').addEventListener('click', async () => {
+    const b = document.getElementById('btnDiag'), lab = b.textContent; b.disabled = true; b.textContent = 'Checking the month… (up to a minute)';
+    let t = ''; try { t = await monthDiag(); } catch (e) { t = 'The check stopped: ' + (e.message || e); } b.disabled = false; b.textContent = lab; showDiag(t);
+  });
 
   /* ---------- the one set of numbers every tab reads ---------- */
   const penCut = (r, d) => r.pen[addDay(d, -1)] || 0;          // a penalty logged on a day is cut the next day
