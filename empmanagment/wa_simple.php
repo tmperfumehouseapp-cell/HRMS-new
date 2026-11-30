@@ -772,6 +772,22 @@ function wsimp_lane_pick_names(PDO $pdo, int $n, string $for): array
  *  3-7 times and the customer went silent; our salespeople pick them ('Ye 5 kar du 2750/- me', 'Sir aapko me suggest kardu perfume'). When the reply asks
  *  which perfumes AGAIN (our side asked before) or after he already gave a size / quantity / type, or a follow-up quotes a bigger combo he never asked for,
  *  the question becomes the pick: his combo, our best sellers for him, its price and 'Done kar du sir?'. The text is unchanged when he named perfumes. */
+/** ✅ He said yes right after OUR pick ("Sir aapke liye ye N best rahenge … *Q × ML ml = ₹X* … Done kar du sir?"): our salespeople start the cart at once
+ *  (live 30 Nov 07:42: the AI asked "kaunse perfume?" again and the same pick went twice). $conv ends with his message. Returns the CART line of that pick, or '' (the AI answers). */
+function wsimp_lane_pick_cart(array $conv, string $body): string
+{
+    if (wsimp_answer($body) !== 'yes' || wsimp_lane_holdback($body)) return '';
+    $n = count($conv); if ($n < 2 || wsimp_role($conv[$n - 1]) !== 'C') return '';
+    for ($i = $n - 2; $i >= 0; $i--) { $x = $conv[$i]; $ro = wsimp_role($x);
+        if ($ro === 'C') return '';   // he wrote something else after the pick
+        if ($ro !== 'B' || (string)($x['mtype'] ?? 'text') !== 'text') continue;   // our perfume photos in between
+        if (!preg_match('/Sir aapke liye ye (\d{1,2}) best rahenge 👇\n((?:\d{1,2}\. [^\n]+\n)+)\n\*(\d{1,2}) × (\d{2,3}) ml = ₹([\d,]{3,7})\*/u', (string)$x['body'], $pm)) return '';
+        $names = []; foreach (preg_split('/\n/u', trim($pm[2])) as $ln) if (preg_match('/^\d{1,2}\. (.+?)\s+–\s+⏳/u', $ln, $nm)) $names[] = trim($nm[1]);
+        if (count($names) !== (int)$pm[1] || count($names) !== (int)$pm[3]) return '';
+        return "Okk done sir 👍\nCART: " . implode('; ', array_map(function ($nm) use ($pm) { return $nm . ' ' . (int)$pm[4] . 'ml x1'; }, $names)) . ' = ' . str_replace(',', '', $pm[5]);
+    }
+    return '';
+}
 function wsimp_lane_pick_fix(PDO $pdo, string $key, string $text, bool $fu = false): string
 {
     try {
@@ -793,6 +809,7 @@ function wsimp_lane_pick_fix(PDO $pdo, string $key, string $text, bool $fu = fal
         $names = wsimp_lane_pick_names($pdo, $hc['qty'], $for); if (count($names) < $hc['qty']) return $text;
         $l = ''; foreach ($names as $i => $x) $l .= ($i + 1) . '. ' . $x[0] . ' – ⏳ ' . $x[1] . "\n";
         $pick = "Sir aapke liye ye " . count($names) . " best rahenge 👇\n" . $l . "\n*" . $hc['qty'] . " × " . $hc['ml'] . " ml = " . wsimp_rs($hc['price']) . "* (offer price) 🎁\n\nDone kar du sir? Checkout link bana deta hun 😊";
+        foreach (array_slice(array_reverse($rows), 0, 12) as $x) if ((string)$x['dir'] === 'out' && strpos((string)$x['body'], trim($l)) !== false) { $pick = "Sir upar wale " . count($names) . " perfumes hi aapke liye best rahenge 👆\n*" . $hc['qty'] . " × " . $hc['ml'] . " ml = " . wsimp_rs($hc['price']) . "* (offer price) 🎁\n\nDone kar du sir? Checkout link bana deta hun 😊"; break; }   // live 30 Nov 07:42: the same pick went twice in a minute - never the list again
         if ($big) return $pick;   // a follow-up that jumped to a bigger combo: his own combo instead
         $keep = [];   // what stays of the reply: not the question, not its own price line, not a list (the pick carries his combo, its price and the names)
         foreach (preg_split('/\n/u', (string)preg_replace($askRe, '', $text)) as $ln) { if (preg_match('/(?:₹|rs\.?)\s*[\d,]{3,6}|^\s*\d{1,2}[.)]\s|best-selling|perfumes?\s*:|number|numbers/iu', $ln)) continue; $keep[] = $ln; }
@@ -946,6 +963,8 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
             $conv = wsimp_conv(wsimp_rows($pdo, $key));
             if ((int)($row['lane'] ?? 0) === 1) {   // 🤖 sales lane: a hard limit → a person; a cart he typed himself + a buying word → the summary at once; else the AI (with the salesperson playbook) answers
                 [$simple, $why] = wsimp_simple_lane($conv); if (!$simple) { if ($why === 'complaint words' && wsimp_lane_complaint($pdo, $c, $key, $m)) return 2; return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why); }   // 🎫 a complaint: the bot raises the ticket itself
+                $__pc = wsimp_lane_pick_cart($conv, (string)$m['body']);   // ✅ his yes right after our pick: the summary + the link now (our salespeople: "Okk done, link share kar deta hu")
+                if ($__pc !== '') { if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0; [$__lc] = wsimp_lane_cart($pdo, $c, $key, $m, $__pc); if ($__lc === 1 || $__lc === 2) return $__lc; if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); }
                 if (!wsimp_wants((string)$m['body'])) return 0;
                 [$want] = wsimp_cart_local($pdo, $conv); if (!$want) return 0;
                 [$items] = wsimp_cart($pdo, $conv); if (!$items) return 0;
