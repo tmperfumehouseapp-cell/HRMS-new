@@ -1439,6 +1439,7 @@
         "wsimp_lane_addr_given",
         "wsimp_lane_addr_seen",
         "wsimp_lane_addr_thanks",
+        "wsimp_lane_after_offer",
         "wsimp_lane_ask",
         "wsimp_lane_buyer",
         "wsimp_lane_buyer_row",
