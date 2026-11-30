@@ -1,0 +1,42 @@
+# EMERGENCY, run by hand: stops SELECT statements that have been running for more than 90 seconds (a pile-up of heavy scans is choking the server). It only kills SELECTs (never an UPDATE / INSERT / DELETE), each one kills only its own request, which then simply gets an error and retries later. Nothing is changed or deleted.
+# To undo: nothing to undo (a stopped SELECT can be run again).
+name: Stop runaway SELECTs (emergency)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Stop
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/killsel.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f;
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
+          $n = 0; $rows = $d->query("SELECT ID, TIME, LEFT(INFO, 130) q FROM information_schema.PROCESSLIST WHERE COMMAND = 'Query' AND TIME > 90 AND ID <> CONNECTION_ID() AND UPPER(LEFT(LTRIM(INFO), 6)) = 'SELECT' AND INFO NOT LIKE '%GET_LOCK%' AND INFO NOT LIKE '%RELEASE_LOCK%' ORDER BY TIME DESC")->fetchAll(PDO::FETCH_NUM);
+          echo "long SELECTs found: " . count($rows) . "\n";
+          foreach ($rows as $r) { try { $d->exec("KILL QUERY " . (int)$r[0]); $n++; echo "  stopped #" . $r[0] . " after " . $r[1] . " s: " . preg_replace('/\s+/', ' ', (string)$r[2]) . "\n"; } catch (Throwable $e) { echo "  could not stop #" . $r[0] . ": " . substr($e->getMessage(), 0, 80) . "\n"; } }
+          echo "stopped: " . $n . "\n";
+          foreach (["Threads_connected", "Threads_running"] as $v) { $x = $d->query("SHOW GLOBAL STATUS LIKE '" . $v . "'")->fetch(PDO::FETCH_NUM); echo $v . " = " . $x[1] . "\n"; }
+          echo "load average: " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+          PHP
+          php /tmp/killsel.php "$P"; rm -f /tmp/killsel.php
+          REMOTE
