@@ -2232,6 +2232,14 @@ function order_codes_map(PDO $pdo): array
 }
 
 /** The code for one order: saved code first, else a code-shaped Shopify tag. */
+/** 🔢 The code rule on WEBSITE orders (owner, 30 Nov 2026: "every TM order must carry a code — the shop's own checkout, a checkout link, a payment link, WhatsApp: the rule must apply").
+ *  From this business day on a website (TM Store) order counts in "how many orders need a code" and, without a code and below the limit, pays the no-code rate like every other order.
+ *  Days before it stay as they were paid (website orders exempt). Setting cm_web_code_from = a date changes the start; 'off' switches it off. */
+function cm_web_code_on(PDO $pdo, $day): bool
+{
+    static $from = null; if ($from === null) { try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-12-01')); } catch (Throwable $e) { $from = '2026-12-01'; } }
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from;
+}
 function order_code_for(PDO $pdo, string $source, $orderId, string $tags = ''): string
 {
     $c = order_codes_map($pdo)[$source . '|' . (string)$orderId] ?? null;
@@ -8702,7 +8710,8 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
         $codePct = (float)($chart['codepct'] ?? 0);
         $codeHave = 0; foreach ($list as $o) if ($o['code'] !== '') $codeHave++;
         // manual orders / quick entries / Myntra / Amazon / Flipkart orders cannot carry a code: they count in the sales, but NOT in "how many orders need a code" — the same as the commission engine (boss2.php cm_day) that pays (owner, 20 Nov)
-        $nManC = 0; foreach ($list as $o) if (strpos((string)($o['key'] ?? ''), 'manual|') === 0) $nManC++;
+        $webRule = cm_web_code_on($pdo, $day);      // from the start day a website order needs a code like every other order
+        $nManC = 0; foreach ($list as $o) if (strpos((string)($o['key'] ?? ''), 'manual|') === 0 && !($webRule && !empty($o['web']))) $nManC++;
         $codeNeed = ml_code_need(count($list) - $nManC, $codePct);
         $codeOk = $codeNeed > 0 && $codeHave >= $codeNeed;
         foreach ($list as $o) {
@@ -8711,7 +8720,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
                 $v = $o['amt'] * mp_flat_pct($pdo) / 100; $comAmt += $v; $comBase += $o['amt']; $com += $v; $comFlash += $v; $ordCom[$o['key']] = $v; $flashKeys[$o['key']] = true;
                 if (!$o['pre']) $nCod++; $h = date('G', $o['ts']); $byHour[$h] = ($byHour[$h] ?? 0) + 1; continue;
             }
-            if ($o['code'] !== '') $nCode++; elseif (empty($o['web'])) { $nNo++; $noCodeNames[] = $o['name']; }   // a website order cannot carry a code: it is not a "missing code"
+            if ($o['code'] !== '') $nCode++; elseif (empty($o['web']) || $webRule) { $nNo++; $noCodeNames[] = $o['name']; }   // a website order cannot carry a code: it is not a "missing code"
             if (!$o['pre']) $nCod++;
             $h = date('G', $o['ts']); $byHour[$h] = ($byHour[$h] ?? 0) + 1;
             $flash = $flashList ? flash_offer_pct_for($flashList, $o['ml'], $o['amt'], $o['ts']) : null;
@@ -8720,16 +8729,16 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
                 // (no cap / bonus / floor — those are chart-only concepts); without one, this OFFER's own nocode% of it (its own
                 // number, set per-offer — e.g. 6% with a code, 3% without, independent of the main ML slab chart's nocode%).
                 $flashNocodeF = (float)$flash['nocode'] / 100;
-                $v = $o['amt'] * $flash['pct'] * (($o['code'] !== '' || $codeOk || !empty($o['web'])) ? 1 : $flashNocodeF) / 100;
-                if ($o['code'] === '' && !$codeOk && empty($o['web'])) $lost += $o['amt'] * $flash['pct'] / 100 - $v;      // what the missing code cost on this order
+                $v = $o['amt'] * $flash['pct'] * (($o['code'] !== '' || $codeOk || (!empty($o['web']) && !$webRule)) ? 1 : $flashNocodeF) / 100;
+                if ($o['code'] === '' && !$codeOk && (empty($o['web']) || $webRule)) $lost += $o['amt'] * $flash['pct'] / 100 - $v;      // what the missing code cost on this order
                 $comAmt += $v; $comBase += $o['amt']; $com += $v; $comFlash += $v; $ordCom[$o['key']] = $v; $flashKeys[$o['key']] = true;
                 continue;
             }
             $pc = !empty($chart['on']) && $o['ml'] ? coach_slab_pct($chart, $o['ml'], $o['amt'], $o['pre']) : null;
             if ($pc !== null) {
                 if ((float)($chart['floor'] ?? 0) > 0 && $pc <= (float)$chart['floor'] + 1e-9) $nFloor++;
-                $v = $o['amt'] * $pc * (($o['code'] !== '' || $codeOk || !empty($o['web'])) ? 1 : $nocodeF) / 100;
-                if ($o['code'] === '' && !$codeOk && empty($o['web'])) $lost += $o['amt'] * $pc / 100 - $v;         // what the missing codes cost today
+                $v = $o['amt'] * $pc * (($o['code'] !== '' || $codeOk || (!empty($o['web']) && !$webRule)) ? 1 : $nocodeF) / 100;
+                if ($o['code'] === '' && !$codeOk && (empty($o['web']) || $webRule)) $lost += $o['amt'] * $pc / 100 - $v;         // what the missing codes cost today
                 $comAmt += $v; $comBase += $o['amt']; $com += $v; $ordCom[$o['key']] = $v;
             }
         }
