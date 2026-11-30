@@ -169,7 +169,8 @@ guardPage(); renderSidebar('followup');
   const cumTxt = (t, d) => { const c = t.cum && t.cum.days && t.cum.days[d]; if (!c) return ''; const n = (x) => Number(x).toLocaleString('en-IN'), td = d === D.today;
     return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
       + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
-      + (D.manager && td ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumnow="' + (t.cum.base || 0) + '" style="color:#6b7280;font-size:11px">✎ start no.</a>' : '') + '</div>'; };
+      + (t.cum.google ? '<br><small style="color:#6b7280">total from Google itself</small>' : '')
+      + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumnow="' + (t.cum.base || 0) + '" style="color:#6b7280;font-size:11px">✎ start no.</a>' : '') + '</div>'; };
   const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
   const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
     return '<div class="fu-num">' + (many && so ? '<small style="font-size:11px;display:block">' + esc(short(so.label)) + '</small>' : '') + fmt(u.val, t.unit) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' + extras(u); };
