@@ -1038,6 +1038,10 @@ function fup_cum_sources(): array
 function fup_cum(PDO $pdo, string $source, array $days): ?array
 {
     $all = fup_cum_sources(); if (!isset($all[$source]) || !$days) return null;
+    // once (owner 30 Nov): "numbers saved at the store = 375 today" — the part from before the HRMS is set from it, so today shows exactly 375
+    if ($source === 'store_numbers' && (string)setting_get($pdo, 'fup_cum_init_numbers_v1', '') !== '1') {
+        try { $st0 = $pdo->prepare($all[$source]); $st0->execute(['2026-11-30']); setting_set($pdo, 'fup_cum_base_store_numbers', (string)(375 - (int)$st0->fetchColumn())); setting_set($pdo, 'fup_cum_init_numbers_v1', '1'); } catch (Throwable $e) { error_log('fup_cum init: ' . $e->getMessage()); }
+    }
     $base = (float)setting_get($pdo, 'fup_cum_base_' . $source, '0');
     if ($source === 'store_reviews') {      // Google's own total of reviews (read with every sync), day by day — the HRMS only reads the 50 newest reviews, so counting them is wrong
         $g = function (string $d) use ($pdo) { for ($i = 0; $i < 45; $i++) { $k = date('Y-m-d', strtotime($d . ' -' . $i . ' day')); $v = (string)setting_get($pdo, 'g_rev_total_' . $k, ''); if ($v !== '') return (float)$v; } return null; };
@@ -1794,8 +1798,11 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
         case 'fup.cum_base': {      // 📈 the starting number of a running total (members / reviews from before the HRMS) — Admin / HR
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); if (!$w['manager']) json_response(['error' => 'Only the Admin can set the starting number.'], 403);
             $in = json_input(); $src = (string)($in['source'] ?? ''); if (!isset(fup_cum_sources()[$src])) json_response(['error' => 'This topic has no running total.'], 422);
-            $n = (int)round((float)($in['base'] ?? 0)); if ($n < 0 || $n > 10000000) json_response(['error' => 'Type a number from 0.'], 422);
-            setting_set($pdo, 'fup_cum_base_' . $src, (string)$n); json_response(['ok' => true, 'message' => 'Starting number saved: ' . $n . '.']);
+            // 30 Nov: the owner types the TOTAL there is right now (375 numbers saved) — not a number to add. The part from before the HRMS = that total − what the HRMS has counted so far.
+            $n = (int)round((float)($in['total_now'] ?? $in['base'] ?? 0)); if ($n < 0 || $n > 10000000) json_response(['error' => 'Type a number from 0.'], 422);
+            $counted = 0; try { $st = $pdo->prepare(fup_cum_sources()[$src]); $st->execute([fup_today($pdo)]); $counted = (int)$st->fetchColumn(); } catch (Throwable $e) { }
+            $base = isset($in['total_now']) ? $n - $counted : $n;
+            setting_set($pdo, 'fup_cum_base_' . $src, (string)$base); json_response(['ok' => true, 'message' => 'Saved: the total today is ' . $n . ' (' . $counted . ' counted by the HRMS + ' . $base . ' from before).']);
         }
 
         case 'fup.update_save': {
