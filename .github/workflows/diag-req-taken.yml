@@ -47,6 +47,18 @@ jobs:
           $q2 = $d->prepare("SELECT COUNT(DISTINCT phone) FROM wa_assign_log WHERE how = 'request' AND at >= ?"); $q2->execute([$since]); $chats = (int)$q2->fetchColumn();
           echo "\n--- TAKEN STRAIGHT FROM REQUESTS: " . count($rows) . " people · $tot takes · $chats different chats ---\n";
           $i = 0; foreach ($rows as $r) { $i++; echo "  " . str_pad((string)$i, 3) . str_pad($nm[(int)$r["e"]] ?? ("#" . $r["e"]), 36) . str_pad((string)$r["n"], 5) . " (campaign / community " . (int)$r["camp"] . ") · first " . substr($r["f"], 11, 5) . " · last " . substr($r["t"], 11, 5) . "\n"; }
+          echo "\n--- FRESH vs CAMPAIGN (the type the query had when it was taken: wq_qtype; none = the chat's source) ---\n";
+          $lab = ["new" => "Fresh", "campaign" => "Campaign", "regenerated" => "Regenerated", "unclear" => "Unclear"];
+          $qt = $d->prepare("SELECT type, opened_at FROM wq_qtype WHERE phone = ? AND opened_at <= ? ORDER BY opened_at DESC LIMIT 1");
+          $L = $d->prepare("SELECT l.phone, l.to_emp, l.at, COALESCE(c.source, '') src FROM wa_assign_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.how = 'request' AND l.at >= ?"); $L->execute([$since]);
+          $per = []; $all = []; $cols = [];
+          foreach ($L->fetchAll() as $r) { $qt->execute([$r["phone"], date("Y-m-d H:i:s", strtotime($r["at"]) + 60)]); $t = $qt->fetch();
+            $k = $t ? ($lab[$t["type"]] ?? ucfirst($t["type"])) : (in_array($r["src"], ["campaign"], true) ? "Campaign" : ($r["src"] === "community" ? "Community" : ($r["src"] === "query" ? "Fresh" : "Unknown")));
+            $e = (int)$r["to_emp"]; $per[$e][$k] = ($per[$e][$k] ?? 0) + 1; $per[$e]["_"] = ($per[$e]["_"] ?? 0) + 1; $all[$k] = ($all[$k] ?? 0) + 1; $cols[$k] = 1; }
+          $order = array_values(array_unique(array_merge(["Fresh", "Campaign"], array_keys($cols)))); $order = array_values(array_filter($order, function ($k) use ($cols) { return isset($cols[$k]); }));
+          echo "  TOTAL: "; foreach ($order as $k) echo "$k " . ($all[$k] ?? 0) . " · "; echo "\n\n  " . str_pad("NAME", 36) . implode("", array_map(function ($k) { return str_pad($k, 12); }, $order)) . "TOTAL\n";
+          uasort($per, function ($a, $b) { return ($b["Fresh"] ?? 0) <=> ($a["Fresh"] ?? 0) ?: $b["_"] <=> $a["_"]; });
+          foreach ($per as $e => $x) { echo "  " . str_pad($nm[$e] ?? ("#" . $e), 36); foreach ($order as $k) echo str_pad((string)($x[$k] ?? 0), 12); echo $x["_"] . "\n"; }
           echo "\n--- per hour (taken from Requests) ---\n"; $q = $d->prepare("SELECT DATE_FORMAT(at, '%d %H:00') h, COUNT(*) n, COUNT(DISTINCT to_emp) p FROM wa_assign_log WHERE how = 'request' AND at >= ? GROUP BY h ORDER BY h"); $q->execute([$since]); foreach ($q->fetchAll() as $r) echo "  " . $r["h"] . "  " . str_pad($r["n"], 5) . " by " . $r["p"] . " people\n";
           PHP
           php /tmp/rq.php "$P" "$S"; rm -f /tmp/rq.php
