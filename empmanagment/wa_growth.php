@@ -657,8 +657,8 @@ function wag_price_enforce0(PDO $pdo, array $msgs, string $reply): array
         $firstQuote = (wag_price_depth($msgs, $row) < 0);   // (a price said before counts also as a x99 price)
         $__lcE = ''; foreach (array_reverse($msgs) as $__mm) if (($__mm['who'] ?? '') === 'customer') { $__lcE = (string)($__mm['text'] ?? ''); break; } $__objE = wag_price_talk($__lcE);
         $__dp = wag_price_depth($msgs, $row); $fixIdx = max(0, $__dp); $__arr = wag_arrival_idx($row, $msgs); if ($__arr >= 0) { $__dp = max($__dp, $__arr); $firstQuote = false; $fixIdx = $__dp; }   // the customer's own price is the level already on the table   // owner, 23 Nov (a 1000 ml customer got 8,530 > 8,270 > 8,000 > 7,470 in four follow-ups within 100 minutes, then 12 x 100 ml at the lowest column): a FOLLOW-UP before step 9 never goes lower than the price already said; the night steps 9 / 10 may go one column down
-        preg_match_all('/(?:rs\.?|₹)\s*([\d,]{3,6})/iu', $reply, $am); $bad = false;
-        foreach ($am[1] as $a) { $v = (int)str_replace(',', '', $a); if ($v < 500 || isset($custNums[$v])) continue;
+        preg_match_all('/(?:rs\.?|₹)\s*([\d,]{3,6})/iu', $reply, $am); $bad = false; $__clrA = function_exists('wa_clr_amounts') ? wa_clr_amounts($reply, $pdo) : [];   // 🚨 the stock clearance deal's own price (owner 30 Nov 2026: Rs 1,999 everywhere)
+        foreach ($am[1] as $a) { $v = (int)str_replace(',', '', $a); if ($v < 500 || isset($custNums[$v]) || isset($__clrA[$v])) continue;
             $__jn = wag_near_idx((array)$row['p'], $v); if ($__jn >= 0) $v = (int)$row['p'][$__jn]; else { $__oth = false; foreach ((array)($c['rows'] ?? []) as $__r2) if ((int)($__r2['ml'] ?? 0) !== $row['ml'] && wag_near_idx((array)($__r2['p'] ?? []), $v) >= 0) { $__oth = true; break; } if ($__oth) { $bad = true; break; } }   // a x99 price is its column; a x99 price of another size is the other size's
             if (isset($other[$v])) { $bad = true; break; }                                  // the price of another size
             if (isset($mine[$v]) && $v !== $row['chart'] && $firstQuote) { $bad = true; break; }   // the first price said is not the chart price
