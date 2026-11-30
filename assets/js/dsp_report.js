@@ -590,7 +590,31 @@ const DSP = (() => {
     }
     async function fixRefresh() { try { PB = await api.get('dp.dsp_problems'); fix(); } catch (e) {} }
 
+    /* ✍ REMARK DRAFTS (owner 30 Nov: "they write the update and it goes away"). The list is drawn again after every save, a group toggle,
+       History ▾, a search … and that wiped any remark still being typed in another row. Now every remark / action / date typed is kept
+       (in memory and on this phone, for today) and put back after every redraw, until it is Recorded. */
+    const DK = 'dsp_untr_drafts', today0 = () => iso(new Date());
+    let DR = {}; try { DR = JSON.parse(localStorage.getItem(DK) || '{}') || {}; } catch (e) { DR = {}; }
+    Object.keys(DR).forEach((k) => { if (!DR[k] || DR[k].d !== today0()) delete DR[k]; });
+    const drSave = () => { try { localStorage.setItem(DK, JSON.stringify(DR)); } catch (e) {} };
+    function drKeep(f) {
+      const id = f.dataset.uf, g = (q) => { const x = f.querySelector(q); return x ? x.value : ''; };
+      const v = { un: g('[data-un]'), ua: g('[data-ua]'), ud: g('[data-ud]'), d: today0() };
+      if (v.un || v.ua || v.ud) DR[id] = v; else delete DR[id]; drSave();
+    }
+    function drPut() {
+      Object.keys(DR).forEach((id) => {
+        const f = el.querySelector('[data-uf="' + id + '"]'); if (!f) return; const v = DR[id];
+        const set = (q, val) => { const x = f.querySelector(q); if (x && val && !x.value) { x.value = val; } };
+        set('[data-un]', v.un); set('[data-ua]', v.ua); set('[data-ud]', v.ud);
+      });
+    }
+    const drOn = (e) => { const f = e.target.closest && e.target.closest('[data-uf]'); if (f && e.target.matches('[data-un],[data-ua],[data-ud]')) drKeep(f); };
+    el.addEventListener('input', drOn); el.addEventListener('change', drOn);
     function draw() {
+      drDraw(); drPut();
+    }
+    function drDraw() {
       top(); fix(); strip(); tiles(); table(); legend(); pens();
       const hb = $('dsHand'); if (hb) { hb.style.background = S.hand ? '#111827' : ''; hb.style.color = S.hand ? '#fff' : ''; const hn = (R && R.counts && R.counts.hand_open) || 0; hb.textContent = S.hand ? '✍ Other couriers only · show all' : '✍ Other couriers' + (hn ? ' · ' + hn + ' to check' : ' · nothing to check'); hb.style.borderColor = !S.hand && hn ? '#b45309' : ''; if (!S.hand) hb.style.color = hn ? '#b45309' : ''; }
       if (!firstDone) {
@@ -612,6 +636,7 @@ const DSP = (() => {
       const n = parseInt(tr.firstChild.textContent, 10) - 1;
       const nx = tr.nextElementSibling; if (nx && nx.matches('tr.dr-hp')) nx.remove();
       tr.outerHTML = rowHtml(r, isNaN(n) ? idx : n);
+      drPut();
     }
 
     /* ---------- add a tracking ID right in the row ---------- */
@@ -688,7 +713,7 @@ const DSP = (() => {
       if (!a) { f.querySelector('[data-ua]').focus(); return BD.toast('Choose what was done today.', true); }
       if (note.length < 3) { f.querySelector('[data-un]').focus(); return BD.toast('Write the remark: what did you do or hear?', true); }
       btn.disabled = true;
-      try { const r = await api.post('dp.dsp_untr_action', { id: +id, action: a, note, check_date: f.querySelector('[data-ud]').value }); BD.toast(r.message); await load(); }
+      try { const r = await api.post('dp.dsp_untr_action', { id: +id, action: a, note, check_date: f.querySelector('[data-ud]').value }); delete DR[id]; drSave(); BD.toast(r.message); await load(); }
       catch (e) { btn.disabled = false; BD.toast(e.message, true); }
     }
     async function toggleHist(id) {
@@ -1043,7 +1068,7 @@ const DSP = (() => {
       if (document.hidden || busy) return;
       const a = document.activeElement; if (a && /INPUT|SELECT|TEXTAREA/.test(a.tagName)) return;
       if (el.querySelector('[data-form]')) return;
-      if (Array.prototype.some.call(el.querySelectorAll('[data-ua],[data-un]'), (x) => x.value)) return;
+      if (Array.prototype.some.call(el.querySelectorAll('[data-ua],[data-un],[data-ud]'), (x) => x.value)) return;
       load();
     }, 90000);
     return { reload: load };
