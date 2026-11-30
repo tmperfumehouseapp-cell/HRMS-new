@@ -1805,6 +1805,12 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             setting_set($pdo, 'fup_cum_base_' . $src, (string)$base); json_response(['ok' => true, 'message' => 'Saved: the total today is ' . $n . ' (' . $counted . ' counted by the HRMS + ' . $base . ' from before).']);
         }
 
+        case 'fup.update_one': {      // ✅ the follow-up page checks a save itself when the answer was lost on the way (weak internet)
+            $t = $topicRow((int)($_GET['topic_id'] ?? 0)); $day = (string)($_GET['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $q = $pdo->prepare("SELECT txt, fvals, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $r = $q->fetch();
+            json_response(['row' => $r ? ['txt' => (string)$r['txt'], 'fvals' => json_decode((string)$r['fvals'], true) ?: (object)[], 'at' => (string)$r['updated_at'], 'ts' => strtotime((string)$r['updated_at'])] : null, 'now' => time()]);
+        }
+
         case 'fup.update_save': {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
@@ -1838,7 +1844,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             fup_put($pdo, (int)$t['id'], $day, $f);
             // ✅ 30 Nov: read it BACK from the database before saying "Saved" — the person sees "Saved" only when the owner will really see it tomorrow
             $chk = $pdo->prepare("SELECT txt, fvals, val, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $chk->execute([(int)$t['id'], $day]); $back = $chk->fetch();
-            if (!$back || ($text !== '' && trim((string)$back['txt']) !== $text) || (isset($f['fvals']) && (string)$back['fvals'] !== (string)$f['fvals'])) json_response(['error' => 'Not saved — the server did not keep it. Press Save again (your writing is still here).'], 500);
+            // the row must be there with THIS save's time (comparing the words could differ by a space or an emoji and look "not saved" when it was)
+            if (!$back || abs(strtotime((string)$back['updated_at']) - strtotime((string)$f['updated_at'])) > 2) json_response(['error' => 'Not saved — the server did not keep it. Press Save again (your writing is still here).', 'retry' => 1], 500);
             $savedInfo = ['day' => $day, 'at' => date('h:i A', strtotime((string)$back['updated_at']))];
             // Claude reads the update now. A vague one gets ONE question back to the person (never to the Admin editing somebody's row, never twice): the day counts as filled when it is answered.
             $ai = null;
