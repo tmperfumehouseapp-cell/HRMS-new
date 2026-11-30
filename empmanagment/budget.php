@@ -411,6 +411,14 @@ if ($__bg === 'budget.person_save') {
     if (array_key_exists('rtarget', $in)) { $v = $in['rtarget']; if ($v === '' || $v === null) $p['rtarget'] = null; elseif (!is_numeric($v) || (float)$v < 0) json_response(['error' => 'Type the monthly target as an amount in rupees.'], 422); else $p['rtarget'] = round((float)$v, 2); }
     if (array_key_exists('sc', $in)) $p['sc'] = empty($in['sc']) ? 0 : 1;
     if (array_key_exists('np', $in)) $p['np'] = empty($in['np']) ? 0 : 1;
+    // 📌 Safety pin (owner, 30 Nov 2026): the fixed salary is a floor, not an extra. The month pays the higher of (the salary for the days present) and (the month's commission), never both.
+    //    It counts from the month it was switched on (pin_from, YYYY-MM): earlier months stay as they were counted.
+    if (array_key_exists('pin', $in)) {
+        if (empty($in['pin'])) { $p['pin'] = 0; unset($p['pin_from']); }
+        else { $pf = (string)($in['pin_from'] ?? ''); if (!preg_match('/^\d{4}-\d{2}$/', $pf)) $pf = date('Y-m');
+            if ($closedTo !== '' && $pf <= substr($closedTo, 0, 7)) json_response(['error' => 'That month is closed (closed up to ' . $closedTo . '). Open the month first, or switch the safety pin on in a later month.'], 409);
+            if (empty($p['pin']) || (string)($p['pin_from'] ?? '') === '' || $pf < (string)$p['pin_from']) $p['pin_from'] = $pf; $p['pin'] = 1; }
+    }
     if (array_key_exists('ok', $in)) { $p['ok'] = empty($in['ok']) ? 0 : 1; $p['ok_by'] = $p['ok'] ? (string)($auth['username'] ?? '') : ''; $p['ok_at'] = $p['ok'] ? date('Y-m-d H:i:s') : ''; }   // green = Admin has set and checked this person's pay rules and timing
     // Dated history. from = '' / 'start': the setup counts from the very start (all days so far are recounted with it). A date: it counts from that day, earlier days stay as they were.
     $from = array_key_exists('from', $in) ? trim((string)$in['from']) : null;
@@ -428,7 +436,7 @@ if ($__bg === 'budget.person_save') {
         }
     }
     $c['people'][(string)$id] = $p;
-    if (($p['grp'] ?? '') === '' && $p['rpct'] === null && ($p['rtarget'] ?? null) === null && (int)($p['sc'] ?? 1) === 1 && empty($p['ok']) && empty($p['np']) && empty($p['hist'])) unset($c['people'][(string)$id]);
+    if (($p['grp'] ?? '') === '' && $p['rpct'] === null && ($p['rtarget'] ?? null) === null && (int)($p['sc'] ?? 1) === 1 && empty($p['ok']) && empty($p['np']) && empty($p['pin']) && empty($p['hist'])) unset($c['people'][(string)$id]);
     setting_set($pdo, 'budget_cfg', json_encode($c));
     $duty = null;
     try {

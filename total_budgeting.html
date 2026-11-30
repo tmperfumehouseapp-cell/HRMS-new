@@ -279,6 +279,9 @@ body.emb .tabs{display:none;}
       S.salMode === 'page' ? api.get('budget.salary_days', { month }) : Promise.resolve(null),
     ]);
     const ok = (i) => R[i].status === 'fulfilled' ? R[i].value : null;
+    // 📌 safety-pin people are paid the salary of the days they were PRESENT: read the Salary page's day amounts for them even when the page counts flat ÷ 30
+    let spPin = ok(12); if (!spPin && Object.values((ok(5) || {}).people || {}).some(o => o && o.pin && month >= String(o.pin_from || ''))) { try { spPin = await api.get('budget.salary_days', { month }); } catch (e) { spPin = null; } }
+    const spAll = spPin && spPin.people ? spPin.people : null;
     const why = (i) => R[i].status === 'rejected' ? (R[i].reason && R[i].reason.message || 'failed') : '';
     const warn = [];
     if (!ok(0)) warn.push('Leaders could not be read (' + why(0) + '). Leaders show as 0.');
@@ -336,6 +339,16 @@ body.emb .tabs{display:none;}
     const byEmpAll = {}; all.forEach(r => { if (r.empId) byEmpAll[r.empId] = r; });
     const daysMap = (ok(5) || {}).days || {};
     all.forEach(r => { Object.keys(daysMap).forEach(d => { if ((daysMap[d] || {})[r.empId]) delete r.comm[d]; }); });   // the day moved to the store: no online commission
+    /* 📌 SAFETY PIN (owner, 30 Nov 2026: "commission of 25,000 or more: the commission. Below it: the fixed salary for the days present, not the commission on top"):
+       the month pays the HIGHER of the salary for the days present (the Salary page's day amounts, the whole month) and the month's online commission, never both.
+       Salary wins -> the commission is not counted (kept in commPin to show it); commission wins -> no salary is counted. Every table and total reads these two, so they all agree. */
+    all.forEach(r => { const og = ovOf(r.empId); r.pin = !!(og.pin && r.empId && !r.leader && !r.np && month >= String(og.pin_from || '')); if (!r.pin) return;
+      const spd = spAll && spAll[r.empId] ? (spAll[r.empId].days || {}) : null; r.pinNoAtt = !spd;      // no attendance figures: the flat salary ÷ 30 stands in (the Diagnose report says so)
+      const salOf = (d) => Number(d.slice(8)) > PAYDAYS ? 0 : (spd ? (Number(spd[d]) || 0) : (r.monthly > 0 && !(r.joined && d < r.joined) ? r.monthly / PAYDAYS : 0));
+      r.pinS = days.reduce((a, d) => a + salOf(d), 0); r.pinC = days.reduce((a, d) => a + (r.comm[d] || 0), 0); r.pinMode = r.pinC >= r.pinS ? 'comm' : 'sal';
+      r.pinSal = {}; days.forEach(d => { r.pinSal[d] = r.pinMode === 'sal' ? salOf(d) : 0; });
+      if (r.pinMode === 'sal') { r.commPin = r.comm; r.comm = {}; }
+      r.perDay = r.pinMode === 'sal' ? r.monthly / PAYDAYS : 0; });
     ((ok(7) || {}).people || []).forEach(p => { const r = byEmpAll[Number(p.employee_id)]; if (!r || r.leader || r.sc === 0 || r.grp === 'retail') return;   // retail wholesale is paid salary + collections %, never the store / online rules
        (p.perday || []).forEach(x => { if (r.inTeam && ((daysMap[x.day] || {})[r.empId] !== 'store')) return; r.scomm[x.day] = (r.scomm[x.day] || 0) + (Number(x.commission) || 0); r.ssales = (r.ssales || 0) + (Number(x.sales) || 0); (r.ssd = r.ssd || {})[x.day] = (Number(x.sales) || 0); (r.sbd = r.sbd || {})[x.day] = (Number(x.bills) || 0); r.sbills = (r.sbills || 0) + (Number(x.bills) || 0); }); });
     // retail wholesale sales per person per day (the % is applied below, so it moves as you type it). Nothing else counts retail orders, so any non-leader who created them is paid on them here.
@@ -422,7 +435,7 @@ body.emb .tabs{display:none;}
     const rowByName = {}; M.all.forEach(r => { rowByName[nk(r.name)] = r; }); const skipped = [];
     (M.cmRaw || []).forEach(p => { const r = rowByName[nk(p.name)], eng = (p.perday || []).filter(x => D.indexOf(x.day) >= 0).reduce((a, x) => a + (Number(x.new) || 0), 0), pg = r ? D.reduce((a, d) => a + (r.comm[d] || 0), 0) : 0;
       if (Math.abs(eng - pg) < 1) return; const moved = r ? D.filter(d => (M.dayMoves[d] || {})[r.empId]).length : 0, npd = r ? D.filter(d => r.at && r.at[d] && r.at[d].np).length : 0;
-      skipped.push([eng - pg, p.name + ' | the engine ' + m0(eng) + ' | this page ' + m0(pg) + ' | not counted ' + m0(eng - pg) + ' | ' + (!r ? 'no row on this page' : r.helper ? 'a Leaders Helper: paid by the work done' : r.leader ? 'a leader: paid by the leader commission' : r.np ? 'set to "no pay"' : (moved ? moved + ' day(s) moved to the store' : '') + (moved && npd ? ', ' : '') + (npd ? npd + ' day(s) set to "no pay"' : '') || 'no reason found: LOOK AT THIS')]); });
+      skipped.push([eng - pg, p.name + ' | the engine ' + m0(eng) + ' | this page ' + m0(pg) + ' | not counted ' + m0(eng - pg) + ' | ' + (!r ? 'no row on this page' : r.helper ? 'a Leaders Helper: paid by the work done' : r.leader ? 'a leader: paid by the leader commission' : r.np ? 'set to "no pay"' : (r.pin && r.pinMode === 'sal') ? 'safety pin: the salary for the days present (' + m0(r.pinS) + ') is higher, so the commission is not paid on top' : (moved ? moved + ' day(s) moved to the store' : '') + (moved && npd ? ', ' : '') + (npd ? npd + ' day(s) set to "no pay"' : '') || 'no reason found: LOOK AT THIS')]); });
     skipped.sort((a, b) => b[0] - a[0]); T.push('Online commission the engine worked out but this page does not count, person by person: ' + skipped.length + (skipped.length ? '' : '   -> none')); skipped.forEach(x => T.push('  ' + x[1]));
     // 6. every person: salary, commission, penalties, what the month pays them
     const sumD = (fn) => D.reduce((a, d) => a + (fn(d) || 0), 0), people = M.all.map(r => { const sal = sumD(d => Number(d.slice(8)) <= PAYDAYS ? perDayAt(r, d) : 0), cm1 = sumD(d => r.comm[d]), sc1 = sumD(d => r.scomm[d]), rc1 = sumD(d => rc(r, d)), ld = sumD(d => lpay(r, d) + ((r.hpay && r.hpay[d]) || 0));
@@ -430,7 +443,7 @@ body.emb .tabs{display:none;}
     T.push('', '6. EVERY PERSON, LINE BY LINE   (name | department | salary on the card for a month | salary counted | online commission | store commission | retail commission | leader / helper pay | penalties logged | penalties cut | THE MONTH PAYS)');
     GK.forEach(k => { const L = people.filter(x => x.r.grp === k).sort((a, b) => b.net - a.net); if (!L.length) return; const t = (f2) => L.reduce((a, x) => a + f2(x), 0);
       T.push('-- ' + GN[k] + ': ' + L.length + ' people | salary ' + m0(t(x => x.sal)) + ' | online commission ' + m0(t(x => x.cm1)) + ' | store ' + m0(t(x => x.sc1)) + ' | retail ' + m0(t(x => x.rc1)) + ' | leader / helper ' + m0(t(x => x.ld)) + ' | penalties cut −' + m0(t(x => x.cut)) + ' | pays ' + m0(t(x => x.net)));
-      L.forEach(x => T.push(x.r.name + ' | ' + (x.r.dept || '-') + ' | ' + m0(x.r.monthly) + ' | ' + m0(x.sal) + ' | ' + m0(x.cm1) + ' | ' + m0(x.sc1) + ' | ' + m0(x.rc1) + ' | ' + m0(x.ld) + ' | ' + m0(x.logged) + ' | −' + m0(x.cut) + ' | ' + m0(x.net) + (x.logged - x.cut > 0.5 ? '   <- ' + m0(x.logged - x.cut) + ' logged but not cut yet (logged on the last day: cut the next day)' : '') + (x.r.monthly > 0 && !x.sal && !x.r.leader ? '   <- has a salary on the card but none is counted (' + (x.r.np ? 'set to "no pay"' : 'check the join date / pay setup') + ')' : ''))); });
+      L.forEach(x => T.push(x.r.name + ' | ' + (x.r.dept || '-') + ' | ' + m0(x.r.monthly) + ' | ' + m0(x.sal) + ' | ' + m0(x.cm1) + ' | ' + m0(x.sc1) + ' | ' + m0(x.rc1) + ' | ' + m0(x.ld) + ' | ' + m0(x.logged) + ' | −' + m0(x.cut) + ' | ' + m0(x.net) + (x.logged - x.cut > 0.5 ? '   <- ' + m0(x.logged - x.cut) + ' logged but not cut yet (logged on the last day: cut the next day)' : '') + (x.r.pin ? '   <- SAFETY PIN: salary for the days present ' + m0(x.r.pinS) + ' against commission ' + m0(x.r.pinC) + ' -> pays the ' + (x.r.pinMode === 'sal' ? 'SALARY' : 'COMMISSION') + ' only' + (x.r.pinNoAtt ? ' (! the attendance figures could not be read: the flat salary ÷ 30 was used)' : '') : '') + (x.r.monthly > 0 && !x.sal && !x.r.leader && !x.r.pin ? '   <- has a salary on the card but none is counted (' + (x.r.np ? 'set to "no pay"' : 'check the join date / pay setup') + ')' : ''))); });
     const freeLead = (M.leaders || []).filter(l => !l.empId || !M.rowBy[l.empId]).map(l => l.name + ' ' + m0(sumD(d => l.fin[d]))); if (freeLead.length) T.push('-- Leaders not linked to an employee (their commission is in the Leaders line, not on a person above): ' + freeLead.join(' ; '));
     const depT = {}; people.forEach(x => { const dn = x.r.dept || '(no department)'; depT[dn] = depT[dn] || [0, 0, 0]; depT[dn][0]++; depT[dn][1] += x.sal; depT[dn][2] += x.net; });
     T.push('(department | people | salary counted | the month pays)'); Object.entries(depT).sort((a, b) => b[1][1] - a[1][1]).forEach(([dn, v]) => T.push(dn + ' | ' + v[0] + ' | ' + m0(v[1]) + ' | ' + m0(v[2])));
@@ -458,7 +471,7 @@ body.emb .tabs{display:none;}
   const rc = (r, d) => { const x = r.rs && r.rs[d]; return x ? (x[S.edit.retail.basis === 'billed' ? 'billed' : 'paid'] || 0) * (((r.at && r.at[d]) || r).np ? 0 : (((r.at && r.at[d]) || r).rpct != null ? ((r.at && r.at[d]) || r).rpct : (Number(S.edit.retail.pct) || 0))) / 100 : 0; };   // retail wholesale commission: the % on that day's retail sales
   const lpay = (r, d) => { const l = r.leader && S.M.leaders.find(x => x.empId === r.empId); return l ? (l.fin[d] || 0) : 0; };   // a leader's set commission for the day (shown on their row; counted once in the Leaders line)
   /* a fixed salary for one day: the flat salary ÷ 30, or (Salary page mode) the very amount the Salary page pays that day (attendance, leave, absent) */
-  const perDayAt = (r, d) => { const a = (r.at && r.at[d]) || r; if (!a.perDay) return 0; if (S.salMode === 'page' && S.M.sp && S.M.sp[r.empId]) return Number((S.M.sp[r.empId].days || {})[d]) || 0; return a.perDay; };
+  const perDayAt = (r, d) => { if (r.pin) return (r.pinSal && r.pinSal[d]) || 0; const a = (r.at && r.at[d]) || r; if (!a.perDay) return 0; if (S.salMode === 'page' && S.M.sp && S.M.sp[r.empId]) return Number((S.M.sp[r.empId].days || {})[d]) || 0; return a.perDay; };
   const dayPay = (r, d) => lpay(r, d) + ((r.hpay && r.hpay[d]) || 0) + (Number(d.slice(8)) <= PAYDAYS ? perDayAt(r, d) : 0) + (r.comm[d] || 0) + (r.scomm[d] || 0) + rc(r, d) - penCut(r, d);
   const monthDone = () => S.M.month < S.M.today.slice(0, 7);
   /* Retail wholesale: commission % of collections, a whole-month collection target; reached = add-on, not reached = minus (flat rupees or % of that commission).
@@ -821,6 +834,7 @@ body.emb .tabs{display:none;}
     if (r.np) return { t: 'No pay', c: 'ok' };
     const gp = Number(S.edit.retail.pct) || 0, sal = r.monthly > 0;
     const comm = r.grp === 'sales' ? true : r.grp === 'retail' ? (r.rpct != null ? r.rpct > 0 : gp > 0) : r.grp === 'store' ? r.sc !== 0 : false;
+    if (r.pin) return { t: 'Safety pin', c: 'ok', sub: rs(r.monthly) + ' or the commission, the higher' };
     if (sal && comm) return { t: 'Fixed + commission', c: 'ok', sub: rs(r.monthly) };
     if (sal) return { t: 'Fixed salary', c: 'ok', sub: rs(r.monthly) };
     if (comm) return { t: 'Commission based', c: 'ok' };
@@ -981,7 +995,7 @@ body.emb .tabs{display:none;}
     const gp = Number(S.edit.retail.pct) || 0, pi = payInfo(r), T0 = M.timing[empId] || null, R = S.edit.retail;
     const sugPt = (() => { if (r.np) return 'none'; if (pi.t !== 'Not assigned') return null; const hasSal = r.monthly > 0, comm = r.grp === 'sales' || r.grp === 'store' || r.grp === 'retail'; return hasSal ? (comm ? 'both' : 'fixed') : (comm ? 'comm' : 'none'); })();   // a suggestion for people with no rule yet, from what the card already says
     const firstSetup = !(r.hist && r.hist.length);
-    const st = { from: opts.review || firstSetup ? 'start' : 'today', fd: S.M.today, d: p.deptId || 0, g: r.grp, pt: sugPt || (r.np ? 'none' : pi.t === 'Fixed salary' ? 'fixed' : pi.t === 'Fixed + commission' ? 'both' : 'comm'), sal: r.monthly || '', rp: r.rpct != null ? r.rpct : '', rt: r.rtarget != null ? r.rtarget : '', du: M.duty.has(empId) || r.grp === 'store', ok: opts.review ? true : !!r.ok,
+    const st = { from: opts.review || firstSetup ? 'start' : 'today', fd: S.M.today, d: p.deptId || 0, g: r.grp, pt: sugPt || (r.np ? 'none' : pi.t === 'Safety pin' ? 'pin' : pi.t === 'Fixed salary' ? 'fixed' : pi.t === 'Fixed + commission' ? 'both' : 'comm'), sal: r.monthly || '', rp: r.rpct != null ? r.rpct : '', rt: r.rtarget != null ? r.rtarget : '', du: M.duty.has(empId) || r.grp === 'store', ok: opts.review ? true : !!r.ok,
       tm: T0 ? T0.mode : '', s: T0 && T0.own ? T0.start : '', e: T0 ? (T0.end || '') : '', l: T0 ? T0.late : 15, h: T0 && T0.hours ? T0.hours : 8, hf: T0 ? T0.hours_full : 0, wa: T0 ? (T0.win_from || '') : '', wb: T0 ? (T0.win_to || '') : '' };
     const ov = document.createElement('div'); ov.className = 'pk-ov'; document.body.appendChild(ov);
     let logHtml = '';
@@ -998,7 +1012,7 @@ body.emb .tabs{display:none;}
     const sync = () => { const g = (i, k, num) => { const e = q(i); if (e) st[k] = e.type === 'checkbox' ? e.checked : e.value; }; g('#suG', 'g'); g('#suDept', 'd'); g('#suFrom', 'from'); g('#suFD', 'fd'); g('#suSal', 'sal'); g('#suR', 'rp'); g('#suRT', 'rt'); g('#suD', 'du'); g('#suOk', 'ok'); g('#tS', 's'); g('#tE', 'e'); g('#tL', 'l'); g('#tH', 'h'); g('#tHF', 'hf'); g('#tWA', 'wa'); g('#tWB', 'wb'); };
     const draw = () => {
       const leadNote = '<div class="note"><b>' + (r.helper ? 'Leaders Helper' : 'Leader') + ':</b> ' + (r.helper ? 'paid by the Leaders Helper payout (the work done each day).' : 'paid by the leader commission set on the Leaders tab.') + ' A fixed salary on the card is not counted. You can set the <b>department</b> and the <b>punch timing</b> here.</div>';
-      const g = st.g, pt = st.pt, paid = pt !== 'none', hasFix = pt === 'fixed' || pt === 'both', hasCom = pt === 'comm' || pt === 'both';
+      const g = st.g, pt = st.pt, paid = pt !== 'none', hasFix = pt === 'fixed' || pt === 'both' || pt === 'pin', hasCom = pt === 'comm' || pt === 'both' || pt === 'pin';
       const opt = (v, t) => '<label class="' + (pt === v ? 'on' : '') + '"><input type="radio" name="pt" value="' + v + '"' + (pt === v ? ' checked' : '') + '>' + t + '</label>';
       const tmo = (v, t, sub) => '<label class="' + (st.tm === v ? 'on' : '') + '"><input type="radio" name="tm" value="' + v + '"' + (st.tm === v ? ' checked' : '') + '><span>' + t + '<small style="display:block;font-weight:400;color:#6b7280;font-size:11px">' + sub + '</small></span></label>';
       const comm = !paid ? '<div class="note">No pay: this person is not on the payroll. Their card salary and any commission are not counted in Total Budgeting.</div>'
@@ -1016,7 +1030,8 @@ body.emb .tabs{display:none;}
         + ((r.hist || []).length ? '<div class="note"><b>Earlier setups</b> (old days count as before):<br>' + r.hist.map((h, i) => (i ? 'From ' + dnice(h.from) : 'From the start') + ': ' + (h.np ? 'No pay' : (Number(h.monthly) > 0 ? 'Fixed ' + rs(h.monthly) : 'Commission') ) + ' · ' + (GL[h.grp || r.guess] || '')).join('<br>') + '</div>' : ''))
         + '<label>Department</label><select id="suDept"><option value="0">No department</option>' + M.depts.map(d => '<option value="' + d.id + '"' + (Number(st.d) === d.id ? ' selected' : '') + '>' + esc(d.name) + '</option>').join('') + '</select>'
         + (lead ? leadNote : '<label>Pay group</label><select id="suG">' + [['sales', 'Sales (online)'], ['retail', 'Retail wholesale'], ['store', 'Store (offline)'], ['other', 'Other']].map(x => '<option value="' + x[0] + '"' + (g === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>'
-        + '<label>How is this person paid?</label><div class="opts" style="grid-template-columns:repeat(2,1fr)">' + opt('none', 'No pay') + opt('fixed', 'Fixed salary') + opt('comm', 'Commission based') + opt('both', 'Fixed + commission') + '</div>'
+        + '<label>How is this person paid?</label><div class="opts" style="grid-template-columns:repeat(2,1fr)">' + opt('none', 'No pay') + opt('fixed', 'Fixed salary') + opt('comm', 'Commission based') + opt('both', 'Fixed + commission') + opt('pin', '📌 Safety pin') + '</div>'
+        + (pt === 'pin' ? '<div class="note"><b>Safety pin:</b> the fixed salary is a floor, not an extra. The month pays the <b>higher</b> of the salary for the days they were present and the month\'s commission, never both. It counts for the whole of ' + esc(S.M.month) + ' and the months after it.</div>' : '')
         + (hasFix ? '<label>Fixed monthly salary (₹)</label><input type="text" id="suSal" inputmode="decimal" value="' + esc(st.sal) + '" placeholder="e.g. 20000">' : '') + comm)
         + '<label>Timing</label><div class="opts">' + tmo('fixed', 'Strict timing', 'time in and time out') + tmo('hours', 'Flexible hours', 'just the hours') + tmo('free', 'No timing', 'punch optional') + '</div>' + tmf
         + '<label class="su-ok' + (st.ok ? ' on' : '') + '"><input type="checkbox" id="suOk"' + (st.ok ? ' checked' : '') + ' style="width:auto;margin-top:2px"><span>✓ I have set and checked this person\'s pay rules and timing.<br><span style="font-weight:400;color:#6b7280">Turns their line <b style="color:#16a34a">green</b> everywhere in Total Budgeting. Red means not checked yet.</span></span></label>'
@@ -1040,15 +1055,17 @@ body.emb .tabs{display:none;}
       if (e.target.id !== 'suGo') return; sync();
       if (st.from === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(st.fd || '')) return q('#suE').innerHTML = '<div class="err">Pick the date it starts from.</div>';
       const E = q('#suE'), btn = e.target, err = (m) => { E.innerHTML = '<div class="err">' + m + '</div>'; };
-      const g = st.g, pt = st.pt, num = (v) => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0, hasFix = pt === 'fixed' || pt === 'both', hasCom = pt === 'comm' || pt === 'both';
+      const g = st.g, pt = st.pt, num = (v) => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0, hasFix = pt === 'fixed' || pt === 'both' || pt === 'pin', hasCom = pt === 'comm' || pt === 'both' || pt === 'pin';
       const sal = hasFix ? num(st.sal) : 0;
       if (hasFix && !(sal > 0)) return err('Type the fixed monthly salary, or choose “Commission based” or “No pay”.');
+      if (pt === 'pin' && g !== 'sales') return err('The safety pin compares the salary with the ONLINE sales commission, so the pay group must be Sales.');
       if (hasCom && g === 'other') return err('“Other” has no commission rule. Choose Sales, Retail wholesale or Store, or pick “Fixed salary”.');
       if (st.tm === 'fixed' && !st.s) return err('Type the time they must come in (and the time they go out).');
       if (st.tm === 'hours' && !(num(st.h) > 0)) return err('Type how many hours they must complete each day.');
       if (st.ok && !st.tm) return err('Choose the timing first, then tick “checked”.');
       const body = lead ? { employee_id: empId, ok: st.ok ? 1 : 0 } : { employee_id: empId, grp: g, np: pt === 'none' ? 1 : 0, ok: st.ok ? 1 : 0, monthly: sal, from: st.from === 'start' ? 'start' : st.from === 'today' ? S.M.today : st.fd, prev: { grp: r.grp === 'leader' ? '' : r.grp, np: r.np ? 1 : 0, monthly: r.monthly, rpct: r.rpct, rtarget: r.rtarget, sc: r.sc } };
       if (!lead) {
+        body.pin = pt === 'pin' ? 1 : 0; body.pin_from = S.M.month;      // 📌 the safety pin counts from the month shown
         body.rpct = g === 'retail' ? (pt === 'fixed' || pt === 'none' ? 0 : String(st.rp == null ? '' : st.rp).replace(/,/g, '')) : '';
         body.rtarget = g === 'retail' && hasCom ? String(st.rt == null ? '' : st.rt).replace(/,/g, '') : '';
         body.sc = g === 'store' && (pt === 'fixed' || pt === 'none') ? 0 : 1; if (g === 'store') body.duty = !!st.du;
