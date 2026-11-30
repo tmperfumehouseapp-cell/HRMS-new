@@ -47,7 +47,8 @@ jobs:
           foreach ($rows as $i => $r) { $bw->execute(['brainwhy:' . $r['phone']]); $b = (string)($bw->fetchColumn() ?: '');
               $bf = $b === '' ? '-' : substr($b, 11, 5) . ' ' . (preg_match('/ok=(\d)/', $b, $x) ? 'ok=' . $x[1] : '') . ' ' . (preg_match('/handoff=(\d)/', $b, $y) ? 'handoff=' . $y[1] : '') . ' [' . $cat(substr($b, 19)) . ']';
               $lg->execute([$minId, '%' . $r['phone'] . '%']); $L = []; foreach ($lg->fetchAll() as $l) { $line = trim(preg_replace('/\s+/', ' ', preg_replace('/\d+/', '', (string)$l['info']))); $L[] = substr((string)$l['at'], 11, 5) . ' ' . $l['kind'] . '/' . $l['ok'] . ' ' . mb_substr($line, 0, 90); }
-              echo "#" . ($i + 1) . " kept " . substr($r['started_at'], 11, 5) . " → let go " . substr((string)$r['released_at'], 11, 5) . " (" . mb_substr((string)$r['why'], 0, 40) . ") · bot reason: $bf\n"; foreach (array_slice($L, 0, 6) as $x) echo "      log " . $x . "\n";
+              $bwm = $b === '' ? '' : mb_substr(preg_replace('/\b[A-Z][a-z]+\b/u', 'W', preg_replace('/\d+/', '#', substr($b, 19))), 0, 170);
+              echo "#" . ($i + 1) . " kept " . substr($r['started_at'], 11, 5) . " → let go " . substr((string)$r['released_at'], 11, 5) . " (" . mb_substr((string)$r['why'], 0, 40) . ") · bot reason: $bf\n      why: " . $bwm . "\n"; foreach (array_slice($L, 0, 6) as $x) echo "      log " . $x . "\n";
               $k = mb_substr((string)$r['why'], 0, 25) . ' | ' . ($b === '' ? '-' : $cat(substr($b, 19))); $T[$k] = ($T[$k] ?? 0) + 1; }
           arsort($T); echo "by why let go | bot reason: " . json_encode($T, JSON_UNESCAPED_UNICODE) . "\n";
           PHP
