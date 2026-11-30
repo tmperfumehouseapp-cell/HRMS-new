@@ -612,6 +612,35 @@ function cm_offer_range(PDO $pdo, string $from, string $to): array {
     return ['ok' => true, 'from' => $from, 'to' => $to, 'offer_orders' => $O['n'], 'offer_paid' => round($O['p']), 'chart_would' => round($O['a']), 'cost' => round($O['p'] - $O['a']), 'text' => implode("\n", $T)];
 }
 
+/** 🩺 The ORDERS of a date range checked for double counting (owner, 30 Nov 2026: "was anything counted extra or twice?"). Read-only, by the live engine (one cm_day a day):
+ *  an order that is paid more than once (to two people, on two days, or twice to one person), an order paid far above the top of the price chart, orders the chart could not price,
+ *  orders typed by hand, and the engine's own total per day (the page compares it with what it shows). Plain text lines; at most 31 days. */
+function cm_month_check(PDO $pdo, string $from, string $to): array {
+    @set_time_limit(240); if ($to < $from) { $x = $from; $from = $to; $to = $x; } if ((strtotime($to) - strtotime($from)) / 86400 > 30) $from = date('Y-m-d', strtotime($to . ' -30 day'));
+    $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $m = function ($v) { return number_format((float)$v, 0, '.', ','); };
+    $top = 0.0; foreach ((array)($ch['cols'] ?? []) as $c) $top = max($top, (float)$c); foreach ((array)$offers as $o) $top = max($top, (float)$o['pct']); if ($top <= 0) $top = 7.0;
+    $seen = []; $days = []; $high = []; $noMl = 0; $noMlS = 0.0; $np = 0; $npS = 0.0; $hand = 0; $handA = 0.0; $orders = 0; $tot = 0.0; $err = [];
+    for ($d = $from; $d <= $to; $d = date('Y-m-d', strtotime($d . ' +1 day'))) {
+        $r = cm_day($pdo, $d, $ch, $offers, $boosts); if (!empty($r['error'])) { $err[] = $d . ': ' . $r['error']; continue; } $dt = 0.0; $dn = 0;
+        foreach ($r['rows'] as $x) { $dt += (float)$x['total'];
+            foreach ((array)$x['lines'] as $l) { $dn++; $orders++; $k = (string)($l['key'] ?? ''); $paid = (float)($l['paid'] ?? $l['com']); $price = (float)$l['price'];
+                if ($k !== '') $seen[$k][] = [$x['name'], $d, $paid, (string)($l['order'] ?? '')];
+                if ((string)$l['rule'] === 'no ML') { $noMl++; $noMlS += $price; } if ((string)$l['rule'] === 'ML not priced') { $np++; $npS += $price; }
+                if (!empty($l['fixed'])) { $hand++; $handA += (float)$l['com']; }
+                elseif ($price > 0 && $paid > $price * ($top + 1.0) / 100 + 1) $high[] = [$paid / $price, $x['name'] . ' | ' . $d . ' | ' . (string)($l['order'] ?? '') . ' | price ' . $m($price) . ' | paid ' . $m($paid) . ' = ' . number_format($paid / $price * 100, 1) . '% | ' . (string)$l['rule']]; } }
+        $days[$d] = ['orders' => $dn, 'total' => round($dt, 2)]; $tot += $dt;
+    }
+    $dup = []; $dupA = 0.0; foreach ($seen as $k => $v) { if (count($v) < 2) continue; $parts = []; $extra = 0.0; foreach ($v as $i => $w) { $parts[] = $w[0] . ' ' . $w[1] . ' ' . $m($w[2]); if ($i > 0) $extra += $w[2]; } $dupA += $extra; $dup[] = [$extra, ($v[0][3] !== '' ? $v[0][3] : $k) . ' | counted ' . count($v) . ' times | ' . implode(' ; ', $parts)]; }
+    usort($dup, function ($a, $b) { return $b[0] <=> $a[0]; }); usort($high, function ($a, $b) { return $b[0] <=> $a[0]; });
+    $T = ['ORDERS CHECK (the commission engine, ' . $from . ' to ' . $to . '): ' . $orders . ' orders | commission ' . $m($tot)];
+    $T[] = 'Orders counted MORE THAN ONCE: ' . count($dup) . ($dup ? ' | paid again: ' . $m($dupA) : '   -> none: no order is paid twice'); foreach (array_slice($dup, 0, 60) as $x) $T[] = '  ! ' . $x[1];
+    $T[] = 'Orders paid above ' . (float)($top + 1) . '% of their price (the chart and the offers stop at ' . (float)$top . '%): ' . count($high) . ($high ? '' : '   -> none'); foreach (array_slice($high, 0, 40) as $x) $T[] = '  ! ' . $x[1];
+    $T[] = 'Orders the chart could not pay: no ML ' . $noMl . ' (sales ' . $m($noMlS) . ') | ML not in the chart ' . $np . ' (sales ' . $m($npS) . ')   -> they pay 0 until they are fixed';
+    $T[] = 'Orders with a commission typed by hand: ' . $hand . ' | ' . $m($handA);
+    foreach ($err as $e) $T[] = '  ! could not be counted: ' . $e;
+    return ['ok' => true, 'from' => $from, 'to' => $to, 'orders' => $orders, 'total' => round($tot, 2), 'dups' => count($dup), 'dup_amount' => round($dupA, 2), 'high' => count($high), 'days' => $days, 'lines' => $T];
+}
+
 function cm_recount(PDO $pdo, $days = 10, $end = '') {
     $ch = cm_chart($pdo); $offers = cm_offers($pdo); $boosts = cm_boosts($pdo); $by = []; $err = ''; $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$end) && $end <= $today) $today = $end;   // the window ends on this day (a past month for Total Budgeting) instead of today
@@ -691,6 +720,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
         json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => $off, 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
     case 'cm_code_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_code_range($pdo, $f, $t)); }
     case 'cm_offer_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_offer_range($pdo, $f, $t)); }
+    case 'cm_month_check': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-01'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : date('Y-m-d'); json_response(cm_month_check($pdo, $f, $t)); }
     case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d'); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
     case 'cm_recount': { $adm(); json_response(cm_recount($pdo, max(1, min(31, (int)($_GET['days'] ?? $in['days'] ?? 10))), (string)($_GET['end'] ?? $in['end'] ?? ''))); }
     case 'cm_chart_save': {   // ONE price chart: prices are edited only in Learn & Setup → Pricing; this saves the commission RULES (and the "I checked" tick)
