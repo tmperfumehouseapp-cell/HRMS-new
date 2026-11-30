@@ -728,6 +728,7 @@ if (is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.
 if (is_file(__DIR__ . '/wa_needphoto.php')) require_once __DIR__ . '/wa_needphoto.php';   // 📷 Needed photos on top of the Campaigns page (wa.need_photos, wa.need_photo_add) - BEFORE wa_seg.php
 if (is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php';   // 📊 the daily scoreboard (wa.board; step 1 of the 10-day plan, owner 28 Nov): only counts
 if (is_file(__DIR__ . '/wa_ordersrc.php')) require_once __DIR__ . '/wa_ordersrc.php';   // 🧭 where the orders came from: trigger, module, campaign, message per order (wa.order_source) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_clrrep.php')) require_once __DIR__ . '/wa_clrrep.php';   // 🚨 stock clearance report, hour by hour and per salesperson (wa.clr_report)
 require_once __DIR__ . '/wa_seg.php';      // customer journey, stage / value filters, Claude context pack, decisions (wa.seg_*, wa.dec_*) — MUST stay the LAST require: its router runs at include time
 
 // ---------------------------------------------------------------------------------------------------------------- router
