@@ -1024,6 +1024,33 @@ function fup_sources(): array
         'store_discount'   => ['Discount given (₹)', '₹', $one("SELECT SUM(discount) FROM st_bills WHERE biz_date = ? AND status = 'ok'"), $S, $sp, 'discount'],
     ];
 }
+/** 📈 RUNNING TOTALS (owner 30 Nov): for community adds, numbers saved and Google reviews the owner wants "50 till yesterday + 6 today = 56".
+ *  key => SQL that counts everything up to and including a day (?). A starting number (members / reviews from before the HRMS) can be set once per source. */
+function fup_cum_sources(): array
+{
+    return [
+        'store_community' => "SELECT COUNT(*) FROM st_bill_proofs WHERE kind = 'community' AND DATE(created_at) <= ?",
+        'store_numbers'   => "SELECT COUNT(*) FROM st_bill_proofs WHERE kind = 'contact' AND DATE(created_at) <= ?",
+        'store_reviews'   => "SELECT COUNT(*) FROM sx_items WHERE channel = 'review_google' AND DATE(first_in_at) <= ?",
+    ];
+}
+/** [day => ['total' => till the end of the day, 'before' => till the end of the day before, 'added' => that day]] for the given days, or null. */
+function fup_cum(PDO $pdo, string $source, array $days): ?array
+{
+    $all = fup_cum_sources(); if (!isset($all[$source]) || !$days) return null;
+    $base = (float)setting_get($pdo, 'fup_cum_base_' . $source, '0');
+    if ($source === 'store_reviews') {      // Google's own total of reviews (read with every sync), day by day — the HRMS only reads the 50 newest reviews, so counting them is wrong
+        $g = function (string $d) use ($pdo) { for ($i = 0; $i < 45; $i++) { $k = date('Y-m-d', strtotime($d . ' -' . $i . ' day')); $v = (string)setting_get($pdo, 'g_rev_total_' . $k, ''); if ($v !== '') return (float)$v; } return null; };
+        $out = []; $okAll = true;
+        foreach ($days as $d) { $tot = $g($d); $bef = $g(date('Y-m-d', strtotime($d . ' -1 day'))); if ($tot === null) { $okAll = false; break; } if ($bef === null) $bef = $tot; $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => max(0, $tot - $bef)]; }
+        if ($okAll && $out) return ['base' => 0, 'google' => 1, 'days' => $out];
+    }
+    try { $st = $pdo->prepare($all[$source]); $out = [];
+        foreach ($days as $d) { $st->execute([$d]); $tot = (float)$st->fetchColumn() + $base; $st->execute([date('Y-m-d', strtotime($d . ' -1 day'))]); $bef = (float)$st->fetchColumn() + $base;
+            $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => $tot - $bef]; }
+        return ['base' => $base, 'days' => $out];
+    } catch (Throwable $e) { error_log('fup_cum: ' . $e->getMessage()); return null; }
+}
 /** The unit shown next to a topic's number: the connected source's own, else the one typed on the topic. */
 function fup_unit(array $t): string { $s = fup_sources(); return isset($s[(string)$t['source']]) ? (string)$s[(string)$t['source']][1] : (string)($t['unit'] ?? ''); }
 /** Every number this topic takes by itself, in order: its main number first, then the extra ones. */
@@ -1103,7 +1130,11 @@ function fup_days(string $today, int $n): array { $d = []; for ($i = 0; $i < $n;
 function fup_put(PDO $pdo, int $topic, string $day, array $f): void
 {
     $q = $pdo->prepare("SELECT id FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
-    if ($id <= 0) { $pdo->prepare("INSERT INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]); $id = (int)$pdo->lastInsertId(); }
+    if ($id <= 0) {      // INSERT IGNORE: two saves at the same moment (a double tap, Claude's check) no longer fail with "duplicate" — the second one just updates the same row
+        $pdo->prepare("INSERT IGNORE INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]);
+        $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
+        if ($id <= 0) throw new RuntimeException('The update could not be written. Press Save again.');
+    }
     $set = []; $arg = [];
     foreach (['txt', 'val', 'pct', 'auto', 'emp_id', 'emp_name', 'updated_at', 'ai_verdict', 'ai_note', 'ai_q', 'vals', 'fvals'] as $k) if (array_key_exists($k, $f)) { $set[] = $k . ' = ?'; $arg[] = $f[$k]; }
     if ($set) { $arg[] = $id; $pdo->prepare("UPDATE fu_updates SET " . implode(', ', $set) . " WHERE id = ?")->execute($arg); }
@@ -1635,7 +1666,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? [])];
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? []),
+                        'cum' => fup_cum($pdo, (string)$t['source'], $days)];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
                 return [$tOut, $cOut];
@@ -1759,6 +1791,13 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             setting_set($pdo, 'fup_jaimin_follower', (string)$id); $GLOBALS['FUP_NOCACHE'] = 1;
             json_response(['ok' => true, 'follower' => fup_jaimin_follower($pdo)]);
         }
+        case 'fup.cum_base': {      // 📈 the starting number of a running total (members / reviews from before the HRMS) — Admin / HR
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); if (!$w['manager']) json_response(['error' => 'Only the Admin can set the starting number.'], 403);
+            $in = json_input(); $src = (string)($in['source'] ?? ''); if (!isset(fup_cum_sources()[$src])) json_response(['error' => 'This topic has no running total.'], 422);
+            $n = (int)round((float)($in['base'] ?? 0)); if ($n < 0 || $n > 10000000) json_response(['error' => 'Type a number from 0.'], 422);
+            setting_set($pdo, 'fup_cum_base_' . $src, (string)$n); json_response(['ok' => true, 'message' => 'Starting number saved: ' . $n . '.']);
+        }
+
         case 'fup.update_save': {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
@@ -1790,6 +1829,10 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $minW = (int)($t['min_words'] ?? 0); if ($minW > 0 && fup_words($text) < $minW) json_response(['error' => 'Write the update in detail: at least ' . $minW . ' words. You wrote ' . fup_words($text) . '.', 'min_words' => $minW], 422);
             $q0 = $pdo->prepare("SELECT txt, ai_verdict FROM fu_updates WHERE topic_id = ? AND day = ?"); $q0->execute([(int)$t['id'], $day]); $was = $q0->fetch();
             fup_put($pdo, (int)$t['id'], $day, $f);
+            // ✅ 30 Nov: read it BACK from the database before saying "Saved" — the person sees "Saved" only when the owner will really see it tomorrow
+            $chk = $pdo->prepare("SELECT txt, fvals, val, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $chk->execute([(int)$t['id'], $day]); $back = $chk->fetch();
+            if (!$back || ($text !== '' && trim((string)$back['txt']) !== $text) || (isset($f['fvals']) && (string)$back['fvals'] !== (string)$f['fvals'])) json_response(['error' => 'Not saved — the server did not keep it. Press Save again (your writing is still here).'], 500);
+            $savedInfo = ['day' => $day, 'at' => date('h:i A', strtotime((string)$back['updated_at']))];
             // Claude reads the update now. A vague one gets ONE question back to the person (never to the Admin editing somebody's row, never twice): the day counts as filled when it is answered.
             $ai = null;
             $fvText = $defs ? fup_fvals_text($t, ['f' => $fvNow]) : '';
@@ -1808,7 +1851,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     if (function_exists('hrms_release')) hrms_release(); elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request(); else @fastcgi_finish_request();
                     $runAi(); });
             }
-            json_response(['ok' => true, 'ai' => $ai]);
+            json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)
