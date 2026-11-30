@@ -2471,6 +2471,8 @@
       opt('present', 'Present', ctx.punch_in && !ctx.edited ? 'Now taken from the punch.' : '') +
       `<div class="tin" id="dpTin">Punch in <input type="time" id="dpIn" value="${hhmm(ctx.punch_in) || '10:00'}"> out <input type="time" id="dpOut" value="${hhmm(ctx.punch_out)}"></div>` +
       opt('wfh', 'WFH') + opt('leave', 'Leave') + opt('half_leave', 'Half leave') + opt('holiday', 'Holiday', 'Paid day off. No penalty, no target.') + opt('week_off', 'Week off', 'Weekly off day. No penalty, no target.') + opt('absent', 'Absent', 'No punch, no mark.') +
+      `<div style="border-top:1px solid var(--line); margin-top:8px; padding-top:8px; font-size:12.5px;"><b>➕ Extra pay this day</b> <small>(optional — holiday worked, overtime…)</small>
+        <div style="display:flex; gap:6px; margin-top:6px;"><input type="number" id="dpXa" min="0" step="1" placeholder="₹" style="width:80px; padding:5px 8px; border:1px solid var(--line); border-radius:6px; min-height:0;"><input id="dpXw" maxlength="200" placeholder="Reason" value="${(typeof xLastWhy !== 'undefined' ? xLastWhy : '').replace(/"/g, '&quot;')}" style="flex:1; padding:5px 8px; border:1px solid var(--line); border-radius:6px; min-height:0;"></div></div>` +
       `<div class="acts"><button type="button" class="btn secondary" data-dp="x">Cancel</button><button type="button" class="btn" data-dp="save">Save</button></div><div class="err" id="dpErr"></div>`;
     document.body.appendChild(dayPop);
     dayPop.querySelector(`input[value="${cur}"]`).checked = true;
@@ -2492,10 +2494,13 @@
         if (!confirm(`${ctx.name} has a punch record on this day. Saving "${status === 'absent' ? 'Absent' : MARKS[status][0]}" removes it (and its photos). Continue?`)) return;
         body.remove_punch = true;
       }
+      const xa = +dayPop.querySelector('#dpXa').value || 0, xw = dayPop.querySelector('#dpXw').value.trim();
+      if (xa > 0 && !xw) { err.textContent = 'Write the reason for the extra pay.'; return; }
       a.disabled = true;
       try {
         await api.post('attendance.set_day', body);
-        closeDayPop(); showAlert('Saved.');
+        if (xa > 0) { await api.post('salary_extra.add', { employee_ids: [ctx.empId], dates: [ctx.date], amount: xa, reason: xw }); xLastAmt = String(xa); xLastWhy = xw; }
+        closeDayPop(); showAlert(xa > 0 ? 'Saved · ➕ ₹' + xa + ' added on the salary.' : 'Saved.');
         load();
         if (monthModal.classList.contains('open')) loadMonth(true);
       } catch (er) { err.textContent = er.message; a.disabled = false; }

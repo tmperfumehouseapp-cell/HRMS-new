@@ -26580,7 +26580,7 @@ switch ($action) {
         break;
     }
 
-    case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': {      // ➕ Salary → extra pay by hand (Admin / HR)
+    case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': case 'salary_extra.punched': {      // ➕ Salary → extra pay by hand (Admin / HR)
         require_once __DIR__ . '/salary_extra.php'; sx_handle($pdo, $action); break;
     }
 
