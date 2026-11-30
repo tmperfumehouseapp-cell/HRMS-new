@@ -1242,7 +1242,7 @@
     const OR = { ld: null };
     function ordReady(cb) {
       if (window.WaOrd) return cb(); if (OR.ld) { OR.ld.push(cb); return; } OR.ld = [cb];
-      const sc = document.createElement('script'); sc.src = 'assets/js/wa_ord_ui.js?v=13';
+      const sc = document.createElement('script'); sc.src = 'assets/js/wa_ord_ui.js?v=28';
       sc.onload = () => { const q = OR.ld || []; OR.ld = null; q.forEach((f) => f()); }; sc.onerror = () => { OR.ld = null; }; document.head.appendChild(sc);
     }
     // ⏸ Stop bot messages for ONE customer for a time (owner, 22 Nov) — same as the sales app: header button → time → Done; a yellow strip with Resume. Server: wa.bot_pause (the holder of the chat or an admin).
