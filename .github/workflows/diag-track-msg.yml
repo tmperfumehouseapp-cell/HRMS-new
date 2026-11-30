@@ -1,0 +1,72 @@
+# READ-ONLY (counts only): why many parcels never got the "Tracking ID given" / "Shipped" WhatsApp message (the one with the tracking number).
+name: Tracking message missing (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Count
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tm_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          date_default_timezone_set("Asia/Kolkata"); $from = date("Y-m-d H:i:s", time() - 10 * 86400); $to = date("Y-m-d H:i:s", time() - 2 * 86400);
+          $one = function ($sql, $a = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($a); return $q->fetchColumn(); } catch (Throwable $e) { return "ERR " . substr($e->getMessage(), 0, 150); } };
+          $all = function ($sql, $a = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($a); return $q->fetchAll(); } catch (Throwable $e) { echo "ERR " . substr($e->getMessage(), 0, 150) . "\n"; return []; } };
+          $since = (int)$one("SELECT setting_value FROM hrms_settings WHERE setting_key = 'wa_ord_send_since'");
+          echo "parcels made $from .. $to (old enough to have shipped)\n";
+          $P = $all("SELECT id, store_key, phone, status, sr_status, tracking_no, courier, created_at, tracked_at, transit_at, delivered_at FROM dp_dsp_parcels WHERE created_at >= ? AND created_at < ?", [$from, $to]);
+          $S = []; foreach ($all("SELECT parcel_id, status, state, err FROM wa_ord_sent WHERE created_at >= ?", [$from]) as $r) $S[(int)$r["parcel_id"]][] = $r;
+          $c = ["total" => count($P), "got tracking/shipped" => 0]; $why = []; $st = []; $store = []; $err = []; $gap = []; $other = 0;
+          $inc = function (&$a, $k) { $a[$k] = ($a[$k] ?? 0) + 1; };
+          foreach ($P as $p) {
+              $rows = $S[(int)$p["id"]] ?? []; $ok = false; foreach ($rows as $r) if (in_array($r["status"], ["shipped", "tracking"], true) && $r["state"] === "sent") $ok = true;
+              if ($ok) { $c["got tracking/shipped"]++; continue; }
+              $inc($st, (string)$p["status"]); $inc($store, (string)$p["store_key"]);
+              foreach ($rows as $r) { if (in_array($r["status"], ["shipped", "tracking"], true)) $inc($err, $r["state"] . ": " . substr((string)$r["err"], 0, 80)); }
+              if (array_filter($rows, fn($r) => $r["state"] === "sent")) $other++;
+              $ph = substr(preg_replace('/\D+/', '', (string)$p["phone"]), -10);
+              if (strlen($ph) < 10) { $inc($why, "1 no / bad phone"); continue; }
+              if (trim((string)$p["tracking_no"]) === "") { $inc($why, "2 no tracking number"); continue; }
+              if (strcasecmp(trim((string)$p["tracking_no"]), "Office Pickup") === 0) { $inc($why, "3 office pickup"); continue; }
+              if ($p["status"] === "cancelled") { $inc($why, "4 cancelled"); continue; }
+              if ($p["status"] === "placed") { $inc($why, "5 still 'placed' (never got tracking from Shiprocket)"); continue; }
+              if ($since && $p["tracked_at"] && strtotime($p["tracked_at"]) < $since) { $inc($why, "6 tracked before the sender was switched on"); continue; }
+              if (empty($p["transit_at"]) && !empty($p["delivered_at"])) { $inc($why, "7 went from tracked straight to delivered (no in-transit seen)"); continue; }
+              if (empty($p["transit_at"])) { $inc($why, "8 never seen in transit (still tracked / rto / other)"); continue; }
+              $h = (strtotime((string)$p["transit_at"]) - strtotime((string)($p["tracked_at"] ?: $p["created_at"]))) / 3600;
+              $inc($gap, $h < 0 ? "transit before tracked" : ($h < 6 ? "<6h" : ($h < 48 ? "6-48h" : ">48h")));
+              $inc($why, "9 had tracking + in transit, still no message (see below)");
+          }
+          echo json_encode($c) . "\n\nwhy no tracking message:\n"; ksort($why); foreach ($why as $k => $n) echo "  $k = $n\n";
+          echo "\n(of the missing) got some OTHER update (out for delivery / delivered): $other\n";
+          echo "missing by parcel status now: " . json_encode($st) . "\n";
+          echo "missing by store: " . json_encode($store) . "\n";
+          echo "group 9 - hours from tracking ID to in transit: " . json_encode($gap) . "\n";
+          echo "shipped/tracking rows that exist but were not sent: " . json_encode($err) . "\n";
+          echo "sender on since: " . ($since ? date("Y-m-d H:i", $since) : "?") . "\n";
+          $s9 = []; foreach ($P as $p) { $rows = $S[(int)$p["id"]] ?? []; if ($rows || empty($p["transit_at"])) continue; $inc($s9, substr((string)$p["sr_status"], 0, 30)); } arsort($s9);
+          echo "no queue row at all, in transit - courier word now (top 10): " . json_encode(array_slice($s9, 0, 10, true)) . "\n";
+          PHP
+          php /tmp/tm_check.php "$P"; rm -f /tmp/tm_check.php
+          REMOTE
