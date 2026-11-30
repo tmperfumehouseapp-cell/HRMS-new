@@ -13479,8 +13479,14 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
         $penTotal = round(array_sum(array_column($penItems, 'amount')), 2);
     } catch (Throwable $e) { $penItems = []; $penTotal = 0.0; }   // penalties can never take Salary down
     $netPay = max(0, round($earned - $penTotal, 2));
+    // ➕ extra pay added by hand this month (overtime, a holiday worked, an offer …): added on top, after penalties
+    $offItems = []; $offTotal = 0.0;
+    try { require_once __DIR__ . '/salary_extra.php'; $offItems = sx_items($pdo, (int)$empId, (string)$month); $offTotal = round(array_sum(array_column($offItems, 'amount')), 2); } catch (Throwable $e) { $offItems = []; $offTotal = 0.0; }
+    $netPay = round($netPay + $offTotal, 2);
 
     return [
+        'extras' => $offItems,
+        'extra_total' => $offTotal,
         'employee_id' => $empId,
         'full_name' => $emp['full_name'],
         'employee_code' => $emp['employee_code'],
@@ -26561,6 +26567,10 @@ switch ($action) {
         break;
     }
 
+    case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.delete': {      // ➕ Salary → extra pay by hand (Admin / HR)
+        require_once __DIR__ . '/salary_extra.php'; sx_handle($pdo, $action); break;
+    }
+
     case 'salary.detail': {
         $auth = require_auth();
         $empId = (int)($_GET['employee_id'] ?? 0);
@@ -29044,6 +29054,12 @@ switch ($action) {
                 $rows[$i]['same_name'] = $others;
             }
         }
+        try {      // ➕ extra pay added by hand on this day (Diwali holiday worked ₹500, overtime …)
+            require_once __DIR__ . '/salary_extra.php';
+            if (sx_tables($pdo)) { $xq = $pdo->prepare("SELECT id, employee_id, amount, reason FROM salary_extras WHERE on_date = ? ORDER BY id"); $xq->execute([$date]); $xm = [];
+                foreach ($xq->fetchAll() as $x) $xm[(int)$x['employee_id']][] = ['id' => (int)$x['id'], 'amount' => (float)$x['amount'], 'reason' => (string)$x['reason']];
+                foreach ($rows as &$rr) $rr['extras'] = $xm[(int)$rr['employee_id']] ?? []; unset($rr); }
+        } catch (Throwable $e) { error_log('attendance.list extras: ' . $e->getMessage()); }
         json_response(['date' => $date, 'rows' => $rows, 'day_start' => $defStart]);
         break;
     }
