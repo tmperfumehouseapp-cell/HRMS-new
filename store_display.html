@@ -34,7 +34,7 @@
   function render() {
     const c = D.cfg, n = D.numbers || {};
     $('root').innerHTML = `<div style="display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:14px;align-items:start" id="dg">
-      <div class="sx-card" style="padding:10px"><div style="width:100%;aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:10px;border:1px solid #ddd"><iframe id="pv" src="${esc(link())}" style="position:absolute;left:0;top:0;width:100%;height:100%;border:0" title="Preview"></iframe></div><div class="sx-mut" style="font-size:12px;margin-top:6px;text-align:center">Preview, exactly what the TV shows</div></div>
+      <div class="sx-card" style="padding:10px"><div style="width:100%;aspect-ratio:9/16;position:relative;overflow:hidden;border-radius:10px;border:1px solid #ddd"><iframe id="pv" src="${esc(link())}" style="position:absolute;left:0;top:0;width:100%;height:100%;border:0" title="Preview"></iframe></div><div class="sx-mut" style="font-size:12px;margin-top:6px;text-align:center">Preview, exactly what the TV shows</div><button type="button" class="sx-btn ghost" style="width:100%;margin-top:8px" onclick="document.getElementById('pv').src='${esc(link())}&ty=1'">🙏 See the thank-you (shows on every new bill)</button></div>
       <div>
         <div class="sx-card"><h3>Put it on the TV</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="sx-btn" id="bOpen">Open full screen</button><button class="sx-btn ghost" id="bCopy">Copy the screen link</button><button class="sx-btn ghost" id="bNew">Make a new link</button></div>
@@ -59,6 +59,12 @@
             <label class="sx-f">Name<input class="sx-in" id="fTit" value="${esc(c.title)}"></label>
             <label class="sx-f">Place<input class="sx-in" id="fPl" value="${esc(c.place)}"></label></div>
           <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13.5px"><input type="checkbox" id="fSnd"${Number(c.sound) ? ' checked' : ''}> Play a soft "ding" when a new bill comes (the TV must be tapped once after it opens)</label>
+          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--sx-line)"><b style="font-size:14px">🔊 Spoken thank-you</b>
+            <label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13.5px"><input type="checkbox" id="fVo"${Number(c.voice ?? 1) ? ' checked' : ''}> Say the customer's name on every new bill ("Thank you Riya, for shopping at TM Perfume House…")</label>
+            <label class="sx-f" style="margin-top:8px">Language<select class="sx-in" id="fVl">${[['en', 'English (Indian)'], ['hi', 'Hindi'], ['gu', 'Gujarati (only if the TV has a Gujarati voice)']].map((o) => `<option value="${o[0]}"${(c.voice_lang || 'en') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>
+            <label class="sx-f" style="margin-top:8px">Own words (optional — write {name} where the name goes)<input class="sx-in" id="fVm" maxlength="200" value="${esc(c.voice_msg || '')}" placeholder="Thank you {name}, for shopping at T M Perfume House. Enjoy your fragrance!"></label>
+            <label class="sx-f" style="margin-top:8px">When there is no name (optional)<input class="sx-in" id="fVn" maxlength="200" value="${esc(c.voice_msg_noname || '')}" placeholder="Thank you for shopping at T M Perfume House. Enjoy your fragrance!"></label>
+            <div class="sx-mut" style="font-size:12px;margin-top:6px">The TV speaks with its own Chrome voice. Press OK on the remote once after the TV page opens (Chrome allows sound only after that).</div></div>
           <div class="sx-mut" style="font-size:12.5px;margin-top:8px;line-height:1.6">Orders and bottles come by themselves from the bills. The community number counts up by itself from the new customers added to the community in billing after you save. Google does not give reviews and rating to any tool for free, so type those two when they change.</div>
           <div style="margin-top:12px"><button class="sx-btn" id="bSave">Save</button> <span id="smsg" style="font-size:13px;margin-left:8px"></span></div></div>
       </div></div>`;
@@ -89,7 +95,7 @@
     }
     if (id === 'bSave') {
       try {
-        await api.post('st_disp.save', { period: v('fPer'), community_base: Number(v('fCom') || 0), google_reviews: Number(v('fRev') || 0), rating: v('fRat'), cta: v('fCta'), url: v('fUrl'), title: v('fTit'), place: v('fPl'), sound: $('fSnd').checked ? 1 : 0, theme: D.cfg.theme || 'brand' });
+        await api.post('st_disp.save', { period: v('fPer'), community_base: Number(v('fCom') || 0), google_reviews: Number(v('fRev') || 0), rating: v('fRat'), cta: v('fCta'), url: v('fUrl'), title: v('fTit'), place: v('fPl'), sound: $('fSnd').checked ? 1 : 0, theme: D.cfg.theme || 'brand', voice: $('fVo').checked ? 1 : 0, voice_lang: v('fVl'), voice_msg: v('fVm'), voice_msg_noname: v('fVn') });
         await load(); say('smsg', 'Saved. The TV changes within a few seconds.');
       } catch (x) { say('smsg', x.message, 1); }
     }

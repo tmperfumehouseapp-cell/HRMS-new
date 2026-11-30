@@ -171,6 +171,7 @@ function waa_give_one(PDO $pdo, array $r, ?array $c, array &$V, array &$T, int $
     if (!$c) { $dbg['no_contact']++; return false; } if ((int)$c['assigned_emp'] > 0) { $dbg['held']++; return false; } if ((string)$c['status'] !== 'open') { $dbg['not_open']++; return false; }
     if ((int)$c['optout'] === 1 || (int)($c['cx_id'] ?? 0) > 0 || (string)($c['tag'] ?? '') === 'complaint') { $dbg['optout_cx']++; return false; }
     if (!$c['last_in_at'] || strtotime((string)$c['last_in_at']) < $now - 86400 + 600) { $dbg['old']++; return false; }
+    if (function_exists('wsimp_reserve_check') && wsimp_reserve_check($pdo, $ph, (string)$c['last_in_at'])) { $dbg['bot_keeps'] = ($dbg['bot_keeps'] ?? 0) + 1; return false; }   // 🔒 Simple orders KEEP trial (wa_simple.php): a very simple new chat stays with the bot
     static $hq = null, $bq = null; if ($hq === null) { $humanSql = function_exists('wq_human_sql') ? wq_human_sql('h', 'c', 'last_in_at') : "h.dir = 'out' AND h.emp_id > 0"; $hq = $pdo->prepare("SELECT 1 FROM wa_contacts c JOIN wa_messages h ON h.phone = c.phone WHERE c.phone = ? AND $humanSql LIMIT 1"); $bq = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag = 'business_autoreply' LIMIT 1"); }
     $hq->execute([$ph]); if ($hq->fetchColumn()) { $dbg['human']++; return false; }
     $bq->execute([$ph]); if ($bq->fetchColumn()) {
@@ -228,6 +229,10 @@ function waa_dbg0(): array { return ['scanned' => 0, 'no_contact' => 0, 'held' =
 function waa_give_now(PDO $pdo, string $phone): void
 {
     try {
+        if (function_exists('wsimp_reserve_check')) {   // 🤖 the bot's sales lane decides FIRST, whatever the query mode (live 29 Nov 19:16-19:23: in open-market mode this returned before the lane check and 38 new chats went straight from Requests to salespeople, none to the bot)
+            $c0 = $pdo->prepare("SELECT assigned_emp, last_in_at, status, optout, cx_id, tag FROM wa_contacts WHERE phone = ?"); $c0->execute([$phone]); $x0 = $c0->fetch(PDO::FETCH_ASSOC);
+            if ($x0 && (int)$x0['assigned_emp'] <= 0 && (string)$x0['status'] === 'open' && (int)$x0['optout'] !== 1 && (int)($x0['cx_id'] ?? 0) <= 0 && (string)($x0['tag'] ?? '') !== 'complaint' && wsimp_reserve_check($pdo, $phone, (string)$x0['last_in_at'])) return;
+        }
         if (!waa_tables($pdo) || !waa_engine_on($pdo)) return; $now = time();
         $q = $pdo->prepare("SELECT id, phone, src, opened_at, emp_id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); $r = $q->fetch(PDO::FETCH_ASSOC);
         if (!$r || !in_array((string)$r['src'], ['query', 'campaign', 'community', ''], true)) return;   // the chat itself decides (assigned / open / written in the last 24 h are checked in waa_give_one); an old query row or a stale owner on the row no longer blocks
@@ -246,6 +251,7 @@ function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45): array
     try { if ((int)setting_get($pdo, 'waa_seen_at', '0') < time() - 30) setting_set($pdo, 'waa_seen_at', (string)time()); } catch (Throwable $e) { }   // proof for the check workflow: the engine reached this function
     if (!waa_tables($pdo)) return ['error' => 'storage'];
     if (!waa_engine_on($pdo)) return ['off' => 1];
+    if (function_exists('wsimp_sweep')) wsimp_sweep($pdo);   // 🔒 kept chats that waited too long go back to the normal flow before this pass gives queries
     $now = time(); if ((int)setting_get($pdo, 'waa_run_at', '0') > $now - $every) return ['skipped' => 'recent'];
     $got = 0; try { $got = (int)$pdo->query("SELECT GET_LOCK('waa_run', 0)")->fetchColumn(); } catch (Throwable $e) { } if ($got !== 1) return ['skipped' => 'busy'];
     $res = ['given' => 0, 'switched_off' => 0]; $dbg = waa_dbg0();

@@ -888,8 +888,40 @@ function wa_camp_start_due(PDO $pdo): void
     } catch (Throwable $e) { }
 }
 /** One sending round. The lock is freed the moment the round ends, so the next round (cron, an open page or ⚡ Send fast) starts at once instead of waiting out the lock. */
+/** 🚨 FINAL STOCK CLEARANCE in Module A (owner 30 Nov 2026: "today ONLY the stock clearance, in every module, Module A too"). On the clearance day (wa_clr_max) every RUNNING or SCHEDULED campaign
+ *  whose first blank is the customer's name is switched to the clearance message approved on the most accounts (the people still waiting get it; the sent ones are not touched).
+ *  The campaign's own message is kept in wa_clr_camp_orig; when the owner stops the clearance (wa_clr_on = 0) those campaigns get their own message back. Every 2 minutes at most. */
+function wa_clr_camps(PDO $pdo): void
+{
+    try {
+        if (!function_exists('wa_clr_on') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (!function_exists('wa_clr_on')) return;
+        if ((int)setting_get($pdo, 'wa_clr_camp_at', '0') > time() - 120) return; setting_set($pdo, 'wa_clr_camp_at', (string)time());
+        $orig = json_decode((string)setting_get($pdo, 'wa_clr_camp_orig', '{}'), true); if (!is_array($orig)) $orig = [];
+        $clr = []; foreach ($pdo->query("SELECT id FROM wa_templates WHERE name LIKE 'tmph\\_clr\\_%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN) as $i) $clr[(int)$i] = 1;
+        if (!wa_clr_on($pdo)) {   // stopped: the campaigns get their own message back
+            if (!$orig) return; $n = 0;
+            foreach ($orig as $cid => $old) { $c = wa_camp_row($pdo, (int)$cid); if ($c && in_array((string)$c['status'], ['running', 'scheduled', 'paused'], true) && isset($clr[(int)$c['tpl_id']])) { $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([(int)$old, (int)$cid]); $n++; } }
+            setting_set($pdo, 'wa_clr_camp_orig', '{}'); if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance stopped: ' . $n . ' campaigns got their own message back'); return;
+        }
+        if (!function_exists('wa_clr_max') || !wa_clr_max($pdo) || !$clr) return;
+        $best = 0; $bn = 0; foreach (array_keys($clr) as $id) { $t = wa_camp_tpl($pdo, $id, true, 0); if ($t && (int)$t['nvars'] === 1 && count($t['ok_wabas']) > $bn) { $bn = count($t['ok_wabas']); $best = $id; } }
+        if (!$best) return;
+        $n = 0; $names = [];
+        foreach ($pdo->query("SELECT id FROM wa_campaigns WHERE status IN ('running', 'scheduled')")->fetchAll(PDO::FETCH_COLUMN) as $cid) {
+            $c = wa_camp_row($pdo, (int)$cid); if (!$c || isset($clr[(int)$c['tpl_id']])) continue;
+            $ot = wa_camp_tpl($pdo, (int)$c['tpl_id'], true, (int)($c['media_lib_id'] ?? 0)); $on = $ot ? count($ot['ok_wabas']) : 0;
+            if ($bn < min(3, max(1, $on))) continue;   // the clearance is approved on too few accounts yet to carry this campaign: it waits for the next check
+            $sp = wa_camp_vars_norm($c['vars'] ?? [], 1); if ((string)($sp[0]['src'] ?? 'name') !== 'name') continue;   // its first blank is not the name: "Hello {{1}}" would read wrong
+            if (!isset($orig[(string)$cid])) $orig[(string)$cid] = (int)$c['tpl_id'];
+            $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([$best, (int)$cid]); $n++; $names[] = (string)($c['name'] ?? ('#' . $cid));
+        }
+        setting_set($pdo, 'wa_clr_camp_orig', json_encode($orig));
+        if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance day: ' . $n . ' running / scheduled campaigns now send the clearance message (' . implode(', ', array_slice($names, 0, 8)) . ')');
+    } catch (Throwable $e) { error_log('wa_clr_camps: ' . $e->getMessage()); }
+}
 function wa_camp_tick(PDO $pdo, int $only = 0): array   // $only > 0: the ⚡ Send fast worker — it sends THAT campaign only, under its own lock, beside the normal running pool
 {
+    if ($only === 0) wa_clr_camps($pdo);   // 🚨 the stock clearance day (owner 30 Nov 2026)
     $r = wa_camp_tick_run($pdo, $only);
     if (empty($r['skipped'])) { try { setting_set($pdo, $only ? 'wa_lock_campfast' . $only : 'wa_lock_camp', '0'); } catch (Throwable $e) { } }
     return $r;
@@ -2169,7 +2201,7 @@ if (in_array($__wk, ['wa.msg_rank', 'wa.aud_types', 'wa.aud_check', 'wa.aud_sugg
             $from = (string)($_GET['from'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || strtotime($from) === false) $from = date('Y-m-d', strtotime($to . ' -6 day'));
             if ($from > $to) [$from, $to] = [$to, $from];
             if ((strtotime($to) - strtotime($from)) / 86400 > 91) $from = date('Y-m-d', strtotime($to . ' -91 day'));   // one query over at most ~3 months
-            $ck = 'newd:' . $from . ':' . $to; $hit = wa_cpc_get($pdo, $ck);
+            $ck = 'newd2:' . $from . ':' . $to; $hit = wa_cpc_get($pdo, $ck);
             if ($hit && empty($_GET['fresh']) && $hit['age'] < ($to >= date('Y-m-d') ? 300 : 3600)) json_response($hit['v']);   // today in the range: counted again after 5 min, older days after an hour
             // one customer = one row of wa_contacts, counted on the day of first_seen, under ONE place:
             //   source 'query' = came from a Meta ad · 'community' = community link · 'campaign' = first wrote by replying to a campaign (an imported number) or no source but the number came in a CSV / Excel file = CSV / Excel · anything else = Other (wrote to us directly, added by hand)
@@ -2182,6 +2214,17 @@ if (in_array($__wk, ['wa.msg_rank', 'wa.aud_types', 'wa.aud_check', 'wa.aud_sugg
                 foreach ($q->fetchAll() as $r) { $k = (string)$r['d']; if (!isset($days[$k])) continue; $n = (int)$r['n']; $qq = (int)$r['q']; $cm = (int)$r['cm']; $cs = (int)$r['cs'];
                     $days[$k] = ['day' => $k, 'all' => $n, 'query' => $qq, 'community' => $cm, 'csv' => $cs, 'other' => max(0, $n - $qq - $cm - $cs)]; }
             } catch (Throwable $e) { json_response(['error' => 'The count took too long. Try a shorter date range.'], 503); }
+            // 📁 owner (28 Nov 2026): numbers that came from a Campaign Planner / campaign FILE (the customer row is made when the campaign message goes, with no import mark) are CSV / Excel too, not Other
+            try {
+                $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(25000) */ c.phone, DATE(c.first_seen) d FROM wa_contacts c WHERE c.first_seen >= ? AND c.first_seen < ? AND c.source NOT IN ('query', 'community', 'campaign')
+                        AND NOT EXISTS (SELECT 1 FROM wa_ctags t WHERE t.phone = c.phone AND t.src = 'import')");
+                $q->execute([$from . ' 00:00:00', date('Y-m-d', strtotime($to . ' +1 day')) . ' 00:00:00']); $oth = [];
+                foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $oth[(string)$r[0]] = (string)$r[1];
+                foreach (array_chunk(array_keys($oth), 1000) as $ch) {
+                    $iq = $pdo->prepare("SELECT DISTINCT phone FROM wa_camp_items WHERE phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $iq->execute($ch);
+                    foreach ($iq->fetchAll(PDO::FETCH_COLUMN) as $ph) { $k = $oth[(string)$ph] ?? ''; if ($k !== '' && isset($days[$k]) && $days[$k]['other'] > 0) { $days[$k]['csv']++; $days[$k]['other']--; } }
+                }
+            } catch (Throwable $e) { error_log('newdays planner: ' . $e->getMessage()); }
             $o = ['ok' => true, 'from' => $from, 'to' => $to, 'today' => date('Y-m-d'), 'days' => array_values(array_reverse($days)), 'at' => date('Y-m-d H:i:s')];
             wa_cpc_put($pdo, $ck, $o); json_response($o);
         }

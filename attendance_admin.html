@@ -271,10 +271,10 @@
       <div class="card" id="attCard">
         <table>
           <thead>
-            <tr><th>Employee</th><th style="width:118px;">Shift</th><th>Punch In</th><th>Punch Out</th><th>Hours</th><th>Status</th><th style="width:190px;">Store tasks</th><th style="width:170px;">Punch-in proofs</th><th>Photos</th><th style="width:110px;">Face</th></tr>
+            <tr><th>Employee</th><th style="width:118px;">Shift</th><th>Punch In</th><th>Punch Out</th><th>Hours</th><th>Status</th><th style="width:130px;">Extra pay</th><th style="width:190px;">Store tasks</th><th style="width:170px;">Punch-in proofs</th><th>Photos</th><th style="width:110px;">Face</th></tr>
           </thead>
           <tbody id="tableBody">
-            <tr><td colspan="10" class="loading">Loading...</td></tr>
+            <tr><td colspan="11" class="loading">Loading...</td></tr>
           </tbody>
         </table>
         <div id="attCards" style="display:none; padding:10px;"></div>
@@ -817,6 +817,36 @@
     return `<div style="font-size:11px; color:var(--muted); white-space:nowrap;">${office || ''}${dist !== null && dist !== undefined ? ' · ' + dist + ' m' : ''}</div>`;
   }
 
+  // ➕ EXTRA PAY on this day (Diwali holiday worked ₹500, overtime …): shown in the row, added from here, goes on the salary by itself
+  const xEsc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function xpayHtml(r) {
+    const xs = Array.isArray(r.extras) ? r.extras : [];
+    return xs.map(x => `<div style="display:inline-flex; align-items:center; gap:4px; font-size:11.5px; font-weight:700; color:#0f7a41; background:#e7f7ee; border-radius:12px; padding:2px 8px; margin:0 4px 4px 0;" title="Click to change · ${xEsc(x.reason)}"><a href="#" data-xed="${x.id}" data-xamt="${x.amount}" data-xwhy="${xEsc(x.reason)}" style="color:inherit; text-decoration:none;">+₹${Number(x.amount).toLocaleString('en-IN')} <span style="font-weight:500;">${xEsc(String(x.reason).slice(0, 18))}</span> ✎</a><a href="#" data-xdel="${x.id}" title="Remove" style="color:#b42318; text-decoration:none; margin-left:2px;">×</a></div>`).join('')
+      + `<button type="button" data-xadd="${r.employee_id}" data-xname="${xEsc(r.full_name)}" style="width:auto; min-height:0; padding:3px 9px; font-size:12px; border:1px dashed #0f7a41; color:#0f7a41; background:#fff; border-radius:12px; cursor:pointer;">➕ ₹</button>`;
+  }
+  let xLastAmt = '500', xLastWhy = 'Holiday worked';
+  document.addEventListener('click', async (ev) => {
+    const a = ev.target.closest('[data-xadd]');
+    if (a) {
+      const date = document.getElementById('datePick').value || todayStr();
+      const amt = prompt('Extra pay for ' + a.dataset.xname + ' on ' + date + '\n\n₹ amount:', xLastAmt); if (amt === null) return;
+      if (!(+amt > 0)) { alert('Type the ₹ amount.'); return; }
+      const why = prompt('Reason (like Diwali holiday worked, Overtime):', xLastWhy); if (why === null || !why.trim()) return;
+      a.disabled = true;
+      try { await api.post('salary_extra.add', { employee_ids: [+a.dataset.xadd], dates: [date], amount: +amt, reason: why.trim() }); xLastAmt = amt; xLastWhy = why.trim(); load(); }
+      catch (e) { alert(e.message); a.disabled = false; }
+      return;
+    }
+    const ed = ev.target.closest('[data-xed]');
+    if (ed) { ev.preventDefault();
+      const amt = prompt('Change the ₹ amount:', ed.dataset.xamt); if (amt === null) return; if (!(+amt > 0)) { alert('Type the ₹ amount.'); return; }
+      const why = prompt('Change the reason:', ed.dataset.xwhy); if (why === null || !why.trim()) return;
+      try { await api.post('salary_extra.edit', { id: +ed.dataset.xed, amount: +amt, reason: why.trim() }); load(); } catch (e) { alert(e.message); }
+      return; }
+    const d = ev.target.closest('[data-xdel]');
+    if (d) { ev.preventDefault(); if (!confirm('Remove this extra pay?')) return; try { await api.post('salary_extra.delete', { id: +d.dataset.xdel }); load(); } catch (e) { alert(e.message); } }
+  });
+
   function attRowHtml(r) {
     const v = prep(r);
     return `<tr>
@@ -826,6 +856,7 @@
         <td>${fmtT(r.punch_out)}${locLine(r.out_office, r.out_distance_m)}</td>
         <td>${v.hours}</td>
         <td>${v.status}${v.lateTag ? '<div style="margin-top:3px;">' + v.lateTag + '</div>' : ''}</td>
+        <td>${xpayHtml(r)}</td>
         <td>${v.checklist}</td>
         <td>${v.proofs}</td>
         <td>${v.photos}</td>
@@ -854,6 +885,7 @@
           ${field('Punch out', fmtT(r.punch_out) + locLine(r.out_office, r.out_distance_m))}
           ${field('Hours', v.hours)}
           ${field('Status', `<span style="color:${v.statusColor}; font-weight:600;">${v.statusText}</span>${v.lateTag ? ' ' + v.lateTag : ''} <button type="button" class="dayedit" data-emp="${r.employee_id}" title="Change to Present / WFH / Leave / Holiday / Week off">✎</button>`)}
+          ${field('Extra pay', xpayHtml(r))}
           ${field('Shift', `<a href="#" onclick="editShift(${r.employee_id}, '${(r.full_name || '').replace(/'/g, "\\'")}'); return false;" style="font-weight:600; text-decoration:none;">${v.shift}</a> <span style="font-size:11px; color:var(--muted);">${v.shiftSub}</span>`)}
           ${r.checklist ? field('Store tasks', v.checklist) : ''}
           ${(Array.isArray(r.proofs) && r.proofs.length) ? field('Punch-in proofs', v.proofs) : ''}
@@ -892,7 +924,7 @@
     attShown = 0;
 
     if (!attFiltered.length) {
-      tbody.innerHTML = '<tr><td colspan="10" class="empty-state">No matching employees.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="11" class="empty-state">No matching employees.</td></tr>';
       cardsEl.innerHTML = '<div class="empty-state">No matching employees.</div>';
       updateAttLoadMoreUi();
       return;
@@ -2417,7 +2449,7 @@
       load._t2 = setTimeout(() => loadReminders(date), 1500);
       load._t3 = setTimeout(() => loadEarly(), 2300);
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="10"><div class="alert error">${err.message}</div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11"><div class="alert error">${err.message}</div></td></tr>`;
     }
   }
 

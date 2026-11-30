@@ -47,6 +47,21 @@
       </div>
 
       <div class="card">
+        <div class="card-head"><h2>➕ Extra pay <span style="font-size:12px; color:var(--muted); font-weight:500;">— overtime, holiday worked, offer… added by hand</span></h2></div>
+        <div style="padding:12px 20px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
+          <div class="field" style="margin:0; grid-column:1/-1;"><label>Who <span style="font-weight:400; color:var(--muted);">(tick one or more)</span></label>
+            <input id="xSearch" placeholder="Search name…" style="margin-bottom:6px;">
+            <div id="xPeople" style="display:flex; flex-wrap:wrap; gap:6px; max-height:130px; overflow-y:auto;"></div></div>
+          <div class="field" style="margin:0;"><label for="xFrom">Day</label><input type="date" id="xFrom"></div>
+          <div class="field" style="margin:0;"><label for="xTo">To <span style="font-weight:400; color:var(--muted);">(optional, more days)</span></label><input type="date" id="xTo"></div>
+          <div class="field" style="margin:0;"><label for="xAmt">₹ per day</label><input type="number" id="xAmt" min="1" step="1" placeholder="500"></div>
+          <div class="field" style="margin:0;"><label for="xWhy">Reason</label><input id="xWhy" maxlength="200" placeholder="Diwali holiday worked" list="xWhyList"><datalist id="xWhyList"><option value="Diwali holiday worked"><option value="Holiday worked"><option value="Overtime"><option value="Offer / incentive"></datalist></div>
+          <div style="grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><button class="btn" id="xAdd" style="width:auto;">Add to salary</button><span id="xSum" style="font-size:13px; color:var(--muted);"></span><span id="xErr" style="font-size:12.5px; color:var(--bad-fg);"></span></div>
+        </div>
+        <div id="xList"></div>
+      </div>
+
+      <div class="card">
         <div class="card-head"><h2 id="ovTitle">Employees</h2><span style="font-size:12px; color:var(--muted);">Only employees with a Monthly Salary set are shown. Click a row for the day-wise view and to mark WFH / Leave / Holiday.</span></div>
         <table>
           <thead>
@@ -224,7 +239,7 @@
         <td style="color:${r.counts.absent > 0 ? '#c81e1e' : 'inherit'};">${r.counts.absent}</td>
         <td>${inr(r.earned)}</td>
         <td style="color:${r.penalty_total > 0 ? '#c81e1e' : 'var(--muted)'};">${r.penalty_total > 0 ? '− ' + inr(r.penalty_total) : '—'}</td>
-        <td style="font-weight:700;">${inr(r.net_pay)}</td>
+        <td style="font-weight:700;">${inr(r.net_pay)}${r.extra_total > 0 ? `<div style="font-size:11px; color:#0f7a41; font-weight:600;">incl. ➕ ${inr(r.extra_total)}</div>` : ''}</td>
       </tr>`).join('');
     } catch (err) {
       tbody.innerHTML = `<tr><td colspan="9"><div class="alert error">${err.message}</div></td></tr>`;
@@ -269,7 +284,9 @@
             ${d.extra_days > 0 ? `<tr><td colspan="3" style="font-size:12px; color:#0f7a41;">+ ${d.extra_days} paid day(s) — every month is paid as 30 days</td><td style="color:#0f7a41; font-weight:600;">${inr(d.extra_amount)}</td><td></td></tr>` : ''}
             <tr><td colspan="3" style="font-weight:700;">Earned so far (original)</td><td style="font-weight:700;">${inr(d.earned)}</td><td></td></tr>
             ${(d.penalties || []).map(p => `<tr><td colspan="3" style="font-size:12px; color:#c81e1e;">Penalty — ${escH(p.title)} <span style="color:var(--muted);">· ${new Date(p.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span></td><td style="color:#c81e1e; font-weight:600;">− ${inr(p.amount)}</td><td></td></tr>`).join('')}
-            ${d.penalty_total > 0 ? `<tr><td colspan="3" style="font-weight:700;">Final salary after penalties</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
+            ${(d.extras || []).map(x => `<tr><td colspan="3" style="font-size:12px; color:#0f7a41;">➕ ${escH(x.reason)} <span style="color:var(--muted);">· ${new Date(x.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span></td><td style="color:#0f7a41; font-weight:600;">+ ${inr(x.amount)}</td><td></td></tr>`).join('')}
+            ${(d.extras || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
+            ${d.penalty_total > 0 && !(d.extras || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary after penalties</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
             <tr><td colspan="5" style="font-size:11.5px; color:var(--muted);">Free leave pool remaining: ${d.pool_left} day(s) · 30-day month · Sunday is a paid off day</td></tr>
           </tbody>
         </table>`;
@@ -331,10 +348,48 @@
     if (dayPop && !ev.target.closest('.stpop')) closePop();
   });
 
+  // ---------- ➕ Extra pay by hand ----------
+  let xEmps = [], xSel = new Set(), xRows = [];
+  const xDays = () => { const f = document.getElementById('xFrom').value, t = document.getElementById('xTo').value || f; if (!f || t < f) return []; const out = []; for (let d = new Date(f + 'T00:00:00'); d <= new Date(t + 'T00:00:00') && out.length < 32; d.setDate(d.getDate() + 1)) out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')); return out; };
+  function xSumDraw() { const n = xSel.size, dd = xDays().length, a = +document.getElementById('xAmt').value || 0; document.getElementById('xSum').innerHTML = n && dd && a ? `${n} ${n === 1 ? 'person' : 'people'} × ${dd} day${dd === 1 ? '' : 's'} × ${inr(a)} = <b style="color:#0f7a41;">${inr(n * dd * a)}</b>` : ''; }
+  function xPeopleDraw() { const q = document.getElementById('xSearch').value.trim().toLowerCase();
+    document.getElementById('xPeople').innerHTML = xEmps.filter(e => !q || e.name.toLowerCase().includes(q) || xSel.has(e.id)).map(e => `<button type="button" data-xp="${e.id}" style="width:auto; min-height:0; padding:5px 10px; border-radius:14px; font-size:12.5px; border:1px solid ${xSel.has(e.id) ? 'var(--accent)' : 'var(--line)'}; background:${xSel.has(e.id) ? 'var(--accent)' : 'var(--bg)'}; color:${xSel.has(e.id) ? '#fff' : 'inherit'}; cursor:pointer;">${xSel.has(e.id) ? '✓ ' : ''}${escH(e.name)}</button>`).join(''); xSumDraw(); }
+  async function loadExtras() {
+    const box = document.getElementById('xList');
+    try { const d = await api.get('salary_extra.list', { month: month() }); xEmps = d.employees || []; xPeopleDraw();
+      const rows = d.rows || []; xRows = rows;
+      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>Reason</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${escH(r.reason)}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by || '—')}</div></td><td style="color:#0f7a41; font-weight:700;">+ ${inr(r.amount)}</td><td style="white-space:nowrap;"><button data-xed="${r.id}" style="width:auto; min-height:0;">Edit</button> <button class="danger-link" data-xdel="${r.id}" style="width:auto; min-height:0;">Remove</button></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Total this month</td><td style="font-weight:700; color:#0f7a41;">${inr(d.total)}</td><td></td></tr></tbody></table>`
+        : '<div class="empty-state" style="padding:14px; text-align:center;">No extra pay this month yet.</div>';
+    } catch (err) { box.innerHTML = `<div style="padding:16px 20px;"><div class="alert error">${escH(err.message)}</div></div>`; }
+  }
+  document.getElementById('xSearch').addEventListener('input', xPeopleDraw);
+  ['xFrom', 'xTo', 'xAmt'].forEach(i => document.getElementById(i).addEventListener('input', xSumDraw));
+  document.addEventListener('click', async (ev) => {
+    const p = ev.target.closest('[data-xp]'); if (p) { const id = +p.dataset.xp; xSel.has(id) ? xSel.delete(id) : xSel.add(id); xPeopleDraw(); return; }
+    const ed = ev.target.closest('[data-xed]');
+    if (ed) { const r = xRows.find(x => x.id === +ed.dataset.xed); if (!r) return; const tr = ed.closest('tr');
+      tr.innerHTML = `<td><input type="date" data-f="d" value="${r.date}" style="width:auto;"></td><td><b>${escH(r.name)}</b></td><td><input data-f="w" value="${escH(r.reason)}" maxlength="200"></td><td><input type="number" data-f="a" value="${r.amount}" min="1" style="width:90px;"></td><td style="white-space:nowrap;"><button data-xsave="${r.id}" class="btn" style="width:auto; min-height:0; padding:5px 10px;">Save</button> <button data-xcancel="1" style="width:auto; min-height:0;">Cancel</button></td>`; return; }
+    if (ev.target.closest('[data-xcancel]')) { loadExtras(); return; }
+    const sv = ev.target.closest('[data-xsave]');
+    if (sv) { const tr = sv.closest('tr'), g = (f) => tr.querySelector(`[data-f="${f}"]`).value; sv.disabled = true;
+      try { const r = await api.post('salary_extra.edit', { id: +sv.dataset.xsave, date: g('d'), reason: g('w'), amount: +g('a') || 0 }); showAlert(escH(r.message)); loadExtras(); loadOverview(); }
+      catch (e) { showAlert(escH(e.message), 'error'); sv.disabled = false; } return; }
+    const del = ev.target.closest('[data-xdel]'); if (del) { if (!confirm('Remove this extra pay?')) return; try { await api.post('salary_extra.delete', { id: +del.dataset.xdel }); loadExtras(); loadOverview(); } catch (err) { showAlert(escH(err.message), 'error'); } }
+  });
+  document.getElementById('xAdd').addEventListener('click', async () => {
+    const btn = document.getElementById('xAdd'), err = document.getElementById('xErr'); err.textContent = '';
+    if (!xSel.size) { err.textContent = 'Tick who gets it.'; return; } if (!xDays().length) { err.textContent = 'Choose the day (To must be after the Day).'; return; }
+    btn.disabled = true;
+    try { const r = await api.post('salary_extra.add', { employee_ids: [...xSel], dates: xDays(), amount: +document.getElementById('xAmt').value || 0, reason: document.getElementById('xWhy').value });
+      showAlert(escH(r.message)); xSel.clear(); ['xTo', 'xAmt', 'xWhy', 'xSearch'].forEach(i => document.getElementById(i).value = ''); loadExtras(); loadOverview(); }
+    catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
+  });
+
   const now = new Date();
   document.getElementById('monthPick').value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  document.getElementById('monthPick').addEventListener('change', loadOverview);
+  document.getElementById('monthPick').addEventListener('change', () => { loadOverview(); loadExtras(); });
   loadRules();
+  loadExtras();
   loadOverview();
 </script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>

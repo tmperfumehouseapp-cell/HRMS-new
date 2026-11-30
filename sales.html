@@ -2740,9 +2740,19 @@
       });
       frames[cur.key] = f; $('slHost').appendChild(f); $('slLoad').hidden = false; f.src = frameUrl(cur.src);
     } else { $('slLoad').hidden = true; }
-    renderBars();
+    renderBars(); fitFrames();
     document.title = (cur.kid ? cur.kid[1] : cur.tab[1]) + ' · Sales — HRMS';
   }
+
+  // the page in the frame must end where the screen ends (above the bottom menu on the phone): 100vh on iPhone is taller than what is seen, so the bottom of a popup inside the frame could not be reached
+  function fitFrames() {
+    try {
+      const vh = window.innerHeight; if (window.innerWidth > 820) { Object.keys(frames).forEach(k => { frames[k].style.height = ''; }); return; }
+      const nav = document.getElementById('mnav'); const navH = nav && nav.offsetHeight && getComputedStyle(nav).display !== 'none' ? nav.offsetHeight : 0;
+      Object.keys(frames).forEach(k => { const f = frames[k]; if (f.hidden) return; const top = f.getBoundingClientRect().top + window.scrollY; f.style.height = Math.max(380, Math.round(vh - top - navH - 4)) + 'px'; f.style.minHeight = '0'; });
+    } catch (e) { /* keep the CSS height */ }
+  }
+  window.addEventListener('resize', fitFrames); window.addEventListener('orientationchange', () => setTimeout(fitFrames, 300)); window.addEventListener('load', fitFrames); setTimeout(fitFrames, 1500);
 
   // page file name -> [section, tab, page-in-tab], over the tabs this login may open
   function pageTo(href) {

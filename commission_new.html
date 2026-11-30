@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#111827">
 <title>Commission — HRMS</title>
 <link rel="stylesheet" href="assets/css/style.css?v=4">
-<link rel="stylesheet" href="assets/css/boss.css?v=2">
+<link rel="stylesheet" href="assets/css/boss.css?v=3">
 <link rel="stylesheet" href="assets/css/boss2.css?v=t7">
 <style>
 .cm-tabs{display:flex;gap:6px;margin:0 0 14px;flex-wrap:wrap}
@@ -111,6 +111,8 @@
         + (OPEN[r.id] ? '<tr class="cm-ln"><td colspan="12">' + (r.lines.length ? r.lines.map((l) => esc(l.order || '') + ' · ' + l.ml + ' ml · ₹' + num(l.price) + ' · ' + esc(l.rule) + ' ' + (l.pct ? l.pct + '%' : '') + (l.code ? '' : ' (no code)') + ' → ' + money(l.com)).join('<br>') : 'No orders.') + '</td></tr>' : '')).join('')
       + '</tbody></table></div>' + (rows.length ? '<div class="cm-note">Click a name to see every order. Prepaid orders are counted at the price before the 2% discount. “Old” is what the current commission page works out for the same day.</div>' : '<div class="bd-empty"><b>No sales people or orders for this day</b></div>');
     h += card('Day result', 'Targets, sales and commission by the new rules.', body, '<input type="date" id="cmDay" class="bd-in" style="width:auto" value="' + esc(D.day) + '" max="' + today() + '">');
+    h += card('🩺 Why is this day\'s commission high?', 'The day above beside the usual rate of the 10 days before it: what it would pay at the usual rate, the extra, who got it and by which bonus or offer. Text to copy. Nothing is changed.',
+      '<button class="bd-btn pri" id="cmCmp" type="button">Compare ' + esc(D.day) + ' with the usual</button>');
     h += card('Recount the last 10 days', 'Shows targets, best day and the new commission next to the old one. Nothing is changed.',
       RC ? rcHtml() : '<button class="bd-btn pri" id="cmRc" type="button">Recount last 10 days</button>');
     return h;
@@ -255,6 +257,16 @@
     document.querySelectorAll('[data-ddn]').forEach((b) => b.onclick = () => { DDM = false; DDN = Number(b.dataset.ddn); DD = null; render(); });
     { const q = document.getElementById('cmDdQ'); if (q) q.oninput = () => { DDQ = q.value.trim(); const w = DDQ.toLowerCase(); let n = 0; document.querySelectorAll('.cm-dd tr[data-nm]').forEach((tr) => { const ok = !w || tr.dataset.nm.indexOf(w) > -1; tr.hidden = !ok; if (ok) n++; }); q.title = n + ' employee' + (n === 1 ? '' : 's') + ' shown'; }; }   // 🔍 type a name: only the matching people stay (the Team line keeps everyone's total)
     document.querySelectorAll('[data-ddm]').forEach((b) => b.onclick = () => { DDM = true; DDN = Math.max(0, Number(today().slice(8, 10)) - 1); DD = null; render(); });   // 📆 14 Nov → today + the 13 days back to 1 Nov
+    if ($('cmCmp')) $('cmCmp').onclick = async () => {   // 🩺 the day beside the usual rate, as text to copy (read only)
+      const b = $('cmCmp'), lab = b.textContent; b.disabled = true; b.textContent = 'Counting… (up to a minute)'; let t = '';
+      try { const r = await B2.get('budget.cm_compare', { day: D.day, days: 10 }); t = r.text || r.error || 'No answer.'; } catch (e) { t = 'Could not compare: ' + (e.message || ''); }
+      b.disabled = false; b.textContent = lab;
+      const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:#0009;z-index:400;display:flex;align-items:center;justify-content:center;padding:12px';
+      ov.innerHTML = '<div style="background:#fff;color:#111;border-radius:14px;padding:12px;width:100%;max-width:820px;max-height:92vh;display:flex;flex-direction:column;gap:8px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="margin-right:auto">🩺 ' + esc(D.day) + ' beside the usual</b><button type="button" class="bd-btn pri" id="cmCmpCopy">Copy</button><button type="button" class="bd-btn" id="cmCmpClose">Close</button></div><textarea readonly style="width:100%;min-height:60vh;font:12px/1.45 monospace;box-sizing:border-box;border:1px solid #d5d9e0;border-radius:8px;padding:8px"></textarea></div>';
+      document.body.appendChild(ov); const ta = ov.querySelector('textarea'); ta.value = t;
+      ov.querySelector('#cmCmpClose').onclick = () => ov.remove(); ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+      ov.querySelector('#cmCmpCopy').onclick = async () => { try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand('copy'); } ov.querySelector('#cmCmpCopy').textContent = 'Copied ✓'; };
+    };
     if ($('cmRc')) $('cmRc').onclick = async () => { $('cmRc').disabled = true; $('cmRc').textContent = 'Counting…'; try { RC = await B2.get('budget.cm_recount', { days: 10 }); } catch (e) { RC = { error: e.message || 'Could not recount.', people: [] }; } render(); };
     document.querySelectorAll('tr[data-p]').forEach((r) => r.onclick = () => { OPEN[r.dataset.p] = !OPEN[r.dataset.p]; render(); });
     if ($('cmTbl')) {   // the 5% column: every empty cell gets the middle of the 6% and the 4% price (yellow until saved)

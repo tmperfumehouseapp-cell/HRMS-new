@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Simple orders — HRMS</title>
+<!-- 🤖 Simple orders (bot pilot, owner 29 Nov): the switch, the limits and every chat the bot closed or handed over. Admin only. Backend: empmanagment/wa_simple.php (wa.simple_get / wa.simple_cfg). Opened inside WhatsApp → Autobot. -->
+<style>
+  *{box-sizing:border-box}html,body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Gujarati",sans-serif;background:#f4f6f8;color:#0f172a}
+  .wrap{max-width:980px;margin:0 auto;padding:14px 16px 40px}
+  h1{font-size:20px;margin:4px 0 4px}.sub{font-size:13.5px;color:#475569;line-height:1.5;max-width:75ch}
+  .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-top:14px}
+  .st{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.chip{display:inline-block;font-size:12.5px;font-weight:700;border-radius:99px;padding:3px 11px;background:#e2e8f0;color:#334155}
+  .chip.on{background:#dcfce7;color:#166534}.chip.off{background:#fee2e2;color:#b91c1c}.chip.warn{background:#fef3c7;color:#92400e}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:12px}
+  .tile{border:1px solid #e2e8f0;border-radius:12px;padding:10px 12px;background:#fff}.tile b{display:block;font-size:22px;letter-spacing:-.02em}.tile span{font-size:12.5px;color:#64748b}
+  .form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px 14px;margin-top:10px}
+  .form label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:#334155;font-weight:600}
+  .form input[type=number]{font-size:16px;padding:7px 9px;border:1px solid #cbd5e1;border-radius:9px;width:100%}
+  .sw{flex-direction:row!important;align-items:center;gap:10px!important;font-size:15px!important}.sw input{width:22px;height:22px}
+  .btn{border:0;background:#111827;color:#fff;border-radius:10px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;min-height:40px}.btn.l{background:#fff;color:#111827;border:1px solid #cbd5e1}
+  .row{border:1px solid #e2e8f0;border-radius:12px;padding:11px 12px;margin-top:10px;background:#fff;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}
+  .row .m{flex:1 1 260px;min-width:0}.nm{font-weight:700;word-break:break-word}.meta{font-size:12px;color:#64748b;margin-top:2px}
+  .it{font-size:13.5px;margin-top:6px;word-break:break-word}.why{font-size:12px;color:#92400e;margin-top:4px;word-break:break-word}
+  .tot{font-weight:800;font-size:16px;white-space:nowrap}.lk{font-size:12.5px;color:#2563eb;word-break:break-all}
+  .empty{padding:24px;text-align:center;color:#64748b}.err{color:#b91c1c;padding:12px}
+  .note{font-size:12.5px;color:#64748b;margin-top:8px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🤖 સરળ ઓર્ડર — Bot pilot</h1>
+  <div class="sub">જે ચેટ એકદમ સરળ હોય તેમાં bot જાતે ઓર્ડર પૂરો કરે છે. સરળ એટલે ગ્રાહકે પરફ્યુમનું નામ અને સાઇઝ લખી હોય, ફોટો કે વોઇસ ન હોય, 8 કે ઓછા મેસેજ હોય, અને ભાવતાલ, સલાહ, ફરિયાદ કે કોલની વાત ન હોય. Bot price chart ના ભાવે cart બતાવે છે. ગ્રાહક "✅ હા" દબાવે પછી જ checkout લિંક મોકલે છે. જરા પણ શંકા હોય તો ચેટ વ્યક્તિને સોંપી દે છે.</div>
+  <div id="root"><div class="empty">લોડ થાય છે…</div></div>
+</div>
+<script src="assets/js/config.js?v=4"></script>
+<script src="assets/js/api.js?v=14"></script>
+<script>
+(function () {
+  'use strict';
+  const root = document.getElementById('root');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const rs = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
+  const STAGE = { reserved: ['🤖 Bot વાત કરી રહ્યો છે', 'warn'], asked: ['🛒 Cart બતાવ્યું, જવાબની રાહ', 'warn'], addon: ['➕ એક વધુ પરફ્યુમ પૂછ્યું', 'warn'], change: ['✏️ ફેરફાર પૂછ્યો', 'warn'], link: ['🔗 લિંક મોકલી', ''], ordered: ['✅ ઓર્ડર થયો', 'on'], expired: ['⌛ લિંકનો સમય પૂરો', ''], handoff: ['👤 વ્યક્તિને સોંપ્યું', 'off'] };
+  const GATE = { '': ['ચાલુ: સરળ ચેટની રાહ જુએ છે', 'on'], 'switched off': ['બંધ છે', 'off'], 'outside the pilot hours': ['ચાલુ, પણ અત્યારે pilot નો સમય નથી', 'warn'], 'target reached': ['લક્ષ્ય પૂરું: જેટલા ઓર્ડર જોઈતા હતા તેટલા થઈ ગયા', 'on'], 'link limit reached': ['લિંકની મર્યાદા પૂરી થઈ', 'warn'] };
+  const when = (s) => { const d = new Date(String(s || '').replace(' ', 'T')); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); };
+  let D = null, busy = false;
+  function openChat(phone) {
+    try { if (window.parent !== window && typeof window.parent.waOpenChat === 'function') { window.parent.waOpenChat(phone); return; } } catch (e) { /* another frame */ }
+    location.href = 'my_chats.html?phone=' + encodeURIComponent(phone);
+  }
+  async function load(fresh) {
+    try { D = await api.get('wa.simple_get', fresh ? { fresh: 1 } : {}); }
+    catch (e) { root.innerHTML = '<div class="err">' + esc(e.message || 'લોડ ન થયું.') + ' <button class="btn l" id="again">ફરી પ્રયાસ</button></div>'; document.getElementById('again').onclick = () => load(true); return; }
+    draw();
+  }
+  function draw() {
+    const c = D.cfg, n = D.counts, g = GATE[D.gate] || [D.gate, 'warn'];
+    const L = D.lane || { today: {}, days3: {}, team: {} }, lt = L.today || {}, tm = L.team || {}, lg = L.last_grow || null;
+    let h = '<div class="card"><b>🤖 Sales lane: bot salesperson ની જેમ પોતે વેચે છે</b><div class="note">દરરોજ ' + c.lane_day + ' નવી ક્વેરી bot પોતાની પાસે રાખે છે. Salesperson ને તે દેખાતી નથી. Bot salesperson ની શૈલીમાં જવાબ આપે છે અને પોતે cart તથા checkout લિંક મોકલે છે. જો bot નો ratio અને ticket team જેટલા સારા આવે, તો દરરોજ +5 ક્વેરી આપમેળે વધે છે.</div><div class="tiles">'
+      + '<div class="tile"><b>' + (lt.kept || 0) + ' / ' + c.lane_day + '</b><span>આજે bot પાસે આવેલી ક્વેરી</span></div>'
+      + '<div class="tile"><b>' + (lt.orders || 0) + '</b><span>આજે bot ના ઓર્ડર (' + rs(lt.revenue || 0) + ')</span></div>'
+      + '<div class="tile"><b>' + (L.ratio3 == null ? '—' : L.ratio3 + '%') + '</b><span>Bot નો ratio (3 દિવસ)</span></div>'
+      + '<div class="tile"><b>' + (tm.ratio == null ? '—' : tm.ratio + '%') + '</b><span>Team નો ratio (આજે)</span></div>'
+      + '<div class="tile"><b>' + (L.ticket3 ? rs(L.ticket3) : '—') + '</b><span>Bot નું સરેરાશ ticket</span></div>'
+      + '<div class="tile"><b>' + (tm.ticket ? rs(tm.ticket) : '—') + '</b><span>Team નું સરેરાશ ticket</span></div></div>'
+      + (lg ? '<div class="note">છેલ્લી સરખામણી ' + esc(lg.day) + ': bot ' + lg.bot_ratio + '% / ' + rs(lg.bot_ticket) + ', team ' + (lg.team_ratio == null ? '—' : lg.team_ratio + '%') + ' / ' + rs(lg.team_ticket || 0) + ' → દરરોજની ક્વેરી ' + lg.quota_before + ' → ' + lg.quota + (lg.why ? ' (' + esc(lg.why) + ')' : '') + '</div>' : '') + '</div>';
+    h += '<div class="card"><div class="st"><span class="chip ' + (c.on ? 'on' : 'off') + '">' + (c.on ? 'ચાલુ' : 'બંધ') + '</span><span class="chip ' + g[1] + '">' + esc(g[0]) + '</span>'
+      + (D.web ? '' : '<span class="chip off">વેબસાઇટ કનેક્શન તૈયાર નથી (Website orders → Connection)</span>') + '</div>';
+    if (D.done_at) h += '<div class="note">Pilot જાતે બંધ થયું: ' + esc(when(D.done_at)) + '</div>';
+    h += '<div class="tiles">'
+      + '<div class="tile"><b>' + n.orders + ' / ' + c.target + '</b><span>bot ની લિંકથી થયેલા ઓર્ડર</span></div>'
+      + '<div class="tile"><b>' + n.links + ' / ' + c.max_links + '</b><span>મોકલેલી checkout લિંક</span></div>'
+      + '<div class="tile"><b>' + n.asked + '</b><span>જે ચેટમાં cart બતાવ્યું</span></div>'
+      + '<div class="tile"><b>' + n.handoff + '</b><span>વ્યક્તિને સોંપેલી ચેટ</span></div>'
+      + '<div class="tile"><b>' + rs(n.revenue) + '</b><span>કુલ વેચાણ</span></div>'
+      + '<div class="tile"><b>' + (n.orders ? rs(n.avg) : '—') + '</b><span>સરેરાશ ticket (લક્ષ્ય ' + rs(c.floor) + '+)</span></div></div>'
+      + '<div class="tiles"><div class="tile"><b>' + n.kept + ' / ' + c.res_max + '</b><span>🔒 Bot એ રાખેલી ચેટ (salesperson ને દેખાતી નથી)</span></div>'
+      + '<div class="tile"><b>' + n.kept_orders + ' / ' + c.res_orders + '</b><span>🔒 એ ચેટમાંથી ઓર્ડર (આટલા થાય એટલે trial થોભે)</span></div>'
+      + '<div class="tile"><b>' + n.kept_now + '</b><span>🔒 અત્યારે bot પાસે</span></div></div></div>';
+    h += '<div class="card"><b>સેટિંગ</b><div class="form">'
+      + '<label class="sw"><input type="checkbox" id="fOn"' + (c.on ? ' checked' : '') + '> Pilot ચાલુ</label>'
+      + '<label>કેટલા ઓર્ડર પછી જાતે બંધ થાય<input type="number" id="fT" min="1" max="50" value="' + c.target + '"></label>'
+      + '<label>વધુમાં વધુ કેટલી લિંક<input type="number" id="fL" min="1" max="100" value="' + c.max_links + '"></label>'
+      + '<label>Ticket size (₹): આનાથી ઓછું હોય તો bot "એક વધુ" ઓફર કરે<input type="number" id="fF" min="0" max="20000" step="50" value="' + c.floor + '"></label>'
+      + '<label>શરૂ (કલાક, 0-23)<input type="number" id="fH1" min="0" max="23" value="' + c.h_from + '"></label>'
+      + '<label>બંધ (કલાક, 1-24)<input type="number" id="fH2" min="1" max="24" value="' + c.h_to + '"></label>'
+      + '<label class="sw"><input type="checkbox" id="fLn"' + (c.lane_on ? ' checked' : '') + '> 🤖 Sales lane ચાલુ</label>'
+      + '<label>🤖 Bot દરરોજ કેટલી નવી ક્વેરી રાખે<input type="number" id="fLd" min="0" max="500" value="' + c.lane_day + '"></label>'
+      + '<label class="sw"><input type="checkbox" id="fR"' + (c.res_on ? ' checked' : '') + '> 🔒 Trial: સરળ નવી ચેટ bot પોતાની પાસે રાખે</label>'
+      + '<label>🔒 વધુમાં વધુ કેટલી ચેટ રાખે<input type="number" id="fRM" min="0" max="200" value="' + c.res_max + '"></label>'
+      + '<label>🔒 કેટલા ઓર્ડર પછી trial થોભે<input type="number" id="fRO" min="1" max="100" value="' + c.res_orders + '"></label>'
+      + '</div><div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="save">સેવ કરો</button><button class="btn l" id="ref">તાજું કરો</button></div>'
+      + '<div class="note">ભાવ: આ ચેટમાં જે price chart નો ભાવ પહોંચ્યો હોય તે જ ભાવ લાગે છે. તેનાથી ઓછો ભાવ ક્યારેય નહીં, અને કોઈ વધારાનું discount નહીં. ઓર્ડર થાય ત્યારે તે ચેટવાળા salesperson ના નામે ગણાય છે, જેમ દરેક વેબસાઇટ ઓર્ડરમાં થાય છે.</div></div>';
+    h += '<div class="card"><b>Bot એ સંભાળેલી ચેટ</b>';
+    if (!D.rows.length) h += '<div class="empty">હજી કોઈ ચેટ નથી. સરળ ચેટ આવશે એટલે અહીં દેખાશે.</div>';
+    D.rows.forEach((r) => {
+      const s = STAGE[r.stage] || [r.stage, ''];
+      h += '<div class="row"><div class="m"><div class="nm">' + esc(r.name || ('+91 ' + r.phone)) + ' <span class="chip ' + s[1] + '">' + esc(s[0]) + '</span>' + (r.lane === 1 ? ' <span class="chip">🤖 lane</span>' : '') + (r.kept === 1 ? ' <span class="chip">🔒 bot પાસે</span>' : r.kept === 2 ? ' <span class="chip">🔓 bot એ છોડી</span>' : '') + '</div>'
+        + '<div class="meta">' + esc(when(r.started)) + (r.updated !== r.started ? ' · છેલ્લે ' + esc(when(r.updated)) : '') + (r.ml ? ' · ' + r.ml + ' ml' : '') + '</div>'
+        + (r.items.length ? '<div class="it">' + r.items.map(esc).join('<br>') + '</div>' : '')
+        + (r.upsell ? '<div class="meta">➕ "એક વધુ" ઓફર: ' + rs(r.upsell) + '</div>' : '')
+        + (r.order_no ? '<div class="meta">ઓર્ડર ' + esc(r.order_no) + ' · ' + rs(r.order_total) + '</div>' : '')
+        + (r.link ? '<div class="lk">' + esc(r.link) + '</div>' : '')
+        + (r.why ? '<div class="why">કારણ: ' + esc(r.why) + '</div>' : '')
+        + '</div><div style="text-align:right"><div class="tot">' + (r.total ? rs(r.total) : '') + '</div><button class="btn l" style="margin-top:6px" data-open="' + esc(r.phone) + '">ચેટ ખોલો</button></div></div>';
+    });
+    root.innerHTML = h + '</div>';
+  }
+  root.addEventListener('click', async (e) => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.open) { openChat(t.dataset.open); return; }
+    if (t.id === 'ref') { load(true); return; }
+    if (t.id === 'save' && !busy) {
+      const v = (id) => Number(document.getElementById(id).value);
+      const on = document.getElementById('fOn').checked;
+      if (on && !D.cfg.on && !confirm('Pilot ચાલુ કરવું છે? સરળ ચેટમાં bot જાતે cart અને checkout લિંક મોકલશે.')) return;
+      busy = true;
+      try { await api.post('wa.simple_cfg', { on, target: v('fT'), max_links: v('fL'), floor: v('fF'), h_from: v('fH1'), h_to: v('fH2'), res_on: document.getElementById('fR').checked, res_max: v('fRM'), res_orders: v('fRO'), lane_on: document.getElementById('fLn').checked, lane_day: v('fLd') }); await load(true); alert('સેવ થયું ✅'); }
+      catch (er) { alert(er.message || 'સેવ ન થયું.'); }
+      busy = false;
+    }
+  });
+  if (typeof api === 'undefined' || !api.token()) { root.innerHTML = '<div class="err">ફરી લોગિન કરો.</div>'; return; }
+  load(true);
+  setInterval(() => { if (!document.hidden && !busy) load(false); }, 60000);
+})();
+</script>
+</body>
+</html>
