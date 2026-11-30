@@ -243,11 +243,11 @@ function wsimp_held(PDO $pdo, string $phone): ?array
     catch (Throwable $e) { return null; }
 }
 /** 🟠 Owner, 30 Nov 12:55: "today, while the bot talks, put its chats in ORANGE too - we see how our salespeople talk in them and copy it fast". On this
- *  day (setting wsimp_lane_open_day, a date; today by default, so it ends by itself tomorrow) the lane's chats are not hidden from the salespeople and
+ *  day (setting wsimp_lane_open_day: 'on' = every day, the default since 13:15; a date = that day only; '' = off) the lane's chats are not hidden from the salespeople and
  *  any of them may take one (the bot lets it go then); the bot keeps talking until someone does. */
 function wsimp_lane_open_day(PDO $pdo): bool
 {
-    return (string)setting_get($pdo, 'wsimp_lane_open_day', '2026-11-30') === date('Y-m-d');
+    $v = (string)setting_get($pdo, 'wsimp_lane_open_day', 'on'); return $v === 'on' || $v === date('Y-m-d');   // owner, 30 Nov 13:15: "for now let ALL the bot's chats go to orange - talk as the bot, then let it go" - on until the owner says stop ('' or another date = off)
 }
 function wsimp_is_reserved(PDO $pdo, string $phone): bool { $h = wsimp_held($pdo, $phone); if ($h && (int)($h['lane'] ?? 0) === 1 && wsimp_lane_open_day($pdo)) return false; return $h !== null; }   // the open day: a salesperson may take a lane chat
 /** Every chat the bot keeps now (phone => 1), for the salespeople's Requests list (empty on the lane's open day: they see the bot's chats in orange). */
