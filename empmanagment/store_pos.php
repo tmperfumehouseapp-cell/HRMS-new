@@ -555,7 +555,7 @@ try {
         case 'st_disp.feed': { require_once __DIR__ . '/store_display.php'; sd_feed($pdo); break; }      // PUBLIC: the store screen (secret key in its link), totals only
         case 'st_disp.ping': { require_once __DIR__ . '/store_display.php'; sd_ping($pdo); break; }      // PUBLIC: the TV's 2-second "any new bill?" (newest bill id only)
         case 'st_disp.pair': { require_once __DIR__ . '/store_display.php'; sd_pair_poll($pdo); break; }      // PUBLIC: a TV waiting to be linked (gets the key only for a code the owner typed)
-        case 'st_wa.cfg': case 'st_wa.cfg_save': case 'st_wa.check': case 'st_wa.chats': case 'st_wa.chat': case 'st_wa.poll': case 'st_wa.send': case 'st_wa.tpl_list': case 'st_wa.tpl_send': case 'st_wa.send_media': case 'st_wa.media_link':
+        case 'st_wa.cfg': case 'st_wa.cfg_save': case 'st_wa.check': case 'st_wa.chats': case 'st_wa.chat': case 'st_wa.poll': case 'st_wa.send': case 'st_wa.tpl_list': case 'st_wa.tpl_send': case 'st_wa.send_media': case 'st_wa.media_link': case 'st_wa.review_gift':
         case 'st_wa.note_add': case 'st_wa.tag_set': case 'st_wa.assign': case 'st_wa.status': case 'st_wa.quick_save': case 'st_wa.quick_del': case 'st_wa.tpl_all': case 'st_wa.tpl_seed': case 'st_wa.tpl_save': case 'st_wa.tpl_check': case 'st_wa.tpl_submit': case 'st_wa.tpl_sync': case 'st_wa.tpl_test': case 'st_wa.tpl_diag': case 'st_wa.tpl_ai': case 'st_wa.tpl_del': case 'st_wa.tpl_copy': case 'st_wa.tpl_fix': case 'st_wa.tpl_photo': case 'st_wa.tpl_nophoto': case 'st_wa.tpl_lineup': case 'st_wa.tpl_lineup_send': case 'st_wa.aud_list': case 'st_wa.aud_cfg_save': case 'st_wa.aud_tag': case 'st_wa.camp_list': case 'st_wa.camp_get': case 'st_wa.camp_opts': case 'st_wa.camp_preview': case 'st_wa.camp_save': case 'st_wa.camp_ctl': case 'st_wa.camp_retry': case 'st_wa.camp_test': case 'st_wa.camp_cfg_save': case 'st_wa.ln_get': case 'st_wa.ln_plan': case 'st_wa.ln_report': case 'st_wa.ln_cust': case 'st_wa.ln_save': case 'st_wa.ln_resume': case 'st_wa.photo_store': case 'st_wa.photo_upload': case 'st_wa.fu_list': case 'st_wa.fu_send': case 'st_wa.fu_lang': case 'st_wa.fu_cfg_save': case 'st_wa.fu_tpls': case 'st_wa.fu_tpl_seed': case 'st_wa.fu_tpl_submit': case 'st_wa.fu_tpl_sync': { require_once __DIR__ . '/store_wa.php'; sw_handle($pdo, $action); break; }      // Store → WhatsApp inbox (the Store's own number; only the Store team)
         case 'st_disp.get': case 'st_disp.save': case 'st_disp.newkey': case 'st_disp.link': { require_once __DIR__ . '/store_display.php'; sd_handle($pdo, $action); break; }
         case 'st_since.get': { require_once __DIR__ . '/store_since.php'; ss_handle($pdo); break; }      // Store → Since the start (orders, bottles, ml, ₹ by month)
@@ -1059,9 +1059,22 @@ try {
             break;
         }
 
+        case 'st_flyer.check': {          // 🎁 Billing: the flyer code the customer shows (RI-3210)
+            require_auth(); require_once __DIR__ . '/store_flyer.php'; json_response(sfl_check($pdo, (string)(json_input()['code'] ?? '')));
+            break;
+        }
+        case 'st_flyer.info': {           // 🎁 the WhatsApp link for the counter QR + counts
+            require_auth(); require_once __DIR__ . '/store_flyer.php'; if (!function_exists('sw_number')) require_once __DIR__ . '/store_wa.php';
+            $num = sw_number($pdo); $ph = $num ? preg_replace('/\D/', '', (string)($num['display'] ?? '')) : ''; if (strlen($ph) === 10) $ph = '91' . $ph;
+            json_response(['phone' => $ph, 'link' => $ph !== '' ? 'https://wa.me/' . $ph . '?text=' . rawurlencode('FREE20') : '', 'counts' => sfl_counts($pdo), 'days' => sfl_days($pdo)]);
+            break;
+        }
         case 'st_bill.create': {
             $auth = require_auth();
             $in = json_input();
+            // 🎁 a flyer code: ONE 20 ml bottle, ₹0, the customer from the code
+            $flyer = null; if (trim((string)($in['flyer_code'] ?? '')) !== '') { require_once __DIR__ . '/store_flyer.php'; $fc = sfl_check($pdo, (string)$in['flyer_code']); if (empty($fc['ok'])) json_response(['error' => $fc['error']], 400); $flyer = $fc['claim'];
+                if (trim((string)($in['customer_name'] ?? '')) === '' && empty($in['people'])) { $in['customer_name'] = $flyer['name']; $in['customer_phone'] = $flyer['phone']; } }
             $empId = (int)($in['emp_id'] ?? 0);
             $en = $pdo->prepare("SELECT full_name FROM employees WHERE employee_id = ? AND status != 'ex'");
             $en->execute([$empId]);
@@ -1076,7 +1089,8 @@ try {
                 if (count($people) >= 8) break; if (!is_array($x)) continue;
                 $people[] = ['name' => mb_substr(trim((string)($x['name'] ?? '')), 0, 120), 'phone' => st_phone_clean($x['phone'] ?? ''), 'raw' => trim((string)($x['phone'] ?? '')), 'declined' => empty($x['declined']) ? 0 : 1, 'reason' => mb_substr(trim((string)($x['reason'] ?? '')), 0, 60), 'bday' => (preg_match('/^(\d\d)-(\d\d)$/', (string)($x['bday'] ?? ''), $bm) && checkdate((int)$bm[1], (int)$bm[2], 2000)) ? $bm[0] : ''];
             }
-            if (!$people && ($name !== '' || $phone !== '')) $people[] = ['name' => $name, 'phone' => st_phone_clean($phone), 'raw' => $phone, 'declined' => 0, 'reason' => '', 'bday' => ''];      // an older screen sends one customer the old way
+            if (!$people && ($name !== '' || $phone !== '')) $people[] = ['name' => $name, 'phone' => st_phone_clean($phone), 'raw' => $phone, 'declined' => 0, 'reason' => '', 'bday' => ''];
+            if ($flyer && !array_filter($people, fn($pp) => (string)($pp['phone'] ?? '') !== '')) $people = [['name' => $flyer['name'], 'phone' => st_phone_clean($flyer['phone']), 'raw' => $flyer['phone'], 'declined' => 0, 'reason' => '', 'bday' => '']];      // 🎁 the flyer customer (the code's WhatsApp number)      // an older screen sends one customer the old way
             $seen = [];
             foreach ($people as $i => $pp) {
                 if ($pp['declined']) continue;
@@ -1141,14 +1155,22 @@ try {
             if ($t['sale_bottles'] < 1 && !$hasX) { $pdo->rollBack(); json_response(['error' => 'A bill needs at least one bottle for sale (testers alone cannot be billed).'], 400); }
 
             // PRICE: from the chart by TOTAL ml (+ shower gel / attar pieces: their own chart or the combo row). The cashier picks a chart column; a manager may type a price instead.
+            if ($flyer) {
+                $saleB = array_values(array_filter($found, fn($b) => (string)($b['kind'] ?? 'sale') !== 'tester'));
+                $fml = (int)($flyer['ml'] ?? 20); $fwhat = ($flyer['kind'] ?? '') === 'review' ? 'A Google review code' : 'A flyer code';
+                if (count($found) !== 1 || count($saleB) !== 1 || (int)$saleB[0]['ml'] !== $fml || $hasX || $chainCode !== '' || !empty($giftWant)) { $pdo->rollBack(); json_response(['error' => $fwhat . ' gives ONE ' . $fml . ' ml bottle only: scan just one ' . $fml . ' ml (nothing else on this bill).'], 400); }
+                $in['price_col'] = null; $in['custom_price'] = 0; $in['pay_mode'] = 'cash';
+            }
             $q = st_xquote($pdo, $t['total_ml'], $xGel, $xAtt, $empId, array_values($found));
+            if ($flyer) { $in['price_col'] = (isset($q['columns'][0]) ? 0 : null); }
             $col = isset($in['price_col']) && $in['price_col'] !== '' && $in['price_col'] !== null ? (int)$in['price_col'] : null;
             $list = 0.0;
             if ($col !== null && isset($q['columns'][$col])) $list = (float)$q['columns'][$col]['price'];
             elseif ((float)($in['custom_price'] ?? 0) > 0) {
                 if (!user_can($auth, 'rs_manage')) { $pdo->rollBack(); json_response(['error' => 'Pick a price from the chart. Only a manager can type a different price.'], 403); }
                 $list = round((float)$in['custom_price'], 2); $col = null;
-            } else { $pdo->rollBack(); json_response(['error' => $q['in_chart'] ? 'Pick a price column.' : ('The price chart has no row for ' . $t['total_ml'] . ' ml — a manager must type the price.')], 400); }
+            } elseif (!$flyer) { $pdo->rollBack(); json_response(['error' => $q['in_chart'] ? 'Pick a price column.' : ('The price chart has no row for ' . $t['total_ml'] . ' ml — a manager must type the price.')], 400); }
+            if ($flyer) { if (!isset($q['columns'][0])) { $list = 0.0; $col = null; } $discount = $list; $payMode = 'cash'; }      // 🎁 the flyer gift: the bottle's price shows, all of it is the discount
             if ($discount > $list) $discount = $list;
             $total = round($list - $discount, 2);
             $xAll = 0; $xG = 0.0; $xA = 0.0;      // 🧴 how much of the bill is shower gel / attar (for the commission): all of it (one kind alone / combo) or its parts
@@ -1192,6 +1214,7 @@ try {
             if ($hasX) $pdo->prepare("UPDATE st_bills SET gel_pcs = ?, attar_pcs = ?, x_all = ?, x_gel_amt = ?, x_attar_amt = ? WHERE bill_id = ?")->execute([$xGel, $xAtt, $xAll, $xG, $xA, $billId]);
             if ($xRows) { $xs = $pdo->prepare("UPDATE st_xpieces SET status = 'sold', sold_at = ?, bill_id = ? WHERE piece_id = ? AND status = 'stock'");
                 foreach ($xRows as $r) { $xs->execute([date('Y-m-d H:i:s'), $billId, (int)$r['piece_id']]); if ($xs->rowCount() !== 1) { $pdo->rollBack(); json_response(['error' => $r['name'] . ' (' . $r['code'] . ') was just sold on another bill.'], 409); } } }
+            if ($flyer) { $fu = $pdo->prepare("UPDATE " . (($flyer['kind'] ?? '') === 'review' ? 'st_review_code' : 'st_flyer_claim') . " SET status = 'used', used_at = ?, bill_id = ? WHERE id = ? AND status = 'open'"); $fu->execute([date('Y-m-d H:i:s'), $billId, (int)$flyer['id']]); if ($fu->rowCount() !== 1) { $pdo->rollBack(); json_response(['error' => 'This code was just used on another bill.'], 409); } }
             $billNo = 'ST-' . str_pad((string)$billId, 6, '0', STR_PAD_LEFT);
             $pdo->prepare("UPDATE st_bills SET bill_no = ? WHERE bill_id = ?")->execute([$billNo, $billId]);
             $srcKey = (string)($in['source'] ?? ''); if (!isset(ST_SOURCES[$srcKey])) $srcKey = '';      // where the customer came from (optional)
@@ -1387,8 +1410,10 @@ try {
         case 'st_bill.list': {
             require_auth();
             $d = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? $_GET['date'] : st_day();
-            $st = $pdo->prepare("SELECT bill_id, bill_no, created_at, emp_name, helper_emp_name, customer_name, total_ml, bottles, testers, total, order_code, pay_mode, cash_amt, online_amt, status, chain_name, chain_amt, inv_no, inv_token, inv_err FROM st_bills WHERE biz_date = ? ORDER BY bill_id DESC");
-            $st->execute([$d]);
+            st_ret_cols($pdo);
+            $cols = "bill_id, bill_no, created_at, emp_name, helper_emp_name, customer_name, total_ml, bottles, testers, total, order_code, pay_mode, cash_amt, online_amt, status, chain_name, chain_amt, inv_no, inv_token, inv_err";
+            try { $st = $pdo->prepare("SELECT $cols, refund_amt, refund_mode, cancel_reason, cancel_by, cancel_at FROM st_bills WHERE biz_date = ? ORDER BY bill_id DESC"); $st->execute([$d]); }
+            catch (Throwable $e) { $st = $pdo->prepare("SELECT $cols FROM st_bills WHERE biz_date = ? ORDER BY bill_id DESC"); $st->execute([$d]); }      // the refund columns not made yet: the list still works
             $rows = $st->fetchAll();
             $sum = 0.0; $ml = 0;
             foreach ($rows as &$r) { $r['bill_id'] = (int)$r['bill_id']; $r['total'] = (float)$r['total']; $r['total_ml'] = (int)$r['total_ml']; if ($r['status'] === 'ok') { $sum += $r['total']; $ml += $r['total_ml']; } }
@@ -1401,7 +1426,8 @@ try {
                 unset($x);
             }
             unset($r);
-            $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); foreach ($rows as &$r) $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; unset($r);
+            $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); $rt = st_returning_ok($pdo);
+            foreach ($rows as &$r) { $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; if (isset($rt[(int)$r['bill_id']])) $r['proof_returning'] = (int)$rt[(int)$r['bill_id']]; } unset($r);      // ↺ already saved + in the community on an earlier bill
             $ff = st_follow_from($pdo);
             json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
             break;
@@ -1676,21 +1702,74 @@ try {
             break;
         }
 
+        // ↩ CANCEL / RETURN (owner 30 Nov): from the bills list, one box. Every bottle: came back FULL (back into sale stock) or HALF used (into the tester stock).
+        //   all bottles → the whole bill is cancelled; some → only those come back, the bill's amount and ml go down, so the commission goes down by itself.
+        //   The refund (cash / UPI / none), the reason, who and when are written on the bill.
+        case 'st_bill.items': {
+            require_auth(); $id = (int)($_GET['bill_id'] ?? 0);
+            $q = $pdo->prepare("SELECT b.bottle_id, b.code, b.ml, b.kind, COALESCE(p.title, '') title FROM st_bottles b LEFT JOIN st_products p ON p.product_id = b.product_id WHERE b.bill_id = ? ORDER BY b.bottle_id"); $q->execute([$id]);
+            $h = $pdo->prepare("SELECT total, total_ml, chain_amt, status, pay_mode, cash_amt, online_amt FROM st_bills WHERE bill_id = ?"); $h->execute([$id]); $bill = $h->fetch();
+            if (!$bill) json_response(['error' => 'Bill not found.'], 404);
+            $x = 0; try { $c = $pdo->prepare("SELECT COUNT(*) FROM st_xpieces WHERE bill_id = ?"); $c->execute([$id]); $x = (int)$c->fetchColumn(); } catch (Throwable $e) { }
+            $g = 0; try { $c = $pdo->prepare("SELECT gel_pcs + attar_pcs FROM st_bills WHERE bill_id = ?"); $c->execute([$id]); $g = (int)$c->fetchColumn(); } catch (Throwable $e) { }
+            $rows = array_map(fn($r) => ['bottle_id' => (int)$r['bottle_id'], 'code' => (string)$r['code'], 'ml' => (int)$r['ml'], 'kind' => (string)$r['kind'], 'title' => (string)$r['title']], $q->fetchAll());
+            json_response(['bottles' => $rows, 'total' => (float)$bill['total'], 'total_ml' => (int)$bill['total_ml'], 'status' => (string)$bill['status'], 'pay_mode' => (string)$bill['pay_mode'],
+                'can_part' => (float)$bill['chain_amt'] <= 0 && !$x && !$g]);      // a bill with a chain / shower gel / attar: only the whole bill can be cancelled
+            break;
+        }
         case 'st_bill.void': {
             $auth = require_auth();
             require_role(['Admin', 'HR'], $auth);
-            $id = (int)(json_input()['bill_id'] ?? 0);
+            $in = json_input(); $id = (int)($in['bill_id'] ?? 0);
+            $mode = in_array((string)($in['refund_mode'] ?? ''), ['cash', 'upi', 'none'], true) ? (string)$in['refund_mode'] : 'none'; $why = mb_substr(trim((string)($in['reason'] ?? '')), 0, 160);
+            $half = array_flip(array_map('intval', (array)($in['half'] ?? [])));      // bottles that came back half used → tester stock
+            $who = (string)($auth['full_name'] ?? $auth['username'] ?? '');
+            st_ret_cols($pdo);
             $pdo->beginTransaction();
-            $b = $pdo->prepare("SELECT status, inv_id, inv_no, bill_no FROM st_bills WHERE bill_id = ? FOR UPDATE"); $b->execute([$id]);
+            $b = $pdo->prepare("SELECT status, inv_id, inv_no, bill_no, total FROM st_bills WHERE bill_id = ? FOR UPDATE"); $b->execute([$id]);
             $row = $b->fetch(); $s = $row ? $row['status'] : '';
             if ($s !== 'ok') { $pdo->rollBack(); json_response(['error' => 'That bill is not open to cancel.'], 409); }
-            $pdo->prepare("UPDATE st_bills SET status = 'void' WHERE bill_id = ?")->execute([$id]);
-            $pdo->prepare("UPDATE st_bottles SET status = 'stock', sold_at = NULL, bill_id = NULL WHERE bill_id = ?")->execute([$id]);
+            $refund = $mode === 'none' ? 0.0 : round(max(0, min((float)$row['total'], isset($in['refund']) ? (float)$in['refund'] : (float)$row['total'])), 2);
+            $pdo->prepare("UPDATE st_bills SET status = 'void', refund_amt = ?, refund_mode = ?, cancel_reason = ?, cancel_by = ?, cancel_at = ? WHERE bill_id = ?")->execute([$refund, $mode, $why, $who, date('Y-m-d H:i:s'), $id]);
+            $bq = $pdo->prepare("SELECT bottle_id, ml FROM st_bottles WHERE bill_id = ?"); $bq->execute([$id]); $nHalf = 0;
+            foreach ($bq->fetchAll() as $bt) { $h = isset($half[(int)$bt['bottle_id']]); if ($h) $nHalf++;
+                $pdo->prepare("UPDATE st_bottles SET status = 'stock', sold_at = NULL, bill_id = NULL" . ($h ? ", kind = 'tester'" : '') . " WHERE bottle_id = ?")->execute([(int)$bt['bottle_id']]); }
             $pdo->prepare("UPDATE st_chain_pieces SET status = 'stock', sold_at = NULL, bill_id = NULL WHERE bill_id = ?")->execute([$id]);      // the chain piece goes back to stock
             try { $pdo->prepare("UPDATE st_xpieces SET status = 'stock', sold_at = NULL, bill_id = NULL WHERE bill_id = ?")->execute([$id]); } catch (Throwable $e) { }      // 🏷 gel / attar pieces too
+            $pdo->prepare("INSERT INTO st_bill_returns (bill_id, kind, bottle_id, ml, refund, mode, cond, reason, by_name, created_at) VALUES (?, 'bill', 0, 0, ?, ?, ?, ?, ?, ?)")->execute([$id, $refund, $mode, $nHalf ? 'half:' . $nHalf : 'full', $why, $who, date('Y-m-d H:i:s')]);
             $pdo->commit();
             if ((int)$row['inv_id'] > 0) st_chain_invoice_cancel($pdo, (int)$row['inv_id'], (string)$row['bill_no']);      // the invoice keeps its number and is marked CANCELLED
-            json_response(['ok' => true, 'message' => 'Bill cancelled. Its bottles' . ((int)$row['inv_id'] > 0 ? ' and chain are' : ' are') . ' back in stock and the sale no longer counts.' . ((int)$row['inv_id'] > 0 ? ' GST invoice ' . $row['inv_no'] . ' is kept and marked CANCELLED.' : '')]);
+            json_response(['ok' => true, 'message' => 'Bill ' . $row['bill_no'] . ' cancelled' . ($refund > 0 ? ' · ₹' . number_format($refund) . ' refunded by ' . strtoupper($mode) : '') . '. Bottles are back' . ($nHalf ? ' (' . $nHalf . ' half used → tester stock)' : ' in stock') . '; the sale and its commission no longer count.' . ((int)$row['inv_id'] > 0 ? ' GST invoice ' . $row['inv_no'] . ' is kept and marked CANCELLED.' : '')]);
+            break;
+        }
+        case 'st_bill.return_one': {      // one (or a few) bottles of a bill came back: the bill stays, its amount + ml go down
+            $auth = require_auth(); require_role(['Admin', 'HR'], $auth);
+            $in = json_input(); $id = (int)($in['bill_id'] ?? 0); $bid = (int)($in['bottle_id'] ?? 0); $half = !empty($in['half']);
+            $mode = in_array((string)($in['refund_mode'] ?? ''), ['cash', 'upi', 'none'], true) ? (string)$in['refund_mode'] : 'none'; $why = mb_substr(trim((string)($in['reason'] ?? '')), 0, 160);
+            $who = (string)($auth['full_name'] ?? $auth['username'] ?? '');
+            st_ret_cols($pdo);
+            $pdo->beginTransaction();
+            $b = $pdo->prepare("SELECT * FROM st_bills WHERE bill_id = ? FOR UPDATE"); $b->execute([$id]); $bill = $b->fetch();
+            if (!$bill || $bill['status'] !== 'ok') { $pdo->rollBack(); json_response(['error' => 'That bill is not open.'], 409); }
+            $q = $pdo->prepare("SELECT bottle_id, ml, kind FROM st_bottles WHERE bill_id = ? AND bottle_id = ? FOR UPDATE"); $q->execute([$id, $bid]); $bt = $q->fetch();
+            if (!$bt) { $pdo->rollBack(); json_response(['error' => 'That bottle is not on this bill.'], 404); }
+            $gx = 0; try { $gx = (int)($bill['gel_pcs'] ?? 0) + (int)($bill['attar_pcs'] ?? 0); } catch (Throwable $e) { }
+            if ((float)$bill['chain_amt'] > 0 || $gx > 0) { $pdo->rollBack(); json_response(['error' => 'A bill with a chain / shower gel / attar can only be cancelled as a whole.'], 400); }
+            $n = $pdo->prepare("SELECT COUNT(*) FROM st_bottles WHERE bill_id = ?"); $n->execute([$id]);
+            if ((int)$n->fetchColumn() < 2) { $pdo->rollBack(); json_response(['error' => 'It is the only bottle on the bill: cancel the whole bill instead.'], 400); }
+            $ml = (string)$bt['kind'] === 'tester' ? 0 : (int)$bt['ml']; $tml = max(1, (int)$bill['total_ml']);
+            $def = $ml > 0 ? round((float)$bill['total'] * $ml / $tml, 2) : 0.0;      // its share of the bill by ml
+            $refund = $mode === 'none' ? 0.0 : round(max(0, min((float)$bill['total'], isset($in['refund']) && $in['refund'] !== '' ? (float)$in['refund'] : $def)), 2);
+            $cut = $mode === 'none' ? $def : $refund;      // the amount the bill goes down by
+            $nt = max(0, round((float)$bill['total'] - $cut, 2));
+            $cash = (float)$bill['cash_amt']; $onl = (float)$bill['online_amt'];
+            if ($mode === 'upi') { $d = min($onl, $cut); $onl -= $d; $cash = max(0, $cash - ($cut - $d)); } else { $d = min($cash, $cut); $cash -= $d; $onl = max(0, $onl - ($cut - $d)); }
+            $pdo->prepare("UPDATE st_bills SET total = ?, total_ml = GREATEST(0, total_ml - ?), bottles = GREATEST(0, bottles - ?), testers = GREATEST(0, testers - ?), cash_amt = ?, online_amt = ?, refund_amt = refund_amt + ? WHERE bill_id = ?")
+                ->execute([$nt, $ml, (string)$bt['kind'] === 'tester' ? 0 : 1, (string)$bt['kind'] === 'tester' ? 1 : 0, round($cash, 2), round($onl, 2), $refund, $id]);
+            $pdo->prepare("UPDATE st_bottles SET status = 'stock', sold_at = NULL, bill_id = NULL" . ($half ? ", kind = 'tester'" : '') . " WHERE bottle_id = ?")->execute([$bid]);
+            $pdo->prepare("INSERT INTO st_bill_returns (bill_id, kind, bottle_id, ml, refund, mode, cond, reason, by_name, created_at) VALUES (?, 'bottle', ?, ?, ?, ?, ?, ?, ?, ?)")->execute([$id, $bid, (int)$bt['ml'], $refund, $mode, $half ? 'half' : 'full', $why, $who, date('Y-m-d H:i:s')]);
+            $pdo->commit();
+            json_response(['ok' => true, 'total' => $nt, 'message' => 'Bottle back' . ($half ? ' (half used → tester stock)' : ' in stock') . ($refund > 0 ? ' · ₹' . number_format($refund) . ' refunded by ' . strtoupper($mode) : '') . ' · the bill is now ₹' . number_format($nt) . ' and the commission follows it.']);
             break;
         }
 

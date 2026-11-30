@@ -118,11 +118,18 @@
     $('setIn').innerHTML = `<div class="row"><div><label>Send messages automatically</label><select id="sOn"><option value="0" ${CFG.on ? '' : 'selected'}>OFF</option><option value="1" ${CFG.on ? 'selected' : ''}>ON</option></select></div>
       <div><label>Start from (only orders delivered on/after this date get a message)</label><input id="sSt" type="date" value="${esc(CFG.start || '')}"></div><div><label>Thank-you after the first screenshot</label><select id="sAT"><option value="0" ${CFG.auto_thanks ? '' : 'selected'}>I send it (one tap)</option><option value="1" ${CFG.auto_thanks ? 'selected' : ''}>Automatic</option></select></div>
       <div><label>Feedback message after (days from delivery)</label><input id="sW" type="number" min="1" max="30" value="${CFG.wait}" style="width:80px"></div><div><label>Follow-up after (days, if no reply)</label><input id="sF" type="number" min="1" max="30" value="${CFG.fu}" style="width:80px"></div></div>
-      <div class="row" style="margin-top:8px"><div><label>Feedback message (approved by Meta, with only the name as a blank)</label><select id="sT"><option value="0">— pick —</option></select></div><div><label>Follow-up message</label><select id="sT2"><option value="0">— none —</option></select></div></div>
+      <div class="row" style="margin-top:8px"><div><label>Feedback message (approved by Meta, with only the name as a blank)</label><select id="sT"><option value="0">— pick —</option></select><div id="sTw" class="sm" style="color:#b91c1c;max-width:420px"></div></div><div><label>Follow-up message</label><select id="sT2"><option value="0">— none —</option></select></div></div>
       <div class="row" style="margin-top:8px"><div style="flex:1;min-width:240px"><label>Places where feedback counts (one per line)</label><textarea id="sP" rows="3" style="width:100%">${esc(CFG.places.join('\n'))}</textarea></div><div><label>Reward</label><input id="sR" value="${esc(CFG.reward)}"></div></div>
       <div class="row" style="margin-top:8px"><div class="sm" style="flex:1"><button class="btn gh" id="sTh" type="button">💛 Thank-you messages</button> <button class="btn gh" id="sQr" type="button">🔘 Button answers</button><br>Review links (Google, Instagram …) are made in the order panel: <b>＋ Add / manage links</b>.</div><button class="btn g2" id="sSave" type="button">Save settings</button></div>
       <div class="sm" style="margin-top:6px">Messages go only between 10 AM and 8 PM, at most a few per minute, and never to a customer who said Stop. A message must first be approved by Meta (Campaigns → Messages).</div>`;
-    const fill = (tpls) => { const mk = (sel, cur) => { const e = $(sel); (tpls || []).forEach((t) => { const o = document.createElement('option'); o.value = t.id; o.textContent = t.name + (t.category ? ' · ' + t.category : ''); if (+t.id === +cur) o.selected = true; e.appendChild(o); }); }; mk('sT', CFG.tpl); mk('sT2', CFG.tpl_fu); };
+    const isMk = (t) => /market/i.test(String(t.category || ''));
+    const fill = (tpls) => {
+      const list = (tpls || []).slice().sort((x, y) => (isMk(x) ? 1 : 0) - (isMk(y) ? 1 : 0));   // Utility first: the feedback message should be a Utility one
+      const mk = (sel, cur) => { const e = $(sel); list.forEach((t) => { const o = document.createElement('option'); o.value = t.id; o.textContent = (isMk(t) ? '⚠ ' : '✅ ') + t.name + (t.category ? ' · ' + t.category : ''); if (+t.id === +cur) o.selected = true; e.appendChild(o); }); };
+      mk('sT', CFG.tpl); mk('sT2', CFG.tpl_fu);
+      const warn = () => { const t = list.find((x) => +x.id === +$('sT').value); $('sTw').textContent = t && isMk(t) ? '⚠ This is a MARKETING message: it costs more and Meta often holds it for customers who got offers (code 131049). Pick a ✅ Utility feedback message.' : ''; };
+      $('sT').onchange = warn; warn();
+    };
     if (tplList) fill(tplList); else api.get('wa.camp_templates').then((t) => { tplList = ((t || {}).templates || []).filter((x) => (Array.isArray(x.vars) ? x.vars.length : (+x.vars || 0)) <= 1); fill(tplList); }).catch(() => { $('setIn').insertAdjacentHTML('beforeend', '<div class="sm" style="color:#b91c1c">Could not read your messages.</div>'); });
     $('sTh').onclick = manageThanks; $('sQr').onclick = manageQr;
     $('sSave').onclick = async () => {
@@ -355,12 +362,15 @@
   function delTest() { const o = sel; if (!confirm('Delete the test ' + o + ' with its screenshots and history?')) return; api.post('fb.test_delete', { order: o }).then(() => { sel = ''; $('side').innerHTML = '<div class="sm">Pick an order.</div>'; say('Test deleted'); load(); }).catch((e) => say(e.message, true)); }
   $('testBtn').onclick = () => {
     modal(`<h3>🧪 Test with a customer</h3><div class="sm">Pick one customer (your own number is best). A TEST order is made and the feedback message is sent to that number now. Nothing automatic is ever sent for a test.</div>
-      <label>Customer mobile number</label><input id="tp" inputmode="numeric" placeholder="10-digit number"><label>Name (used in the message)</label><input id="tn" placeholder="e.g. Mehul">
+      <label>Customer mobile number <span class="sm">(remembered on this device)</span></label><input id="tp" inputmode="numeric" placeholder="10-digit number"><label>Name (used in the message)</label><input id="tn" placeholder="e.g. Mehul">
       <div class="sm" style="margin-top:6px">The message that goes: the approved feedback message you picked in ⚙ Settings. Then reply to it from that phone, send a screenshot, and watch this page: it shows Seen, Replied and the screenshot on the TEST order.</div>
       <div class="acts"><button class="btn g2" id="tgo">Create test &amp; send the message</button><button class="btn gh" id="tno">Cancel</button></div>`);
     $('tno').onclick = closeM;
+    try { $('tp').value = localStorage.getItem('fb_test_ph') || ''; $('tn').value = localStorage.getItem('fb_test_nm') || ''; } catch (e) { }   // 📲 the last test number of this device: one tap next time
+    if ($('tp').value) $('tgo').textContent = '📲 Send the test to ' + $('tp').value;
     $('tgo').onclick = async () => {
       const b = $('tgo'); b.disabled = true; let o = '';
+      try { localStorage.setItem('fb_test_ph', $('tp').value.trim()); localStorage.setItem('fb_test_nm', $('tn').value.trim()); } catch (e) { }
       try { const r = await api.post('fb.test_add', { phone: $('tp').value, name: $('tn').value }); o = r.order; await api.post('fb.send_now', { order: o }); closeM(); sel = o; say('Test message sent to ' + $('tp').value); chatRefresh(); load(); }
       catch (e) { if (o) { closeM(); sel = o; load(); } say(e.message + (o ? ' (the TEST order was made: fix it, then press "Send message now")' : ''), true); b.disabled = false; }
     };

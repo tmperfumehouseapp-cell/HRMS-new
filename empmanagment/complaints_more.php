@@ -152,6 +152,27 @@ function cx2_guess($text) {
  *  Runs from the tick and when someone opens the board / sees the badge (at most every 2 minutes), so it works even when the background job is not running. */
 /** The system never raises a complaint by itself (owner, 22 Nov 2026: "only the sales person raises it, by hand, after reading the customer's message"). One switch for every automatic way. */
 function cx_auto_raise_allowed(): bool { return false; }
+/** owner 29 Nov 2026: "the customers who answered our experience question badly (Kharab / Could be better / Thoda alag ...) must be raised as a complaint and go to Complaints". Narrow and explicit: only a NEGATIVE answer to OUR feedback / experience message (sent in the last 48 hours) opens a ticket nobody owns yet (a person takes it; nothing is sent to the customer). Every other chat is still raised by hand only. Off: cx fb_auto = 0. */
+function cx2_fb_negative(PDO $pdo, $force = false) {
+    if (cx_cfg($pdo, 'fb_auto') === '0') return 0;
+    if (!$force && (int)cx_state_get($pdo, 'fb_neg_at', '0') > time() - 120) return 0; cx_state_put($pdo, 'fb_neg_at', (string)time());
+    $neg = '/(kharab|kharaab|ghatiya|bekar|bakwas|bad\b|worst|poor|not good|not satisf|disappoint|could be better|thoda alag|aur behtar|pasand nahi|not (happy|liked)|\b[12]\s*[-–]\s*(kharab|bad|poor)|\b1\b.*kharab)/iu';
+    $fbq = '/(kaisa lag|kaisi lag|experience|feedback|how was|rate us|rating|kitni der tak tikti|share your)/iu';
+    try { $q = $pdo->prepare("SELECT id, phone, body, ts FROM wa_messages WHERE dir = 'in' AND mtype IN ('text','button','interactive') AND body <> '' AND ts >= ? ORDER BY id DESC LIMIT 600"); $q->execute([date('Y-m-d H:i:s', time() - 3 * 3600)]); $rows = $q->fetchAll(); } catch (PDOException $e) { return 0; }
+    if (!$rows) return 0;
+    $done = json_decode((string)cx_state_get($pdo, 'fb_neg_done', '{}'), true); if (!is_array($done)) $done = []; $made = 0; $mg = cx_manager_ids($pdo); $P = cx_problems();
+    foreach ($rows as $r) {
+        if ($made >= 12) break; $key = (string)$r['phone']; $txt = trim((string)$r['body']); if ($key === '' || isset($done[$key]) || mb_strlen($txt) > 160 || !preg_match($neg, $txt)) continue;
+        try { $o = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? AND ts >= ? ORDER BY id DESC LIMIT 1"); $o->execute([$key, (int)$r['id'], date('Y-m-d H:i:s', strtotime((string)$r['ts']) - 48 * 3600)]); $ob = (string)$o->fetchColumn(); } catch (PDOException $e) { continue; }
+        if ($ob === '' || !preg_match($fbq, $ob)) continue;   // only an answer to OUR feedback / experience message
+        $done[$key] = (int)$r['id']; if (cx2_find_open($pdo, $key, '')) continue;
+        $sum = 'The customer answered our feedback question: "' . cx_short($txt, 120) . '" (raised by the system: a bad experience).';
+        $a = cx_raise($pdo, [], ['emp' => 0, 'admin' => false, 'mgr' => false, 'team' => true, 'desks' => []], ['problem' => isset($P['notliked']) ? 'notliked' : 'other', 'source' => 'whatsapp', 'phone' => $key, 'name' => '', 'summary' => $sum, 'urgency' => 'normal', 'auto' => 1]);
+        if ($a[0] && empty($a[3]['existing'])) { $made++; cx_ev($pdo, (int)$a[3]['id'], 0, 'note', 'The customer gave a bad answer to our experience / feedback message, so the ticket was opened for the team (owner order, 29 Nov). Take it to answer the customer (nothing was sent to them).'); try { cx_notify($pdo, array_merge(cx_desk_people($pdo, $P['notliked'][2] ?? 'care'), $mg), '😟 Bad experience answer · ' . cx_code($a[3]['id']), cx_short($txt, 100), (int)$a[3]['id']); } catch (Throwable $e) { } }
+    }
+    if (count($done) > 600) $done = array_slice($done, -600, null, true); cx_state_put($pdo, 'fb_neg_done', json_encode($done));
+    return $made;
+}
 function cx2_wa_tagged(PDO $pdo, $force = false) {
     if (!cx_auto_raise_allowed() || cx_cfg($pdo, 'auto_detect') !== '1') return 0;
     if (!$force && (int)cx_state_get($pdo, 'wa_tag_at', '0') > time() - 120) return 0; cx_state_put($pdo, 'wa_tag_at', (string)time());
@@ -762,6 +783,7 @@ function cx2_tick(PDO $pdo, $now) {
         $nf = $pdo->query("SELECT id FROM cx_cases WHERE flag_at IS NULL ORDER BY id DESC LIMIT 15")->fetchAll(); foreach ($nf as $x) { cx2_flag($pdo, (int)$x['id'], false, true); $res['flag']++; }
         if (function_exists('b2_ai_on') && b2_ai_on()) { $q = $pdo->prepare("SELECT id FROM cx_cases WHERE status IN ('open','reopened') AND flag_ai = 0 AND raised_at >= ? ORDER BY id DESC LIMIT 3"); $q->execute([date('Y-m-d', $now - 3 * 86400)]); foreach ($q->fetchAll() as $x) { cx2_flag($pdo, (int)$x['id'], true, true); $res['flag']++; } }
         try { $res['wa_tag'] = cx2_wa_tagged($pdo, true); } catch (Throwable $e) { }   // 6a) chats Claude tagged "Complaint" in WhatsApp
+        try { $res['fb_neg'] = cx2_fb_negative($pdo); } catch (Throwable $e) { }   // 6a2) a bad answer to our experience message (owner 29 Nov)
         // 6) WhatsApp messages that clearly describe a problem of a real customer → a ticket nobody owns yet (a person takes it; nothing is sent to the customer)
         if (cx_auto_raise_allowed() && cx_cfg($pdo, 'auto_detect') === '1' && function_exists('wa_contact')) {
             $last = (int)cx_state_get($pdo, 'auto_last_msg', '0'); $mx = (int)$pdo->query("SELECT COALESCE(MAX(id),0) FROM wa_messages")->fetchColumn();

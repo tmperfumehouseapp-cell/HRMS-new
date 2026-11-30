@@ -1,0 +1,53 @@
+# READ-ONLY: the state of one family of messages by the start of their name (e.g. tmph_clr_): in our library, approved / pending / rejected on each WhatsApp account,
+# how many each module sent today, and the log lines about them. Changes nothing.
+name: Message family status (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      prefix:
+        description: 'Start of the template names, e.g. tmph_clr_'
+        required: true
+        default: 'tmph_clr_'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Status (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          PFX: ${{ github.event.inputs.prefix }}
+        run: |
+          X=$(printf '%s' "$PFX" | tr -cd 'a-z0-9_')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$X" <<'REMOTE' || true
+          P="$1"; X="$2"
+          cat > /tmp/tp_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata"); $px = $argv[2];
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $set = function ($k) use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "(not set)" : $v; } catch (Throwable $e) { return "n/a"; } };
+          echo "now " . date("Y-m-d H:i") . " · wa_clr_on=" . $set("wa_clr_on") . " · wa_clr_until=" . $set("wa_clr_until") . " · wa_ordpack=" . $set("wa_ordpack") . " · last pack round " . date("H:i:s", (int)$set("wa_ordpack_at")) . "\n";
+          $like = str_replace("_", "\\_", $px) . "%";
+          $q = $d->prepare("SELECT id, name, category, created_at FROM wa_templates WHERE name LIKE ? ORDER BY name"); $q->execute([$like]); $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+          echo "\n--- in our library: " . count($rows) . " ---\n";
+          $today = date("Y-m-d 00:00:00");
+          foreach ($rows as $r) { $id = (int)$r["id"]; $st = [];
+            try { $w = $d->prepare("SELECT waba_id, status, LEFT(COALESCE(reason, ''), 90) reason FROM wa_tpl_waba WHERE tpl_id = ?"); $w->execute([$id]); foreach ($w->fetchAll(PDO::FETCH_ASSOC) as $x) $st[] = "..." . substr($x["waba_id"], -4) . "=" . $x["status"] . ($x["reason"] !== "" ? " (" . $x["reason"] . ")" : ""); } catch (Throwable $e) { $st[] = "n/a"; }
+            $sent = []; foreach (["Cold" => "SELECT COUNT(*) FROM wa_cold_log WHERE tpl_id = ? AND ok = 1 AND at >= ?", "After" => "SELECT COUNT(*) FROM wa_aft_plan WHERE tpl_id = ? AND sent_at >= ?", "Campaign" => "SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.tpl_id = ? AND i.sent_at >= ?"] as $k => $sql) { try { $s = $d->prepare($sql); $s->execute([$id, $today]); $sent[] = "$k " . (int)$s->fetchColumn(); } catch (Throwable $e) { } }
+            echo "  " . $r["name"] . " (#$id, " . $r["category"] . ", made " . $r["created_at"] . ")\n     accounts: " . ($st ? implode(" · ", $st) : "not sent to any account yet") . "\n     sent today: " . implode(" · ", $sent) . "\n"; }
+          echo "\n--- log lines (today) ---\n"; try { $q = $d->prepare("SELECT at, kind, ok, info FROM wa_log WHERE at >= ? AND info LIKE ? ORDER BY id DESC LIMIT 25"); $q->execute([$today, "%" . $px . "%"]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . substr($r["at"], 11) . " " . $r["kind"] . " " . ($r["ok"] ? "ok" : "FAIL") . " " . $r["info"] . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          PHP
+          php /tmp/tp_check.php "$P" "$X"; rm -f /tmp/tp_check.php
+          REMOTE

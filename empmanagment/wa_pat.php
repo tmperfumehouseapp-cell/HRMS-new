@@ -24,6 +24,8 @@ if (!function_exists('wa_pat_topic')) {
             ['order', 'Order / parcel / address', '/order|parcel|delivery|dispatch|shipped|address|tracking|ઓર્ડર|પાર્સલ|ડિલિવરી|સરનામ/u'],
             ['feedback', 'Feedback / check-in', '/feedback|review|how was|how is|liked|hope you|check[- ]in|કેવી|કેવું|ગમ/u'],
         ];
+        /* 🚨 owner 30 Nov 2026 ("why is the stock clearance message not in Order push?"): its words ("no repeat offer", "stock khatam", "20ml", "gift") sent it to Refill / Size / Gift; the clearance is an order push (offer + price + deadline) */
+        if (preg_match('/stock clearance|clearance|no restock|restock nahi|tmph_clr_|open_clr/u', $t)) return ['price', 'Order push (offer · price · combo · deadline)'];
         foreach ($rules as $r) if (preg_match($r[2], $t)) return [$r[0], $r[1]];
         if (preg_match('/\?\s*$/u', trim($body))) return ['question', 'Question (other topic)'];
         return ['general', 'General / other'];

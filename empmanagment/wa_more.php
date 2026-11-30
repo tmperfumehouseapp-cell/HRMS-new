@@ -124,6 +124,7 @@ function wa_auto_assign(PDO $pdo): int
         $cnt->execute([$r['phone'], $r['last_out_at'] ?: '1970-01-01 00:00:00']); $x = $cnt->fetch();
         $due = (int)$r['hot'] === 1 || (int)$x['n'] >= $cfg['after_msgs'] || ($x['t'] && time() - strtotime((string)$x['t']) >= $cfg['after_min'] * 60);
         if (!$due) continue;
+        if (function_exists('wsimp_reserve_check') && wsimp_reserve_check($pdo, (string)$r['phone'])) continue;   // 🔒 Simple orders KEEP trial: the bot keeps this chat
         $pick = null; foreach (wa_people($pdo, (int)$r['last_number_id']) as $p) if (!empty($p['best'])) { $pick = $p; break; }
         if (!$pick) continue;   // nobody is present and free — the chat stays in the unassigned list and the Overview shows it
         wa_assign_to($pdo, (string)$r['phone'], (int)$pick['emp_id'], 0, 'auto'); $n++;
@@ -701,6 +702,7 @@ require_once __DIR__ . '/wa_kflow.php';   // 🔑 Key flows: fixed answers for f
 require_once __DIR__ . '/wa_camp_report.php';   // 📊 campaign report card + learnings of all campaigns + person-vs-bot replies that win orders (wa.camp_report, wa.camp_advice, wa.camp_learn, wa.pvb_run)
 require_once __DIR__ . '/wa_late.php';     // ⏰ late replies: every chat that waits 10+ minutes for its salesperson is marked (wa_late)
 require_once __DIR__ . '/wa_bill.php';     // 💰 Billing & spend: what WhatsApp cost per day / month and what it brought back (wa.bill)
+if (function_exists('wa_simple_ensure')) wa_simple_ensure();   // 🤖 the sales lane's checks BEFORE wq.php: its wq.* actions (Requests, take, assign) answer while it is being included
 require_once __DIR__ . '/wq.php';         // WhatsApp Sales (query types, tags, no-answer flow, board, cut-over adapter): wq.* — BEFORE wa_seg.php
 require_once __DIR__ . '/wq_rescue.php';   // 🛟 Rescue queries: effort-missed queries, a daily rescue team, +2% bonus on won orders (wq.rescue_*) - BEFORE wa_seg.php
 require_once __DIR__ . '/wq_rescue_more.php';   // 🛟 Rescue part 2: ready messages for Meta, AI draft, per-person table, alerts, AI check (wq.rescue_tpl_*, wq.rescue_stats …) - BEFORE wa_seg.php
@@ -720,10 +722,13 @@ require_once __DIR__ . '/wa_drip.php';   // 🔁 7-Day Drip: a pre-made message 
 require_once __DIR__ . '/wa_line.php';   // 🧵 Lineup: the 7-day follow-up by topic (replaces the 7-Day Drip when started; wa.line_*) - AFTER wa_drip.php (uses wd_send), BEFORE wa_seg.php
 require_once __DIR__ . '/wa_after.php';   // 🛍 After-Order plan: delivered customers get a 365-day ladder (care, soft offers, reorder); runs from wa.cron_send
 require_once __DIR__ . '/wso.php';        // 🛒 Website order from a chat: the website's Create order + payment link, sent in the chat (wso.*) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_simple.php')) require_once __DIR__ . '/wa_simple.php';   // 🤖 Simple orders pilot: the bot sends the checkout link itself in simple chats (wa.simple_*) - AFTER wso.php
 require_once __DIR__ . '/wmo.php';        // 🧾 Manual order from a chat: QR / UPI payment first, customer address link, the order lands in Orders + Dispatch (wmo.*) - BEFORE wa_seg.php
 if (is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php';   // 📅 the occasion calendar (functions only; used by Needed photos, the Cold funnel, After-Order, the order pack and the offer)
 if (is_file(__DIR__ . '/wa_needphoto.php')) require_once __DIR__ . '/wa_needphoto.php';   // 📷 Needed photos on top of the Campaigns page (wa.need_photos, wa.need_photo_add) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php';   // 📊 the daily scoreboard (wa.board; step 1 of the 10-day plan, owner 28 Nov): only counts
 if (is_file(__DIR__ . '/wa_ordersrc.php')) require_once __DIR__ . '/wa_ordersrc.php';   // 🧭 where the orders came from: trigger, module, campaign, message per order (wa.order_source) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_clrrep.php')) require_once __DIR__ . '/wa_clrrep.php';   // 🚨 stock clearance report, hour by hour and per salesperson (wa.clr_report)
 require_once __DIR__ . '/wa_seg.php';      // customer journey, stage / value filters, Claude context pack, decisions (wa.seg_*, wa.dec_*) — MUST stay the LAST require: its router runs at include time
 
 // ---------------------------------------------------------------------------------------------------------------- router
@@ -939,8 +944,8 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             $rows = $pdo->query("SELECT * FROM wa_numbers ORDER BY id")->fetchAll(); $by = []; foreach ($rows as $r) $by[(int)$r['id']] = $r; $out = [];
             foreach ($health as $h) {
                 $r = $by[(int)$h['id']] ?? null; if (!$r) continue; $id = (int)$r['id'];
-                $m = null; $mk = 'wa_num7_' . $id; { try { $hit = json_decode((string)setting_get($pdo, $mk, ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 120) $m = ['i' => $hit['i'], 'o' => $hit['o']]; elseif (is_array($hit) && isset($hit['i']) && (int)setting_get($pdo, $mk . '_lk', '0') > time() - 600) $m = ['i' => $hit['i'], 'o' => $hit['o']]; /* another request is already counting: use the last copy */ } catch (Throwable $e) { } }   // ⚡ the 7-day count of a big table: remembered for 2 minutes, one counter at a time (also when the panel refreshes 'live': that refresh is about the number's health, not this 7-day total)
-                if ($m === null) { try { setting_set($pdo, $mk . '_lk', (string)time()); } catch (Throwable $e) { } try { $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(120000) */ SUM(CASE WHEN dir = 'in' THEN 1 ELSE 0 END) AS i, SUM(CASE WHEN dir = 'out' THEN 1 ELSE 0 END) AS o FROM wa_messages WHERE number_id = ? AND ts >= ?"); $q->execute([$id, $week]); $m = $q->fetch(); try { setting_set($pdo, $mk, json_encode(['t' => time(), 'i' => (int)$m['i'], 'o' => (int)$m['o']])); } catch (Throwable $e) { } } catch (Throwable $e) { $m = is_array($hit ?? null) && isset($hit['i']) ? ['i' => $hit['i'], 'o' => $hit['o']] : ['i' => 0, 'o' => 0]; } }   // a count that runs over 2 minutes is stopped; the last copy (or 0) is shown instead of an error
+                $m = null; $mk = 'wa_num7_' . $id; { try { $hit = json_decode((string)setting_get($pdo, $mk, ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 900) $m = ['i' => $hit['i'], 'o' => $hit['o']]; elseif (is_array($hit) && isset($hit['i']) && (int)setting_get($pdo, $mk . '_lk', '0') > time() - 600) $m = ['i' => $hit['i'], 'o' => $hit['o']]; /* another request is already counting: use the last copy */ } catch (Throwable $e) { } }   // ⚡ the 7-day count of a big table: remembered for 2 minutes, one counter at a time (also when the panel refreshes 'live': that refresh is about the number's health, not this 7-day total)
+                if ($m === null) { try { setting_set($pdo, $mk . '_lk', (string)time()); } catch (Throwable $e) { } $q = $pdo->prepare("SELECT SUM(CASE WHEN dir = 'in' THEN 1 ELSE 0 END) AS i, SUM(CASE WHEN dir = 'out' THEN 1 ELSE 0 END) AS o FROM wa_messages WHERE number_id = ? AND ts >= ?"); $q->execute([$id, $week]); $m = $q->fetch(); try { setting_set($pdo, $mk, json_encode(['t' => time(), 'i' => (int)$m['i'], 'o' => (int)$m['o']])); } catch (Throwable $e) { } }
                 $hid = array_values(array_filter(array_map('intval', explode(',', (string)$r['handlers'])))); $c = $caps[$id] ?? ['cap' => 0, 'used' => 0, 'left' => 0, 'why' => '', 'age' => 0];
                 $out[] = ['id' => $id, 'label' => $h['label'], 'raw_label' => (string)$r['label'], 'display' => $h['display'] ?: (string)$r['display'], 'phone_id' => (string)$r['phone_id'], 'waba_id' => wa_waba_of($r), 'verified_name' => $h['verified_name'], 'name_status' => $h['name_status'],
                     'quality' => $h['quality'], 'status' => $h['status'], 'subscribed' => $h['subscribed'], 'error' => $h['error'], 'tier' => $h['tier'], 'tier_api' => $h['tier_api'] ?? null, 'tier_mgr' => $h['tier_mgr'] ?? null, 'level' => $h['level'] ?? 'ok', 'checked_at' => $h['at'] ?? '', 'stale' => !empty($h['stale']),
