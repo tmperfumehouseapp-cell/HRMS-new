@@ -1,0 +1,58 @@
+# READ-ONLY: every salesperson's queries of the sales day split Fresh / Campaign the way the HRMS counts them (wq_qcount_kinds: campaign + community = Campaign,
+# everything else = Fresh; a query with no type uses the chat's source), with the part taken straight from Requests. Names and counts only. Changes nothing.
+name: Queries per salesperson - Fresh vs Campaign (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'From (IST) YYYY-MM-DDTHH:MM; empty = today 10:00'
+        required: false
+        default: ''
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Count (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          S=$(printf '%s' "$SINCE" | tr -cd '0-9T:-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "${S:-x}" <<'REMOTE' || true
+          P="$1"; S="$2"
+          cat > /tmp/qm.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $since = preg_match("/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/", $argv[2]) ? str_replace("T", " ", $argv[2]) . ":00" : (date("G") >= 10 ? date("Y-m-d 10:00:00") : date("Y-m-d 10:00:00", time() - 86400));
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees") as $r) $nm[(int)$r["employee_id"]] = $r["full_name"];
+          $kind = function ($ty, $src) { $ty = (string)$ty; if ($ty === "campaign" || $ty === "community") return "C"; if ($ty === "" && in_array((string)$src, ["campaign", "community"], true)) return "C"; return "F"; };
+          echo "since $since · now " . date("Y-m-d H:i") . "\n";
+          $P = []; $T = ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0, "raw" => []];
+          $q = $d->prepare("SELECT q.id, q.phone, q.emp_id, COALESCE(t.type, '') ty, COALESCE(c.source, '') src FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wa_contacts c ON c.phone = q.phone WHERE q.opened_at >= ? AND q.emp_id > 0"); $q->execute([$since]);
+          $byPhone = [];
+          foreach ($q->fetchAll() as $r) { $k = $kind($r["ty"], $r["src"]); $e = (int)$r["emp_id"]; $P[$e] = $P[$e] ?? ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0]; $P[$e][$k]++; $T[$k]++; $raw = $r["ty"] !== "" ? $r["ty"] : "no type (" . ($r["src"] ?: "-") . ")"; $T["raw"][$raw] = ($T["raw"][$raw] ?? 0) + 1; $byPhone[$r["phone"]] = $k; }
+          $L = $d->prepare("SELECT l.phone, l.to_emp, l.at, COALESCE(c.source, '') src FROM wa_assign_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.how = 'request' AND l.at >= ?"); $L->execute([$since]);
+          $qt = $d->prepare("SELECT type FROM wq_qtype WHERE phone = ? AND opened_at <= ? ORDER BY opened_at DESC LIMIT 1");
+          foreach ($L->fetchAll() as $r) { $qt->execute([$r["phone"], date("Y-m-d H:i:s", strtotime($r["at"]) + 60)]); $ty = (string)$qt->fetchColumn(); $k = "r" . $kind($ty, $r["src"]); $e = (int)$r["to_emp"]; $P[$e] = $P[$e] ?? ["F" => 0, "C" => 0, "rF" => 0, "rC" => 0]; $P[$e][$k]++; $T[$k]++; }
+          echo "query types as stored: " . json_encode($T["raw"]) . "\n";
+          $tt = $T["F"] + $T["C"]; echo "\nTEAM: total queries $tt · Fresh " . $T["F"] . " (" . ($tt ? round(100 * $T["F"] / $tt, 1) : 0) . "%) · Campaign+Community " . $T["C"] . " (" . ($tt ? round(100 * $T["C"] / $tt, 1) : 0) . "%) · from Requests: Fresh " . $T["rF"] . " · Campaign " . $T["rC"] . "\n\n";
+          uasort($P, function ($a, $b) { return ($b["F"] + $b["C"]) <=> ($a["F"] + $a["C"]); });
+          echo "NAME|TOTAL|FRESH|CAMPAIGN|FRESH %|REQ FRESH|REQ CAMPAIGN\n";
+          foreach ($P as $e => $x) { $t = $x["F"] + $x["C"]; echo ($nm[$e] ?? "#$e") . "|$t|" . $x["F"] . "|" . $x["C"] . "|" . ($t ? round(100 * $x["F"] / $t) : 0) . "|" . $x["rF"] . "|" . $x["rC"] . "\n"; }
+          PHP
+          php /tmp/qm.php "$P" "$S"; rm -f /tmp/qm.php
+          REMOTE
