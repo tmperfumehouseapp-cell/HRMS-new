@@ -322,13 +322,13 @@ function wq_pace_get(PDO $pdo, int $days): array
     $k = 'pace_' . $days;
     if (wq_pace_tables($pdo)) {
         try { $q = $pdo->prepare("SELECT js, at FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $r = $q->fetch();
-            if ($r && $r['js'] && strtotime((string)$r['at']) > time() - ($days === 30 ? 1800 : ($days === 7 ? 900 : 300)))   /* the scan reads up to 14 days of messages: 7 / 30 day views are kept 15 / 30 min, today 5 min (was 4 / 10 min) */ { $j = json_decode((string)$r['js'], true); if (is_array($j)) return $j; } } catch (Throwable $e) { }
+            if ($r && $r['js'] && strtotime((string)$r['at']) > time() - ($days === 30 ? 10800 : ($days === 7 ? 3600 : 900)))   /* 30 Nov 20:30: the HRMS froze - the 30-day scan took 158 s, the 7-day 95 s: 30 days kept 3 h, 7 days 1 h, today 15 min */   /* the scan reads up to 14 days of messages: 7 / 30 day views are kept 15 / 30 min, today 5 min (was 4 / 10 min) */ { $j = json_decode((string)$r['js'], true); if (is_array($j)) return $j; } } catch (Throwable $e) { }
     }
     // only ONE scan at a time (the scan is heavy; every page asking at once used to start its own copy and freeze the server): the others get the last stored copy, however old
     $lk = 'lock_' . $days; $have = wq_pace_tables($pdo);
     if ($have) {
         try { $q = $pdo->prepare("SELECT at FROM wq_pace_cache WHERE k = ?"); $q->execute([$lk]); $l = $q->fetchColumn();
-            if ($l && strtotime((string)$l) > time() - 240) {
+            if ($l && strtotime((string)$l) > time() - 900) {
                 $q = $pdo->prepare("SELECT js FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $js = $q->fetchColumn(); $j = $js ? json_decode((string)$js, true) : null;
                 if (is_array($j)) return $j;
                 throw new RuntimeException('The reply pace is being prepared, try again in a minute.');
