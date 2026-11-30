@@ -711,7 +711,7 @@ function wsimp_lane_emoji_cap(string $text, int $max = 3): string
 function wsimp_lane_clean(string $text): string
 {
     $text = wsimp_lane_emoji_cap($text);   // short and plain like our top closers (their median: 1 emoji a message; the bot wrote 3.6, live 29 Nov)
-    $bad = '/whats\s?app\s+link|(?:team|management|senior)\s+(?:se\s+)?(?:confirm|check|baat|poochh|puchh)|(?:team|hamari team)\s+(?:aapse|aap se)\s+(?:seedha\s+)?baat|\bsystem\b/iu';
+    $bad = '/whats\s?app\s+link|(?:team|management|senior)\s+(?:se\s+)?(?:confirm|check|baat|poochh|puchh)|(?:team|hamari team)\s+(?:aapse|aap se)\s+(?:seedha\s+)?baat|\bsystem\b|(?:confirm|check|pata)\s+kar(?:ke|kar|ke\s+aapko|\s+ke)?\s+(?:abhi\s+)?bata(?:ta|ti|unga|ungi|enge|yenge|ta\s+hu|ta\s+hoon)|(?:exact|sahi)\s+price\s+(?:main\s+)?(?:abhi\s+)?(?:confirm|check)/iu';   // live 30 Nov 08:05: 'exact price main abhi confirm karke batata hoon' - our salespeople give the price at once, a promise to come back never comes
     if (!preg_match($bad, $text)) return $text;
     $out = [];
     foreach (preg_split('/(\n)/u', $text, -1, PREG_SPLIT_DELIM_CAPTURE) as $part) {
