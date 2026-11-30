@@ -444,7 +444,8 @@ function wsimp_team(PDO $pdo): array
  *  20+ settled and the ratio below half the team's → -5 (min 5). Every change goes to the log and the page. */
 function wsimp_lane_grow(PDO $pdo): void
 {
-    try { $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || !function_exists('waa_view') || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return;   // (no team numbers in this request: the next pass decides) setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));
+    try { $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || !function_exists('waa_view') || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return;   // (no team numbers in this request: the next pass decides)
+        setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));   // once a day: this pass decides today's quota (the comment above once swallowed this call, so the quota fell by 5 on every pass)
         $n = wsimp_lane_counts($pdo, date('Y-m-d 00:00:00', time() - 3 * 86400)); $tm = wsimp_team($pdo); $old = $cfg['lane_day']; $new = $old; $why = '';
         $br = $n['settled'] > 0 ? 100 * $n['orders'] / $n['settled'] : 0; $bt = $n['orders'] > 0 ? $n['revenue'] / $n['orders'] : 0;
         if ($tm['ratio'] !== null && $n['settled'] >= 10) {
