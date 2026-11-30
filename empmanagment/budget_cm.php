@@ -316,13 +316,15 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
         $n = count($list); $sales = 0.0; $nCode = 0; $noMl = 0; $noPrice = 0; $chartCom = 0.0; $offerCom = 0.0; $xcomTotal = 0.0; $lines = [];
         foreach ($list as $o) { if ($o['code'] !== '') $nCode++; }
         // manual orders / quick entries cannot carry a code: they count in the sales, but not in "how many orders need a code" (else adding them would push a person below the code limit)
-        $nMan = 0; foreach ($list as $o) { if (strpos((string)($o['key'] ?? ''), 'manual|') === 0) $nMan++; }
+        // 🔢 from the start day (cm_web_code_on, owner 30 Nov 2026) a WEBSITE order needs a code like every other order: it counts for the limit and, without a code and below the limit, pays the no-code rate
+        $webRule = function_exists('cm_web_code_on') && cm_web_code_on($pdo, $day);
+        $nMan = 0; foreach ($list as $o) { if (strpos((string)($o['key'] ?? ''), 'manual|') === 0 && !($webRule && !empty($o['web']))) $nMan++; }
         $need = cm_code_need($n - $nMan, (float)$ch['codepct']); $codeOk = $need > 0 && $nCode >= $need; $nocodeF = (float)$ch['nocode'] / 100;
         foreach ($list as $o) {
             $ok = preg_replace('/\|/', ':', (string)($o['key'] ?? ''), 1);      // the same order key the pages use: store:id
             $amt = (float)$o['amt']; $sales += $amt;
             $gross = (!empty($o['pre']) && $pre > 0) ? $amt / (1 - $pre / 100) : $amt;           // the prepaid discount is the company's cost
-            $f = ($o['code'] !== '' || $codeOk || !empty($o['web'])) ? 1.0 : $nocodeF; $ml = $o['ml'] ?? null;   // 🛍 a website order cannot carry a code: the no-code half does not apply to it
+            $f = ($o['code'] !== '' || $codeOk || (!empty($o['web']) && !$webRule)) ? 1.0 : $nocodeF; $ml = $o['ml'] ?? null;   // 🛍 before the start day a website order was exempt from the no-code half
             // shower gel / attar / others / combos are priced on their own price charts (Learn & Setup → Pricing, shared): a combo prices the WHOLE order (its price already includes the perfume),
             // otherwise that part is paid on top of the perfume commission. The code rule applies to it like to every order.
             if ($isB) { $v = $gross * (float)$bdc['pct'] / 100; $chartCom += $v; $lines[] = ['order' => $o['name'], 'ml' => (int)($ml ?: 0), 'price' => round($gross), 'rule' => 'birthday', 'pct' => (float)$bdc['pct'], 'code' => $o['code'] !== '', 'com' => round($v, 2), 'key' => $ok, 'x' => 0]; continue; }      // 🎂 flat birthday % (no code rule, no chart, no offers, the whole order amount)
@@ -383,7 +385,7 @@ function cm_paid_day(PDO $pdo, $day) {
     static $mem = [], $ver = null; if (isset($mem[$day])) return $mem[$day];      // 'v2' below: the day's extra is one amount on the total (not inside each order)
     $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if ($ver === null) {
-        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
+        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'wc:' . (string)setting_get($pdo, 'cm_web_code_from', '2026-12-01') . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
         foreach (["SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(enabled), 0) FROM commission_bonus_rules", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM cm_boosts", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0), COALESCE(SUM(CRC32(COALESCE(addons, ''))), 0) FROM cm_offers", "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM daily_targets WHERE target_date >= '" . date('Y-m-d', strtotime('-62 days')) . "'"] as $q) {
             try { $p[] = implode(',', (array)$pdo->query($q)->fetch(PDO::FETCH_NUM)); } catch (Throwable $e) { $p[] = '-'; }
         }
@@ -494,7 +496,8 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
         $rowsT[] = [$ok ? 0 : $p['cut'], $p['name'] . ' | ' . $p['n'] . ' | ' . $p['c'] . ' | ' . round($pct) . '% | ' . ($ok ? 'YES' : 'no') . ' | ' . $p['nc'] . ' | ' . $m($p['paid']) . ' | ' . ($ok ? '0 (reached the limit)' : $m($p['cut']))]; }
     usort($rowsT, function ($a, $b) { return $b[0] <=> $a[0]; });
     $T[] = ''; $T[] = '7. THE CODE RULE   (limit: ' . (float)$lim . '% of a person\'s orders must carry a code; below it an order without a code pays ' . (float)($nf * 100) . '%)';
-    $T[] = 'As the engine counts today (website / manual orders are left out of the limit and are never cut): reached ' . $engOk . ' people | did not ' . $engNo . ' people | really cut on this day: ' . $cutNowN . ' orders, ' . $m($cutNow);
+    $wOn = function_exists('cm_web_code_on') && cm_web_code_on($pdo, $day);
+    $T[] = ($wOn ? 'As the engine counts this day (website orders count for the limit and are cut like every order): reached ' : 'As the engine counts this day (website orders are exempt on this day: left out of the limit, never cut): reached ') . $engOk . ' people | did not ' . $engNo . ' people | really cut on this day: ' . $cutNowN . ' orders, ' . $m($cutNow);
     $T[] = 'If EVERY order counted (website orders too): reached ' . $okN . ' people | did not ' . $noN . ' people';
     $T[] = '  those ' . $noN . ' people have ' . $ncN . ' orders without a code, paid ' . $m($ncPaid) . ' in full | by the rule they would pay ' . $m($ncPaid - $would) . ' | NOT CUT today: ' . $m($would) . '   (before bonuses)';
     $T[] = '(name | orders | with a code | code % | reached ' . (float)$lim . '%? | orders without a code | paid on them | would be cut)';
@@ -517,7 +520,7 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     $actOff = 0; foreach ((array)$offers as $o) if (!empty($o['active'])) $actOff++; $actBo = []; foreach ((array)$boosts as $b) if (!empty($b['active']) && $b['from_date'] <= $day && $b['to_date'] >= $day) $actBo[] = (string)$b['name'];
     $T[] = ''; $T[] = '10. THE SETTINGS IN FORCE';
     $T[] = 'Price chart columns: ' . implode('% ', array_map('floatval', (array)($ch['cols'] ?? []))) . '% | below the lowest chart price: ' . (float)($ch['floor'] ?? 0) . '% | an offer matches within ' . (float)($ch['window'] ?? 0) . ' rupees of its price';
-    $T[] = 'Code rule: limit ' . (float)$lim . '%, an order without a code pays ' . (float)($nf * 100) . '% (website orders are exempt today) | prepaid orders are counted at the price before the ' . $preP . '% discount | marketplace orders: flat ' . (function_exists('mp_flat_pct') ? (float)mp_flat_pct($pdo) : 6) . '%';
+    $T[] = 'Code rule: limit ' . (float)$lim . '%, an order without a code pays ' . (float)($nf * 100) . '% ' . ($wOn ? '(website orders too)' : '(website orders exempt on this day)') . ' | prepaid orders are counted at the price before the ' . $preP . '% discount | marketplace orders: flat ' . (function_exists('mp_flat_pct') ? (float)mp_flat_pct($pdo) : 6) . '%';
     $T[] = 'Offers switched on: ' . $actOff . ' | offers that paid on this day: ' . (isset($G) ? count($G) : 0) . ' | boosts running this day: ' . ($actBo ? implode(', ', $actBo) : 'none');
     $offCost = $noOk ? $D['total'] - $N['total'] : 0.0; $adds = $offCost + $would + $D['tk_extra'] + $D['extra'] + max(0.0, $handUp) + $preCost;
     $S = ['', '0. SHORT ANSWER   (what this day pays above the plain price chart, biggest first; details in the parts below)', 'Commission paid: ' . $m($D['total']) . ' on sales ' . $m($D['sales']) . ' = ' . $pc($D['total'], $D['sales'])];
