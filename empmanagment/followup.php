@@ -1103,7 +1103,11 @@ function fup_days(string $today, int $n): array { $d = []; for ($i = 0; $i < $n;
 function fup_put(PDO $pdo, int $topic, string $day, array $f): void
 {
     $q = $pdo->prepare("SELECT id FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
-    if ($id <= 0) { $pdo->prepare("INSERT INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]); $id = (int)$pdo->lastInsertId(); }
+    if ($id <= 0) {      // INSERT IGNORE: two saves at the same moment (a double tap, Claude's check) no longer fail with "duplicate" — the second one just updates the same row
+        $pdo->prepare("INSERT IGNORE INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]);
+        $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
+        if ($id <= 0) throw new RuntimeException('The update could not be written. Press Save again.');
+    }
     $set = []; $arg = [];
     foreach (['txt', 'val', 'pct', 'auto', 'emp_id', 'emp_name', 'updated_at', 'ai_verdict', 'ai_note', 'ai_q', 'vals', 'fvals'] as $k) if (array_key_exists($k, $f)) { $set[] = $k . ' = ?'; $arg[] = $f[$k]; }
     if ($set) { $arg[] = $id; $pdo->prepare("UPDATE fu_updates SET " . implode(', ', $set) . " WHERE id = ?")->execute($arg); }
@@ -1790,6 +1794,10 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $minW = (int)($t['min_words'] ?? 0); if ($minW > 0 && fup_words($text) < $minW) json_response(['error' => 'Write the update in detail: at least ' . $minW . ' words. You wrote ' . fup_words($text) . '.', 'min_words' => $minW], 422);
             $q0 = $pdo->prepare("SELECT txt, ai_verdict FROM fu_updates WHERE topic_id = ? AND day = ?"); $q0->execute([(int)$t['id'], $day]); $was = $q0->fetch();
             fup_put($pdo, (int)$t['id'], $day, $f);
+            // ✅ 30 Nov: read it BACK from the database before saying "Saved" — the person sees "Saved" only when the owner will really see it tomorrow
+            $chk = $pdo->prepare("SELECT txt, fvals, val, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $chk->execute([(int)$t['id'], $day]); $back = $chk->fetch();
+            if (!$back || ($text !== '' && trim((string)$back['txt']) !== $text) || (isset($f['fvals']) && (string)$back['fvals'] !== (string)$f['fvals'])) json_response(['error' => 'Not saved — the server did not keep it. Press Save again (your writing is still here).'], 500);
+            $savedInfo = ['day' => $day, 'at' => date('h:i A', strtotime((string)$back['updated_at']))];
             // Claude reads the update now. A vague one gets ONE question back to the person (never to the Admin editing somebody's row, never twice): the day counts as filled when it is answered.
             $ai = null;
             $fvText = $defs ? fup_fvals_text($t, ['f' => $fvNow]) : '';
@@ -1808,7 +1816,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     if (function_exists('hrms_release')) hrms_release(); elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request(); else @fastcgi_finish_request();
                     $runAi(); });
             }
-            json_response(['ok' => true, 'ai' => $ai]);
+            json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)

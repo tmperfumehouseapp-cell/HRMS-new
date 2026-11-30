@@ -505,6 +505,10 @@ guardPage(); renderSidebar('followup');
   }
   // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
   let busyAt = 0;
+  function savedBar(msg) {      // a big green "Saved" that cannot be missed (the small toast was easy to miss on phones)
+    let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
+    b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
+  }
   const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) btn.disabled = false; };
 
   /* ---------------- one day's update of one topic. id = 0: choose the topic too (the "＋ Add update / number" button). The date can be chosen:
@@ -617,10 +621,12 @@ guardPage(); renderSidebar('followup');
       if ((t.min_words || 0) > 0 && wc(text) < t.min_words) { uSay('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wc(text) + '.', true); q('#uT').focus(); return; }
       if (need.length) { uSay('Fill ' + need.map((f) => f.label).join(', ') + (need.some((f) => f.type === 'num') ? ' (write 0 if there is none)' : '') + ' — then Save.'); return; }
       const body = { topic_id: t.id, day: d, text: text, pct: p }; if (v !== '' || !t.source) body.value = v; if (t.fields.length) body.fields = fv;
-      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) r = await api.post('fup.update_save', body);
+      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) { r = await api.post('fup.update_save', body);
+        if (!r || !r.ok || !r.saved) { uSay('Not saved — no answer from the server. Your writing is still here: press Save again.', true); return; } }
       let sent = 0; for (const [k, file] of files) { sent++; q('#uOk').textContent = 'Sending file ' + sent + ' of ' + files.length + '…'; const fd = new FormData(); fd.append('topic_id', t.id); fd.append('day', d); fd.append('key', k); fd.append('file', file); await api.upload('fup.file_put', fd); }
       try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); localStorage.removeItem('fup_draft2_' + t.id + '_' + d); } catch (e) { /* fine */ }
-      BD.close(); toast('Saved.'); await load(true);
+      BD.close(); await load(true);
+      savedBar('✅ Saved · ' + t.title + ' · ' + dayName(d, D.today) + (r && r.saved ? ' · ' + r.saved.at : '') + ' — the owner sees it.');
       if (d !== D.today) toast('Saved for ' + dayName(d, D.today) + ' — today is still empty.');
       else if (D.days.indexOf(d) < 0) toast('Saved for ' + d + '. Choose more days at the top to see it.');
     } catch (er) { uSay(er.message || 'Could not save. Check the internet and press Save again.', true); }
