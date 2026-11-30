@@ -397,9 +397,11 @@ guardPage(); renderSidebar('followup');
         : '<div class="hint" style="margin-top:-4px">After you save, ' + esc(flName()) + ' writes his update under it from his own login.</div>')
       + '<div class="acts fu-stk"><button class="bd-btn" id="jX">Cancel</button><button class="bd-btn go" id="jOk">Save</button></div>', { sticky: true });
     const q = (i) => m.querySelector(i); q('#jT').focus(); q('#jX').onclick = () => BD.close();
+    const jk = 'fup_jd_' + sid + '_' + day; try { const v = localStorage.getItem(jk); if (v && v.trim() && v.trim() !== q('#jT').value.trim()) { q('#jT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#jT').addEventListener('input', () => { try { if (q('#jT').value.trim()) localStorage.setItem(jk, q('#jT').value); else localStorage.removeItem(jk); } catch (e) { /* fine */ } });
     q('#jC').onclick = () => BD.close();
     if (q('#jRh')) q('#jRh').onclick = () => { BD.close(); replyForm(sid, day, name, cur); };
-    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); BD.close(); toast('Saved.'); await load(true); });
+    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); try { localStorage.removeItem('fup_jd_' + sid + '_' + day); } catch (e) { /* fine */ } BD.close(); toast('Saved.'); await load(true); });
   }
 
   // the follow-up person (Rahul): Jaimin's words on top, his own update under it
@@ -430,6 +432,8 @@ guardPage(); renderSidebar('followup');
     m.querySelectorAll('[data-etop]').forEach((b) => { b.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); const p = b.dataset.etop.split('|'); if (!(await leave())) return; BD.close(); OPEN_EDIT = Number(p[0]); SID = Number(p[1]); JV = false; ALL = false; try { localStorage.setItem('fup_all', '0'); } catch (x) { /* private mode */ } load(); }; });
     wire(); q('#rAdd').onclick = () => { q('#rN').insertAdjacentHTML('beforeend', ntRow()); wire(); };
     q('#rT').focus(); q('#rX').onclick = () => BD.close(); q('#rC').onclick = () => BD.close();
+    const rk = 'fup_rd_' + sid + '_' + day; try { const v = localStorage.getItem(rk); if (v && v.trim() && v.trim() !== q('#rT').value.trim()) { q('#rT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#rT').addEventListener('input', () => { try { if (q('#rT').value.trim()) localStorage.setItem(rk, q('#rT').value); else localStorage.removeItem(rk); } catch (e) { /* fine */ } });
     const err = (t, el) => { const e = q('#rE'); e.textContent = t; e.style.display = t ? 'block' : 'none'; if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); el.style.borderColor = '#d9423b'; } };
     q('#rOk').onclick = () => run(q('#rOk'), async () => {
       const nts = [...m.querySelectorAll('.fu-nt')].map((r) => ({ section_id: Number(r.querySelector('.nS').value), title: r.querySelector('.nT').value.trim(), assignee_emp: Number(r.querySelector('.nE').value) })).filter((r) => r.title);
@@ -437,6 +441,7 @@ guardPage(); renderSidebar('followup');
       if (nts.some((r) => !r.section_id)) { err('Choose the section of each new topic.', m.querySelector('.fu-nt .nS')); return; }
       if (!q('#rT').value.trim()) { err('Write the whole update at the top first (what was done on this decision), then Save.', q('#rT')); return; }
       try { await api.post('fup.jaimin_reply', { section_id: sid, day, text: q('#rT').value, new_topics: nts, check: [...m.querySelectorAll('.fu-ck2 input.cS:checked')].map((c) => Number(c.value)), strict: [...m.querySelectorAll('.fu-ck2 input.cT:checked')].map((c) => Number(c.value)) }); } catch (e) { err('Not saved: ' + (e.message || 'try again')); return; }
+      try { localStorage.removeItem('fup_rd_' + sid + '_' + day); } catch (e) { /* fine */ }
       BD.close(); toast(nts.length ? 'Update saved, ' + nts.length + ' topic' + (nts.length === 1 ? '' : 's') + ' added.' : 'Update saved.'); await load(true);
     });
   }
@@ -577,9 +582,18 @@ guardPage(); renderSidebar('followup');
     // ✍ what is typed is kept on this phone / computer until it is saved (a closed box, a lost connection or a sign-out does not lose it)
     const dk = () => 'fup_draft_' + q('#uTop').value + '_' + q('#uD').value;
     q('#uT').addEventListener('input', () => { try { const v = q('#uT').value; if (v.trim()) localStorage.setItem(dk(), v); else localStorage.removeItem(dk()); } catch (e) { /* fine */ } });
-    const draftBack = () => { try { const v = localStorage.getItem(dk()); if (v && v.trim() && v.trim() !== q('#uT').value.trim() && v.length > q('#uT').value.length) { q('#uT').value = v; wcShow(); toast('Your unsaved text is back — press Save.'); } } catch (e) { /* fine */ } };
+    // ✍ 30 Nov: every OTHER box too (Order IDs, numbers, text fields, %): kept as it is typed, put back when the box opens again — nothing typed is lost before Save
+    const dk2 = () => 'fup_draft2_' + q('#uTop').value + '_' + q('#uD').value;
+    const boxes = () => [...m.querySelectorAll('#uF [id^="uf_"], #uV, #uP')].filter((x) => x.type !== 'file' && x.type !== 'checkbox');
+    const keep2 = () => { try { const o = {}; boxes().forEach((x) => { if (String(x.value).trim()) o[x.id] = x.value; }); if (Object.keys(o).length) localStorage.setItem(dk2(), JSON.stringify(o)); else localStorage.removeItem(dk2()); } catch (e) { /* fine */ } };
+    m.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); }); m.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); });
+    const draftBack2 = () => { let n = 0; try { const o = JSON.parse(localStorage.getItem(dk2()) || '{}'); Object.keys(o).forEach((id) => { const x = m.querySelector('#' + id); if (!x || String(x.value).trim() || !String(o[id]).trim()) return;
+        if (x.dataset.chips) { const w = x.nextElementSibling; const inp = w && w.querySelector('input'); if (inp) { inp.value = o[id]; inp.dispatchEvent(new Event('blur')); n++; } return; }
+        x.value = o[id]; x.dispatchEvent(new Event('input', { bubbles: true })); n++; }); } catch (e) { /* fine */ } return n; };
+    const draftBack = () => { let back = 0; try { const v = localStorage.getItem(dk()); if (v && v.trim() && v.trim() !== q('#uT').value.trim() && v.length > q('#uT').value.length) { q('#uT').value = v; wcShow(); back++; } } catch (e) { /* fine */ }
+      back += draftBack2(); if (back) toast('Your unsaved writing is back — press Save.'); };
     fill(); wcShow(); draftBack(); q('#uTop').onchange = () => { fill(); wcShow(); draftBack(); }; q('#uD').onchange = () => { fill(); wcShow(); draftBack(); };
-    q('#uX').onclick = () => BD.close();
+    q('#uX').onclick = () => { const any = q('#uT').value.trim() || boxes().some((x) => String(x.value).trim()); if (any && !window.confirm('Close without saving?\n\nWhat you wrote is kept on this phone/computer and comes back when you open this topic again. Press Save to send it.')) return; BD.close(); };
     q('#uF').addEventListener('click', async (e) => {      // ✕ on an attached file: take that one off, keep the others
       const b = e.target.closest('[data-fdel]'); if (!b) return; e.preventDefault(); const [k, i] = b.dataset.fdel.split('|'), f = t.fields.find((x) => x.k === k); if (!f) return;
       if (!confirm('Remove this file?')) return; b.disabled = true;
@@ -605,7 +619,7 @@ guardPage(); renderSidebar('followup');
       const body = { topic_id: t.id, day: d, text: text, pct: p }; if (v !== '' || !t.source) body.value = v; if (t.fields.length) body.fields = fv;
       let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) r = await api.post('fup.update_save', body);
       let sent = 0; for (const [k, file] of files) { sent++; q('#uOk').textContent = 'Sending file ' + sent + ' of ' + files.length + '…'; const fd = new FormData(); fd.append('topic_id', t.id); fd.append('day', d); fd.append('key', k); fd.append('file', file); await api.upload('fup.file_put', fd); }
-      try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); } catch (e) { /* fine */ }
+      try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); localStorage.removeItem('fup_draft2_' + t.id + '_' + d); } catch (e) { /* fine */ }
       BD.close(); toast('Saved.'); await load(true);
       if (d !== D.today) toast('Saved for ' + dayName(d, D.today) + ' — today is still empty.');
       else if (D.days.indexOf(d) < 0) toast('Saved for ' + d + '. Choose more days at the top to see it.');
