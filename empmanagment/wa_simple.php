@@ -242,9 +242,23 @@ function wsimp_held(PDO $pdo, string $phone): ?array
     try { if (!wsimp_table($pdo)) return null; $q = $pdo->prepare("SELECT * FROM wa_simple_log WHERE phone = ? AND reserved = 1 ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); $r = $q->fetch(PDO::FETCH_ASSOC); return $r ?: null; }
     catch (Throwable $e) { return null; }
 }
-function wsimp_is_reserved(PDO $pdo, string $phone): bool { return wsimp_held($pdo, $phone) !== null; }
-/** Every chat the bot keeps now (phone => 1), for the salespeople's Requests list. Read at most every 5 s per request. */
+/** 🟠 Owner, 30 Nov 12:55: "today, while the bot talks, put its chats in ORANGE too - we see how our salespeople talk in them and copy it fast". On this
+ *  day (setting wsimp_lane_open_day, a date; today by default, so it ends by itself tomorrow) the lane's chats are not hidden from the salespeople and
+ *  any of them may take one (the bot lets it go then); the bot keeps talking until someone does. */
+function wsimp_lane_open_day(PDO $pdo): bool
+{
+    return (string)setting_get($pdo, 'wsimp_lane_open_day', '2026-11-30') === date('Y-m-d');
+}
+function wsimp_is_reserved(PDO $pdo, string $phone): bool { $h = wsimp_held($pdo, $phone); if ($h && (int)($h['lane'] ?? 0) === 1 && wsimp_lane_open_day($pdo)) return false; return $h !== null; }   // the open day: a salesperson may take a lane chat
+/** Every chat the bot keeps now (phone => 1), for the salespeople's Requests list (empty on the lane's open day: they see the bot's chats in orange). */
 function wsimp_hidden_set(PDO $pdo): array
+{
+    $k = wsimp_kept_set($pdo); if (!$k || !wsimp_lane_open_day($pdo)) return $k;
+    try { $q = $pdo->query("SELECT phone FROM wa_simple_log WHERE reserved = 1 AND lane = 1"); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) unset($k[(string)$ph]); } catch (Throwable $e) { }
+    return $k;
+}
+/** Every chat the bot keeps now (phone => 1), open day or not (the bot's own follow-up rhythm). Read at most every 5 s per request. */
+function wsimp_kept_set(PDO $pdo): array
 {
     static $c = null, $t = 0; if ($c !== null && time() - $t < 5) return $c; $t = time(); $c = [];
     try { if (wsimp_table($pdo)) { wsimp_sweep($pdo); foreach ($pdo->query("SELECT phone FROM wa_simple_log WHERE reserved = 1")->fetchAll(PDO::FETCH_COLUMN) as $ph) $c[(string)$ph] = 1; } } catch (Throwable $e) { }
@@ -275,6 +289,19 @@ function wsimp_lane_market(PDO $pdo): void
             if (function_exists('wa_event')) wa_event($pdo, $ph, '🟠 The bot handed this chat back (' . mb_substr((string)$r['why'], 0, 60) . ') and no salesperson got it: it is in OPEN (orange) — anybody who wants to try can take it.'); }
     } catch (Throwable $e) { error_log('wsimp_lane_market: ' . $e->getMessage()); }
 }
+/** 🟠 The open day: every lane chat of today that no salesperson holds - the ones the bot keeps and the ones it let go - goes in OPEN (orange), once. */
+function wsimp_lane_open_orange(PDO $pdo): void
+{
+    try { if (!wsimp_lane_open_day($pdo) || !function_exists('wq_tag_put')) return; if ((int)setting_get($pdo, 'wsimp_open_at', '0') > time() - 60) return; setting_set($pdo, 'wsimp_open_at', (string)time());
+        $q = $pdo->prepare("SELECT phone, reserved FROM wa_simple_log WHERE lane = 1 AND started_at >= ? ORDER BY id DESC LIMIT 300"); $q->execute([date('Y-m-d 00:00:00')]);
+        $cq = $pdo->prepare("SELECT assigned_emp, status FROM wa_contacts WHERE phone = ?"); $tq = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag = 'orange' LIMIT 1"); $seen = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $ph = (string)$r['phone']; if (isset($seen[$ph])) continue; $seen[$ph] = 1;
+            $cq->execute([$ph]); $c = $cq->fetch(PDO::FETCH_ASSOC); if (!$c || (int)$c['assigned_emp'] > 0 || (string)$c['status'] !== 'open') continue;
+            $tq->execute([$ph]); if ($tq->fetchColumn()) continue;
+            wq_tag_put($pdo, $ph, 'orange'); if (function_exists('wa_mkt_note')) { try { wa_mkt_note($pdo, $ph, 0, 'offered', -1, 'bot lane open day'); } catch (Throwable $e) { } }
+            if (function_exists('wa_event')) wa_event($pdo, $ph, (int)$r['reserved'] === 1 ? '🟠 Owner\'s open day: the bot is selling in this chat and it is in OPEN (orange) too - any salesperson may take it on (the bot then lets it go).' : '🟠 Owner\'s open day: the bot let this chat go and nobody holds it - it is in OPEN (orange).'); }
+    } catch (Throwable $e) { error_log('wsimp_lane_open_orange: ' . $e->getMessage()); }
+}
 /** Held chats that waited too long go back to the normal flow (every 30 s at most): no cart in 3 min · no answer to the cart in 30 min · no order 2 h after the link · a person took it · ordered 24 h ago. */
 function wsimp_sweep(PDO $pdo, bool $force = false): void
 {
@@ -302,6 +329,7 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
             elseif ($st === 'link' && $age > 7200) wsimp_release($pdo, $ph, 'no order 2 hours after the link', true);
             elseif ($st === 'ordered' && $age > 86400) wsimp_release($pdo, $ph, 'ordered', false); }
         wsimp_lane_market($pdo);   // a handed-back chat nobody got (open-market mode / nobody free) goes to the orange market
+        wsimp_lane_open_orange($pdo);   // 🟠 the owner's open day: the bot's chats are in orange too
         wsimp_lane_grow($pdo);
     } catch (Throwable $e) { error_log('wsimp_sweep: ' . $e->getMessage()); }
 }
