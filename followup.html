@@ -165,7 +165,13 @@ guardPage(); renderSidebar('followup');
   // the extra numbers of a row (a day-wise sales topic has ten): label on the left, the number on the right
   const extras = (u) => { const ks = u && u.vals ? Object.keys(u.vals) : []; return ks.length ? '<div class="fu-vals">' + ks.map((k) => { const so = srcOf(k); return so ? '<span>' + esc(short(so.label)) + '</span><b>' + fmt(u.vals[k], so.unit) + '</b>' : ''; }).join('') + '</div>' : ''; };
   const numTxtOld = (t, u) => (u && u.val != null ? '<div class="fu-num">' + (t.unit === '₹' ? inr(u.val) : Number(u.val).toLocaleString('en-IN') + (t.unit ? ' ' + esc(t.unit) : '')) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' : '');
-  const numTxt = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
+  // 📈 running total (community, numbers saved, Google reviews): "50 till yesterday + 6 today = 56 total"
+  const cumTxt = (t, d) => { const c = t.cum && t.cum.days && t.cum.days[d]; if (!c) return ''; const n = (x) => Number(x).toLocaleString('en-IN'), td = d === D.today;
+    return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
+      + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
+      + (D.manager && td ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumnow="' + (t.cum.base || 0) + '" style="color:#6b7280;font-size:11px">✎ start no.</a>' : '') + '</div>'; };
+  const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
+  const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
     return '<div class="fu-num">' + (many && so ? '<small style="font-size:11px;display:block">' + esc(short(so.label)) + '</small>' : '') + fmt(u.val, t.unit) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' + extras(u); };
   const canDay = (t, d) => t.can_write && t.status !== 'done' && (D.manager || d >= D.days[t.lag ? 2 : 1] || d === D.today);
   const isUp = (ty) => ty === 'file' || ty === 'photo' || ty === 'video';   // fields that take an upload
@@ -252,7 +258,7 @@ guardPage(); renderSidebar('followup');
   }
   function cell(t, d) {
     const u = t.updates[d], w = canDay(t, d);
-    let h = numTxt(t, u) + fvals(t, d, u);
+    let h = numTxt(t, u, d) + fvals(t, d, u);
     if (u && u.pct != null) h += '<div class="fu-bar"><i style="width:' + u.pct + '%"></i></div><div class="fu-by">' + u.pct + '% done</div>';
     if (u && u.text) h += '<div class="fu-txt">' + esc(u.text) + '</div><div class="fu-by">' + esc(u.by || '') + '</div>' + aiLine(u);
     else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d) && (offDay(d) || offDay(D.today))) h += '<div class="fu-sub" style="color:#0f766e;font-weight:700">🌴 Sunday holiday · optional' + (w ? ' — write only if you want' : '') + '</div>';
@@ -505,6 +511,10 @@ guardPage(); renderSidebar('followup');
   }
   // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
   let busyAt = 0;
+  // ✎ start no.: the members / reviews there were before the HRMS (Admin) — the running total starts from it
+  document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumbase]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    const v = prompt('Starting number for this running total\n(members / reviews you already had before the HRMS started counting):', a.dataset.cumnow || '0'); if (v === null) return;
+    try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, base: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
   function savedBar(msg) {      // a big green "Saved" that cannot be missed (the small toast was easy to miss on phones)
     let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
     b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
