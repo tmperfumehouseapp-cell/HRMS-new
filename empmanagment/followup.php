@@ -1038,6 +1038,10 @@ function fup_cum_sources(): array
 function fup_cum(PDO $pdo, string $source, array $days): ?array
 {
     $all = fup_cum_sources(); if (!isset($all[$source]) || !$days) return null;
+    // once (owner 30 Nov): "numbers saved at the store = 375 today" — the part from before the HRMS is set from it, so today shows exactly 375
+    if ($source === 'store_numbers' && (string)setting_get($pdo, 'fup_cum_init_numbers_v1', '') !== '1') {
+        try { $st0 = $pdo->prepare($all[$source]); $st0->execute(['2026-11-30']); setting_set($pdo, 'fup_cum_base_store_numbers', (string)(375 - (int)$st0->fetchColumn())); setting_set($pdo, 'fup_cum_init_numbers_v1', '1'); } catch (Throwable $e) { error_log('fup_cum init: ' . $e->getMessage()); }
+    }
     $base = (float)setting_get($pdo, 'fup_cum_base_' . $source, '0');
     if ($source === 'store_reviews') {      // Google's own total of reviews (read with every sync), day by day — the HRMS only reads the 50 newest reviews, so counting them is wrong
         $g = function (string $d) use ($pdo) { for ($i = 0; $i < 45; $i++) { $k = date('Y-m-d', strtotime($d . ' -' . $i . ' day')); $v = (string)setting_get($pdo, 'g_rev_total_' . $k, ''); if ($v !== '') return (float)$v; } return null; };
