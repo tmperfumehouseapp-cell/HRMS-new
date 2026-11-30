@@ -382,6 +382,16 @@ function wl_s6_new(PDO $pdo): int
         foreach ($names as $n) if (isset($by[$n]) && $by[$n][1] >= 6) { $c = $by[$n][0]; break; } } catch (Throwable $e) { }
     return $c;
 }
+/** 🚨 the clearance message for a Lineup step on the clearance day: only when the step's own message is MARKETING (a utility step stays utility); the clearance message approved on the most accounts. 0 = keep the step's message. */
+function wl_clr_tid(PDO $pdo, int $tid): int
+{
+    static $best = null, $at = 0, $cat = [];
+    try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (!function_exists('wa_clr_max') || !wa_clr_max($pdo)) return 0; } catch (Throwable $e) { return 0; }
+    if ($best === null || time() - $at > 300) { $at = time(); $best = 0; try { $r = $pdo->query("SELECT t.id, (SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) = 'APPROVED') n FROM wa_templates t WHERE t.name LIKE 'tmph\\_clr\\_%' AND t.body NOT LIKE '%{{2}}%' ORDER BY n DESC, t.id LIMIT 1")->fetch(PDO::FETCH_NUM); if ($r && (int)$r[1] > 0) $best = (int)$r[0]; } catch (Throwable $e) { } }
+    if ($best <= 0 || $best === $tid) return 0;
+    if (!isset($cat[$tid])) { try { $q = $pdo->prepare("SELECT UPPER(COALESCE(NULLIF(category_now, ''), category)) FROM wa_templates WHERE id = ?"); $q->execute([$tid]); $cat[$tid] = (string)$q->fetchColumn(); } catch (Throwable $e) { $cat[$tid] = ''; } }
+    return $cat[$tid] === 'MARKETING' ? $best : 0;
+}
 function wl_block(PDO $pdo, array $c, string $anchor, array $orders = [], bool $first = false, &$until = null): string
 {
     $phone = (string)$c['phone']; $now = time();
@@ -784,11 +794,12 @@ function wln_send_round(PDO $pdo, array $opt, array $cfg, bool $force, int $now,
                 if ($fx && ($kc[0] !== '' || $kc[1])) { $fxN = array_values(array_filter($fx, function ($k) use ($pkAll) { return stripos((string)$pkAll[$k]['body'], 'unisex') === false; })); if ($fxN) $fx = $fxN; }   /* he chose already: no "men, women ya unisex ?" */
                 if ($fx) { $fk = $fx[(int)(abs(crc32((string)$phone . '|free1')) % count($fx))];
                 $body = str_replace(['{{1}}', '{{2}}'], [function_exists('wd_name') ? wd_name($c) : 'ji', $v2], (string)$pkAll[$fk]['body']);
-                if ($kc[0] !== '') $body = 'Hi ' . ((function_exists('wd_name') && wd_name($c) !== 'ji') ? wd_name($c) . ' ji' : 'ji') . " 😍\n\nAapne " . $kc[0] . " pasand kiya tha na ? 🔥\n\nAapke liye " . $v2 . " !\n\nAaj order karenge to yahi rate pakka ✅\n\nIske saath aur kaunse perfumes jodne hain ? Naam bata dijiye, order abhi bana dete hain 😊";   /* the perfume he named is in the offer */ if (!function_exists('wof_send') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php'; $s1 = function_exists('wof_send') ? wof_send($pdo, $c, $body) : wa_send_text($pdo, $c, $body, 'offer', 0);   /* with the 2 buttons */
+                if ($kc[0] !== '') $body = 'Hi ' . ((function_exists('wd_name') && wd_name($c) !== 'ji') ? wd_name($c) . ' ji' : 'ji') . " 😍\n\nAapne " . $kc[0] . " pasand kiya tha na ? 🔥\n\nAapke liye " . $v2 . " !\n\nAaj order karenge to yahi rate pakka ✅\n\nIske saath aur kaunse perfumes jodne hain ? Naam bata dijiye, order abhi bana dete hain 😊";   /* the perfume he named is in the offer */ try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_clr_max') && wa_clr_max($pdo)) $body = wa_clr_text(function_exists('wd_name') ? (string)wd_name($c) : ''); } catch (Throwable $e) { }   /* 🚨 the clearance day: the free offer is the clearance */ if (!function_exists('wof_send') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php'; $s1 = function_exists('wof_send') ? wof_send($pdo, $c, $body) : wa_send_text($pdo, $c, $body, 'offer', 0);   /* with the 2 buttons */
                 if (!empty($s1[0])) { $res = [true, '', (int)($c['last_number_id'] ?? 0), (string)($s1[1] ?? '')]; $key = $fk; $freeSent = true; } } } catch (Throwable $e) { }
         }
         $tid = (int)($ids[$key] ?? ($ids[$pk] ?? 0)); $__origTid = $tid; $__s6u = false;
         if ((int)$row['step'] === 6 && !$freeSent && ($__s6 = wl_s6_new($pdo)) > 0 && $tid !== $__s6 && (int)(abs(crc32((string)$phone . '|s6')) % 100) < max(0, min(100, (int)setting_get($pdo, 'wl_s6_pct', '50')))) { $tid = $__s6; $__s6u = true; }   /* the test: half of step 6 gets the order-pattern message (the ledger shows orders per message, tpl_id of the plan row) */
+        if (!$freeSent && $tid > 0 && ($__ct = wl_clr_tid($pdo, $tid)) > 0) { $tid = $__ct; $__s6u = true; }   /* 🚨 the clearance day (owner 30 Nov 2026): every MARKETING step of the Lineup sends the clearance; it cannot go from his number = the step's own message goes */
         if (!$freeSent && ($tid <= 0 || (!function_exists('wd_send') && !function_exists('wln_send')))) { $o['waiting']++; continue; }
         if ($res === null) $res = function_exists('wa_camp_ctx') ? wln_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0, 'v2' => $v2]) : wd_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0]);   // no Module A / B allowance (wln_send); the stub of the tests has no campaign module
         if (!$res[0] && $__s6u && $__origTid > 0 && preg_match('/not approved|No number can send|blanks/i', (string)$res[1])) { $tid = $__origTid; $res = wln_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0, 'v2' => $v2]); $__s6u = false; }   /* the new message cannot go from this customer's number: the old step-6 message goes, he is not held back */

@@ -81,6 +81,7 @@ if (!function_exists('wof_run')) {
     }
     function wof_text(array $o): string
     {
+        try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_clr_max') && wa_clr_max()) return wa_clr_text((string)($o['name'] ?? '')); } catch (Throwable $e) { }   /* 🚨 the clearance day: the free offer is the clearance (owner 30 Nov 2026) */
         $n = function (int $v) { return '₹' . number_format($v); }; $total = $o['qty'] * $o['ml']; $pb = (int)round($o['price'] / max(1, $o['qty']));
         $dt = (int)date('md'); $season = ($dt >= 1115 || $dt <= 228) ? 'Shaadi season special 💍' : 'Special offer 🎁'; if ($dt >= 1205 || $dt <= 115) $season = 'New Year special 🎊';
         /* owner 27 Nov 2026 (night): "Black Friday is on everywhere and our offer does not say so" - in Black Friday week the offer's heading says Black Friday (the price stays the chart's price) */
