@@ -629,10 +629,21 @@ function wa_number_caps(PDO $pdo, array $health): array
     $first = []; $fc = json_decode((string)setting_get($pdo, 'wa_first_tpl_cache', ''), true); $fc = is_array($fc) ? $fc : [];
     $needScan = false; foreach ($health as $h) { if (empty($fc[(int)$h['id']]) && (int)($fc['_t'] ?? 0) < time() - 3600) $needScan = true; }
     if ($needScan) {
-        $fc['_t'] = time();
-        try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }   // the stamp is saved BEFORE the scan: on a slow server the scan runs for minutes and every other request started its own copy (30 Nov: 12 copies of 5 minutes each); now the others see the stamp and use what is remembered
-        foreach ($pdo->query("SELECT number_id, MIN(ts) AS t FROM wa_messages WHERE dir = 'out' AND mtype = 'template' GROUP BY number_id")->fetchAll() as $r) $fc[(int)$r['number_id']] = (string)$r['t'];
-        try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }
+        // ONE scan at a time on the whole server (30 Nov: 12 copies of 5 minutes each). A named database lock is asked for without waiting: whoever does not get it uses what is remembered.
+        // The stamp alone was not enough: a request that had read the settings before the stamp was saved still started its own copy.
+        $__lk = 1; try { $__lk = (int)$pdo->query("SELECT GET_LOCK('hrms_wa_first_tpl', 0)")->fetchColumn(); } catch (Throwable $e) { $__lk = 1; }
+        if ($__lk === 1) {
+            try {
+                $__fresh = null; try { $__q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $__q->execute(['wa_first_tpl_cache']); $__fresh = json_decode((string)$__q->fetchColumn(), true); } catch (Throwable $e) { }
+                if (is_array($__fresh) && (int)($__fresh['_t'] ?? 0) >= time() - 3600) $fc = $__fresh;   // somebody finished (or started) the scan since this request read the settings
+                else {
+                    $fc['_t'] = time();
+                    try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }   // the stamp is saved BEFORE the scan
+                    foreach ($pdo->query("SELECT number_id, MIN(ts) AS t FROM wa_messages WHERE dir = 'out' AND mtype = 'template' GROUP BY number_id")->fetchAll() as $r) $fc[(int)$r['number_id']] = (string)$r['t'];
+                    try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }
+                }
+            } finally { try { $pdo->query("SELECT RELEASE_LOCK('hrms_wa_first_tpl')"); } catch (Throwable $e) { } }
+        }
     }
     foreach ($fc as $k => $v) if ($k !== '_t' && $v) $first[(int)$k] = (string)$v;
     $port = $lu['all'];
