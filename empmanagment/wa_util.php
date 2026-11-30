@@ -386,15 +386,20 @@ function wa_util_pool_rows(PDO $pdo, bool $withRetired = false): array
 function wa_util_pool_make(PDO $pdo, int $by): array
 {
     $have = wa_util_pool_rows($pdo, true); $wabas = function_exists('wa_wabas') ? wa_wabas($pdo) : []; $budget = ['left' => 6 * max(1, count($wabas))]; $made = []; $err = [];
+    /* owner 30 Nov 2026: a standard message is made ONCE. The clean-up of unused basic messages (wa_restyle.php, owner 25 Nov) deletes the ones nobody sends; making them again every 10 minutes
+       only used up Meta's weekly utility limit (the re-made ones were deleted again). wa_util_pool_made = the keys made before; the first time every existing key counts as made, except the clearance ones. */
+    $once = json_decode((string)setting_get($pdo, 'wa_util_pool_made', ''), true);
+    if (!is_array($once)) { $once = []; foreach (array_keys(wa_util_pool_defs()) as $k0) if (strpos((string)$k0, 'open_clr') !== 0) $once[$k0] = 1; setting_set($pdo, 'wa_util_pool_made', json_encode($once)); }
     foreach (wa_util_pool_defs() as $k => $d) {
-        if (isset($have[$k])) continue;
+        if (isset($have[$k]) || isset($once[$k])) continue;
         [$t, $e] = wa_tpl_clean(['name' => 'tmph_fu_' . $k, 'language' => 'en', 'category' => 'UTILITY', 'body' => $d['body'], 'footer' => '', 'buttons' => $d['buttons'], 'examples' => ['body' => $d['ex'], 'labels' => $d['labels']], 'folder' => 'utility']);
         if ($e !== '') { $err[] = $k . ': ' . $e; continue; }
         $t['extra'] = ['util_pool' => $k, 'util_kind' => $d['kind']];
         $id = wa_tpl_insert($pdo, $t, $by, 'Utility follow-up (utility campaign): ' . $d['kind'], 'Utility follow-up, no offer'); $row = wa_tpl_row($pdo, $id);
         foreach ($wabas as $w) { [$ok, $why] = wa_tpl_try_create($pdo, $row, (string)$w, $budget); if (!$ok) $err[] = (string)$row['name'] . ': ' . $why; }
-        $made[] = (string)$row['name'];
+        $made[] = (string)$row['name']; $once[$k] = 1;
     }
+    setting_set($pdo, 'wa_util_pool_made', json_encode($once));
     if (function_exists('wa_log') && $made) wa_log($pdo, 'template', !$err, 'Utility follow-ups made: ' . implode(', ', $made) . ($err ? ' — ' . $err[0] : ''));
     return ['ok' => true, 'made' => $made, 'errors' => $err];
 }
