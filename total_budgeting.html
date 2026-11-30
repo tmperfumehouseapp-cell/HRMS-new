@@ -470,6 +470,23 @@ body.emb .tabs{display:none;}
         const paid = dy ? inP.filter(d => (Number(dy[d]) || 0) > 0).length : 0, none = dy ? inP.length - paid : 0, earn = dy ? inP.reduce((a, d) => a + (Number(dy[d]) || 0), 0) : 0, cut = D.reduce((a, d) => a + penCut(r, d), 0), now = D.reduce((a, d) => a + (Number(d.slice(8)) <= PAYDAYS ? perDayAt(r, d) : 0), 0);
         T.push(r.name + ' | ' + m0(r.monthly) + ' | ' + (dy ? paid : '-') + ' | ' + (dy ? none : '-') + ' | ' + (dy ? m0(earn) : (sp ? 'no salary on the profile: the Salary page has nothing for this person' : 'the Salary page could not be read')) + ' | −' + m0(cut) + ' | ' + (dy ? m0(earn - cut) : '-') + ' | ' + m0(now)); });
     } catch (e) { T.push('! The store check could not run: ' + (e.message || '')); }
+    // 9. everybody with a fixed salary: the leave / absent days and what the salary is for the days present (the Salary page's day amounts)
+    T.push('', '9. FIXED SALARIES BY ATTENDANCE, EVERYBODY   (the most days without pay first)');
+    try {
+      let sp9 = M.spAll; if (!sp9) sp9 = ((await api.get('budget.salary_days', { month: M.month })) || {}).people || null;
+      if (!sp9) T.push('! The Salary page could not be read.');
+      else { const inP = D.filter(d => Number(d.slice(8)) <= PAYDAYS), L9 = []; let tFlat = 0, tAtt = 0, tNone = 0; const miss = [];
+        M.all.forEach(r => { const now = inP.reduce((a, d) => a + perDayAt(r, d), 0); if (!(now > 0) && !(r.monthly > 0)) return; if (r.leader || r.np) return;
+          const x = sp9[r.empId]; if (!x) { if (now > 0) miss.push(r.name + ' (' + m0(now) + ' counted)'); return; } const dy = x.days || {};
+          const paid = inP.filter(d => (Number(dy[d]) || 0) > 0).length, none = inP.length - paid, earn = inP.reduce((a, d) => a + (Number(dy[d]) || 0), 0), offDays = inP.filter(d => !((Number(dy[d]) || 0) > 0)).map(d => Number(d.slice(8))).join(',');
+          tFlat += now; tAtt += earn; tNone += none; L9.push([none, earn - now, r.name + ' | ' + (r.dept || '-') + ' | ' + m0(r.monthly) + ' | ' + paid + ' | ' + none + ' | ' + m0(earn) + ' | ' + m0(now) + ' | ' + sg(earn - now) + ' | ' + (offDays || '-')]); });
+        L9.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+        T.push('People with a fixed salary: ' + L9.length + ' | this page counts (flat ÷ 30, or the pay setup): ' + m0(tFlat) + ' | by attendance: ' + m0(tAtt) + ' | DIFFERENCE: ' + sg(tAtt - tFlat) + ' | days without pay, all together: ' + tNone);
+        T.push('(name | department | salary on the profile for a month | days with pay | days without pay | salary for the days present | this page counts now | difference | the dates without pay)');
+        L9.forEach(x => T.push(x[2]));
+        if (miss.length) T.push('! A salary is counted on this page but the Salary page has nothing for (no salary on the profile): ' + miss.join(' ; '));
+        T.push('Note: "days with pay" are the days the Salary page pays (present, paid leave, weekly off as its rules say); "days without pay" are absent / unpaid leave / before joining.'); }
+    } catch (e) { T.push('! The attendance check could not run: ' + (e.message || '')); }
     (S.warn || []).forEach(w => T.push('! ' + w));
     T.push('END'); return T.join('\n');
   }
