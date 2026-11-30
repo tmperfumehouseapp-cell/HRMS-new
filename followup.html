@@ -170,7 +170,7 @@ guardPage(); renderSidebar('followup');
     return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
       + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
       + (t.cum.google ? '<br><small style="color:#6b7280">total from Google itself</small>' : '')
-      + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumnow="' + (t.cum.base || 0) + '" style="color:#6b7280;font-size:11px">✎ start no.</a>' : '') + '</div>'; };
+      + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumtot="' + c.total + '" style="color:#6b7280;font-size:11px">✎ set total</a>' : '') + '</div>'; };
   const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
   const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
     return '<div class="fu-num">' + (many && so ? '<small style="font-size:11px;display:block">' + esc(short(so.label)) + '</small>' : '') + fmt(u.val, t.unit) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' + extras(u); };
@@ -514,8 +514,8 @@ guardPage(); renderSidebar('followup');
   let busyAt = 0;
   // ✎ start no.: the members / reviews there were before the HRMS (Admin) — the running total starts from it
   document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumbase]'); if (!a) return; e.preventDefault(); e.stopPropagation();
-    const v = prompt('Starting number for this running total\n(members / reviews you already had before the HRMS started counting):', a.dataset.cumnow || '0'); if (v === null) return;
-    try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, base: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
+    const v = prompt('How many are there IN TOTAL right now (today)?\nFor example: numbers saved in the phone = 375. The days before and after are worked out from it.', a.dataset.cumtot || ''); if (v === null || String(v).trim() === '') return;
+    try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, total_now: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
   function savedBar(msg) {      // a big green "Saved" that cannot be missed (the small toast was easy to miss on phones)
     let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
     b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
