@@ -542,6 +542,17 @@ function wsimp_lane_cart(PDO $pdo, array $c, string $key, array $m, string $text
     } catch (Throwable $e) { error_log('wsimp_lane_cart: ' . $e->getMessage()); return [0, $clean]; }
 }
 
+/** 💰 The combo prices written in a reply, each with ITS total ml: "4 × 50 ml = ₹2,199" → [200, 2199], "5 x 50 ml (250 ml) ₹2,750" → [250, 2750],
+ *  "50 ml ₹1,050" → [50, 1050]. A per-bottle price ("ek bottle ₹550"), the COD courier fee ("₹100") or an advance carry no size and are left out. For the
+ *  owner's price limits in a sales-lane chat (live 30 Nov 10:20-11:01: 6 of 7 lane chats went to a salesperson because "₹550 / ₹100" in a reply that
+ *  also said "50 ml" was read as "50 ml for ₹550"). */
+function wsimp_lane_price_pairs(string $t): array
+{
+    $o = []; $t = str_replace("\u{00A0}", ' ', $t);
+    if (preg_match_all('/(?<!\d)(\d{1,2})\s*[x×*]\s*(\d{2,3})\s*ml\b[^\n₹]{0,30}?(?:₹|rs\.?)\s*([\d,]{3,7})/iu', $t, $m, PREG_SET_ORDER)) foreach ($m as $x) $o[] = [(int)$x[1] * (int)$x[2], (float)str_replace(',', '', $x[3])];
+    if (preg_match_all('/(?<![\d.])(?<![x×*]\s)(?<![x×*])(\d{2,3})\s*ml\b\)?[^\n₹\d]{0,12}?(?:₹|rs\.?)\s*([\d,]{3,7})/iu', $t, $m, PREG_SET_ORDER)) foreach ($m as $x) $o[] = [(int)$x[1], (float)str_replace(',', '', $x[2])];
+    return $o;
+}
 /** ⏱ The price offer answers his tap and holds the bot for 4 minutes (offerhold, wa_offer.php). In a sales-lane chat his NEXT message - written after our
  *  offer - is answered at once: the lane hands the chat to a salesperson when his message waits 3 minutes (live 30 Nov 08:05 and 08:29: both chats the bot
  *  kept were lost that way - the bot looked at his message only 186-242 s later). True = the hold does not apply to this message. */
