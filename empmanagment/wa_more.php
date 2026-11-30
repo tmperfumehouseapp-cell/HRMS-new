@@ -630,6 +630,7 @@ function wa_number_caps(PDO $pdo, array $health): array
     $needScan = false; foreach ($health as $h) { if (empty($fc[(int)$h['id']]) && (int)($fc['_t'] ?? 0) < time() - 3600) $needScan = true; }
     if ($needScan) {
         $fc['_t'] = time();
+        try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }   // the stamp is saved BEFORE the scan: on a slow server the scan runs for minutes and every other request started its own copy (30 Nov: 12 copies of 5 minutes each); now the others see the stamp and use what is remembered
         foreach ($pdo->query("SELECT number_id, MIN(ts) AS t FROM wa_messages WHERE dir = 'out' AND mtype = 'template' GROUP BY number_id")->fetchAll() as $r) $fc[(int)$r['number_id']] = (string)$r['t'];
         try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }
     }
