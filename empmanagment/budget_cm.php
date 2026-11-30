@@ -499,6 +499,33 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     $T[] = '  those ' . $noN . ' people have ' . $ncN . ' orders without a code, paid ' . $m($ncPaid) . ' in full | by the rule they would pay ' . $m($ncPaid - $would) . ' | NOT CUT today: ' . $m($would) . '   (before bonuses)';
     $T[] = '(name | orders | with a code | code % | reached ' . (float)$lim . '%? | orders without a code | paid on them | would be cut)';
     foreach ($rowsT as $x) $T[] = $x[1];
+    // ✏️ every order whose commission was typed by hand, 🎯 the ticket bonus, 💳 the prepaid rule, ⚙️ the settings in force — then the SHORT ANSWER, put on top
+    $hand = []; $handUp = 0.0; $handT = 0.0; $sumPrice = 0.0; $sumCom = 0.0;
+    foreach ($r['rows'] as $x) foreach ((array)$x['lines'] as $l) { if (strpos((string)$l['rule'], 'offer marketplace') !== 0) { $sumPrice += (float)$l['price']; $sumCom += (float)($l['paid'] ?? $l['com']); }
+        if (empty($l['fixed'])) continue; $calc = (float)($l['calc'] ?? 0); $ty = (float)$l['com']; $handUp += $ty - $calc; $handT += $ty;
+        $hand[] = [$ty - $calc, $x['name'] . ' | ' . (string)($l['order'] ?? '') . ' | ' . (int)$l['ml'] . ' ml | ' . $m($l['price']) . ' | ' . (string)$l['rule'] . ' | ' . $m($calc) . ' | ' . $m($ty) . ' | ' . $sg($ty - $calc) . ' | ' . (string)($l['fix_by'] ?? '') . ' | ' . mb_substr((string)($l['fix_note'] ?? ''), 0, 80)]; }
+    usort($hand, function ($a, $b) { return $b[0] <=> $a[0]; });
+    $T[] = ''; $T[] = '8. COMMISSION TYPED BY HAND   (' . count($hand) . ' orders, ' . $m($handT) . ' typed; the rules alone would give ' . $m($handT - $handUp) . ')';
+    if ($hand) { $T[] = '(name | order | ML | price | rule | the rules worked out | typed | difference | typed by | note)'; foreach ($hand as $h) $T[] = $h[1]; }
+    $tkc = function_exists('tk_cfg') ? tk_cfg($pdo) : null; $tkN = 0; $tkNear = 0; $bnN = 0; $bn = [];
+    foreach ($r['rows'] as $x) { if ((float)($x['tk_pct'] ?? 0) > 0) $tkN++; elseif ($tkc && (int)$x['orders'] >= (int)$tkc['min'] && (float)($x['tk_ticket'] ?? 0) > 0) $tkNear++;
+        if ((float)$x['bonus'] > 0) { $bnN++; $k = $x['bonus_rule'] !== '' ? 'target bonus "' . $x['bonus_rule'] . '"' : ($x['boost'] !== '' ? 'boost "' . $x['boost'] . '"' : 'over-target extra'); if (!isset($bn[$k])) $bn[$k] = [0, 0.0]; $bn[$k][0]++; $bn[$k][1] += (float)$x['extra']; } }
+    $T[] = ''; $T[] = '9. BONUSES ON TOP OF THE ORDERS';
+    $T[] = 'Ticket bonus: ' . ($tkc ? (($tkc['on'] && $tkc['pay']) ? 'ON' : 'off') . ' | a day whose average order reaches ' . $m($tkc['goal']) . ' (at least ' . (int)$tkc['min'] . ' orders) pays +' . (float)$tkc['pct'] . '% on the whole day' : 'settings not readable') . ' | got it: ' . $tkN . ' people, ' . $m($D['tk_extra']) . ' | had enough orders but missed the goal: ' . $tkNear;
+    $T[] = 'Target bonus / boost / over-target extra: ' . $bnN . ' people, ' . $m($D['extra']); foreach ($bn as $k => $v) $T[] = '  ' . $k . ': ' . $v[0] . ' people, ' . $m($v[1]);
+    $preP = (float)($ch['prepaid'] ?? 0); $upl = max(0.0, $sumPrice - ($D['sales'])); $preCost = $sumPrice > 0 ? $upl * $sumCom / $sumPrice : 0.0;      // prepaid orders are counted at the price before the prepaid discount
+    $actOff = 0; foreach ((array)$offers as $o) if (!empty($o['active'])) $actOff++; $actBo = []; foreach ((array)$boosts as $b) if (!empty($b['active']) && $b['from_date'] <= $day && $b['to_date'] >= $day) $actBo[] = (string)$b['name'];
+    $T[] = ''; $T[] = '10. THE SETTINGS IN FORCE';
+    $T[] = 'Price chart columns: ' . implode('% ', array_map('floatval', (array)($ch['cols'] ?? []))) . '% | below the lowest chart price: ' . (float)($ch['floor'] ?? 0) . '% | an offer matches within ' . (float)($ch['window'] ?? 0) . ' rupees of its price';
+    $T[] = 'Code rule: limit ' . (float)$lim . '%, an order without a code pays ' . (float)($nf * 100) . '% (website orders are exempt today) | prepaid orders are counted at the price before the ' . $preP . '% discount | marketplace orders: flat ' . (function_exists('mp_flat_pct') ? (float)mp_flat_pct($pdo) : 6) . '%';
+    $T[] = 'Offers switched on: ' . $actOff . ' | offers that paid on this day: ' . (isset($G) ? count($G) : 0) . ' | boosts running this day: ' . ($actBo ? implode(', ', $actBo) : 'none');
+    $offCost = $noOk ? $D['total'] - $N['total'] : 0.0; $adds = $offCost + $would + $D['tk_extra'] + $D['extra'] + max(0.0, $handUp) + $preCost;
+    $S = ['', '0. SHORT ANSWER   (what this day pays above the plain price chart, biggest first; details in the parts below)', 'Commission paid: ' . $m($D['total']) . ' on sales ' . $m($D['sales']) . ' = ' . $pc($D['total'], $D['sales'])];
+    $items = [[$offCost, 'Offers: packs sold below the chart price but paid a flat % (' . (isset($c) ? $c['n'] : 0) . ' orders) - part 6'], [$would, 'Code rule not applied: ' . $ncN . ' orders without a code paid in full - part 7'], [$D['tk_extra'], 'Ticket bonus (' . $tkN . ' people) - part 9'],
+        [$D['extra'], 'Target bonus / boost / over-target extra (' . $bnN . ' people) - part 9'], [max(0.0, $handUp), 'Typed by hand above what the rules worked out (' . count($hand) . ' orders) - part 8'], [$preCost, 'Prepaid orders counted at the price before the ' . $preP . '% discount (about)']];
+    usort($items, function ($a, $b) { return $b[0] <=> $a[0]; }); foreach ($items as $it) $S[] = '  ' . $sg($it[0]) . ' | ' . $it[1];
+    $S[] = 'All of these together: ' . $sg($adds) . ' | with none of them the day would pay about ' . $m($D['total'] - $adds) . ' = ' . $pc($D['total'] - $adds, $D['sales']) . ' of sales   (about: the items overlap a little)';
+    array_splice($T, 2, 0, $S);
     $T[] = 'END';
     return ['ok' => true, 'code_cut_missed' => round($would), 'no_offers' => $noOk ? round($N['total']) : null, 'day' => $day, 'sales' => round($D['sales']), 'commission' => round($D['total'], 2), 'usual_pct' => round($rate * 100, 2), 'ideal' => round($ideal), 'extra' => round($D['total'] - $ideal), 'text' => implode("\n", $T)];
 }
