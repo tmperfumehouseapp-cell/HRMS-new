@@ -1514,8 +1514,15 @@ function wag_holder_busy(PDO $pdo, int $emp, int $secs = 120): bool
     $c[$k] = [time(), $b]; return $b;
 }
 /** True while a salesperson has pressed "Take over" on this chat (36 h) or has written to the customer in the last 20 minutes: the bot never talks over a person. */
+/** 💬 Feedback mode (feedback.php → fb_active): this customer is inside the feedback flow of a delivered order. Only the Feedback page talks to him then. */
+function wag_fb_on(PDO $pdo, string $key): bool
+{
+    if (!function_exists('fb_active') && is_file(__DIR__ . '/feedback.php')) { try { require_once __DIR__ . '/feedback.php'; } catch (Throwable $e) { return false; } }
+    return function_exists('fb_active') && fb_active($pdo, $key);
+}
 function wag_bot_off(PDO $pdo, string $key, bool $ignoreHand = false): bool
 {
+    if (wag_fb_on($pdo, $key)) return true;   // 💬 feedback mode: the sales bots stay quiet, the Feedback page and its team answer
     try { $__oh = (int)wag_meta_get($pdo, 'offerhold:' . substr(preg_replace('/\D+/', '', $key), -10), '0'); if ($__oh > time()) return true; } catch (Throwable $e) { }   // owner 26 Nov: he tapped a button of an automatic message: the price offer answers him (wof_tap), the bot waits 4 minutes
     if (function_exists('wa_bot_paused') && wa_bot_paused($pdo, $key) !== null) return true;   // ⏸ the salesperson stopped bot messages for this customer for a time (also beats the 'person is busy, bot may help' exception)
     try { if (false) return false; $t = wag_meta_get($pdo, 'botoff:' . $key, ''); if ($t !== '' && strtotime($t) > time() - 36 * 3600) return true; $h = wag_meta_get($pdo, 'bothand:' . $key, ''); return !$ignoreHand && $h !== '' && strtotime($h) > time() - 2 * 3600; } catch (Throwable $e) { return false; }   // taken by a person (36 h) or handed to a person by the bot (2 h)
@@ -1769,6 +1776,7 @@ function wag_cx_btn_close(PDO $pdo): int
         $st = $pdo->prepare("SELECT status FROM wa_contacts WHERE phone = ?"); $cl = $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ? AND status = 'open'");
         foreach ($rows as $m) {
             $cur = (string)$m['ts']; $k = (string)$m['phone'];
+            if (wag_fb_on($pdo, $k)) continue;   // 💬 feedback mode: a rating tap or a one-word opinion on our feedback message is never closed by itself (a bad one needs a person)
             $st->execute([$k]); if ((string)$st->fetchColumn() !== 'open') continue;
             if ((string)$m['mtype'] === 'text') {   // owner (25 Nov, "Could be better" tapped and then "worst" typed stayed in Requests): a one- or two-word opinion typed after our experience message is resolved like a tap; anything longer, a question or a complaint stays with a person
                 if (!wag_cx_short_opinion((string)$m['body'])) continue;
@@ -1802,6 +1810,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
         if ($o['sent'] + $o['handoff'] >= $max) break; $key = (string)$c['phone']; $age = $now - strtotime((string)$c['last_in_at']);
         $__mv = wag_meta_get($pdo, 'bgm:' . $key, ''); if ($__mv !== '') { $__mp = explode('|', $__mv, 2); if ($__mp[0] === (string)$c['last_in_at'] && (int)($__mp[1] ?? 0) > time()) continue; } wag_meta_put($pdo, 'bgm:' . $key, $c['last_in_at'] . '|' . (time() + 20));   // a chat looked at is not looked at again for 45 s (kept in the database: every tick is a new short request, no memory between them)
         if (!empty($c['cx_id'])) continue;   // the chat is with the Complaint team: the bot never answers it
+        if (wag_fb_on($pdo, $key)) continue;   // 💬 feedback mode: the Feedback page answers this customer (also no 'cover' for a busy holder)
         $__ad = wag_meta_get($pdo, 'addon:' . $key, ''); if (strpos($__ad, 'offered|') === 0) {   // an add-on offer is waiting for the answer (also in a chat a salesperson holds): code answers it, the AI stays quiet
             $__a0 = $pdo->prepare("SELECT id, mtype, body, wamid FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $__a0->execute([$key]); $__m0 = $__a0->fetch();
             if ($__m0 && in_array((string)$__m0['mtype'], ['text', 'button', 'interactive'], true) && wag_addon_handle($pdo, $c, $key, $__m0)) $o['sent']++; continue; }

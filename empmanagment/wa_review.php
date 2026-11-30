@@ -47,6 +47,7 @@ function wa_review_queue(PDO $pdo, int $nowTs, array $cfg, string $sk = ''): arr
 {
     $res = ['queued' => 0, 'waiting' => 0];
     if (empty($cfg['statuses']['review']) || !wr_tables($pdo)) return $res;
+    if ((string)setting_get($pdo, 'fb_on', '0') === '1') return $res;   // one feedback system: when the Feedback page sends by itself, this older rating request is not queued (answers to requests already sent are still handled)
     $since = (int)wo_get($pdo, 'wa_review_since', '0'); if ($since <= 0) { $since = $nowTs; wo_put($pdo, 'wa_review_since', (string)$since); }
     if (wo_tpl_for($pdo, 'review') === null) { $res['waiting'] = 1; return $res; }   // the template is not approved yet: nothing is queued
     $dly = wo_timing($pdo, 'review'); $from = wo_dt(max($since, $nowTs - ($dly + 9) * 86400)); $to = wo_dt($nowTs - $dly * 86400);   // the delay is set in Autobot → After delivery

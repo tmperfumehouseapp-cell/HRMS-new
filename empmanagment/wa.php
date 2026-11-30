@@ -638,6 +638,7 @@ function wa_can_chat(PDO $pdo, array $auth, array $contact): bool
 {
     if (wa_is_admin($pdo, $auth)) return true;
     $e = (int)($auth['employee_id'] ?? 0); if ($e > 0 && (int)$contact['assigned_emp'] === $e) return true;
+    if (wa_fb_writer($pdo, $auth, $contact)) return true;   // 💬 the Feedback team writes to a customer inside the feedback flow (the chat stays with its holder)
     return wa_cx_owner($pdo, $auth, $contact);   // 🎫 the complaint team member who owns this customer's open ticket uses the same chat box (voice notes, photos, "/", pre-made messages)
 }
 /** May READ this chat (the 👥 Team list): its holder, an admin, or anyone allowed to take over. Sending still needs wa_can_chat. */
@@ -716,6 +717,13 @@ function wa_cx_owner(PDO $pdo, array $auth, array $c): bool
     // owner (13 Nov): the ticket decides, not the mark on the chat — whoever owns an OPEN ticket of this customer's number opens and answers the chat
     // (a ticket raised from a call / IVR / Tracking never marked the chat, so Customer Care got "This chat is assigned to someone else")
     try { $q = $pdo->prepare("SELECT 1 FROM cx_cases WHERE phone = ? AND owner_emp = ? AND status IN ('open', 'reopened') LIMIT 1"); $q->execute([(string)$c['phone'], $me]); return (bool)$q->fetchColumn(); } catch (Throwable $e) { return false; }
+}
+/** 💬 Someone with the 'Feedback' tick (Roles page) may open and answer this chat while the customer is inside the feedback flow (feedback.php → fb_active). The chat is not moved to them. */
+function wa_fb_writer(PDO $pdo, array $auth, array $c): bool
+{
+    if ((int)($auth['employee_id'] ?? 0) <= 0 || (string)($c['phone'] ?? '') === '' || !function_exists('user_can') || !user_can($auth, 'feedback')) return false;
+    if (!function_exists('fb_active') && is_file(__DIR__ . '/feedback.php')) { try { require_once __DIR__ . '/feedback.php'; } catch (Throwable $e) { return false; } }
+    return function_exists('fb_active') && fb_active($pdo, (string)$c['phone']);
 }
 function wa_contact(PDO $pdo, string $key): ?array { $q = $pdo->prepare("SELECT * FROM wa_contacts WHERE phone = ?"); $q->execute([$key]); $r = $q->fetch(); return $r ?: null; }
 

@@ -94,6 +94,7 @@ if (!function_exists('wof_run')) {
     {
         try {
             if ((string)setting_get($pdo, 'wo_tap', '1') === '0' || (string)setting_get($pdo, 'wo_mode', 'live') !== 'live') return;
+            if (function_exists('wag_fb_on') && wag_fb_on($pdo, $key)) return;   // 💬 feedback mode: a tap on our feedback message gets the feedback answer, never a price offer
             $t = trim(preg_replace('/\s+/u', ' ', $text)); if ($t === '') return;
             if (preg_match('/(not now|\bno\b|nope|stop|unsubscribe|don.?t|nahi|nahin|abhi nahi|baad me|नहीं|ના)/iu', $t)) return;
             if (preg_match('/(parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|cancel|order status|पार्सल|પાર્સલ|રિફંડ)/iu', $t) || !preg_match('/[\p{L}\p{N}]/u', $t)) return;   // a parcel / return question or only an emoji: the bot (or a person) answers at once, no offer
