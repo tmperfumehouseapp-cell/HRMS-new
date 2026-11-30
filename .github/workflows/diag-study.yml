@@ -29,26 +29,28 @@ jobs:
           P="$1"
           cat > /tmp/flows_chk.php <<'PHP'
           <?php
-          /* READ-ONLY (10:07 check): were the lane chats that "waited 3 minutes" blocked by a running FLOW (the bot never answers while a flow runs / waits)?
-             For each such chat (29-30 Nov) and each chat the bot keeps now: the flow runs of that chat around that time - flow name (ours), state, wait kind,
-             minutes to its wait_until. Counts / our flow names only: no phone numbers, names or customer text. Changes nothing. */
+          /* READ-ONLY (10:07 check): who claimed the customer's messages in the lane chats let go because "his message waited 3 minutes" (one answer per message:
+             bot / holding message / countdown ...), did the bot mark them as tried (bgn), and the bot log lines of that chat by kind. Types / who / counts only:
+             no phone numbers, names or customer text. Changes nothing. */
           set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
-          $now = time(); echo "now " . date('Y-m-d H:i:s', $now) . "\n";
-          $fn = []; foreach ($d->query("SELECT id, name, trig FROM wa_flows")->fetchAll() as $r) $fn[(int)$r['id']] = mb_substr((string)$r['name'], 0, 40) . ' [' . $r['trig'] . ']';
-          $fr = $d->prepare("SELECT flow_id, state, wait_kind, wait_until, started_at, updated_at FROM wa_flow_runs WHERE phone = ? AND started_at <= ? AND COALESCE(updated_at, started_at) >= ? ORDER BY id");
-          $show = function ($ph, $from, $to) use ($fr, $fn) { $fr->execute([$ph, $to, $from]); $o = []; foreach ($fr->fetchAll() as $x) $o[] = ($fn[(int)$x['flow_id']] ?? '#' . $x['flow_id']) . ' · ' . $x['state'] . ($x['wait_kind'] !== '' ? '/' . $x['wait_kind'] : '') . ' · started ' . substr((string)$x['started_at'], 11, 5) . ' · updated ' . substr((string)$x['updated_at'], 11, 5) . ($x['wait_until'] ? ' · wait until ' . substr((string)$x['wait_until'], 11, 5) : ''); return $o; };
-          echo "=== lane chats let go because his message waited 3 minutes ===\n"; $blk = 0; $n = 0;
-          foreach ($d->query("SELECT phone, started_at, released_at FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-29 00:00:00' AND why LIKE 'his message waited%' ORDER BY id")->fetchAll() as $i => $r) { $n++;
-              $o = $show($r['phone'], date('Y-m-d H:i:s', strtotime($r['released_at']) - 600), $r['released_at']); if ($o) $blk++;
-              echo "  #" . ($i + 1) . " kept " . substr($r['started_at'], 5, 11) . " released " . substr($r['released_at'], 11, 5) . ": " . ($o ? implode(' | ', $o) : 'no flow run') . "\n"; }
-          echo "  → with a flow run in the 10 min before the release: $blk of $n\n";
-          echo "=== chats the bot keeps NOW: a flow running / waiting (the bot would stay quiet) ===\n";
-          $q = $d->prepare("SELECT flow_id, state, wait_kind, wait_until FROM wa_flow_runs WHERE phone = ? AND state IN ('run', 'wait', 'ready')");
-          foreach ($d->query("SELECT phone, started_at FROM wa_simple_log WHERE lane = 1 AND reserved = 1 ORDER BY id")->fetchAll() as $i => $r) { $q->execute([$r['phone']]); $o = []; foreach ($q->fetchAll() as $x) $o[] = ($fn[(int)$x['flow_id']] ?? '#' . $x['flow_id']) . ' · ' . $x['state'] . '/' . $x['wait_kind'] . ($x['wait_until'] ? ' · ' . round((strtotime($x['wait_until']) - time()) / 60) . ' min left' : ''); echo "  kept since " . substr($r['started_at'], 11, 5) . ": " . ($o ? implode(' | ', $o) : 'none') . "\n"; }
-          echo "=== active flows (trigger) ===\n"; foreach ($d->query("SELECT id, name, trig, active FROM wa_flows WHERE active = 1")->fetchAll() as $r) echo "  #" . $r['id'] . " " . mb_substr((string)$r['name'], 0, 50) . " [" . $r['trig'] . "]\n";
+          echo "now " . date('Y-m-d H:i:s') . "\n";
+          $mq = $d->prepare("SELECT id, dir, who, mtype, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? ORDER BY id");
+          $gq = $d->prepare("SELECT who, at FROM wq_guard WHERE phone = ? AND msg_id = ? AND kind = 'reply'");
+          $meta = $d->prepare("SELECT v FROM wq_meta WHERE k = ?");
+          $lg = $d->prepare("SELECT kind, ok, info FROM wa_log WHERE at >= ? AND at <= ? AND info LIKE ?");
+          $cat = function ($t) { $t = mb_strtolower(preg_replace('/^\d+\s*·\s*/', '', (string)$t)); return mb_substr(preg_replace('/\d{3,}/', '#', $t), 0, 70); };
+          $tot = [];
+          foreach ($d->query("SELECT phone, started_at, released_at FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-29 00:00:00' AND why LIKE 'his message waited%' ORDER BY id")->fetchAll() as $i => $r) {
+              $from = $r['started_at']; $to = $r['released_at']; $mq->execute([$r['phone'], date('Y-m-d H:i:s', strtotime($from) - 120), $to]); $line = [];
+              foreach ($mq->fetchAll() as $m) { if ($m['dir'] === 'in') { $gq->execute([$r['phone'], $m['id']]); $g = $gq->fetch(); $w = $g ? $g['who'] . '+' . (strtotime($g['at']) - strtotime($m['ts'])) . 's' : 'unclaimed'; $line[] = 'C:' . $m['mtype'] . '[' . $w . ']'; $tot[$g ? $g['who'] : 'unclaimed'] = ($tot[$g ? $g['who'] : 'unclaimed'] ?? 0) + 1; }
+                  elseif ($m['dir'] === 'out') $line[] = strtoupper(substr((string)$m['who'], 0, 4)) . ':' . $m['mtype']; }
+              $meta->execute(['bgn:' . $r['phone']]); $bg = (string)($meta->fetchColumn() ?: '');
+              $lg->execute([date('Y-m-d H:i:s', strtotime($from) - 60), date('Y-m-d H:i:s', strtotime($to) + 60), $r['phone'] . '%']); $L = []; foreach ($lg->fetchAll() as $l) { $k = $l['kind'] . '/' . $l['ok'] . ' ' . $cat($l['info']); $L[$k] = ($L[$k] ?? 0) + 1; }
+              echo "#" . ($i + 1) . " kept " . substr($from, 5, 11) . " → let go " . substr($to, 11, 5) . " · " . implode(' ', $line) . " · tried-mark: " . ($bg === '' ? '-' : 'set') . " · log: " . json_encode($L, JSON_UNESCAPED_UNICODE) . "\n"; }
+          echo "his messages by who claimed them: " . json_encode($tot) . "\n";
           PHP
           timeout 60 php /tmp/flows_chk.php "$P"; rm -f /tmp/flows_chk.php
           REMOTE
