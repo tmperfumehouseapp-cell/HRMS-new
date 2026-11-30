@@ -38,6 +38,36 @@ function fb_tables(PDO $pdo): bool
     } catch (Throwable $e) { error_log('fb_tables: ' . $e->getMessage()); return $ok = false; }
 }
 
+/** 🛡 Feedback mode: this customer is inside the feedback flow of a delivered order — our feedback message went in the last 7 days and the order is not finished
+ *  (sent / replied / proof), or a small issue is open. While it lasts only the Feedback page talks to him: the sales chat bot, the offer after a button tap and the
+ *  automatic close stay quiet (wag_bot_off, wof_tap, wag_cx_btn_close), and the Feedback team may write in his chat (wa_fb_writer). Kept 60 s (the bot workers run for long). */
+function fb_active(PDO $pdo, string $phone): bool
+{
+    static $memo = [];
+    $k = substr(preg_replace('/\D+/', '', $phone) ?? '', -10); if (strlen($k) < 10) return false;
+    if (isset($memo[$k]) && $memo[$k][1] > time() - 60) return $memo[$k][0];
+    if (count($memo) > 2000) $memo = [];
+    try {
+        $q = $pdo->prepare("SELECT 1 FROM fb_orders WHERE phone = ? AND ((msg_at IS NOT NULL AND msg_at >= ? AND status IN ('sent', 'replied', 'proof')) OR (issue_state = 'open' AND issue_at >= ?)) LIMIT 1");
+        $q->execute([$k, date('Y-m-d H:i:s', time() - 7 * 86400), date('Y-m-d H:i:s', time() - 30 * 86400)]); $on = (bool)$q->fetchColumn(); $q->closeCursor();
+    } catch (Throwable $e) { $on = false; }   // no feedback table on this install
+    $memo[$k] = [$on, time()];
+    return $on;
+}
+
+/** The open complaint (C-0012) or Dispatch case of this customer / order, '' when there is none. A customer with an open complaint gets no feedback message until it is solved. */
+function fb_open_case(PDO $pdo, string $phone, string $order): string
+{
+    $k = substr(preg_replace('/\D+/', '', $phone) ?? '', -10); $on = strtolower(ltrim(trim($order), '#'));
+    try {
+        $q = $pdo->prepare("SELECT id FROM cx_cases WHERE status IN ('open', 'reopened') AND (" . (strlen($k) === 10 ? "phone = ? OR " : '') . "LOWER(TRIM(LEADING '#' FROM order_name)) = ?) ORDER BY id DESC LIMIT 1");
+        $q->execute(strlen($k) === 10 ? [$k, $on] : [$on]); $id = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($id > 0) return 'C-' . str_pad((string)$id, 4, '0', STR_PAD_LEFT);
+    } catch (Throwable $e) { }   // no complaint tables on this install
+    if (strlen($k) === 10) { try { $q = $pdo->prepare("SELECT 1 FROM wa_ord_cases WHERE status = 'open' AND phone = ? LIMIT 1"); $q->execute([$k]); if ($q->fetchColumn()) return 'a Dispatch case'; } catch (Throwable $e) { } }
+    return '';
+}
+
 /** Thank-you messages (typed, for after the screenshot): [{name, msg}], {name} {order} {links} are filled in. A first set is there until you change it. */
 function fb_thanks(PDO $pdo): array
 {
@@ -150,6 +180,7 @@ function fb_send(PDO $pdo, array $row, string $kind, string $by = '', int $tplPi
     $key = (string)$row['phone']; if (strlen($key) < 10) return [false, 'This order has no phone number.'];
     $c = wa_ensure_contact($pdo, $key, (string)$row['customer']); if (!$c) return [false, 'Could not open the chat of this customer.'];
     if ((int)($c['optout'] ?? 0) === 1 || (int)($c['camp_optout'] ?? 0) === 1) return [false, 'The customer asked to stop messages.'];
+    $cxc = fb_open_case($pdo, $key, (string)$row['order_name']); if ($cxc !== '') return [false, 'Paused: ' . ($cxc[0] === 'C' ? 'complaint ' : '') . $cxc . ' is open for this customer. Feedback starts after it is solved.'];
     $r = wd_send($pdo, $c, ['tpl_id' => $tpl, 'number_id' => 0]);
     if (empty($r[0])) return [false, (string)$r[1]];
     $now = date('Y-m-d H:i:s');
@@ -184,7 +215,7 @@ function fb_tick(PDO $pdo): array
     $hr = (int)gmdate('G', $now + 19800);
     // ⛔ start-from date (safeguard): nothing is sent until a start date is set, and only orders delivered ON or AFTER it ever get a message — the old orders already in the list stay silent
     if ($cfg['on'] && $cfg['tpl'] > 0 && $cfg['start'] !== '' && $hr >= 10 && $hr < 20) {
-        $q = $pdo->prepare("SELECT * FROM fb_orders WHERE status = 'wait' AND msg_at IS NULL AND delivered_at <= ? AND delivered_at >= ? AND phone <> '' AND order_name NOT LIKE 'TEST-%' ORDER BY delivered_at ASC LIMIT 15"); $q->execute([date('Y-m-d H:i:s', $now - $cfg['wait'] * 86400), $cfg['start'] . ' 00:00:00']);
+        $q = $pdo->prepare("SELECT * FROM fb_orders WHERE status = 'wait' AND msg_at IS NULL AND delivered_at <= ? AND delivered_at >= ? AND phone <> '' AND order_name NOT LIKE 'TEST-%' ORDER BY (msg_err LIKE 'Paused:%') ASC, delivered_at ASC LIMIT 15"); $q->execute([date('Y-m-d H:i:s', $now - $cfg['wait'] * 86400), $cfg['start'] . ' 00:00:00']);
         foreach ($q->fetchAll() as $r) {
             if (microtime(true) - $t0 > 12) break;
             [$ok, $why] = fb_send($pdo, $r, 'msg');
@@ -192,7 +223,7 @@ function fb_tick(PDO $pdo): array
         }
         if ($cfg['tpl_fu'] > 0) {
             $q = $pdo->prepare("SELECT * FROM fb_orders WHERE status = 'sent' AND fu_at IS NULL AND replied_at IS NULL AND msg_at IS NOT NULL AND msg_at <= ? AND delivered_at >= ? AND order_name NOT LIKE 'TEST-%' ORDER BY msg_at ASC LIMIT 10"); $q->execute([date('Y-m-d H:i:s', $now - $cfg['fu'] * 86400), $cfg['start'] . ' 00:00:00']);
-            foreach ($q->fetchAll() as $r) { if (microtime(true) - $t0 > 12) break; [$ok] = fb_send($pdo, $r, 'fu'); if ($ok) $o['fu']++; else $pdo->prepare("UPDATE fb_orders SET fu_at = ? WHERE id = ?")->execute([date('Y-m-d H:i:s'), (int)$r['id']]); }   // a follow-up that cannot be sent is not tried every minute
+            foreach ($q->fetchAll() as $r) { if (microtime(true) - $t0 > 12) break; if (fb_open_case($pdo, (string)$r['phone'], (string)$r['order_name']) !== '') continue; [$ok] = fb_send($pdo, $r, 'fu'); if ($ok) $o['fu']++; else $pdo->prepare("UPDATE fb_orders SET fu_at = ? WHERE id = ?")->execute([date('Y-m-d H:i:s'), (int)$r['id']]); }   // a follow-up that cannot be sent is not tried every minute
         }
     }
     // 2. the customers' answers after our message: a reply, and the pictures (screenshots) they sent
@@ -261,7 +292,7 @@ function fb_route(PDO $pdo, string $action): void
     if ($action === 'fb.list') {
         fb_enroll($pdo, false);
         // 🔔 what needs a PERSON (everything else runs by itself): the customer wrote back in words, a reward is promised and not sent, a message failed, a screenshot came and no thank-you went yet
-        $needSql = "(f.issue_state = 'open' OR f.status = 'replied' OR f.reward_state = 'owed' OR COALESCE(m.status, '') = 'failed' OR (f.status = 'proof' AND NOT EXISTS (SELECT 1 FROM fb_events ev WHERE ev.order_name = f.order_name AND ev.txt LIKE 'Thank-you sent%')))";
+        $needSql = "(f.issue_state = 'open' OR f.msg_err LIKE 'Paused:%' OR f.status = 'replied' OR f.reward_state = 'owed' OR COALESCE(m.status, '') = 'failed' OR (f.status = 'proof' AND NOT EXISTS (SELECT 1 FROM fb_events ev WHERE ev.order_name = f.order_name AND ev.txt LIKE 'Thank-you sent%')))";
         $tab = (string)($_GET['tab'] ?? 'all'); $qs = trim((string)($_GET['q'] ?? '')); $qs = ltrim($qs, '#');
         $w = []; $p = [];
         if ($qs !== '') { $like = '%' . $qs . '%'; $w[] = "(f.order_name LIKE ? OR f.customer LIKE ? OR f.phone LIKE ?)"; array_push($p, $like, $like, $like); }
