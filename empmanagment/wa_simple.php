@@ -782,15 +782,19 @@ function wsimp_lane_his_combo(PDO $pdo, string $key, ?array $rows = null): ?arra
         $rows = $rows ?? wsimp_rows($pdo, $key); $qty = 0; $ml = 0; $from = '';
         $msgs = []; foreach ($rows as $x) $msgs[] = ['who' => (string)$x['dir'] === 'in' ? 'customer' : 'bot', 'text' => (string)$x['body']];
         $rq = function_exists('wag_ml_request') ? wag_ml_request($msgs) : null;
+        $bare = 0; foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] !== 'in' || (string)$x['mtype'] !== 'text') continue; $t = mb_strtolower(str_replace(['×', '✕'], 'x', (string)$x['body']));   // 🔢 his NEWEST own number of bottles without a size ("sirf 2 chahiye", "2 bottle", "only 3") - live 30 Nov 12:44: he wanted 2 and the bot kept pushing the 5 x 50 ml combo
+            if (preg_match('/(?<![\d.])\d{1,2}\s*(?:x|\*)\s*\d{2,3}\s*ml|(?<![\d.])\d{2,3}\s*ml/u', $t)) break;   // a size with it: the normal rules below
+            if (preg_match('/(?<![\d.,])(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?|perfumes?|nos)\b|\b(?:only|sirf|bas|just)\s+(\d{1,2})\b(?!\s*(?:ml|din|days?|hrs?|hours?|rs|₹|%|k\b|hazar|hajar))|(?<![\d.,])(\d{1,2})\s*(?:hi|he)\s+(?:chahiye|chaiye|chahie|lena|leni|lunga|lungi|chahta|chahti)\b/u', $t, $bm)) { $bare = (int)($bm[1] ?: ($bm[2] ?? 0) ?: ($bm[3] ?? 0)); break; } }
         if (!$rq) foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] !== 'in' || (string)$x['mtype'] !== 'text') continue; $t = mb_strtolower(str_replace(['×', '✕'], 'x', (string)$x['body']));   // his own words: '5 x 50 ml', '50 ml 3 bottle', '2 bottle 100 ml', '50 ml'
-            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:x|\*|bottles?\s*(?:of)?|btl|pcs|pieces?)\s*(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
-            if (preg_match('/(?<![\d.])(\d{2,3})\s*ml\D{0,14}?(?<!\d)(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)\b/u', $t, $mm)) { $rq = ['qty' => (int)$mm[2], 'ml' => (int)$mm[1]]; break; }
-            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?)\D{0,14}?(?<!\d)(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
+            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:x|\*|bottles?\s*(?:of)?|btl|pcs|pieces?|perfumes?)\s*(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
+            if (preg_match('/(?<![\d.])(\d{2,3})\s*ml\D{0,14}?(?<!\d)(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?|perfumes?)\b/u', $t, $mm)) { $rq = ['qty' => (int)$mm[2], 'ml' => (int)$mm[1]]; break; }
+            if (preg_match('/(?<![\d.])(\d{1,2})\s*(?:bottles?|btl|pcs|pieces?|perfumes?)\D{0,14}?(?<!\d)(\d{2,3})\s*ml/u', $t, $mm)) { $rq = ['qty' => (int)$mm[1], 'ml' => (int)$mm[2]]; break; }
             if (preg_match('/(?<![\d.])(10|20|30|50|100)\s*ml\b/u', $t, $mm)) { $rq = ['qty' => 1, 'ml' => (int)$mm[1]]; break; } }
         if ($rq && (int)$rq['qty'] >= 2) { $qty = (int)$rq['qty']; $ml = (int)$rq['ml']; $from = 'he asked'; } elseif ($rq) $ml = (int)$rq['ml'];
         if (!$qty) foreach (array_reverse($rows) as $x) { if ((string)$x['dir'] !== 'out' || !in_array((string)$x['who'], ['offer', 'campaign', 'flow', 'followup'], true)) continue;
             if (preg_match('/(?<![\d.])(\d{1,2})\s*[x×]\s*(\d{2,3})\s*ml/u', (string)$x['body'], $mm) && (!$ml || (int)$mm[2] === $ml)) { $qty = (int)$mm[1]; $ml = (int)$mm[2]; $from = 'our offer'; break; } }
         if (!$qty && $ml > 0) { $qty = $ml <= 20 ? 8 : ($ml <= 50 ? 5 : 3); $from = 'his size'; }
+        if ($bare >= 2 && $bare <= 12 && $ml > 0 && $bare !== $qty) { $qty = $bare; $from = 'he asked'; }   // his newest number of bottles wins (the size stays)
         if ($qty < 1 || $ml < 10 || $qty * $ml > 2000) return null;
         $tot = $qty * $ml; $fl = (int)(wsimp_floor_price($pdo, $tot) ?? 0); $said = [];   // the LOWEST amount our side wrote for this combo (our offer ₹2,750 beats the COMBOS row ₹2,940)
         foreach ($rows as $x) { if ((string)$x['dir'] !== 'out') continue; $b = str_replace(',', '', (string)$x['body']);
@@ -823,6 +827,27 @@ function wsimp_lane_pick_names(PDO $pdo, int $n, string $for): array
  *  3-7 times and the customer went silent; our salespeople pick them ('Ye 5 kar du 2750/- me', 'Sir aapko me suggest kardu perfume'). When the reply asks
  *  which perfumes AGAIN (our side asked before) or after he already gave a size / quantity / type, or a follow-up quotes a bigger combo he never asked for,
  *  the question becomes the pick: his combo, our best sellers for him, its price and 'Done kar du sir?'. The text is unchanged when he named perfumes. */
+/** 🧴 He NAMED his perfumes (ours, from the catalogue) after our side gave the combo price (live 30 Nov 10:49 / 12:04 / 12:36: he wrote his perfumes and the
+ *  bot asked "kaunse perfumes?" again; the salesperson: "1 mit making your cart" → the link with HIS perfumes). [kind, text]: kind 'cart' = a CART line of
+ *  exactly his perfumes (the link at once); 'pick' = fewer than his combo: his perfumes + our best sellers for the rest, asked "Done kar du sir?"; ['', ''] = none. */
+function wsimp_lane_named_cart(PDO $pdo, string $key, array $conv, string $body): array
+{
+    try {
+        if (wsimp_lane_holdback($body) || !function_exists('wa_prod_find_named')) return ['', ''];
+        $priced = false; foreach ($conv as $x) if (wsimp_role($x) === 'B' && preg_match('/(?<!\d)\d{1,2}\s*[x×]\s*\d{2,3}\s*ml\b[^₹\n]{0,40}?(?:₹|rs\.?)\s*[\d,]{3,7}/iu', (string)$x['body'])) $priced = true;
+        if (!$priced) return ['', ''];
+        $hc = wsimp_lane_his_combo($pdo, $key); if (!$hc || $hc['qty'] < 2) return ['', ''];
+        $nm = []; foreach ((array)wa_prod_find_named($pdo, $body, 12) as $p) $nm[(string)$p['name']] = 1; $nm = array_keys($nm); if (!$nm) return ['', ''];
+        $q = max(count($nm), (int)$hc['qty']); if ($q > 12) return ['', ''];
+        $price = (int)$hc['price']; if ($q !== (int)$hc['qty']) { $c2 = wsimp_chart($pdo, $key, $q * (int)$hc['ml']); if (!$c2) return ['', '']; $price = (int)$c2; }
+        if (count($nm) === $q) return ['cart', "Okk done sir 👍\nCART: " . implode('; ', array_map(function ($n) use ($hc) { return $n . ' ' . (int)$hc['ml'] . 'ml x1'; }, $nm)) . ' = ' . $price];
+        $have = []; foreach ($nm as $n) $have[mb_strtolower($n)] = 1; $add = [];
+        foreach (wsimp_lane_pick_names($pdo, $q + count($nm), '') as $x) { if (count($nm) + count($add) >= $q) break; if (!isset($have[mb_strtolower($x[0])])) { $add[] = $x; $have[mb_strtolower($x[0])] = 1; } }
+        if (count($nm) + count($add) !== $q) return ['', ''];
+        $l = ''; $i = 0; foreach ($nm as $n) $l .= (++$i) . '. ' . $n . "\n"; $l2 = ''; foreach ($add as $x) $l2 .= (++$i) . '. ' . $x[0] . ' – ' . $x[1] . "\n";
+        return ['pick', "Sir aapke choose kiye perfumes 👍\n" . $l . "\nBaaki " . count($add) . " ke liye ye best rahenge:\n" . $l2 . "\n*" . $q . " × " . (int)$hc['ml'] . " ml = " . wsimp_rs($price) . "* (offer price)\n\nDone kar du sir? Checkout link bana deta hun"];
+    } catch (Throwable $e) { return ['', '']; }
+}
 /** ✅ He said yes right after OUR pick ("Sir aapke liye ye N best rahenge … *Q × ML ml = ₹X* … Done kar du sir?"): our salespeople start the cart at once
  *  (live 30 Nov 07:42: the AI asked "kaunse perfume?" again and the same pick went twice). $conv ends with his message. Returns the CART line of that pick, or '' (the AI answers). */
 function wsimp_lane_pick_cart(array $conv, string $body, ?callable $names = null): string
@@ -833,6 +858,11 @@ function wsimp_lane_pick_cart(array $conv, string $body, ?callable $names = null
         if ($ro === 'C') return '';   // he wrote something else after the pick
         if ($ro !== 'B' || (string)($x['mtype'] ?? 'text') !== 'text') continue;   // our perfume photos in between
         $ob = (string)$x['body'];
+        if (preg_match('/Sir upar wale (\d{1,2}) perfumes hi .{0,30}?best rahenge 👆\n\*(\d{1,2}) × (\d{2,3}) ml = ₹([\d,]{3,7})\*/u', $ob, $sp)) {   // the short pick (live 30 Nov 10:48: "okay" after it and no cart): the names of our full pick above it
+            for ($j = $i - 1; $j >= 0; $j--) { $y = $conv[$j]; if (wsimp_role($y) !== 'B' || (string)($y['mtype'] ?? 'text') !== 'text') continue;
+                if (preg_match('/Sir aapke liye ye (\d{1,2}) best rahenge 👇\n((?:\d{1,2}\. [^\n]+\n)+)/u', (string)$y['body'], $fp)) { $nl = []; foreach (preg_split('/\n/u', trim($fp[2])) as $ln) if (preg_match('/^\d{1,2}\. (.+?)\s+–\s+(?:⏳\s*)?\d/u', $ln, $nm)) $nl[] = trim($nm[1]);
+                    if (count($nl) !== (int)$sp[2]) return ''; return "Okk done sir 👍\nCART: " . implode('; ', array_map(function ($nm) use ($sp) { return $nm . ' ' . (int)$sp[3] . 'ml x1'; }, $nl)) . ' = ' . str_replace(',', '', $sp[4]); } }
+            return ''; }
         if (preg_match('/Sir aapke liye ye (\d{1,2}) best rahenge 👇\n((?:\d{1,2}\. [^\n]+\n)+)\n\*(\d{1,2}) × (\d{2,3}) ml = ₹([\d,]{3,7})\*/u', $ob, $pm)) {   // our own pick
             $nl = []; foreach (preg_split('/\n/u', trim($pm[2])) as $ln) if (preg_match('/^\d{1,2}\. (.+?)\s+–\s+(?:⏳\s*)?\d/u', $ln, $nm)) $nl[] = trim($nm[1]);
             if (count($nl) !== (int)$pm[1] || count($nl) !== (int)$pm[3]) return '';
@@ -1021,6 +1051,11 @@ function wsimp_try(PDO $pdo, array $c, string $key, array $m, bool $orderMode = 
                 [$simple, $why] = wsimp_simple_lane($conv); if (!$simple) { if ($why === 'complaint words' && wsimp_lane_complaint($pdo, $c, $key, $m)) return 2; return wsimp_handoff($pdo, $c, $key, (int)$row['id'], $why); }   // 🎫 a complaint: the bot raises the ticket itself
                 $__pc = wsimp_lane_pick_cart($conv, (string)$m['body'], function ($t, $n) use ($pdo) { if (!function_exists('wa_prod_find_named') && is_file(__DIR__ . '/wa_prod.php')) { try { require_once __DIR__ . '/wa_prod.php'; } catch (Throwable $e) { } } if (!function_exists('wa_prod_find_named')) return []; return array_map(function ($p) { return (string)$p['name']; }, (array)wa_prod_find_named($pdo, $t, $n + 2)); });   // ✅ his yes right after our pick: the summary + the link now (our salespeople: "Okk done, link share kar deta hu")
                 if ($__pc !== '') { if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0; [$__lc] = wsimp_lane_cart($pdo, $c, $key, $m, $__pc); if ($__lc === 1 || $__lc === 2) return $__lc; if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); }
+                if ((string)($m['mtype'] ?? '') === 'text') { [$__nk, $__nt] = wsimp_lane_named_cart($pdo, $key, $conv, (string)$m['body']);   // 🧴 he named his perfumes: the cart with HIS perfumes (or his + ours for the rest, asked once)
+                    if ($__nk !== '') { if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 0;
+                        if ($__nk === 'cart') { [$__lc] = wsimp_lane_cart($pdo, $c, $key, $m, $__nt); if ($__lc === 1 || $__lc === 2) return $__lc; }
+                        else { [$__ok] = wa_send_text($pdo, $c, $__nt, 'bot', 0); if ($__ok) { if (function_exists('wa_event')) wa_event($pdo, $key, '🧴 Sales lane: he named his perfumes - the bot put them in his combo, added best sellers for the rest and asked "Done kar du?".'); return 1; } }
+                        if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); } }
                 if (!wsimp_wants((string)$m['body'])) return 0;
                 [$want] = wsimp_cart_local($pdo, $conv); if (!$want) return 0;
                 [$items] = wsimp_cart($pdo, $conv); if (!$items) return 0;
