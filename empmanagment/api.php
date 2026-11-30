@@ -2239,7 +2239,8 @@ function cm_web_code_on(PDO $pdo, $day): bool
 {
     static $from = null, $days = null;
     if ($from === null) {
-        try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-12-01')); } catch (Throwable $e) { $from = '2026-12-01'; }
+        // owner (30 Nov 2026, last word): "all of them, the whole month must be counted the way it is counted today" — the rule runs from 1 Nov 2026 (it was 26-28 Nov and from 1 Dec)
+        try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-11-01')); } catch (Throwable $e) { $from = '2026-11-01'; }
         // owner (30 Nov 2026): "change 26, 27 and 28 Nov too: count the code commission again" — these three past days are counted by the rule; 29 and 30 Nov stay as they were paid
         try { $raw = (string)setting_get($pdo, 'cm_web_code_days', '2026-11-26,2026-11-27,2026-11-28'); } catch (Throwable $e) { $raw = '2026-11-26,2026-11-27,2026-11-28'; }
         $days = []; foreach (explode(',', $raw) as $d) { $d = trim($d); if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) $days[$d] = true; }
