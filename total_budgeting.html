@@ -451,6 +451,19 @@ body.emb .tabs{display:none;}
     const exs = (S.edit.expenses || []).filter(x => Number(x.amount) || String(x.name || '').trim()), exT = exs.reduce((a, x) => a + (Number(x.amount) || 0), 0);
     T.push('', '7. FIXED EXPENSES, ITEM BY ITEM   (item | a month | counted so far: ' + F.elapsed + ' of ' + PAYDAYS + ' days)', 'Total: ' + m0(exT) + ' a month | counted so far ' + m0(F.tot.fixed));
     exs.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).forEach(x => T.push((String(x.name || '').trim() || '(no name)') + ' | ' + m0(x.amount) + ' | ' + m0((Number(x.amount) || 0) / PAYDAYS * F.elapsed)));
+    // 8. the store: how its commission was counted, and what this page does with it
+    T.push('', '8. THE STORE COMMISSION, ' + M.from + ' to ' + M.shown);
+    try {
+      const sd = await api.get('budget.store_diag', { date_from: M.from, date_to: M.shown }); (sd.lines || []).forEach(l => T.push(l));
+      const head = sd.head_id ? M.rowBy[Number(sd.head_id)] : null, hn = M.headNote;
+      T.push('Store head: ' + (head ? head.name : 'nobody is set') + (hn ? ' | the whole team commission goes to ' + hn.head + '; the fixed salaries of ' + hn.from.join(', ') + ' are taken out of it day by day (they still get their salary)' : head ? ' | but nobody else of the one store team is in the Store pay group, so everybody keeps his own commission' : ' | everybody is paid his own store commission'));
+      const pageT = F.tot.scomm, diff = (Number(sd.total) || 0) - pageT;
+      T.push('The bills work out ' + m0(sd.total) + ' | this page counts ' + m0(pageT) + ' as store commission | difference ' + m0(diff) + (Math.abs(diff) < 2 ? '   -> the same' : ''));
+      const rowsS = []; Object.entries(sd.people || {}).forEach(([id, c]) => { const r = M.rowBy[Number(id)], pg = r ? D.reduce((a, d) => a + (r.scomm[d] || 0), 0) : 0; if (Math.abs(c - pg) < 1) return;
+        rowsS.push([Math.abs(c - pg), (r ? r.name : 'employee #' + id) + ' | the bills ' + m0(c) + ' | this page ' + m0(pg) + ' | ' + (!r ? 'not in the employee list: not paid here' : r.leader ? 'a leader / helper: paid by their own rule' : r.grp === 'retail' ? 'Retail wholesale: paid salary + collections %, never the store rule' : r.sc === 0 ? 'store commission is switched off for this person in Pay setup' : hn && hn.head === r.name ? 'the store head: gets the team commission minus the others\' salaries' : hn && hn.from.indexOf(r.name) >= 0 ? 'in the store team: the commission goes to the store head' : r.inTeam ? 'a Sales person: the store bills are already inside the online commission (only days moved to the store count here)' : 'no reason found: LOOK AT THIS')]); });
+      rowsS.sort((a, b) => b[0] - a[0]); T.push('People whose store commission on this page is not what the bills work out: ' + rowsS.length + (rowsS.length ? '' : '   -> none')); rowsS.forEach(x => T.push('  ' + x[1]));
+      const dS = D.filter(d => Math.abs((Number((sd.days || {})[d]) || 0) - F.by[d].scomm) >= 2); if (dS.length) { T.push('(day | the bills | this page | difference)'); dS.forEach(d => T.push(d + ' | ' + m0((sd.days || {})[d]) + ' | ' + m0(F.by[d].scomm) + ' | ' + m0((Number((sd.days || {})[d]) || 0) - F.by[d].scomm))); }
+    } catch (e) { T.push('! The store check could not run: ' + (e.message || '')); }
     (S.warn || []).forEach(w => T.push('! ' + w));
     T.push('END'); return T.join('\n');
   }
