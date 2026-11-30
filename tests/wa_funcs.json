@@ -1464,6 +1464,7 @@
         "wsimp_lane_pick_cart",
         "wsimp_lane_pick_fix",
         "wsimp_lane_pick_names",
+        "wsimp_lane_price_pairs",
         "wsimp_lane_share_take",
         "wsimp_lane_steps",
         "wsimp_link",
