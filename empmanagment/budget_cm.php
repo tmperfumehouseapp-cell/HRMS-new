@@ -492,7 +492,7 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
             $p['paid'] += $com; $p['cut'] += $com * (1 - $nf); }
         if ($p['n'] > 0) $P[] = $p; }
     $okN = 0; $noN = 0; $ncN = 0; $ncPaid = 0.0; $would = 0.0; $rowsT = [];
-    foreach ($P as $p) { $pct = $p['c'] / $p['n'] * 100; $nd = function_exists('cm_code_need') ? cm_code_need($p['n'], $lim) : (int)ceil($p['n'] * $lim / 100); $ok = $nd > 0 && $p['c'] >= $nd;      // the engine's own rounding of the limit if ($ok) $okN++; else { $noN++; $ncN += $p['nc']; $ncPaid += $p['paid']; $would += $p['cut']; }
+    foreach ($P as $p) { $pct = $p['c'] / $p['n'] * 100; $nd = function_exists('cm_code_need') ? cm_code_need($p['n'], $lim) : (int)ceil($p['n'] * $lim / 100); $ok = $nd > 0 && $p['c'] >= $nd;   /* the engine's own rounding of the limit */ if ($ok) $okN++; else { $noN++; $ncN += $p['nc']; $ncPaid += $p['paid']; $would += $p['cut']; }
         $rowsT[] = [$ok ? 0 : $p['cut'], $p['name'] . ' | ' . $p['n'] . ' | ' . $p['c'] . ' | ' . round($pct) . '% | ' . ($ok ? 'YES' : 'no') . ' | ' . $p['nc'] . ' | ' . $m($p['paid']) . ' | ' . ($ok ? '0 (reached the limit)' : $m($p['cut']))]; }
     usort($rowsT, function ($a, $b) { return $b[0] <=> $a[0]; });
     $T[] = ''; $T[] = '7. THE CODE RULE   (limit: ' . (float)$lim . '% of a person\'s orders must carry a code; below it an order without a code pays ' . (float)($nf * 100) . '%)';
