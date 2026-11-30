@@ -396,6 +396,7 @@
   .tgt-edit button.ok{background:var(--accent); color:#fff; border-color:var(--accent);}
   .stedit{border:none; background:none; color:var(--accent); cursor:pointer; font-size:13px; padding:0 2px; min-height:0; width:auto; vertical-align:middle;}
   /* Panel boxes: Target (sum of the panel's employee targets, or set by hand), ring, Achieved and Pending */
+  #btnCal.cal-on{background:#fff4e5; border-color:#f59e0b; color:#92400e; font-weight:700;}
   .pt-box{margin-top:10px; padding-top:9px; border-top:1px dashed var(--line); font-size:12.5px;}
   .pt-top{display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; color:var(--muted); white-space:nowrap;}
   .pt-top b{color:var(--ink); font-size:14px;} .pt-top .tgt-chip{padding:2px 8px; font-size:12.5px;}
@@ -749,6 +750,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
             </div>
             <button class="btn secondary" id="btnToday">Today</button>
             <button class="btn secondary" id="btnYesterday" type="button" title="Show yesterday's business day">Yesterday</button>
+            <button class="btn secondary" id="btnCal" type="button" aria-pressed="false" title="Only for looking: count every day from 12 AM to 12 AM (like TM Admin). Nothing is saved; the real day timing stays.">12 AM – 12 AM</button>
             <button class="btn secondary" id="btnTiming" type="button" title="Set when each business day starts">Day timing</button>
             <button class="btn secondary" id="btnRule" type="button" title="How daily targets are set automatically">Target rule</button>
             <span id="loadingHint" style="display:none; font-size:13px; color:var(--muted); align-self:center;">Loading...</span>
@@ -999,6 +1001,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     document.querySelector('.topbar h1').textContent = 'My Orders';
     document.getElementById('btnAddOrder').style.display = 'none';
     document.getElementById('btnTiming').style.display = 'none';
+    document.getElementById('btnCal').style.display = 'none';
   }
 
   const alertBox = document.getElementById('alertBox');
@@ -1032,6 +1035,26 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   }
   function todayStr() { return bizDayOf(new Date()); }
   timingReady.then(() => { const el = document.getElementById('dayNote'); if (el) el.textContent = '(day = ' + dayWindowText() + ')'; });
+
+  // ---------- 12 AM – 12 AM view (owner, 30 Nov 2026): ONLY for looking, e.g. to match TM Admin ----------
+  // While it is on, the orders, totals, Employee sheet and commission columns of this page count every day from midnight
+  // to midnight. Nothing is saved: the real Day timing stays for everything else, and the page opens in the normal view again.
+  let CAL_VIEW = false, CAL_KEEP = null;
+  const CAL_ACTIONS = new Set(['shopify.orders', 'team.sheet', 'psum.day', 'queries.platform_totals']);
+  { const g = api.get.bind(api); api.get = (a, p = {}) => g(a, CAL_VIEW && CAL_ACTIONS.has(a) ? Object.assign({}, p, { cal: 1 }) : p); }
+  function setCalView(on) {
+    if (on === CAL_VIEW) return;
+    CAL_VIEW = on;
+    if (on) { CAL_KEEP = [DAY_START, DAY_OV]; DAY_START = Array(7).fill('00:00'); DAY_OV = {}; }
+    else if (CAL_KEEP) { [DAY_START, DAY_OV] = CAL_KEEP; CAL_KEEP = null; }
+    const b = document.getElementById('btnCal');
+    b.classList.toggle('cal-on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? '✓ 12 AM – 12 AM (view only)' : '12 AM – 12 AM';
+    const el = document.getElementById('dayNote');
+    if (el) el.textContent = on ? '(day = 12 AM to 12 AM · view only, nothing saved)' : '(day = ' + dayWindowText() + ')';
+    loadOrders();
+  }
+  document.getElementById('btnCal').addEventListener('click', async () => { await timingReady; setCalView(!CAL_VIEW); });
 
   function fmtMoney(v, cur) {
     const n = Number(v || 0);
@@ -3282,7 +3305,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
       el.style.color = (v[i] !== '10:00' || v[n] !== '10:00') ? 'var(--accent)' : 'var(--muted)';
     });
   }
-  document.getElementById('btnTiming').addEventListener('click', async () => { await timingFresh(); document.getElementById('timingAlert').innerHTML = timingLastHtml(); renderTiming(DAY_START); timingModal.classList.add('open'); });
+  document.getElementById('btnTiming').addEventListener('click', async () => { setCalView(false); await timingFresh(); document.getElementById('timingAlert').innerHTML = timingLastHtml(); renderTiming(DAY_START); timingModal.classList.add('open'); });
   document.getElementById('timingCancel').addEventListener('click', () => timingModal.classList.remove('open'));
   timingModal.addEventListener('click', (e) => { if (e.target === timingModal) timingModal.classList.remove('open'); });
   timingModal.addEventListener('input', (e) => { if (e.target.classList.contains('timing-in')) paintWindows(); });

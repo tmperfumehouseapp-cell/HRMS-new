@@ -1195,6 +1195,18 @@ function st_returning_ok(PDO $pdo): array
     } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
     return $memo;
 }
+/** ↩ The refund / cancel details on a bill + the list of returns (made once, before any transaction). */
+function st_ret_cols(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true; $flag = sys_get_temp_dir() . '/hrms_st_ret_v1'; if (is_file($flag)) return;
+    try {
+        foreach (['refund_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'refund_mode' => "VARCHAR(8) NOT NULL DEFAULT ''", 'cancel_reason' => "VARCHAR(160) NOT NULL DEFAULT ''", 'cancel_by' => "VARCHAR(120) NOT NULL DEFAULT ''", 'cancel_at' => 'DATETIME NULL'] as $c => $d)
+            if (!$pdo->query("SHOW COLUMNS FROM st_bills LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE st_bills ADD COLUMN $c $d");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_bill_returns (id INT AUTO_INCREMENT PRIMARY KEY, bill_id INT NOT NULL, kind VARCHAR(8) NOT NULL, bottle_id INT NOT NULL DEFAULT 0, ml INT NOT NULL DEFAULT 0,
+            refund DECIMAL(10,2) NOT NULL DEFAULT 0, mode VARCHAR(8) NOT NULL DEFAULT '', cond VARCHAR(12) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, KEY idx_st_ret_bill (bill_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        @touch($flag);
+    } catch (Throwable $e) { error_log('st_ret_cols: ' . $e->getMessage()); }
+}
 function st_vcf_esc(string $t): string { return str_replace(["\\", ",", ";", "\r", "\n"], ["\\\\", "\\,", "\\;", '', "\\n"], $t); }
 
 /** One .vcf with every store contact (the store number + each salesperson): opening it on a phone offers "Add contacts". */
@@ -1714,6 +1726,8 @@ function st_bday_run(PDO $pdo, bool $send = true, ?int $now = null): array
         if ($ins->rowCount()) $out['made']++;
     }
     if ($send && $cfg['auto_wa']) {
+        // a code that FAILED (e.g. the photo was missing, or Meta had not approved yet) is tried again by itself, at most once an hour, while it is still valid
+        $pdo->prepare("UPDATE st_bday_vouchers SET wa_status = 'pending' WHERE status = 'active' AND wa_status = 'failed' AND valid_to >= CURDATE() AND (wa_at IS NULL OR wa_at < ?) AND wa_note NOT LIKE '%opted out%' AND wa_note NOT LIKE '%not an Indian mobile%'")->execute([date('Y-m-d H:i:s', time() - 3600)]);
         foreach ($pdo->query("SELECT * FROM st_bday_vouchers WHERE status = 'active' AND wa_status IN ('pending') AND valid_to >= CURDATE() ORDER BY voucher_id LIMIT 40")->fetchAll() as $v) {
             if (!isset($online[(string)$v['phone']])) {   // a STORE customer: the shop's own birthday template goes out by itself (nobody has to send it); until Meta approves it the code waits (and the cashier can still send by hand)
                 [$ok, $why] = st_bday_send($pdo, $v);
@@ -1754,9 +1768,21 @@ function st_bday_send(PDO $pdo, array $v): array
     try {
         if (!st_wa_load() || !wa_tpl_tables($pdo)) return $note(false, 'WhatsApp is not available on this server', 'pending');
         $key = wa_key((string)$v['phone']); if ($key === '' || strlen($key) !== 10) return $note(false, 'not an Indian mobile number', 'failed');
-        $t = st_wa_tpl($pdo, 'tmph_store_bday_v2') ?: st_wa_tpl($pdo, 'tmph_store_bday'); if (!$t) return $note(false, 'birthday template not approved yet', 'pending');
-        [$num, $own, $why] = st_wa_number_for($pdo, $t);
-        if (!$num) return $note(false, $why, 'pending');
+        // the birthday message that can go NOW: the photo version first, else the plain one — the first approved on the number it goes from (the Store's own number when one is set).
+        // A photo version with no photo chosen yet gets the Store's birthday picture (Store → Messages) — before, it could not go at all and stayed in "To send today".
+        $t = null; $num = null; $own = false; $why = 'birthday template not approved yet';
+        foreach (['tmph_store_bday_v2', 'tmph_store_bday'] as $nm) {
+            $c2 = st_wa_tpl($pdo, $nm); if (!$c2) continue;
+            if (strtoupper((string)($c2['header_format'] ?? '')) === 'IMAGE' && (int)($c2['header_lib_id'] ?? 0) <= 0) {
+                try { if (!function_exists('swt_photo_from_store') && is_file(__DIR__ . '/store_wa_tpl.php')) require_once __DIR__ . '/store_wa_tpl.php';
+                    if (function_exists('swt_photo_from_store')) { [$lib] = swt_photo_from_store($pdo, 'bday', 0); if ((int)$lib > 0) { $pdo->prepare("UPDATE wa_templates SET header_lib_id = ? WHERE id = ? AND COALESCE(header_lib_id, 0) <= 0")->execute([(int)$lib, (int)$c2['id']]); $c2['header_lib_id'] = (int)$lib; } } }
+                catch (Throwable $e) { error_log('st_bday_send photo: ' . $e->getMessage()); }
+                if ((int)($c2['header_lib_id'] ?? 0) <= 0) { $why = 'the birthday message has a photo on top but no photo is saved (Store → Messages → birthday picture)'; continue; }
+            }
+            [$n2, $o2, $w2] = st_wa_number_for($pdo, $c2); if (!$n2) { $why = $w2 . ' (' . $nm . ')'; continue; }
+            $t = $c2; $num = $n2; $own = $o2; break;
+        }
+        if (!$t || !$num) return $note(false, $why, 'pending');
         $c = null; try { $q = $pdo->prepare("SELECT * FROM wa_contacts WHERE phone = ?"); $q->execute([$key]); $c = $q->fetch() ?: null; } catch (Throwable $e) { }
         if ($c && (int)($c['optout'] ?? 0) === 1) return $note(false, 'customer opted out of WhatsApp', 'failed');
         if (!$c && !$own) { $pdo->prepare("INSERT INTO wa_contacts (phone, wa_id, name, first_seen, state, status, source) VALUES (?, ?, ?, ?, 'unassigned', 'open', '')")->execute([$key, '91' . $key, mb_substr((string)$v['name'], 0, 120), date('Y-m-d H:i:s')]); }

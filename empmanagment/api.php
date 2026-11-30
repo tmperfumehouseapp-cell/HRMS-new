@@ -1749,9 +1749,19 @@ function day_timing_get(PDO $pdo): array
     } catch (PDOException $e) {}
     return $cache = $out;
 }
+/** Owner (30 Nov 2026): Sales page "12 AM – 12 AM" view, ONLY for looking. When the page asks with cal=1, these read-only
+ *  questions count every day from midnight to midnight (like TM Admin), so the numbers can be matched. Nothing is saved
+ *  with it and the real Day timing (10 AM …) stays for targets, commission and every other page. */
+function cal_view(): bool
+{
+    static $on = null; if ($on !== null) return $on;
+    return $on = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && (string)($_GET['cal'] ?? '') === '1'
+        && in_array((string)($_GET['action'] ?? ''), ['shopify.orders', 'team.sheet', 'psum.day', 'queries.platform_totals'], true);
+}
 /** Start-of-day time for a calendar date, 'HH:MM'. */
 function day_start_for(PDO $pdo, string $date): string
 {
+    if (cal_view()) return '00:00';
     $ov = day_timing_overrides($pdo);
     if (isset($ov[$date])) return $ov[$date];
     return day_timing_get($pdo)[(int)date('w', strtotime($date))];
@@ -2704,6 +2714,7 @@ function hrms_release(): void
  *  database query. While one request recounts, the others keep using the last answer. Only for answers that may be a few seconds old; anything that is not JSON-able is not remembered. */
 function hrms_memo(string $key, int $ttl, callable $fn)
 {
+    if (function_exists('cal_view') && cal_view()) $key = 'cal:' . $key;   // the 12 AM – 12 AM view never shares a saved answer with the normal day
     static $mem = []; if (isset($mem[$key]) && time() - $mem[$key][0] < $ttl) return $mem[$key][1];      // inside one long job the answer also ages
     $f = rtrim(sys_get_temp_dir(), '/') . '/hrms_memo_' . substr(md5(__DIR__), 0, 6) . '_' . md5($key) . '.json'; $now = time(); $old = null;
     $raw = @file_get_contents($f);

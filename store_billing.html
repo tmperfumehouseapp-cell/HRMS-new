@@ -228,7 +228,7 @@
 
 <script src="assets/js/config.js?v=4"></script>
 <script src="assets/js/api.js?v=14"></script>
-<script src="assets/js/store_bday.js?v=6"></script>
+<script src="assets/js/store_bday.js?v=7"></script>
 <script src="assets/js/layout.js?v=33"></script>
 <script src="assets/js/store_common.js?v=4"></script>
 <script>
@@ -614,8 +614,8 @@
       $('bills').innerHTML = shown.length ? shown.map((b) => `<div class="brow ${b.status === 'void' ? 'void' : ''}"><span class="av">${sxAv(b.emp_name)}</span>
         <span class="nm"><b>${esc(b.bill_no)}</b><small>${esc(b.emp_name)}${b.helper_emp_name ? ' + ' + esc(b.helper_emp_name) : ''}${b.customer_name ? ' · ' + esc(b.customer_name) : ''}${b.pay_mode === 'split' ? ' · <b style="color:var(--sx-ink)">' + inr(+b.cash_amt) + ' cash + ' + inr(+b.online_amt) + ' online</b>' : ''}</small></span>
         <span class="meta"><span class="h" style="font-weight:700">${b.total_ml}</span><span class="sx-pill m" style="background:var(--sx-blue-t);color:var(--sx-blue)">${b.total_ml} ml</span><span class="h sx-mut">${esc(b.created_at.slice(11, 16))}</span><span class="sx-pill">${esc(PAY[b.pay_mode] || b.pay_mode)}</span>${b.chain_name ? (b.inv_no ? `<span class="sx-pill good" title="Chain ${esc(b.chain_name)}">⛓ ${b.inv_url ? `<a href="${esc(b.inv_url)}" target="_blank" rel="noopener" style="color:inherit">${esc(b.inv_no)}</a>` : esc(b.inv_no)}</span>` : (b.status === 'ok' ? `<button class="minibtn" data-inv="${b.bill_id}" title="${esc(b.inv_err || '')}">⛓ Make GST invoice</button>` : '')) : ''}${b.order_code ? `<span class="sx-pill good">${esc(b.order_code)}</span>` : (b.status === 'ok' ? `<span class="sx-pill warn">${sxi('alert')} no code</span>` : '')}</span>
-        <b class="tot" style="text-align:right;background:none;color:inherit;padding:0;margin:0;display:block;font-size:14px">${inr(b.total)}</b>
-        ${b.status === 'ok' && (isManager || d.date === d.today) ? `<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="x" data-p="${b.bill_id}" style="color:var(--sx-blue,#2a62c9)">Payment</button>${isManager ? `<button class="x" data-d="${b.bill_id}" title="Count this bill on another day">Change day</button><button class="x" data-ea="${b.bill_id}" data-eat="${b.total}" title="Correct a wrong bill amount">Edit amount</button><button class="x" data-v="${b.bill_id}">Cancel</button>` : ''}</span>` : '<span></span>'}${payOpen === b.bill_id && payD ? payEditor(b) : ''}${dayOpen === b.bill_id ? `<div style="grid-column:1/-1;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;padding:8px 0"><label class="sx-f">This bill counts on<input class="sx-in" type="date" id="dayNew" min="${shiftDay(d.today, -45)}" max="${d.today}" value="${d.date}"></label><button class="sx-btn" data-dgo="${b.bill_id}">Move</button><button class="sx-btn ghost" data-dx="1">Cancel</button></div>` : ''}${peopleRow(b)}${proofRow(b)}</div>`).join('') : `<div class="sx-mut" style="padding:10px 4px">${d.bills.length ? 'No ' + (payFilter === 'online' ? 'online / UPI' : payFilter === 'cash' ? 'cash' : 'split') + ' bills on this day.' : 'No bills on this day. Press <b>New bill</b> or just scan a bottle.'}</div>`;
+        <b class="tot" style="text-align:right;background:none;color:inherit;padding:0;margin:0;display:block;font-size:14px">${inr(b.total)}${b.status === 'void' ? `<small style="display:block;color:#b3261e;font-size:11px">CANCELLED${+b.refund_amt ? ' · ' + (b.refund_mode || '').toUpperCase() + ' ' + inr(+b.refund_amt) : ''}${b.cancel_reason ? ' · ' + esc(b.cancel_reason) : ''}${b.cancel_by ? ' · ' + esc(b.cancel_by) : ''}</small>` : (+b.refund_amt ? `<small style="display:block;color:#b3261e;font-size:11px">↩ ${inr(+b.refund_amt)} refunded</small>` : '')}</b>
+        ${b.status === 'ok' && (isManager || d.date === d.today) ? `<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="x" data-p="${b.bill_id}" style="color:var(--sx-blue,#2a62c9)">Payment</button>${isManager ? `<button class="x" data-d="${b.bill_id}" title="Count this bill on another day">Change day</button><button class="x" data-ea="${b.bill_id}" data-eat="${b.total}" title="Correct a wrong bill amount">Edit amount</button><button class="x" data-v="${b.bill_id}" style="color:#b3261e;font-weight:800">↩ Cancel / Return</button>` : ''}</span>` : '<span></span>'}${payOpen === b.bill_id && payD ? payEditor(b) : ''}${dayOpen === b.bill_id ? `<div style="grid-column:1/-1;display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;padding:8px 0"><label class="sx-f">This bill counts on<input class="sx-in" type="date" id="dayNew" min="${shiftDay(d.today, -45)}" max="${d.today}" value="${d.date}"></label><button class="sx-btn" data-dgo="${b.bill_id}">Move</button><button class="sx-btn ghost" data-dx="1">Cancel</button></div>` : ''}${peopleRow(b)}${proofRow(b)}</div>`).join('') : `<div class="sx-mut" style="padding:10px 4px">${d.bills.length ? 'No ' + (payFilter === 'online' ? 'online / UPI' : payFilter === 'cash' ? 'cash' : 'split') + ' bills on this day.' : 'No bills on this day. Press <b>New bill</b> or just scan a bottle.'}</div>`;
     } catch (e) { $('bills').textContent = e.message; }
   }
   // ---------- change the payment of a bill (Cash / Online / Cash + online); buttons redraw the list, typing only updates the message in place
@@ -684,9 +684,51 @@
       try { const r = await api.post('st_bill.set_day', { bill_id: +dg.dataset.dgo, date: to }); dayOpen = 0; toast(r.message); loadBills(); } catch (err) { alert(err.message); }
       return;
     }
-    const v = e.target.closest('[data-v]'); if (!v || !confirm('Cancel this bill? Bottles go back into stock and the sale stops counting.')) return;
-    try { await api.post('st_bill.void', { bill_id: +v.dataset.v }); loadBills(); } catch (err) { alert(err.message); }
+    const v = e.target.closest('[data-v]'); if (!v) return;
+    retOpen(+v.dataset.v);
   });
+
+  // ---------- ↩ CANCEL / RETURN: one box. Tick the bottles that came back (all = the whole bill), FULL → sale stock or HALF used → tester stock, refund by cash / UPI / none.
+  async function retOpen(billId) {
+    let d; try { d = await api.get('st_bill.items', { bill_id: billId }); } catch (e) { alert(e.message); return; }
+    const B = d.bottles || [], tml = Math.max(1, d.total_ml || 0), share = (x) => x.kind === 'tester' ? 0 : Math.round(d.total * x.ml / tml);
+    const st = { pick: Object.fromEntries(B.map((x) => [x.bottle_id, true])), half: {}, mode: d.pay_mode === 'online' ? 'upi' : 'cash', amt: null };
+    const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:990;display:flex;align-items:center;justify-content:center;padding:14px';
+    const box = document.createElement('div'); box.style.cssText = 'background:#fff;color:#1b1b1b;border-radius:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:18px;font-size:14px'; ov.appendChild(box); document.body.appendChild(ov);
+    const close = () => ov.remove(); ov.addEventListener('click', (e) => { if (e.target === ov) close(); });
+    const all = () => B.every((x) => st.pick[x.bottle_id]) || !d.can_part || B.length < 2;
+    const due = () => all() ? d.total : B.filter((x) => st.pick[x.bottle_id]).reduce((a, x) => a + share(x), 0);
+    const draw = () => {
+      const a = st.amt === null ? due() : st.amt, n = B.filter((x) => st.pick[x.bottle_id]).length;
+      box.innerHTML = `<div style="font-size:17px;font-weight:800;margin-bottom:4px">↩ Cancel / Return</div><div class="sx-mut" style="font-size:12.5px;margin-bottom:10px">Tick what came back. ${d.can_part && B.length > 1 ? 'All ticked = the whole bill is cancelled.' : 'This bill can only be cancelled as a whole.'}</div>`
+        + B.map((x) => `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eee">
+          <label style="flex:1;min-width:160px;display:flex;gap:8px;align-items:center"><input type="checkbox" data-rp="${x.bottle_id}"${st.pick[x.bottle_id] ? ' checked' : ''}${!d.can_part || B.length < 2 ? ' disabled' : ''}> <span><b>${esc(x.title || 'Bottle')}</b><br><small class="sx-mut">${x.ml} ml${x.kind === 'tester' ? ' · tester' : ''} · ${esc(x.code)}</small></span></label>
+          ${st.pick[x.bottle_id] ? `<span style="display:flex;gap:4px"><button type="button" class="minibtn" data-rh="${x.bottle_id}|0" style="${!st.half[x.bottle_id] ? 'background:#16945a;color:#fff' : ''}">Full → stock</button><button type="button" class="minibtn" data-rh="${x.bottle_id}|1" style="${st.half[x.bottle_id] ? 'background:#c77700;color:#fff' : ''}">Half → tester</button></span>` : ''}</div>`).join('')
+        + `<div style="margin-top:12px;font-weight:700">Refund</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0">${[['cash', '💵 Cash'], ['upi', '📱 UPI'], ['none', '🚫 No refund']].map((m) => `<button type="button" class="minibtn" data-rm="${m[0]}" style="${st.mode === m[0] ? 'background:#1b1b1b;color:#fff' : ''}">${m[1]}</button>`).join('')}</div>`
+        + (st.mode !== 'none' ? `<label class="sx-f">Amount (₹)<input class="sx-in" id="retAmt" type="number" min="0" max="${d.total}" value="${a}"></label>` : '')
+        + `<label class="sx-f" style="margin-top:8px">Reason (optional)<select class="sx-in" id="retWhy"><option value="">—</option>${['Did not like the smell', 'Bill made by mistake', 'Wrong size', 'Leaked / broken', 'Changed mind'].map((r) => `<option>${r}</option>`).join('')}</select></label>`
+        + `<div id="retMsg" style="margin-top:8px;color:#b3261e;font-weight:700"></div><div style="display:flex;gap:8px;margin-top:12px"><button type="button" class="sx-btn ghost" data-rx style="flex:1">Back</button><button type="button" class="sx-btn" data-rgo style="flex:2;background:#b3261e">${all() ? 'Cancel the whole bill' : 'Return ' + n + ' bottle' + (n === 1 ? '' : 's')}${st.mode !== 'none' ? ' · refund ₹' + (+a || 0) : ''}</button></div>`;
+    };
+    box.addEventListener('input', (e) => { if (e.target.id === 'retAmt') { st.amt = Math.max(0, +e.target.value || 0); const b = box.querySelector('[data-rgo]'); if (b) b.textContent = (all() ? 'Cancel the whole bill' : 'Return') + ' · refund ₹' + st.amt; } });
+    box.addEventListener('click', async (e) => {
+      const t = e.target, why = () => (box.querySelector('#retWhy') || {}).value || '';
+      if (t.dataset.rp !== undefined) { st.pick[+t.dataset.rp] = t.checked; if (!B.some((x) => st.pick[x.bottle_id])) st.pick[+t.dataset.rp] = true; st.amt = null; draw(); return; }
+      if (t.dataset.rh) { const [id, h] = t.dataset.rh.split('|'); st.half[+id] = h === '1'; draw(); return; }
+      if (t.dataset.rm) { st.mode = t.dataset.rm; draw(); return; }
+      if ('rx' in t.dataset) { close(); return; }
+      if ('rgo' in t.dataset) {
+        t.disabled = true; const r0 = why();
+        try {
+          if (all()) { const r = await api.post('st_bill.void', { bill_id: billId, refund_mode: st.mode, refund: st.amt === null ? d.total : st.amt, reason: r0, half: B.filter((x) => st.half[x.bottle_id]).map((x) => x.bottle_id) }); toast(r.message); }
+          else { const sel = B.filter((x) => st.pick[x.bottle_id]), tot = sel.reduce((a, x) => a + share(x), 0) || 1; let last = null;
+            for (const x of sel) { const amt = st.amt === null ? share(x) : Math.round(st.amt * share(x) / tot); last = await api.post('st_bill.return_one', { bill_id: billId, bottle_id: x.bottle_id, half: !!st.half[x.bottle_id], refund_mode: st.mode, refund: amt, reason: r0 }); }
+            if (last) toast(last.message); }
+          close(); loadBills();
+        } catch (err) { const m = box.querySelector('#retMsg'); if (m) m.textContent = err.message; t.disabled = false; loadBills(); }
+      }
+    });
+    draw();
+  }
 
   // ---------- who can bill
   let staffAll = [];
