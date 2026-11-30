@@ -13479,8 +13479,14 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
         $penTotal = round(array_sum(array_column($penItems, 'amount')), 2);
     } catch (Throwable $e) { $penItems = []; $penTotal = 0.0; }   // penalties can never take Salary down
     $netPay = max(0, round($earned - $penTotal, 2));
+    // 🎁 holiday work offers paid this month (Diwali: came on all 5 days → +₹500): added on top, after penalties
+    $offItems = []; $offTotal = 0.0;
+    try { require_once __DIR__ . '/holiday_offer.php'; $offItems = ho_items($pdo, (int)$empId, (string)$month); $offTotal = round(array_sum(array_column($offItems, 'amount')), 2); } catch (Throwable $e) { $offItems = []; $offTotal = 0.0; }
+    $netPay = round($netPay + $offTotal, 2);
 
     return [
+        'offers' => $offItems,
+        'offer_total' => $offTotal,
         'employee_id' => $empId,
         'full_name' => $emp['full_name'],
         'employee_code' => $emp['employee_code'],
@@ -26559,6 +26565,10 @@ switch ($action) {
         }
         json_response(['month' => $month, 'rows' => $rows, 'rules' => $rules]);
         break;
+    }
+
+    case 'hol_offer.list': case 'hol_offer.save': case 'hol_offer.delete': {      // 🎁 Salary → holiday work offers (Admin / HR)
+        require_once __DIR__ . '/holiday_offer.php'; ho_handle($pdo, $action); break;
     }
 
     case 'salary.detail': {
