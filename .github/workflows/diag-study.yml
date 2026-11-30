@@ -50,6 +50,7 @@ jobs:
           echo "  code live: clearance deal " . (strpos($code, 'function wa_clr_deal') !== false ? 'yes' : 'NO') . " · wa_clr_on now: " . $sv('wa_clr_on') . "\n";
           foreach ($all("SELECT kind, price, COUNT(*) n FROM wa_offer WHERE at >= ? AND ok = 1 GROUP BY kind, price ORDER BY n DESC LIMIT 6", [$since]) as $r) echo "  offers sent since $since: kind " . $r['kind'] . " · Rs " . $r['price'] . " · " . $r['n'] . "\n";
           foreach ($all("SELECT who, mtype, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND ts >= ? AND body LIKE '%1,999%' GROUP BY who, mtype ORDER BY n DESC LIMIT 6", [$since]) as $r) echo "  sent since $since with Rs 1,999: " . $r['who'] . '/' . $r['mtype'] . ' ' . $r['n'] . "\n";
+          foreach ($all("SELECT who, LEFT(body, 70) b, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND ts >= ? AND body LIKE '%Black Friday%' GROUP BY who, LEFT(body, 70) ORDER BY n DESC LIMIT 6", [$since]) as $r) echo "  STILL Black Friday, starts: [" . $r['n'] . "x " . $r['who'] . "] " . str_replace("\n", ' ¶ ', preg_replace('/\b(Hello|Hi|Hey)\s+[^\s,!]+/u', '$1 [name]', (string)$r['b'])) . "\n";
           echo "=== (B) THE PRICE OFFER TODAY ===\n";
           $rows = $all("SELECT phone, reply_at, mode, ok, why, at FROM wa_offer WHERE at >= ? ORDER BY id", [$t0]); $sent = []; $not = []; $first = [];
           foreach ($rows as $r) { $p = (string)$r['phone']; if ((int)$r['ok'] === 1 && $r['mode'] === 'live') { if (!isset($sent[$p])) $sent[$p] = max(0, (strtotime($r['at']) - strtotime((string)$r['reply_at'])) / 60); } else { $w = preg_replace('/\d+/', '#', mb_substr((string)$r['why'], 0, 50)); $not[$p][$w] = 1; } }
@@ -60,5 +61,5 @@ jobs:
           $rep = (int)($all("SELECT COUNT(DISTINCT phone) n FROM wa_messages WHERE dir = 'in' AND ts >= ?", [$t0])[0]['n'] ?? 0); echo "  customers who wrote to us today (any reason): $rep\n";
           foreach ($all("SELECT HOUR(at) h, SUM(ok = 1 AND mode = 'live') sent, COUNT(*) n FROM wa_offer WHERE at >= ? GROUP BY HOUR(at) ORDER BY h", [$t0]) as $r) echo "    hour " . $r['h'] . ": looked " . $r['n'] . " · sent " . $r['sent'] . "\n";
           PHP
-          timeout 90 php /tmp/offer_chk.php "$P" "$(TZ=Asia/Kolkata date -d '-20 min' '+%Y-%m-%d %H:%M:%S')"; rm -f /tmp/offer_chk.php
+          timeout 90 php /tmp/offer_chk.php "$P" '2026-11-30 14:53:30'; rm -f /tmp/offer_chk.php
           REMOTE
