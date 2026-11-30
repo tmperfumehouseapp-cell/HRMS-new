@@ -291,7 +291,7 @@ function wa_ord_for(PDO $pdo, $phone): array
     foreach ($rows as $r) $out['orders'][] = wo_view($pdo, $r['p'], $r['s'], $r['match'], $sent);
     /* 🛍 owner 30 Nov 2026 ("the Orders button of the chat used to show the customer's order with all its details from time to time; now it does not"): since 24 Nov the website is the NEW shop (TM Store);
        its orders are not in shop_orders / dp_dsp_parcels any more, so the panel found nothing. They are added here from the shop itself (the shared 9-day read) and from the HRMS rows (manual_orders). */
-    try { $tv = wo_tms_views($pdo, $key); if ($tv) { $out['orders'] = array_merge($out['orders'], $tv); usort($out['orders'], function ($a, $b) { return strcmp((string)$b['placed_at'], (string)$a['placed_at']); }); $out['orders'] = array_slice($out['orders'], 0, 12); } } catch (Throwable $e) { error_log('wo_tms_views: ' . $e->getMessage()); }
+    try { $tv = function_exists('hrms_memo') ? (array)hrms_memo('wo_tms:' . $key, 60, function () use ($pdo, $key) { return wo_tms_views($pdo, $key); }) : wo_tms_views($pdo, $key); if ($tv) { $out['orders'] = array_merge($out['orders'], $tv); usort($out['orders'], function ($a, $b) { return strcmp((string)$b['placed_at'], (string)$a['placed_at']); }); $out['orders'] = array_slice($out['orders'], 0, 12); } } catch (Throwable $e) { error_log('wo_tms_views: ' . $e->getMessage()); }
     $out['none'] = !$out['orders'];
     return $out;
 }
@@ -309,7 +309,8 @@ function wo_tms_views(PDO $pdo, string $key): array
     foreach (array_unique(array_merge(array_keys($live), array_keys($db))) as $no) {
         $L = $live[$no] ?? null; $D = $db[$no] ?? null;
         $ship = strtolower((string)($L ? ($L['ship_status'] ?? '') : '')); $cancel = ($L && !empty($L['cancelled'])) || ($D && isset($canc['manual|' . (int)$D['manual_order_id']]));
-        if ($cancel) $cls = 'cancelled';
+        if ($cancel || preg_match('/cancel/', $ship)) $cls = 'cancelled';
+        elseif ($ship === '' || preg_match('/^un/', $ship)) $cls = ($L && (string)($L['awb'] ?? '') !== '') ? 'packed' : 'placed';   // the shop says unfulfilled / nothing yet: ordered (packed once it has an AWB)
         elseif (preg_match('/rto|return/', $ship)) $cls = 'rto';
         elseif (preg_match('/out.?for/', $ship)) $cls = 'ofd';
         elseif (preg_match('/deliver/', $ship) || (!$L && $D && strtolower((string)$D['fulfillment_status']) === 'fulfilled')) $cls = 'delivered';
