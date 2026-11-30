@@ -1461,6 +1461,7 @@
         "wsimp_lane_list",
         "wsimp_lane_list_fix",
         "wsimp_lane_market",
+        "wsimp_lane_named_cart",
         "wsimp_lane_nudge",
         "wsimp_lane_open_day",
         "wsimp_lane_open_orange",
