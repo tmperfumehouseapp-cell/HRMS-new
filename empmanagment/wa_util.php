@@ -187,6 +187,12 @@ function wa_util_pool_defs_raw(): array
             'body' => "Hi {{1}}, about your enquiry for {{2}} on {{3}}: please tell us the size you need, so we can confirm it for you."],
         'ask_checked' => ['kind' => 'ask', 'labels' => ['name', 'date'], 'ex' => ['Rahul', '28 Oct'], 'buttons' => $qr(['Yes, I need help', 'Not now']),
             'body' => "Hi {{1}}, you contacted TM Perfume House on {{2}}. Do you still need any help with your perfume choice? Reply here and we will help you."],
+        /* 🚨 owner 30 Nov 2026 ("make the stock clearance as UTILITY messages too"): no price, no 'offer' / 'sale' words (a utility message may not sell); they say the stock of some perfumes is closing
+           and offer the list. A tap ("Send the list") opens the free 24 hours and the clearance offer goes at once as a chat message (wof_tap -> wof_text). Sent first on the clearance days (wa_util_pick). */
+        'open_clr1' => ['kind' => 'open', 'labels' => ['name'], 'ex' => ['Rahul'], 'buttons' => $qr(['Send the list', 'Not now']),
+            'body' => "Hi {{1}}, an update from TM Perfume House: the stock of some selected perfumes is closing this month and they will not be restocked. Would you like the list of the perfumes still available? Tap a button to reply."],
+        'open_clr2' => ['kind' => 'open', 'labels' => ['name'], 'ex' => ['Rahul'], 'buttons' => $qr(['Yes, share it', 'Not now']),
+            'body' => "Hello {{1}}, this is TM Perfume House. A few perfumes in our stock are limited now and will not come back once they finish. Shall we share the list of available perfumes with you? Tap a button to reply."],
         'open_welcome' => ['kind' => 'open', 'labels' => ['name'], 'ex' => ['Rahul'], 'buttons' => $qr(['Yes, please', 'Not now']),
             'body' => "Hi {{1}}, thank you for being a TM Perfume House customer. Would you like us to share news about our perfumes and help you with your next choice? Tap a button to reply."],
         'open_hello' => ['kind' => 'open', 'labels' => ['name'], 'ex' => ['Rahul'], 'buttons' => $qr(['Yes, please', 'Not now']),
@@ -531,6 +537,7 @@ function wa_util_pick(PDO $pdo, array $pool, array $ct, int $ordDays, int $nowTs
     if (!$pool || (int)($ct['optout'] ?? 0) === 1) return null; $phone = (string)$ct['phone']; $name = function_exists('wa_first_name') ? wa_first_name((string)($ct['name'] ?? '')) : 'ji';
     $ask = array_values(array_filter($pool, fn($t) => $t['pool_kind'] === 'ask')); $ord = array_values(array_filter($pool, fn($t) => $t['pool_kind'] === 'order'));
     $in = !empty($ct['last_in_at']) ? (int)strtotime((string)$ct['last_in_at']) : 0; $fill = function (array $t, array $v) { $o = []; foreach (array_slice($t['labels'], 0, $t['nvars']) as $l) { $x = trim((string)($v[strtolower((string)$l)] ?? '')); if ($x === '') return null; $o[] = mb_substr($x, 0, 60); } return count($o) === (int)$t['nvars'] ? $o : null; };
+    try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_clr_max') && wa_clr_max($pdo)) { $cu = array_values(array_filter($pool, fn($t) => strpos((string)($t['name'] ?? ''), 'tmph_fu_open_clr') === 0 && empty($t['claims']))); if ($cu) { $t = $cu[$rot % count($cu)]; $v = $fill($t, ['name' => $name]); if ($v) return ['t' => $t, 'vars' => $v, 'kind' => 'open']; } } } catch (Throwable $e) { }   /* 🚨 the clearance days: the clearance utility message first (owner 30 Nov 2026) */
     $hasEnq = $in >= $nowTs - max(1, $askDays) * 86400; $hasOrd = false; if ($ordDays > 0) { $oo = wa_util_orders($pdo, $ordDays)[$phone] ?? null; $hasOrd = $oo && (string)$oo['order'] !== ''; }
     if ($hasEnq || $hasOrd) { $cl = array_values(array_filter($pool, fn($t) => !empty($t['claims']) && wa_util_claim_ok((string)($t['body'] ?? ''), $hasEnq, $hasOrd)));   // 🎯 half of the people who wrote to us / ordered get a message that says so (true for them)
         if ($cl && $rot % 2 === 0) { $t = $cl[intdiv($rot, 2) % count($cl)]; $v = $fill($t, ['name' => $name]); if ($v) return ['t' => $t, 'vars' => $v, 'kind' => 'open']; } }
