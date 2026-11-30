@@ -30,35 +30,23 @@ jobs:
           P="$1"
           cat > /tmp/cx_chk.php <<'PHP'
           <?php
-          /* READ-ONLY (23:10): lane chats let go today for "complaint words" - does the chat have a complaint ticket, who holds it, did anyone answer him after? Yes/no and minutes only: no phone numbers, names or texts. Changes nothing. */
+          /* READ-ONLY (23:15): the lane chat let go at 22:12 for "complaint words" - what happened after (assign log, system events, masked). No phone numbers, names or customer texts. Changes nothing. */
           set_time_limit(60); date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
+          $mask = function ($t) { $t = preg_replace('/\d{4,}/', '#', (string)$t); $ok = ['Simple','Sales','Chat','Bot','Auto','The','Requests','Complaint','Complaints','Feedback','WhatsApp','Order','No','Closed','Open','Ticket','Sorry','Hamari','Aapki','Simple orders']; return preg_replace_callback('/\b[A-Z][a-z]+\b/', function ($m) use ($ok) { return in_array($m[0], $ok, true) ? $m[0] : 'X'; }, $t); };
           echo "now " . date('Y-m-d H:i:s') . "\n";
-          $rows = $d->query("SELECT phone, released_at FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-30 00:00:00' AND (why LIKE 'complaint%' OR why LIKE '%complaint words%') ORDER BY id")->fetchAll();
-          $cq = $d->prepare("SELECT * FROM wa_contacts WHERE phone = ?");
-          $mq = $d->prepare("SELECT dir, who, emp_id, ts FROM wa_messages WHERE phone = ? AND ts >= ? ORDER BY id");
+          $rows = $d->query("SELECT phone, started_at, released_at FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-30 00:00:00' AND why LIKE '%complaint words%' ORDER BY id")->fetchAll();
           foreach ($rows as $r) {
-              $p = (string)$r['phone']; $rel = (string)$r['released_at'];
-              $cq->execute([$p]); $c = $cq->fetch() ?: [];
-              $mq->execute([$p, $rel]); $ms = $mq->fetchAll();
-              $in = 0; $outP = 0; $outB = 0; $lastIn = null; $lastOut = null;
-              foreach ($ms as $m) { if ($m['dir'] === 'in') { $in++; $lastIn = $m['ts']; } elseif ($m['dir'] === 'out') { if ((int)$m['emp_id'] > 0) $outP++; else $outB++; $lastOut = $m['ts']; } }
-              echo json_encode([
-                  'released' => substr($rel, 11, 5),
-                  'ticket on the chat' => !empty($c['cx_id']) ? 'yes' : 'no',
-                  'status' => (string)($c['status'] ?? '?'),
-                  'held by a person' => (int)($c['assigned_emp'] ?? 0) > 0 ? 'yes' : 'no',
-                  'his msgs after release' => $in,
-                  'person msgs after' => $outP,
-                  'bot/system msgs after' => $outB,
-                  'his last msg min ago' => $lastIn ? round((time() - strtotime($lastIn)) / 60) : null,
-                  'our last msg min ago' => $lastOut ? round((time() - strtotime($lastOut)) / 60) : null,
-              ]) . "\n";
+              $p = (string)$r['phone']; $from = (string)$r['started_at'];
+              echo "--- chat kept " . substr($from, 11, 5) . ", let go " . substr((string)$r['released_at'], 11, 5) . "\n";
+              $q = $d->prepare("SELECT dir, mtype, who, emp_id > 0 person, ts, CASE WHEN dir = 'sys' THEN LEFT(body, 110) ELSE '' END ev FROM wa_messages WHERE phone = ? AND ts >= ? ORDER BY id"); $q->execute([$p, $from]);
+              foreach ($q->fetchAll() as $m) echo "  " . substr($m['ts'], 11, 5) . " " . $m['dir'] . " " . $m['mtype'] . " who=" . $m['who'] . " person=" . $m['person'] . ($m['ev'] !== '' ? " · " . $mask($m['ev']) : '') . "\n";
+              $q = $d->prepare("SELECT how, from_emp > 0 f, to_emp > 0 t, by_emp > 0 b, at FROM wa_assign_log WHERE phone = ? AND at >= ? ORDER BY id"); $q->execute([$p, $from]);
+              foreach ($q->fetchAll() as $a) echo "  assign " . substr($a['at'], 11, 5) . " how=" . $a['how'] . " from_person=" . $a['f'] . " to_person=" . $a['t'] . " by_person=" . $a['b'] . "\n";
+              $q = $d->prepare("SELECT status, assigned_emp > 0 held, LEFT(COALESCE(cx_id, ''), 0) x FROM wa_contacts WHERE phone = ?"); try { $q->execute([$p]); echo "  contact now: " . json_encode($q->fetch()) . "\n"; } catch (Throwable $e) { echo "  contact: ?\n"; }
           }
-          $t = 0; try { $t = (int)$d->query("SELECT COUNT(*) FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-11-30 00:00:00' AND why LIKE 'complaint: the bot raised ticket%'")->fetchColumn(); } catch (Throwable $e) { }
-          echo "lane chats where the bot raised a ticket itself today: $t\n";
           PHP
           timeout 60 php /tmp/cx_chk.php "$P" ; rm -f /tmp/cx_chk.php
           REMOTE
