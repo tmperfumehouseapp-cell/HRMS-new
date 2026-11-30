@@ -24,10 +24,11 @@ if (!function_exists('wa_style_pack')) {
         $y = (int)date('Y', $ts ?? time()); $bf = (int)strtotime('fourth thursday of november ' . $y) + 86400;
         return [date('Y-m-d', $bf - 4 * 86400), date('Y-m-d', $bf + 3 * 86400), date('Y-m-d', $bf)];
     }
-    function wa_bf_on(?int $ts = null): bool { [$a, $b] = wa_bf_window($ts); $d = date('Y-m-d', $ts ?? time()); return $d >= $a && $d <= $b; }
+    function wa_bf_on(?int $ts = null): bool { if (function_exists('wa_clr_on') && wa_clr_on()) return false; [$a, $b] = wa_bf_window($ts); $d = date('Y-m-d', $ts ?? time()); return $d >= $a && $d <= $b; }   // 🚨 owner 30 Nov 2026 14:45: the stock clearance REPLACES Black Friday everywhere while it is on
     function wa_style_season(?int $ts = null): string
     {
         $m = (int)date('n', $ts ?? time()); $d = (int)date('j', $ts ?? time());
+        if (function_exists('wa_clr_on') && wa_clr_on()) return 'FINAL STOCK CLEARANCE is on NOW (selected perfumes, NO restock, no second chance): any ONE deal for Rs 1,999 - 10 x 20 ml, 4 x 50 ml or 2 x 100 ml. It is the first hook of every MARKETING message: say "Final Stock Clearance" by name; never say Black Friday; these three deals at Rs 1,999 are the only clearance prices.' . (($m === 11 || $m === 12 || $m === 1) ? ' It is also winter and the wedding (shaadi) season: a gift order fits now.' : '');   // 🚨 owner 30 Nov 2026 14:45: the clearance in place of Black Friday
         /* 📅 owner 27 Nov 2026: the occasion calendar (wa_occasion.php) - an occasion that is on or starts within 7 days is the first hook of a MARKETING message */
         $__occ = ''; try { if (!function_exists('wocc_soon') && is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php'; if (function_exists('wocc_soon')) { $__o = wocc_soon(7, $ts); if ($__o) { $__o1 = reset($__o); $__occ = 'OCCASION: ' . $__o1['t'] . ' (' . date('j M', strtotime($__o1['from'])) . ' - ' . date('j M', strtotime($__o1['to'])) . ') - in a MARKETING message name it first (' . $__o1['t'] . ' special / ' . $__o1['t'] . ' combo / a gift for ' . $__o1['t'] . '); never invent a price, a percentage or a deadline for it; in a UTILITY message do not name it. '; } } } catch (Throwable $e) { }
         if ($__occ !== '' && !wa_bf_on($ts)) { if ($m === 11 || $m === 12 || $m === 1) return $__occ . 'It is also winter and the wedding (shaadi) season: warm, deep, long-lasting fragrances; a gift order or a gift add-on fits now.'; return $__occ; }
@@ -125,6 +126,22 @@ if (!function_exists('wa_style_pack')) {
             $st[$cat === 'MARKETING' ? 'm' : 'u'] = $n; setting_set($pdo, 'wa_style_daily', json_encode($st)); $o['made'] = 1; $o['note'] = $cat . ' ' . $name;
             if (function_exists('wa_log')) wa_log($pdo, 'template', true, 'Daily new message made (' . strtolower($cat) . '): ' . $name);
         } catch (Throwable $e) { $o['note'] = 'error: ' . mb_substr($e->getMessage(), 0, 100); }
+        return $o;
+    }
+}
+if (!function_exists('wa_clr_deal')) {
+    /** 🚨 The stock clearance deal of a size (owner 30 Nov 2026 14:45: "Rs 1,999 everywhere" - the offer, the bot, the follow-ups): one deal per size, each 200 ml.
+     *  [qty, ml, price] for 20 / 50 / 100 ml while the clearance is on, else null. */
+    function wa_clr_deal(int $ml, ?PDO $pdo = null): ?array
+    {
+        if (!function_exists('wa_clr_on') || !wa_clr_on($pdo)) return null; $q = [20 => 10, 50 => 4, 100 => 2][$ml] ?? 0;
+        return $q ? ['qty' => $q, 'ml' => $ml, 'price' => 1999] : null;
+    }
+    /** The clearance amounts a text gives right after a deal ("4 × 50 ml = ₹1,999"): amount => 1, for the price guards to leave alone. */
+    function wa_clr_amounts(string $t, ?PDO $pdo = null): array
+    {
+        $o = []; if (!preg_match_all('/(?<![\d.])(\d{1,2})\s*[x×*]\s*(\d{2,3})\s*ml\b[^₹\n]{0,40}?(?:₹|rs\.?)\s*([\d,]{3,6})/iu', $t, $m, PREG_SET_ORDER)) return $o;
+        foreach ($m as $x) { $d = wa_clr_deal((int)$x[2], $pdo); $v = (int)str_replace(',', '', $x[3]); if ($d && (int)$x[1] === $d['qty'] && $v === $d['price']) $o[$v] = 1; }
         return $o;
     }
 }
