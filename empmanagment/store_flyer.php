@@ -63,3 +63,24 @@ function sfl_counts(PDO $pdo): array
     if (!sfl_tables($pdo)) return ['made' => 0, 'used' => 0];
     $r = $pdo->query("SELECT COUNT(*) made, COALESCE(SUM(status = 'used'), 0) used FROM st_flyer_claim")->fetch(); return ['made' => (int)$r['made'], 'used' => (int)$r['used']];
 }
+
+/* ⭐ GOOGLE REVIEW → FREE 10 ml (owner 30 Nov). The customer writes a Google review at the counter (the counter QR opens the Store's review page),
+ * shows it on his phone; the cashier pastes a screenshot of it, the customer's number is the key: ONE free 10 ml per number, ever. A ₹0 bill for one 10 ml
+ * bottle (barcode scanned → the bottle leaves stock), the screenshot is kept with the bill. */
+function srg_tables(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS st_review_gift (id INT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(20) NOT NULL, name VARCHAR(120) NOT NULL DEFAULT '', gname VARCHAR(120) NOT NULL DEFAULT '',
+        proof MEDIUMTEXT NULL, bill_id INT NOT NULL DEFAULT 0, by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, UNIQUE KEY uq_srg_phone (phone)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $ok = true; }
+    catch (Throwable $e) { error_log('srg_tables: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+function srg_check(PDO $pdo, string $phone): array
+{
+    $p = substr(preg_replace('/\D/', '', $phone), -10); if (strlen($p) !== 10) return ['ok' => false, 'error' => 'Type the customer\'s 10-digit mobile number.'];
+    if (!srg_tables($pdo)) return ['ok' => false, 'error' => 'Review gifts are not available.'];
+    $q = $pdo->prepare("SELECT r.created_at, b.bill_no FROM st_review_gift r LEFT JOIN st_bills b ON b.bill_id = r.bill_id WHERE r.phone = ?"); $q->execute([$p]); $r = $q->fetch();
+    if ($r) return ['ok' => false, 'error' => 'This number already got the Google review gift on ' . date('d M Y', strtotime((string)$r['created_at'])) . ($r['bill_no'] ? ' (' . $r['bill_no'] . ')' : '') . '. One per number.'];
+    return ['ok' => true, 'phone' => $p];
+}
+function srg_counts(PDO $pdo): int { if (!srg_tables($pdo)) return 0; return (int)$pdo->query("SELECT COUNT(*) FROM st_review_gift")->fetchColumn(); }

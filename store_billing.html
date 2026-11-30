@@ -193,6 +193,12 @@
         <div class="row"><input class="sx-in" id="flyIn" placeholder="RI-3210" maxlength="16" autocomplete="off"><button type="button" class="lnk" id="flyBtn">Check</button></div>
         <div id="flyOut"></div>
       </div>
+      <div class="gcode" style="margin-top:10px">
+        <div class="sx-f">⭐ Google review → FREE 10 ml <span style="font-weight:600">(one per mobile number)</span> <button type="button" class="lnk" id="rvQr" style="margin-left:6px">🖨 Review QR poster</button></div>
+        <div class="row"><input class="sx-in" id="rvPh" placeholder="Mobile number" inputmode="numeric" maxlength="14" autocomplete="off"><input class="sx-in" id="rvGn" placeholder="Name on the Google review (optional)" maxlength="80" autocomplete="off"></div>
+        <div class="row" style="align-items:center"><span id="rvShotBox" tabindex="0" style="flex:1;border:1.5px dashed #c9cdd4;border-radius:10px;padding:10px;cursor:pointer;font-size:13px;min-height:22px"></span><label class="lnk" style="cursor:pointer">📎 file<input type="file" id="rvFile" accept="image/*" style="display:none"></label><button type="button" class="lnk" id="rvBtn">Check</button></div>
+        <div id="rvOut"></div>
+      </div>
     </div>
     <div class="sx-card c-src">
       <div class="sx-f" style="margin-bottom:6px">How did the customer find us? <span style="font-weight:600">(optional)</span></div>
@@ -332,6 +338,31 @@
   // BIRTHDAY GIFT: a customer whose birthday is today (saved earlier — or a manager approves), not gifted yet this year, may take one free 50 ml
   const giftOk = (p) => !p.declined && phoneOk(p.phone) && p.bday && p.bday === todayMD() && p.lk && !p.lk.gifted_year && (p.lk.bday === todayMD() || isManager);
   let bv = null;      // the birthday code the customer showed (checked by the server)
+  // ⭐ GOOGLE REVIEW → FREE 10 ml: number + screenshot of the review → one 10 ml bottle, ₹0 (one per number)
+  let rv = null, rvShot = '';
+  const rvDraw = () => { $('rvOut').innerHTML = rv ? `<div class="gok">✅ ${esc(rv.phone)} can take it · scan <b>ONE 10 ml</b> bottle — the bill is <b>₹0</b>. <button type="button" class="lnk" id="rvClear">Remove</button></div>` : ''; $('rvShotBox').innerHTML = rvShot ? `<img src="${rvShot}" alt="Review screenshot" style="max-height:90px;border-radius:8px">` : '📋 Screenshot of the review: click here · Ctrl+V (or 📎 file)'; };
+  const rvImg = (file) => new Promise((ok, no) => { const img = new Image(), u = URL.createObjectURL(file); img.onload = () => { const k = Math.min(1, 1100 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.75)); }; img.onerror = () => no(new Error('That is not a picture.')); img.src = u; });
+  const rvTake = async (file) => { try { rvShot = await rvImg(file); rvDraw(); } catch (e) { toast(e.message, true); } };
+  $('rvShotBox').addEventListener('click', () => $('rvShotBox').focus());
+  $('rvShotBox').addEventListener('paste', (e) => { const it = [...(e.clipboardData || {}).items || []].find((x) => x.type.startsWith('image/')); if (it) { e.preventDefault(); rvTake(it.getAsFile()); } });
+  $('rvFile').addEventListener('change', () => { const f = $('rvFile').files[0]; if (f) rvTake(f); $('rvFile').value = ''; });
+  $('rvBtn').addEventListener('click', async () => {
+    const ph = $('rvPh').value.trim() || (people[0] && people[0].phone) || '';
+    if (!rvShot) { $('rvOut').innerHTML = `<div class="sx-msg bad">${sxi('xc')}<span>Paste the screenshot of the Google review first.</span></div>`; return; }
+    try { const d = await api.post('st_review.check', { phone: ph }); if (d.ok) { rv = { phone: d.phone }; $('rvPh').value = d.phone; if (!people[0].phone) { people[0].phone = d.phone; renderCust(); } rvDraw(); refresh(); }
+      else { rv = null; $('rvOut').innerHTML = `<div class="sx-msg bad">${sxi('xc')}<span>${esc(d.error)}</span></div>`; refresh(); } }
+    catch (e) { rv = null; $('rvOut').innerHTML = `<div class="sx-msg bad">${sxi('xc')}<span>${esc(e.message)}</span></div>`; }
+  });
+  $('rvOut').addEventListener('click', (e) => { if (e.target.id === 'rvClear') { rv = null; rvShot = ''; $('rvPh').value = ''; $('rvGn').value = ''; rvDraw(); refresh(); } });
+  $('rvPh').addEventListener('input', () => { if (rv) { rv = null; rvDraw(); refresh(); } });
+  $('rvQr').addEventListener('click', async () => {      // a printable poster: the QR opens the Store's Google review page
+    try { const d = await api.get('st_review.info'); if (!d.link) { toast('Put the Google review link in Store → Messages first.', true); return; }
+      const w = window.open('', '_blank'); if (!w) return;
+      w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Review us · FREE 10 ml</title><style>body{font-family:Arial,sans-serif;text-align:center;margin:0;padding:40px;background:#faf1e2;color:#2b1a10}h1{font-size:50px;margin:10px 0;color:#ff914a;-webkit-text-stroke:2px #2b1a10}p{font-size:24px;margin:8px 0}#q{display:inline-block;padding:18px;background:#fff;border:6px solid #2b1a10;border-radius:24px;margin:24px 0}.s{font-size:18px;color:#6b4a35}</style></head><body>
+        <p style="font-weight:700">TM Perfume House</p><p style="font-size:30px">⭐⭐⭐⭐⭐</p><h1>Review us on Google<br>get FREE 10 ml</h1><p>Scan with your phone camera, write your review</p><div id="q"></div><p style="font-weight:700">Show your review at the counter → FREE 10 ml perfume</p><p class="s">One per mobile number</p>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"><\/script><script>new QRCode(document.getElementById('q'), { text: ${JSON.stringify(d.link)}, width: 360, height: 360, correctLevel: QRCode.CorrectLevel.M }); setTimeout(function () { window.print(); }, 900);<\/script></body></html>`);
+      w.document.close(); } catch (e) { toast(e.message, true); }
+  });
   let fv = null;      // 🎁 the flyer code (ONE 20 ml, ₹0)
   function renderFly() { $('flyOut').innerHTML = fv ? `<div class="gok">✅ <b>${esc(fv.name || 'Customer')}</b> · ${esc(fv.phone)} · code <b>${esc(fv.code)}</b><br>Scan <b>ONE 20 ml</b> bottle — the bill is <b>₹0</b>. <button type="button" class="lnk" id="flyClear">Remove</button></div>` : ''; }
   const flyCheck = async () => {
@@ -435,7 +466,7 @@
   }
   $('prices').addEventListener('click', (e) => { const c = e.target.closest('[data-c]'); if (!c) return; pickedCol = +c.dataset.c; renderQuote(); });
   $('disc').addEventListener('input', () => { if (+$('disc').value < 0) $('disc').value = 0; });      // a discount can never be below 0 (a minus would raise the bill)
-  const total = () => fv ? 0 : Math.max(0, listPrice() - (Math.max(0, +$('disc').value || 0)));
+  const total = () => (fv || rv) ? 0 : Math.max(0, listPrice() - (Math.max(0, +$('disc').value || 0)));
   const chainShare = (t) => Math.round(t * (chain.split_pct || 50) / 100);
   function chainInfo(t) {          // the split shown to staff; the real split is made again on the server with the same rule
     if (!chain) return '';
@@ -451,7 +482,7 @@
     $('chainBox').innerHTML = chainInfo(t);
     $('splitRow').style.display = $('pay').value === 'split' ? '' : 'none';
     $('btnBill').textContent = t > 0 ? 'Make bill · ' + inr(t) : 'Make bill';
-    $('btnBill').disabled = fv ? !(cart.length === 1 && Number(cart[0].ml) === 20 && !xg && !xa && !xp.length && !chain && +$('emp').value) : !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
+    $('btnBill').disabled = (fv || rv) ? !(cart.length === 1 && Number(cart[0].ml) === (rv ? 10 : 20) && !xg && !xa && !xp.length && !chain && +$('emp').value) : !((cart.some((b) => !free(b)) || xg > 0 || xa > 0 || xp.length > 0) && t > 0 && +$('emp').value && custOk() && !(chain && (chainShare(t) >= t || chainShare(t) <= 0 || (chain.mrp > 0 && chainShare(t) > chain.mrp))));
     $('btnBill').title = custOk() ? '' : 'Add each customer’s mobile number first';
   }
   // the Order code box fills itself with the next code of the person who bills (KC00061); the cashier can still type another one
@@ -483,12 +514,12 @@
   // ---------- make the bill: saved, the panel resets and stays open for the next customer
   $('btnBill').onclick = async () => {
     $('btnBill').disabled = true;
-    const body = { flyer_code: fv ? fv.code : '', bday_code: bv ? bv.code : '', source, source_note: source ? $('srcNote').value.trim() : '', area: $('areaIn').value.trim(), codes: cart.map((b) => b.code), gel: xg, attar: xa, x_codes: xp.map((x) => x.code), gift_codes: cart.filter((b) => b.gift).map((b) => b.code), emp_id: +$('emp').value, helper_emp_id: +$('emp2').value || 0, people: people.filter((p) => p.name || p.phone || p.declined).map((p) => ({ name: p.name, phone: p.declined ? '' : p.phone, declined: p.declined, reason: p.reason, bday: p.declined ? '' : (p.bday || '') })), order_code: $('ocode').value, sold_time: soldTouched ? ($('soldAt').value || '') : '', biz_date: ($('bizDay').value && $('bizDay').value !== storeToday) ? $('bizDay').value : '', discount: Math.max(0, +$('disc').value || 0), pay_mode: $('pay').value, cash_amt: +$('cash').value || 0, online_amt: +$('online').value || 0 };
+    const body = { review_gift: rv ? { phone: rv.phone, gname: $('rvGn').value.trim(), name: (people[0] && people[0].name) || '', proof: rvShot } : null, flyer_code: fv ? fv.code : '', bday_code: bv ? bv.code : '', source, source_note: source ? $('srcNote').value.trim() : '', area: $('areaIn').value.trim(), codes: cart.map((b) => b.code), gel: xg, attar: xa, x_codes: xp.map((x) => x.code), gift_codes: cart.filter((b) => b.gift).map((b) => b.code), emp_id: +$('emp').value, helper_emp_id: +$('emp2').value || 0, people: people.filter((p) => p.name || p.phone || p.declined).map((p) => ({ name: p.name, phone: p.declined ? '' : p.phone, declined: p.declined, reason: p.reason, bday: p.declined ? '' : (p.bday || '') })), order_code: $('ocode').value, sold_time: soldTouched ? ($('soldAt').value || '') : '', biz_date: ($('bizDay').value && $('bizDay').value !== storeToday) ? $('bizDay').value : '', discount: Math.max(0, +$('disc').value || 0), pay_mode: $('pay').value, cash_amt: +$('cash').value || 0, online_amt: +$('online').value || 0 };
     if (chain) body.chain_code = chain.code;
     if (pickedCol !== null) body.price_col = pickedCol; else body.custom_price = +$('customPrice').value || 0;
     try {
       const d = await api.post('st_bill.create', body); beep(true);
-      showDone(d); resetCust(); bv = null; $('gcIn').value = ''; renderGc(); fv = null; $('flyIn').value = ''; renderFly(); source = ''; $('srcNote').value = ''; $('areaIn').value = ''; renderSrc(); $('areaX').hidden = true;
+      showDone(d); resetCust(); bv = null; $('gcIn').value = ''; renderGc(); fv = null; $('flyIn').value = ''; renderFly(); rv = null; rvShot = ''; $('rvPh').value = ''; $('rvGn').value = ''; rvDraw(); source = ''; $('srcNote').value = ''; $('areaIn').value = ''; renderSrc(); $('areaX').hidden = true;
       xg = 0; xa = 0; xp = []; cart = []; chain = null; quote = null; pickedCol = null; ['ocode', 'cash', 'online', 'customPrice'].forEach((i) => $(i).value = ''); $('emp2').value = ''; ocodeAuto = true; fillCode(); soldTouched = false; setSoldNow(); $('bizDay').value = storeToday; $('disc').value = 0; $('scanMsg').innerHTML = '';
       renderCart(); renderQuote();
       toast(d.message + (d.commission_pct != null ? ` Commission ≈ ${d.commission_pct}%${d.commission_amount != null ? ' (₹' + Math.round(d.commission_amount).toLocaleString('en-IN') + ')' : ''}.` : '') + (d.no_code && d.code_rule ? ` No order code on this bill: it pays ${d.code_rule.nocode}% of the commission unless ${d.code_rule.codepct}% of today’s bills have a code.` : '') + ' Scan the next customer’s bottles, or close.');
