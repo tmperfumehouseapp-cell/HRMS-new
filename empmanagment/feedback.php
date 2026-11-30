@@ -152,7 +152,7 @@ function fb_enroll(PDO $pdo, bool $force = false): int
     $n = 0;
     try {
         $q = $pdo->prepare("SELECT order_name, store_key, customer, phone, COALESCE(delivered_at, sr_at, tracked_at, created_at) AS dat FROM dp_dsp_parcels
-            WHERE order_name <> '' AND (status = 'delivered' OR delivered_at IS NOT NULL) AND COALESCE(delivered_at, sr_at, tracked_at, created_at) >= ? LIMIT 3000");
+            WHERE order_name <> '' AND (status = 'delivered' OR delivered_at IS NOT NULL) AND COALESCE(delivered_at, sr_at, tracked_at, created_at) >= ? ORDER BY COALESCE(delivered_at, sr_at, tracked_at, created_at) DESC LIMIT 8000");   // the newest first: with more than this many deliveries in 60 days the oldest wait, never the new ones
         $q->execute([date('Y-m-d H:i:s', time() - 60 * 86400)]);
         $ins = $pdo->prepare("INSERT IGNORE INTO fb_orders (order_name, store_key, customer, phone, delivered_at, status, created_at) VALUES (?, ?, ?, ?, ?, 'wait', ?)");
         foreach ($q->fetchAll() as $r) {
