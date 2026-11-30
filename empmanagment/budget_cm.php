@@ -319,7 +319,7 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
         // 🔢 from the start day (cm_web_code_on, owner 30 Nov 2026) a WEBSITE order needs a code like every other order: it counts for the limit and, without a code and below the limit, pays the no-code rate
         $webRule = function_exists('cm_web_code_on') && cm_web_code_on($pdo, $day);
         $nMan = 0; foreach ($list as $o) { if (strpos((string)($o['key'] ?? ''), 'manual|') === 0 && !($webRule && !empty($o['web']))) $nMan++; }
-        $need = cm_code_need($n - $nMan, (float)$ch['codepct']); $codeOk = $need > 0 && $nCode >= $need; $nocodeF = (float)$ch['nocode'] / 100;
+        $need = cm_code_need($n - $nMan, function_exists('cm_code_limit') ? cm_code_limit($pdo, $day, (float)$ch['codepct']) : (float)$ch['codepct']); $codeOk = $need > 0 && $nCode >= $need; $nocodeF = (float)$ch['nocode'] / 100;
         foreach ($list as $o) {
             $ok = preg_replace('/\|/', ':', (string)($o['key'] ?? ''), 1);      // the same order key the pages use: store:id
             $amt = (float)$o['amt']; $sales += $amt;
@@ -385,7 +385,7 @@ function cm_paid_day(PDO $pdo, $day) {
     static $mem = [], $ver = null; if (isset($mem[$day])) return $mem[$day];      // 'v2' below: the day's extra is one amount on the total (not inside each order)
     $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if ($ver === null) {
-        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'wc:' . (string)setting_get($pdo, 'cm_web_code_from', '2026-12-01') . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
+        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'wc:' . (string)setting_get($pdo, 'cm_web_code_from', '2026-12-01') . '|' . (string)setting_get($pdo, 'cm_web_code_days', 'd3') . '|' . (string)setting_get($pdo, 'cm_web_code_pct', '65') . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
         foreach (["SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(enabled), 0) FROM commission_bonus_rules", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM cm_boosts", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0), COALESCE(SUM(CRC32(COALESCE(addons, ''))), 0) FROM cm_offers", "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM daily_targets WHERE target_date >= '" . date('Y-m-d', strtotime('-62 days')) . "'"] as $q) {
             try { $p[] = implode(',', (array)$pdo->query($q)->fetch(PDO::FETCH_NUM)); } catch (Throwable $e) { $p[] = '-'; }
         }
@@ -482,7 +482,7 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
     }
     // 🔢 THE CODE RULE (owner, 30 Nov 2026): who reached the code limit, what was really cut, and what would be cut if every order (website orders too) counted.
     // Today the engine leaves website / manual orders out of the limit and never halves them, so nearly nothing is cut. Worked out from the day's own order lines; nothing is changed.
-    $lim = (float)($ch['codepct'] ?? 0); $nf = (float)($ch['nocode'] ?? 50) / 100; $P = []; $cutNow = 0.0; $cutNowN = 0; $engOk = 0; $engNo = 0;
+    $lim = function_exists('cm_code_limit') ? cm_code_limit($pdo, $day, (float)($ch['codepct'] ?? 0)) : (float)($ch['codepct'] ?? 0); $nf = (float)($ch['nocode'] ?? 50) / 100; $P = []; $cutNow = 0.0; $cutNowN = 0; $engOk = 0; $engNo = 0;
     foreach ($r['rows'] as $x) { if ((int)$x['orders'] <= 0) continue; if (!empty($x['code_ok'])) $engOk++; else $engNo++;
         $p = ['name' => $x['name'], 'n' => 0, 'c' => 0, 'nc' => 0, 'paid' => 0.0, 'cut' => 0.0];
         foreach ((array)$x['lines'] as $l) { $rl = (string)$l['rule']; if (strpos($rl, 'offer marketplace') === 0 || $rl === 'birthday') continue;      // these never need a code
@@ -492,7 +492,7 @@ function cm_compare(PDO $pdo, string $day, int $n = 10): array {
             $p['paid'] += $com; $p['cut'] += $com * (1 - $nf); }
         if ($p['n'] > 0) $P[] = $p; }
     $okN = 0; $noN = 0; $ncN = 0; $ncPaid = 0.0; $would = 0.0; $rowsT = [];
-    foreach ($P as $p) { $pct = $p['c'] / $p['n'] * 100; $ok = $lim > 0 && $pct >= $lim; if ($ok) $okN++; else { $noN++; $ncN += $p['nc']; $ncPaid += $p['paid']; $would += $p['cut']; }
+    foreach ($P as $p) { $pct = $p['c'] / $p['n'] * 100; $nd = function_exists('cm_code_need') ? cm_code_need($p['n'], $lim) : (int)ceil($p['n'] * $lim / 100); $ok = $nd > 0 && $p['c'] >= $nd;      // the engine's own rounding of the limit if ($ok) $okN++; else { $noN++; $ncN += $p['nc']; $ncPaid += $p['paid']; $would += $p['cut']; }
         $rowsT[] = [$ok ? 0 : $p['cut'], $p['name'] . ' | ' . $p['n'] . ' | ' . $p['c'] . ' | ' . round($pct) . '% | ' . ($ok ? 'YES' : 'no') . ' | ' . $p['nc'] . ' | ' . $m($p['paid']) . ' | ' . ($ok ? '0 (reached the limit)' : $m($p['cut']))]; }
     usort($rowsT, function ($a, $b) { return $b[0] <=> $a[0]; });
     $T[] = ''; $T[] = '7. THE CODE RULE   (limit: ' . (float)$lim . '% of a person\'s orders must carry a code; below it an order without a code pays ' . (float)($nf * 100) . '%)';

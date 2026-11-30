@@ -2237,8 +2237,21 @@ function order_codes_map(PDO $pdo): array
  *  Days before it stay as they were paid (website orders exempt). Setting cm_web_code_from = a date changes the start; 'off' switches it off. */
 function cm_web_code_on(PDO $pdo, $day): bool
 {
-    static $from = null; if ($from === null) { try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-12-01')); } catch (Throwable $e) { $from = '2026-12-01'; } }
-    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from;
+    static $from = null, $days = null;
+    if ($from === null) {
+        try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-12-01')); } catch (Throwable $e) { $from = '2026-12-01'; }
+        // owner (30 Nov 2026): "change 26, 27 and 28 Nov too: count the code commission again" — these three past days are counted by the rule; 29 and 30 Nov stay as they were paid
+        try { $raw = (string)setting_get($pdo, 'cm_web_code_days', '2026-11-26,2026-11-27,2026-11-28'); } catch (Throwable $e) { $raw = '2026-11-26,2026-11-27,2026-11-28'; }
+        $days = []; foreach (explode(',', $raw) as $d) { $d = trim($d); if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) $days[$d] = true; }
+    }
+    return isset($days[(string)$day]) || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from);
+}
+/** The code limit of a day: on the days the website rule runs it is the owner's 65% (30 Nov 2026: "by 65%"; setting cm_web_code_pct), on every older day the limit set on the Commission page (so the old days are not counted differently). */
+function cm_code_limit(PDO $pdo, $day, $default): float
+{
+    if (!cm_web_code_on($pdo, $day)) return (float)$default;
+    static $p = null; if ($p === null) { try { $v = trim((string)setting_get($pdo, 'cm_web_code_pct', '65')); } catch (Throwable $e) { $v = '65'; } $p = is_numeric($v) ? max(0.0, min(100.0, (float)$v)) : 65.0; }
+    return $p;
 }
 function order_code_for(PDO $pdo, string $source, $orderId, string $tags = ''): string
 {
@@ -8707,7 +8720,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
         $nocodeF = (float)($chart['nocode'] ?? 50) / 100;
         $bonusE = !empty($chart['on']) ? min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0)) : 0.0;
         // 70% code rule: enough of the day's orders carry a code → every order of the day pays full (the no-code cut is skipped).
-        $codePct = (float)($chart['codepct'] ?? 0);
+        $codePct = cm_code_limit($pdo, $day, (float)($chart['codepct'] ?? 0));
         $codeHave = 0; foreach ($list as $o) if ($o['code'] !== '') $codeHave++;
         // manual orders / quick entries / Myntra / Amazon / Flipkart orders cannot carry a code: they count in the sales, but NOT in "how many orders need a code" — the same as the commission engine (boss2.php cm_day) that pays (owner, 20 Nov)
         $webRule = cm_web_code_on($pdo, $day);      // from the start day a website order needs a code like every other order
