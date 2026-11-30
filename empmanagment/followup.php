@@ -1039,6 +1039,12 @@ function fup_cum(PDO $pdo, string $source, array $days): ?array
 {
     $all = fup_cum_sources(); if (!isset($all[$source]) || !$days) return null;
     $base = (float)setting_get($pdo, 'fup_cum_base_' . $source, '0');
+    if ($source === 'store_reviews') {      // Google's own total of reviews (read with every sync), day by day — the HRMS only reads the 50 newest reviews, so counting them is wrong
+        $g = function (string $d) use ($pdo) { for ($i = 0; $i < 45; $i++) { $k = date('Y-m-d', strtotime($d . ' -' . $i . ' day')); $v = (string)setting_get($pdo, 'g_rev_total_' . $k, ''); if ($v !== '') return (float)$v; } return null; };
+        $out = []; $okAll = true;
+        foreach ($days as $d) { $tot = $g($d); $bef = $g(date('Y-m-d', strtotime($d . ' -1 day'))); if ($tot === null) { $okAll = false; break; } if ($bef === null) $bef = $tot; $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => max(0, $tot - $bef)]; }
+        if ($okAll && $out) return ['base' => 0, 'google' => 1, 'days' => $out];
+    }
     try { $st = $pdo->prepare($all[$source]); $out = [];
         foreach ($days as $d) { $st->execute([$d]); $tot = (float)$st->fetchColumn() + $base; $st->execute([date('Y-m-d', strtotime($d . ' -1 day'))]); $bef = (float)$st->fetchColumn() + $base;
             $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => $tot - $bef]; }
