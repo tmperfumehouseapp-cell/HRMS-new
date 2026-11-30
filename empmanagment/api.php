@@ -29054,6 +29054,12 @@ switch ($action) {
                 $rows[$i]['same_name'] = $others;
             }
         }
+        try {      // ➕ extra pay added by hand on this day (Diwali holiday worked ₹500, overtime …)
+            require_once __DIR__ . '/salary_extra.php';
+            if (sx_tables($pdo)) { $xq = $pdo->prepare("SELECT id, employee_id, amount, reason FROM salary_extras WHERE on_date = ? ORDER BY id"); $xq->execute([$date]); $xm = [];
+                foreach ($xq->fetchAll() as $x) $xm[(int)$x['employee_id']][] = ['id' => (int)$x['id'], 'amount' => (float)$x['amount'], 'reason' => (string)$x['reason']];
+                foreach ($rows as &$rr) $rr['extras'] = $xm[(int)$rr['employee_id']] ?? []; unset($rr); }
+        } catch (Throwable $e) { error_log('attendance.list extras: ' . $e->getMessage()); }
         json_response(['date' => $date, 'rows' => $rows, 'day_start' => $defStart]);
         break;
     }
