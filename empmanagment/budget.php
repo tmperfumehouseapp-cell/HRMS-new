@@ -106,14 +106,17 @@ if (!function_exists('budget_store_diag_lines')) {
     {
         $m = function ($v) { return number_format((float)$v, 0, '.', ','); }; $pc = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 2) . '%' : '-'; };
         $top = 0.0; foreach ((array)($ch['cols'] ?? []) as $c) $top = max($top, (float)$c); foreach ($offers as $o) $top = max($top, (float)($o['pct'] ?? 0)); if ($top <= 0) $top = 7.0;
-        $A = ['n' => 0, 's' => 0.0, 'c' => 0.0, 'code' => 0, 'wn' => 0, 'w' => 0.0, 'old' => 0, 'olds' => 0.0, 'nobody' => 0]; $P = []; $D = []; $R = []; $seen = []; $dup = []; $high = []; $zero = 0; $zeroS = 0.0;
+        $A = ['n' => 0, 's' => 0.0, 'c' => 0.0, 'code' => 0, 'wn' => 0, 'w' => 0.0, 'old' => 0, 'olds' => 0.0, 'nobody' => 0]; $P = []; $PR = []; $D = []; $R = []; $seen = []; $dup = []; $high = []; $zero = 0; $zeroS = 0.0;
         foreach ((array)($r['bills'] ?? []) as $b) {
             $tot = (float)$b['total']; $com = (float)$b['com']; $w = (float)($b['com_wait'] ?? 0); $k = (int)$b['emp_id'] > 0 ? (string)(int)$b['emp_id'] : 'n:' . (string)$b['name'];
             $A['n']++; $A['s'] += $tot; $A['c'] += $com; if (!empty($b['code'])) $A['code']++; if ($w > 0) { $A['wn']++; $A['w'] += $w; } if (($b['src'] ?? '') === 'old_pos') { $A['old']++; $A['olds'] += $tot; } if ((int)($b['employee_id'] ?? 0) <= 0) $A['nobody']++;
             if (!isset($P[$k])) $P[$k] = ['id' => (int)($b['employee_id'] ?? 0), 'name' => (string)$b['name'], 'pooled' => !empty($b['pooled']), 'n' => 0, 'code' => 0, 's' => 0.0, 'c' => 0.0, 'w' => 0.0];
             $P[$k]['n']++; $P[$k]['s'] += $tot; $P[$k]['c'] += $com; $P[$k]['w'] += $w; if (!empty($b['code'])) $P[$k]['code']++;
             $d = (string)$b['day']; if (!isset($D[$d])) $D[$d] = ['n' => 0, 's' => 0.0, 'c' => 0.0, 'w' => 0.0, 'src' => (string)($b['src'] ?? 'new_pos')]; $D[$d]['n']++; $D[$d]['s'] += $tot; $D[$d]['c'] += $com; $D[$d]['w'] += $w;
-            $rl = (string)($b['rule'] ?? ''); if ($rl === '') $rl = '(no rule)'; if ($b['pct'] !== null && (float)$b['pct'] > 0 && strpos($rl, '%') === false) $rl .= ' ' . (float)$b['pct'] . '%'; if (!isset($R[$rl])) $R[$rl] = [0, 0.0, 0.0]; $R[$rl][0]++; $R[$rl][1] += $tot; $R[$rl][2] += $com + $w;
+            $rl0 = (string)($b['rule'] ?? ''); $rl = $rl0 === '' ? '(no rule)' : $rl0; if ($b['pct'] !== null && (float)$b['pct'] > 0 && strpos($rl, '%') === false) $rl .= ' ' . (float)$b['pct'] . '%'; if (!isset($R[$rl])) $R[$rl] = [0, 0.0, 0.0]; $R[$rl][0]++; $R[$rl][1] += $tot; $R[$rl][2] += $com + $w;
+            // what the PRICE CHART ALONE would pay this bill (no offer): only a bill an offer paid can differ
+            $alt = $com + $w; if (($rl0 === 'offer' || $rl0 === 'flash offer') && function_exists('cm_pct')) { $cp = (int)($b['ml'] ?? 0) > 0 ? cm_pct($ch, (int)$b['ml'], $tot) : null; $alt = $cp === null ? 0.0 : $tot * (float)$cp / 100; }
+            if (!isset($PR[$k][$rl])) $PR[$k][$rl] = [0, 0.0, 0.0, 0.0]; $PR[$k][$rl][0]++; $PR[$k][$rl][1] += $tot; $PR[$k][$rl][2] += $com + $w; $PR[$k][$rl][3] += $alt; $P[$k]['alt'] = ($P[$k]['alt'] ?? 0.0) + $alt;
             $no = trim((string)($b['bill_no'] ?? '')); if ($no !== '') { if (isset($seen[$no])) $dup[] = $no . ' (' . $m($tot) . ', ' . $d . ')'; $seen[$no] = 1; }
             if ($tot > 0 && ($com + $w) > $tot * ($top + 1) / 100 + 1) $high[] = [($com + $w) / $tot, 'bill ' . ($no !== '' ? $no : $b['bill_id']) . ' | ' . $d . ' | ' . (string)$b['name'] . ' | ' . $m($tot) . ' | paid ' . $m($com + $w) . ' = ' . number_format(($com + $w) / $tot * 100, 1) . '% | ' . $rl];
             if ($com + $w <= 0) { $zero++; $zeroS += $tot; }
@@ -124,7 +127,13 @@ if (!function_exists('budget_store_diag_lines')) {
         $T[] = 'Commission HELD BACK for a follow-up that is not done: ' . $A['wn'] . ' bills, ' . $m($A['w']) . '   -> it is added when the follow-up is done';
         $T[] = '(person | in the one store team? | bills | with a code | sales | commission | % of sales | held back)';
         foreach ($P as $x) $T[] = $x['name'] . ($x['id'] > 0 ? '' : ' (NOT in the employee list)') . ' | ' . ($x['pooled'] ? 'yes' : 'no') . ' | ' . $x['n'] . ' | ' . $x['code'] . ' | ' . $m($x['s']) . ' | ' . $m($x['c']) . ' | ' . $pc($x['c'], $x['s']) . ' | ' . $m($x['w']);
-        $T[] = '(rule the bill was paid by | bills | sales | commission with the held part | %)'; foreach ($R as $k => $v) $T[] = $k . ' | ' . $v[0] . ' | ' . $m($v[1]) . ' | ' . $m($v[2]) . ' | ' . $pc($v[2], $v[1]);
+        // each person's bills, rule by rule: how the amount was made, and what the price chart alone (no offer) would pay
+        $sg = function ($v) use ($m) { return ($v >= 0 ? '+' : '') . $m($v); };
+        foreach ($P as $k => $x) { $rows = $PR[$k] ?? []; uasort($rows, function ($a, $b) { return $b[2] <=> $a[2]; }); $tp = $x['c'] + $x['w']; $ta = (float)($x['alt'] ?? 0);
+            $T[] = '-- ' . $x['name'] . ': HOW THE ' . $m($tp) . ' IS MADE   (rule | bills | sales | commission with the held part | % | the price chart alone would pay | the offer gives more by)';
+            foreach ($rows as $rk => $v) $T[] = '   ' . $rk . ' | ' . $v[0] . ' | ' . $m($v[1]) . ' | ' . $m($v[2]) . ' | ' . $pc($v[2], $v[1]) . ' | ' . $m($v[3]) . ' | ' . $sg($v[2] - $v[3]);
+            $T[] = '   TOTAL | ' . $x['n'] . ' | ' . $m($x['s']) . ' | ' . $m($tp) . ' | ' . $pc($tp, $x['s']) . ' | ' . $m($ta) . ' | ' . $sg($tp - $ta) . '   | at a flat 6% of the sales it would be ' . $m($x['s'] * 0.06); }
+        $T[] = '(the whole store: rule the bill was paid by | bills | sales | commission with the held part | %)'; foreach ($R as $k => $v) $T[] = $k . ' | ' . $v[0] . ' | ' . $m($v[1]) . ' | ' . $m($v[2]) . ' | ' . $pc($v[2], $v[1]);
         $T[] = '(day | bills | sales | commission | % | held back | billing system)'; foreach ($D as $d => $v) $T[] = $d . ' ' . date('D', strtotime($d)) . ' | ' . $v['n'] . ' | ' . $m($v['s']) . ' | ' . $m($v['c']) . ' | ' . $pc($v['c'], $v['s']) . ' | ' . $m($v['w']) . ' | ' . ($v['src'] === 'old_pos' ? 'old billing' : 'new billing');
         $T[] = 'CHECKS: the same bill number twice: ' . count($dup) . ($dup ? ' | ' . implode(' ; ', array_slice($dup, 0, 30)) : '   -> none');
         $T[] = 'Bills paid above ' . (float)($top + 1) . '% of their amount: ' . count($high) . ($high ? '' : '   -> none'); foreach (array_slice($high, 0, 30) as $x) $T[] = '  ! ' . $x[1];
