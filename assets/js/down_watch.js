@@ -1,11 +1,12 @@
-// 🚦 Down watch (Sales → Live → Queries, under the Query → order board): one small chip per salesperson.
+// 🚦 Down watch (Sales → Live → Blocks under the tiles, and Sales → Live → Queries under the Query → order board): one small chip per salesperson.
 // Big number = TODAY's conversion (all orders ÷ all queries, %). Small number = his OWN last 5 working days. At or above his own line = green, below = red, far below = dark red.
 // Third line = how many more orders (and about how much collection, at his own ₹ per order) turn him green with the queries he has now.
 // The lowest 20 of the last 30 days sit first (the watch list). 10 chips in a line on a computer, 6 on a phone.
 // Today's numbers come from the page (ct.tower, every 2 minutes); his own line comes from dw.board (empmanagment/down_watch.php). Read-only.
 (function () {
   'use strict';
-  const BOX = 'dwBox', MINQ = 10;      // under 10 queries today a percentage says nothing yet
+  const BOXES = '#dwBox, [data-dwbox]', MINQ = 10;      // the strip is drawn in every box of the page (Queries, and Blocks under the tiles) · under 10 queries today a percentage says nothing yet
+  const boxes = () => Array.from(document.querySelectorAll(BOXES));
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
     ['r2', 0, 'far below'], ['r1', 50, 'below'], ['y', 80, 'just below'], ['g1', 100, 'at his line'], ['g2', 125, 'well above'],
   ];
@@ -77,9 +78,9 @@
   }
 
   function draw() {
-    const box = document.getElementById(BOX); if (!box || !T) return;
-    css();
-    if (!A) { box.innerHTML = '<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2><span class="dw-team">Loading…</span></div></div>'; return; }
+    const bx = boxes(); if (!bx.length || !T) return;
+    css(); const put = (h) => bx.forEach((b) => { b.innerHTML = h; });
+    if (!A) { put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2><span class="dw-team">Loading…</span></div></div>'); return; }
     const order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
     const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0);      // sales executives only (a head or a helper has no selling line)
     const offs = all.filter((o) => o.why === 'off'), list = all.filter((o) => o.why !== 'off');
@@ -94,22 +95,22 @@
       + (offs.length ? '<button type="button" class="dw-t" data-dwo="1">' + offs.length + ' off ' + (OFFS ? '▴' : '▾') + '</button>' : '')
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
-    box.innerHTML = '<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
+    put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
       + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · last 5 days <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · all green needs <b>+' + needN + ' orders ≈ ' + kk(needRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· lowest 20 of the last 30 days</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')
         + (rest.length ? '<div class="dw-g">Everyone else</div><div class="dw-grid">' + rest.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
-        + (open ? '<div class="dw-d" id="dwDet">' + detail(open) + '</div>' : '')
+        + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
         + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, in %. <b>Small</b> = his own last 5 working days. Green = at or above his own line, red = below it, dark red = under half of it. <b>+3 · ₹7.5k</b> = orders and collection still missing to turn green. Worst first. Tap a name.</div>')
-      + '</div>';
+      + '</div>');
   }
 
   async function load() {
     if (BUSY || !T || typeof api === 'undefined') return; BUSY = true;
     try { const r = await api.get('dw.board', { date: T.day }); if (r && r.people) { A = r; draw(); } }
-    catch (e) { if (!A) { const box = document.getElementById(BOX); if (box) box.innerHTML = ''; } }      // the old page (before the server file is there) simply shows nothing
+    catch (e) { if (!A) boxes().forEach((b) => { b.innerHTML = ''; }); }      // the old page (before the server file is there) simply shows nothing
     finally { BUSY = false; }
   }
 
@@ -118,8 +119,8 @@
     if (cl('[data-dwt]')) { HIDE = !HIDE; try { localStorage.setItem('dw_hide', HIDE ? '1' : '0'); } catch (e) { } draw(); return; }
     if (cl('[data-dwo]')) { OFFS = !OFFS; draw(); return; }
     const c = cl('[data-dw]'); if (!c) return;
-    const id = Number(c.dataset.dw); OPEN = OPEN === id ? 0 : id; draw();
-    const d = document.getElementById('dwDet'); if (d && d.scrollIntoView) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const host = c.closest(BOXES), id = Number(c.dataset.dw); OPEN = OPEN === id ? 0 : id; draw();
+    const d = host && host.querySelector('.dw-d'); if (d && d.scrollIntoView) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
 
   // called by the Sales page every time the live numbers arrive (ct.tower)
@@ -128,5 +129,6 @@
     if (A && A.day !== tower.day) A = null;
     T = tower; draw(); load();
   };
+  window.dwDraw = draw;      // the Blocks page redraws itself often (filters, sort): it asks for the strip again each time
   window.dwTest = { judge: (e, avg) => { A = avg; return judge(e); }, LV: LV };      // for the checks
 })();
