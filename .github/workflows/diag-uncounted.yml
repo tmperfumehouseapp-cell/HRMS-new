@@ -42,10 +42,10 @@ jobs:
           echo "weekday starts (0=Sun): " . implode(" ", $wk) . "\n";
           $ov = []; for ($x = strtotime("2026-11-08"); $x <= strtotime("2026-11-15"); $x += 86400) $ov[date("Y-m-d", $x)] = "12:00"; try { $raw = (string)$d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'")->fetchColumn(); $j = json_decode($raw, true); if (is_array($j)) { $ov = []; foreach ($j as $k => $v) $ov[(string)$k] = (string)$v; } } catch (Throwable $e) { } $ov["2026-11-21"] = "12:25"; /* the Sunday weekday start was 10:00 until 20 Nov, so 1 Nov really ran 10 AM -> 10 AM */
           $startOf = function ($date) use ($wk, $ov) { return $ov[$date] ?? $wk[(int)date("w", strtotime($date))]; };
-          $suns = ["2026-11-26", "2026-11-27", "2026-11-28"];
+          $suns = ["2026-11-27", "2026-11-28", "2026-11-30"];
           $emps = []; try { foreach ($d->query("SELECT e.employee_id id, e.employee_code code, e.full_name nm FROM employees e LEFT JOIN departments dp ON dp.department_id = e.department_id WHERE dp.department_name LIKE '%sales%' AND (e.status IS NULL OR e.status <> 'ex') ORDER BY e.full_name")->fetchAll(PDO::FETCH_ASSOC) as $r) $emps[(int)$r["id"]] = [$r["code"], $r["nm"]]; } catch (Throwable $e) { echo "emps n/a: " . substr($e->getMessage(), 0, 160) . "\n"; }
           echo "sales employees: " . count($emps) . "\n";
-          $addon = []; try { foreach ($d->query("SELECT LOWER(TRIM(LEADING '#' FROM TRIM(order_name))) k, SUM(price) s FROM employee_addons WHERE addon_date >= '2026-11-24' GROUP BY k")->fetchAll(PDO::FETCH_ASSOC) as $r) $addon[$r["k"]] = (float)$r["s"]; } catch (Throwable $e) { }
+          $addon = []; try { foreach ($d->query("SELECT LOWER(TRIM(LEADING '#' FROM TRIM(order_name))) k, SUM(price) s FROM employee_addons WHERE addon_date >= '2026-11-25' GROUP BY k")->fetchAll(PDO::FETCH_ASSOC) as $r) $addon[$r["k"]] = (float)$r["s"]; } catch (Throwable $e) { }
           $tot = []; $teamAll = [];
           foreach ($suns as $si => $sd) {
           $from = $sd . " " . $startOf($sd) . ":00"; $nx = date("Y-m-d", strtotime($sd . " +1 day")); $to = $nx . " " . $startOf($nx) . ":00";
