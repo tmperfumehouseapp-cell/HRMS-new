@@ -29,15 +29,17 @@ function sx_handle(PDO $pdo, string $action): void
         $q = $pdo->prepare("SELECT x.id, x.employee_id, x.on_date, x.amount, x.reason, x.by_name, e.full_name FROM salary_extras x LEFT JOIN employees e ON e.employee_id = x.employee_id WHERE x.on_date BETWEEN ? AND ? ORDER BY x.on_date DESC, x.id DESC");
         $q->execute([$m . '-01', date('Y-m-t', strtotime($m . '-01'))]);
         $rows = array_map(fn($r) => ['id' => (int)$r['id'], 'employee_id' => (int)$r['employee_id'], 'name' => (string)($r['full_name'] ?? '—'), 'date' => (string)$r['on_date'], 'amount' => (float)$r['amount'], 'reason' => (string)$r['reason'], 'by' => (string)$r['by_name']], $q->fetchAll());
-        $emps = $pdo->query("SELECT employee_id, full_name, employee_code FROM employees WHERE status != 'ex' AND monthly_salary > 0 ORDER BY full_name")->fetchAll();
+        $emps = $pdo->query("SELECT e.employee_id, e.full_name, e.employee_code FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND e.monthly_salary > 0 AND COALESCE(d.department_name, '') NOT LIKE '%sales%' ORDER BY e.full_name")->fetchAll();
         json_response(['rows' => $rows, 'total' => round(array_sum(array_column($rows, 'amount')), 2), 'employees' => array_map(fn($e) => ['id' => (int)$e['employee_id'], 'name' => (string)$e['full_name'], 'code' => (string)$e['employee_code']], $emps)]);
     }
     if ($action === 'salary_extra.punched') {      // 🤖 auto: date-wise, who punched in (HRMS) between two days
         $f = (string)($_GET['from'] ?? ''); $t = (string)($_GET['to'] ?? $f); if ($t === '') $t = $f;
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $f) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) || $t < $f) json_response(['error' => 'Choose the From and To days.'], 422);
         if ((strtotime($t) - strtotime($f)) / 86400 > 31) json_response(['error' => 'At most 31 days at a time.'], 422);
+        // owner 1 Dec: only the FIXED-salary staff — the sales team (a department with "sales" in its name) is left out
         $q = $pdo->prepare("SELECT DISTINCT a.punch_date, e.employee_id, e.full_name FROM attendance a JOIN employees e ON e.employee_id = a.employee_id AND e.status != 'ex' AND e.monthly_salary > 0
-            WHERE a.punch_date BETWEEN ? AND ? AND a.punch_in IS NOT NULL ORDER BY a.punch_date, e.full_name"); $q->execute([$f, $t]);
+            LEFT JOIN departments d ON d.department_id = e.department_id
+            WHERE a.punch_date BETWEEN ? AND ? AND a.punch_in IS NOT NULL AND COALESCE(d.department_name, '') NOT LIKE '%sales%' ORDER BY a.punch_date, e.full_name"); $q->execute([$f, $t]);
         $why = trim((string)($_GET['reason'] ?? '')); $has = [];
         if ($why !== '') { $h = $pdo->prepare("SELECT employee_id, on_date FROM salary_extras WHERE on_date BETWEEN ? AND ? AND reason = ?"); $h->execute([$f, $t, $why]); foreach ($h->fetchAll() as $r) $has[$r['employee_id'] . '|' . $r['on_date']] = 1; }
         $days = []; for ($d = $f; $d <= $t; $d = date('Y-m-d', strtotime($d . ' +1 day'))) $days[$d] = [];
