@@ -1,0 +1,127 @@
+// 🚦 Down watch (Sales → Live → Queries, under the Query → order board): one small chip per salesperson.
+// Big number = TODAY's conversion (all orders ÷ all queries, %). Small number = his OWN last 5 working days. At or above his own line = green, below = red, far below = dark red.
+// The lowest 20 of the last 30 days sit first (the watch list). 10 chips in a line on a computer, 6 on a phone.
+// Today's numbers come from the page (ct.tower, every 2 minutes); his own line comes from dw.board (empmanagment/down_watch.php). Read-only.
+(function () {
+  'use strict';
+  const BOX = 'dwBox', MINQ = 10;      // under 10 queries today a percentage says nothing yet
+  const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
+    ['r2', 0, 'far below'], ['r1', 50, 'below'], ['y', 80, 'just below'], ['g1', 100, 'at his line'], ['g2', 125, 'well above'],
+  ];
+  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false;
+  try { HIDE = localStorage.getItem('dw_hide') === '1'; } catch (e) { }
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
+  const p1 = (v) => (v == null ? '–' : (Math.round(v * 10) / 10).toFixed(1));
+  const nick = (name) => { const p = String(name || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1].charAt(0) : (p[0] || ''); };
+
+  function css() {
+    if (document.getElementById('dwCss')) return;
+    const s = document.createElement('style'); s.id = 'dwCss';
+    s.textContent = '.dw{margin-bottom:12px;padding:10px 12px}'
+      + '.dw-h{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.dw-h h2{margin:0;font-size:15px}.dw-team{font-size:12px;font-weight:700}.dw-team b{font-weight:800}'
+      + '.dw-sum{display:flex;flex-wrap:wrap;gap:4px;font-size:11px;font-weight:800;margin-left:auto;align-items:center}.dw-sum span{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:999px;background:rgba(127,127,127,.12)}'
+      + '.dw-dot{width:9px;height:9px;border-radius:3px;flex:none}'
+      + '.dw-g{font-size:11px;font-weight:800;margin:6px 0 3px}.dw-g small{font-weight:600;opacity:.7}'
+      + '.dw-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}'
+      + '.dw-c{font:inherit;border:0;border-radius:6px;padding:3px 2px 4px;text-align:center;cursor:pointer;min-width:0;min-height:0;height:auto;width:auto;line-height:1.1;display:block;margin:0}'
+      + '.dw-c b{display:block;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+      + '.dw-c span{display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}.dw-c i{font-style:normal;font-size:14px;font-weight:800;display:inline}.dw-c small{font-size:10px;opacity:.85;margin-left:3px}'
+      + '.dw-c.on{outline:3px solid #2563eb;outline-offset:1px}.dw-c:focus-visible{outline:3px solid #2563eb;outline-offset:1px}'
+      + '.dw-r2{background:#7f1d1d;color:#fff}.dw-r1{background:#dc2626;color:#fff}.dw-y{background:#fbbf24;color:#3b2a00}.dw-g1{background:#4ade80;color:#052e16}.dw-g2{background:#15803d;color:#fff}'
+      + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
+      + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
+      + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
+      + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
+      + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
+    document.head.appendChild(s);
+  }
+
+  // One person today against his own line. ratio = today's conversion ÷ his own line, in % (null = cannot be judged).
+  function judge(e) {
+    const a = A && A.people ? A.people[e.id] : null, n = Number(e.orders) || 0, q = (Number(e.queries) || 0) + (Number(e.cq) || 0);
+    const base = a ? (a.c5 != null ? a.c5 : a.c30) : null;
+    const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0 };
+    if (e.working === false) { o.why = 'off'; return o; }
+    if (q < MINQ) { o.why = 'early'; return o; }
+    if (base == null || !(base > 0)) { o.why = 'new'; return o; }
+    o.ratio = Math.round(o.today / base * 100);
+    o.need = Math.max(0, Math.ceil(base * q / 100 - 1e-9) - n);      // orders still missing to stand on his own line with the queries he has now
+    for (let i = LV.length - 1; i >= 0; i--) if (o.ratio >= LV[i][1]) { o.lv = LV[i][0]; break; }
+    return o;
+  }
+
+  function chip(o) {
+    const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
+    const say = o.ratio != null ? 'today ' + p1(o.today) + '%, his own line ' + p1(o.base) + '%' : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no line of his own yet');
+    return '<button type="button" class="dw-c dw-' + o.lv + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
+      + '<b>' + esc(nick(o.e.name)) + '</b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span></button>';
+  }
+
+  function detail(o) {
+    const e = o.e, a = o.a;
+    let h = '<b>' + esc(e.name) + '</b>' + (a && a.watch ? ' · watch list #' + a.watch : '');
+    if (o.why === 'off') return h + ' · not working today';
+    h += '<div><b>Today ' + (o.today != null ? p1(o.today) + '%' : '–') + '</b> (' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ')'
+      + (o.base != null ? ' · <b>his line ' + p1(o.base) + '%</b> (' + (o.from5 ? 'last ' + a.d5 + ' working days' : 'last 30 days') + ')' : ' · no line of his own yet')
+      + (a && a.c30 != null && o.from5 ? ' · 30 days ' + p1(a.c30) + '%' : '') + '</div>';
+    if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
+    else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + '</b> from the queries he already has puts him on his own line.' : 'He is on or above his own line.') + '</div>';
+    h += '<div style="opacity:.75">Sales today ' + inr(e.sales) + (a ? ' · his average day ' + inr(a.sales) + ', ' + a.orders + ' orders' : '') + (e.arrive ? ' · came in ' + esc(e.arrive) : '') + '</div>';
+    return h;
+  }
+
+  function draw() {
+    const box = document.getElementById(BOX); if (!box || !T) return;
+    css();
+    if (!A) { box.innerHTML = '<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2><span class="dw-team">Loading…</span></div></div>'; return; }
+    const order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
+    const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0);      // sales executives only (a head or a helper has no selling line)
+    const offs = all.filter((o) => o.why === 'off'), list = all.filter((o) => o.why !== 'off');
+    const sortFn = (x, y) => (order[x.lv] - order[y.lv]) || ((x.ratio == null ? 1e9 : x.ratio) - (y.ratio == null ? 1e9 : y.ratio)) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name));
+    const isW = (o) => o.a && o.a.watch > 0;
+    const watch = list.filter(isW).sort(sortFn), rest = list.filter((o) => !isW(o)).sort(sortFn);
+    const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
+    let tn = 0, tq = 0; list.forEach((o) => { tn += o.n; tq += o.q; });
+    const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
+    const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
+      + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
+      + (offs.length ? '<button type="button" class="dw-t" data-dwo="1">' + offs.length + ' off ' + (OFFS ? '▴' : '▾') + '</button>' : '')
+      + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
+    const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
+    box.innerHTML = '<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
+      + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · last 5 days <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b></span>'
+      + '<div class="dw-sum">' + sum + '</div></div>'
+      + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· lowest 20 of the last 30 days</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')
+        + (rest.length ? '<div class="dw-g">Everyone else</div><div class="dw-grid">' + rest.map(chip).join('') + '</div>' : '')
+        + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
+        + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
+        + (open ? '<div class="dw-d" id="dwDet">' + detail(open) + '</div>' : '')
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, in %. <b>Small</b> = his own last 5 working days. Green = at or above his own line, red = below it, dark red = under half of it. Worst first. Tap a name.</div>')
+      + '</div>';
+  }
+
+  async function load() {
+    if (BUSY || !T || typeof api === 'undefined') return; BUSY = true;
+    try { const r = await api.get('dw.board', { date: T.day }); if (r && r.people) { A = r; draw(); } }
+    catch (e) { if (!A) { const box = document.getElementById(BOX); if (box) box.innerHTML = ''; } }      // the old page (before the server file is there) simply shows nothing
+    finally { BUSY = false; }
+  }
+
+  document.addEventListener('click', (ev) => {
+    const cl = (sel) => ev.target.closest && ev.target.closest(sel);
+    if (cl('[data-dwt]')) { HIDE = !HIDE; try { localStorage.setItem('dw_hide', HIDE ? '1' : '0'); } catch (e) { } draw(); return; }
+    if (cl('[data-dwo]')) { OFFS = !OFFS; draw(); return; }
+    const c = cl('[data-dw]'); if (!c) return;
+    const id = Number(c.dataset.dw); OPEN = OPEN === id ? 0 : id; draw();
+    const d = document.getElementById('dwDet'); if (d && d.scrollIntoView) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  // called by the Sales page every time the live numbers arrive (ct.tower)
+  window.dwRender = function (tower) {
+    if (!tower || !tower.emps) return;
+    if (A && A.day !== tower.day) A = null;
+    T = tower; draw(); load();
+  };
+  window.dwTest = { judge: (e, avg) => { A = avg; return judge(e); }, LV: LV };      // for the checks
+})();
