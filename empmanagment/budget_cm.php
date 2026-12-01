@@ -87,9 +87,9 @@ function cm_pct(array $ch, $ml, $gross) {
     return (float)($ch['floor'] ?? 0);
 }
 /** 💳 owner, 1 Dec 2026: "we give NO prepaid discount any more - stop adding the 2% back and stop the ±₹110 offer window; a salesperson who sells ₹50-100 ABOVE the offer
- *  keeps the offer %". From this business day (setting cm_offer_min_from, default 30 Nov 2026, the day of the case that showed it: TM12110) a prepaid order is priced at its amount,
+ *  keeps the offer %". From this business day (setting cm_offer_min_from, default 24 Nov 2026 (owner: the new website, no prepaid discount), first seen on TM12110) a prepaid order is priced at its amount,
  *  and an order is in an offer when it has the offer's ML and is sold at the offer price OR MORE (the highest offer price it reached); below it = the chart. Earlier days keep the old rules. */
-function cm_offer_min_from(PDO $pdo): string { $d = (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-30'); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : '2026-11-30'; }
+function cm_offer_min_from(PDO $pdo): string { $d = (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : '2026-11-24'; }
 function cm_offer_match_min(array $offers, $ml, $gross, $day) {
     $ml = (int)round((float)$ml); if ($ml <= 0) return null; $best = null; $bp = -1.0;
     foreach ($offers as $o) {

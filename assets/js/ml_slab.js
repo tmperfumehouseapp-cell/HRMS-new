@@ -39,7 +39,7 @@
   /* 💳 owner, 1 Dec 2026: "we give NO prepaid discount any more - stop adding the 2% back, and stop the ±₹110 offer window". From MIN_FROM (business day; the server sends
      offer_min_from, set with MLSLAB.setMinFrom) a prepaid order is looked up at the amount itself, and an order is in an offer when it has the offer's ML and is sold
      at the offer price OR MORE (a salesperson who got ₹50-100 more keeps the offer %); below the offer price = the chart. Earlier days keep the old rules. */
-  let MIN_FROM = '2026-11-30';
+  let MIN_FROM = '2026-11-24';
   const nr = (day) => { const d = String(day || '').slice(0, 10); return !!d && !!MIN_FROM && d >= MIN_FROM; };
   function pctOf(chart, ml, price) {
     const row = rowFor(chart, ml);
