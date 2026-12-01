@@ -11,7 +11,7 @@
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
     ['r2', 0, 'far below'], ['r1', 50, 'below'], ['y', 80, 'just below'], ['g1', 100, 'at his line'], ['g2', 125, 'well above'],
   ];
-  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestName: '', names: {} };      // NOW = today's team figure and today's best person, worked out at each draw
+  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestNames: [], names: {} };      // NOW = today's team figure and today's best 3 people (their average and names), worked out at each draw
   try { HIDE = localStorage.getItem('dw_hide') === '1'; } catch (e) { }
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -75,13 +75,15 @@
     if (o.why === 'off') return h + ' · not working today';
     const pc = (v) => (v == null ? '–' : p1(v) + '%'), tm = A.team || {}, bs = A.best || {}, nm = (id) => (id && NOW.names[id] ? nick(NOW.names[id]) : '');
     const own20 = a ? (a.c20 != null ? a.c20 : a.c30) : null;
+    const ids = (l, one) => (Array.isArray(l) && l.length ? l : (one ? [one] : [])).map(nm).filter(Boolean).join(', '), b3t = NOW.bestNames.join(', '), b35 = ids(bs.ids5, bs.id5), b320 = ids(bs.ids20, bs.id20);      // the names of the best 3 (an older server answer names one)
     const row = (l, x, y, z, cls) => '<div class="' + cls + '">' + l + '</div><div class="' + cls + '">' + x + '</div><div class="' + cls + '">' + y + '</div><div class="' + cls + '">' + z + '</div>';
     h += '<div class="dw-tb">' + row('', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
       + row(esc(nick(e.name)), pc(o.today), pc(a ? a.c5 : null), pc(own20), 'dw-me')
       + row('Team average', pc(NOW.team), pc(tm.c5), pc(tm.c20), '')
-      + row('Best person', pc(NOW.best), pc(bs.c5), pc(bs.c20), '') + '</div>'
+      + row('Best 3 average', pc(NOW.best), pc(bs.c5), pc(bs.c20), '') + '</div>'
       + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
-      + ((NOW.bestName || nm(bs.id5) || nm(bs.id20)) ? ' · best: ' + [NOW.bestName ? 'today ' + esc(NOW.bestName) : '', nm(bs.id5) ? '5 days ' + esc(nm(bs.id5)) : '', nm(bs.id20) ? '20 days ' + esc(nm(bs.id20)) : ''].filter(Boolean).join(', ') : '') + '</div>';
+      + '</div>'
+      + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '');
     if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
     else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
       + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more order' + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
@@ -102,7 +104,9 @@
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
-    NOW = { team: tToday, best: null, bestName: '', names: {} }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; if (o.q >= 20 && o.today != null && (NOW.best == null || o.today > NOW.best)) { NOW.best = o.today; NOW.bestName = nick(o.e.name); } });      // today's best needs at least 20 queries
+    NOW = { team: tToday, best: null, bestNames: [], names: {} }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
+    const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
+    if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
       + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')

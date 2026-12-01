@@ -39,9 +39,10 @@ ok($P['5']['d5'] === 3 && $P['5']['c5'] == 20.0, 'a new joiner with 3 days and 7
 ok(!isset($P['1']['raw']), 'working fields are not sent');
 ok($P['1']['d20'] === 10 && $P['1']['q20'] === 1600 && $P['1']['c20'] == 11.3, 'the 20-day figure: the last 20 closed days, from the cut-over (180 ÷ 1600)');
 ok($b['team']['c20'] !== null, 'the team has a 20-day line too');
-ok($b['best']['id20'] === 3 && $b['best']['c20'] == 20.0, 'best of 20 days = the highest conversion among people with a real load: 3 (20% on 400 queries); 4, 5 and 8 also have 20% but hold under half the average load (234)');
-ok($b['best']['id5'] === 3 && $b['best']['c5'] == 20.0, 'best of the last 5 working days, same rule (5 has 20% on only 75 queries: not counted)');
-$solo = dw_best([7 => ['c20' => null, 'q20' => 0, 'c5' => null, 'q5' => 0]]); ok($solo['id20'] === 0 && $solo['c20'] === null, 'nobody qualifies: no best');
+ok($b['best']['ids20'] === [3, 1, 2] && $b['best']['c20'] == 13.8 && $b['best']['id20'] === 3, 'best 3 of 20 days = the three highest among people with a real load: 3 (20%), 1 (11.3%), 2 (10%) → average 13.8; 4, 5 and 8 also have 20% but hold under half the average load (234)');
+ok($b['best']['ids5'] === [3, 4, 8] && $b['best']['c5'] == 20.0, 'best 3 of the last 5 working days, same rule (5 has 20% on only 75 queries: not counted)');
+$two = dw_best([1 => ['c20' => 10.0, 'q20' => 100, 'c5' => null, 'q5' => 0], 2 => ['c20' => 20.0, 'q20' => 100, 'c5' => null, 'q5' => 0]]); ok($two['ids20'] === [2, 1] && $two['c20'] == 15.0 && $two['ids5'] === [], 'only two people qualify: the average of those two');
+$solo = dw_best([7 => ['c20' => null, 'q20' => 0, 'c5' => null, 'q5' => 0]]); ok($solo['id20'] === 0 && $solo['c20'] === null && $solo['ids20'] === [], 'nobody qualifies: no best');
 ok($b['team']['c5'] !== null && $b['team']['c5'] < 20 && $b['team']['c30'] !== null, 'the team line is there');
 ok($P['4']['days'] === 6 && $P['4']['sales'] === 15000, 'days off are not counted in the average');
 ok(!isset($P['6']), 'a person who left is not shown');
