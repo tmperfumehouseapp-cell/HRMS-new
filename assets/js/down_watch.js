@@ -11,7 +11,7 @@
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
     ['r2', 0, 'far below'], ['r1', 50, 'below'], ['y', 80, 'just below'], ['g1', 100, 'at his line'], ['g2', 125, 'well above'],
   ];
-  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false;
+  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestName: '', names: {} };      // NOW = today's team figure and today's best person, worked out at each draw
   try { HIDE = localStorage.getItem('dw_hide') === '1'; } catch (e) { }
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -36,6 +36,7 @@
       + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
       + '.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.2) 0 3px,transparent 3px 8px)}.dw-y.dw-bt,.dw-g1.dw-bt,.dw-n.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.16) 0 3px,transparent 3px 8px)}'      // stripes = below the team line
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
+      + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 16px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
       + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
@@ -72,9 +73,15 @@
     const e = o.e, a = o.a;
     let h = '<b>' + esc(e.name) + '</b>' + (a && a.watch ? ' · watch list #' + a.watch : '');
     if (o.why === 'off') return h + ' · not working today';
-    h += '<div><b>Today ' + (o.today != null ? p1(o.today) + '%' : '–') + '</b> (' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ')'
-      + (o.base != null ? ' · <b>own line ' + p1(o.base) + '%</b> (' + (o.from5 ? 'last ' + a.d5 + ' working days' : 'last 30 days') + ')' : ' · no own line yet')
-      + (a && a.c30 != null && o.from5 ? ' · 30 days ' + p1(a.c30) + '%' : '') + '</div>';
+    const pc = (v) => (v == null ? '–' : p1(v) + '%'), tm = A.team || {}, bs = A.best || {}, nm = (id) => (id && NOW.names[id] ? nick(NOW.names[id]) : '');
+    const own20 = a ? (a.c20 != null ? a.c20 : a.c30) : null;
+    const row = (l, x, y, z, cls) => '<div class="' + cls + '">' + l + '</div><div class="' + cls + '">' + x + '</div><div class="' + cls + '">' + y + '</div><div class="' + cls + '">' + z + '</div>';
+    h += '<div class="dw-tb">' + row('', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
+      + row(esc(nick(e.name)), pc(o.today), pc(a ? a.c5 : null), pc(own20), 'dw-me')
+      + row('Team average', pc(NOW.team), pc(tm.c5), pc(tm.c20), '')
+      + row('Best person', pc(NOW.best), pc(bs.c5), pc(bs.c20), '') + '</div>'
+      + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
+      + ((NOW.bestName || nm(bs.id5) || nm(bs.id20)) ? ' · best: ' + [NOW.bestName ? 'today ' + esc(NOW.bestName) : '', nm(bs.id5) ? '5 days ' + esc(nm(bs.id5)) : '', nm(bs.id20) ? '20 days ' + esc(nm(bs.id20)) : ''].filter(Boolean).join(', ') : '') + '</div>';
     if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
     else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
       + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more order' + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
@@ -95,6 +102,7 @@
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
+    NOW = { team: tToday, best: null, bestName: '', names: {} }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; if (o.q >= 20 && o.today != null && (NOW.best == null || o.today > NOW.best)) { NOW.best = o.today; NOW.bestName = nick(o.e.name); } });      // today's best needs at least 20 queries
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
       + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
