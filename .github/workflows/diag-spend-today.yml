@@ -63,8 +63,11 @@ jobs:
             ['After-Order', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_aft_plan WHERE sent_at >= ? AND wamid <> ''"],
           ];
           $from = date('Y-m-d H:i:s', strtotime($t0) - 1800);
-          foreach ($logs as $L) { try { $q = $d->prepare($L[1]); $q->execute([$from]); foreach ($q as $r) { $w = (string)$r['wamid']; if (!isset($M[$w]) || isset($mod[$w])) continue; $mod[$w] = $L[0];
-                $c = (string)($r['variant'] ?? '') === 'U' ? 'utility' : ($cat[(int)($r['tpl'] ?? 0)] ?? ''); if ($c !== '') $tcat[$w] = $c; } } catch (Throwable $e) { echo "  (" . $L[0] . " log not read: " . substr($e->getMessage(), 0, 90) . ")\n"; } }
+          echo "module logs  (rows in the window · with a message id · found among today's templates)\n";
+          foreach ($logs as $L) { $lr = 0; $lf = 0; try { $q = $d->prepare($L[1]); $q->execute([$from]); foreach ($q as $r) { $lr++; $w = (string)$r['wamid']; if (!isset($M[$w])) continue; $lf++; if (isset($mod[$w])) continue; $mod[$w] = $L[0];
+                $c = (string)($r['variant'] ?? '') === 'U' ? 'utility' : ($cat[(int)($r['tpl'] ?? 0)] ?? ''); if ($c !== '') $tcat[$w] = $c; } printf("  %-22s %8d · %8d\n", $L[0], $lr, $lf); } catch (Throwable $e) { echo "  (" . $L[0] . " log not read: " . substr($e->getMessage(), 0, 90) . ")\n"; } }
+          foreach (['wa_cold_log' => 'at', 'wa_line_plan' => 'sent_at'] as $tb => $tcol) { try { $x = $d->query("SELECT COUNT(*) n, SUM(wamid <> '') w, MAX($tcol) last FROM $tb WHERE $tcol >= '" . $from . "'")->fetch(); echo "  $tb today: " . (int)$x['n'] . " rows, " . (int)$x['w'] . " with id, last " . ($x['last'] ?? '-') . "\n"; $x = $d->query("SELECT MAX($tcol) FROM $tb")->fetchColumn(); echo "  $tb last ever: " . ($x ?: '-') . "\n"; } catch (Throwable $e) { echo "  $tb: " . substr($e->getMessage(), 0, 90) . "\n"; } }
+          try { $x = $d->prepare("SELECT who, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? GROUP BY who"); $x->execute([$t0]); echo "  templates by sender: "; foreach ($x as $r) echo $r['who'] . "=" . $r['n'] . "  "; echo "\n"; } catch (Throwable $e) { }
           $who = ['campaign' => 'A (campaigns)', 'followup' => 'Follow-ups', 'order' => 'Order updates', 'flow' => 'Flows', 'emp' => 'Sent by salespeople', 'bulk' => 'Bulk from Chats'];
           // count: paid = delivered or read and not marked free by Meta; waiting = not delivered yet (Meta bills it only when it is delivered); failed = not paid
           $T = []; $exact = 0; $blank = ['m' => 0, 'u' => 0, 'mw' => 0, 'uw' => 0, 'free' => 0, 'fail' => 0];
