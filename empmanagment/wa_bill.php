@@ -125,6 +125,66 @@ function wab_report(PDO $pdo, string $from, string $to, string $by = 'day', stri
 
 }   // function_exists guard
 
+if (!function_exists('wab_live_spend')) {
+/** Meta's own cost of the window [$a, $b) (India time), every WhatsApp account, in half-hour steps: marketing / utility / service volume and ₹. null = Meta gave nothing. */
+function wab_meta_window(PDO $pdo, string $a, string $b): ?array
+{
+    $tok = defined('WA_TOKEN') ? trim((string)WA_TOKEN) : ''; if ($tok === '' || stripos($tok, 'paste-') === 0) return null;
+    $gv = defined('WA_GRAPH') && trim((string)WA_GRAPH) !== '' ? trim((string)WA_GRAPH) : 'v21.0';
+    $w = []; if (function_exists('wa_wabas')) { try { $w = array_flip((array)wa_wabas($pdo)); } catch (Throwable $e) { $w = []; } }
+    if (!$w) { if (defined('WA_WABA_ID') && trim((string)WA_WABA_ID) !== '') $w[trim((string)WA_WABA_ID)] = 1; try { foreach ($pdo->query("SELECT DISTINCT waba_id FROM wa_numbers WHERE waba_id <> ''")->fetchAll() as $r) $w[trim((string)$r['waba_id'])] = 1; } catch (Throwable $e) { } }
+    if (!$w) return null;
+    $s0 = strtotime($a); $s0 -= $s0 % 1800; $e0 = min(time(), strtotime($b)) + 1800; $o = ['m_v' => 0, 'm_c' => 0.0, 'u_v' => 0, 'u_c' => 0.0, 's_v' => 0, 's_c' => 0.0, 'all_c' => 0.0]; $got = false; $dl = microtime(true) + 25;
+    foreach (array_keys($w) as $id) {
+        if (microtime(true) > $dl) break;
+        $f = 'pricing_analytics.start(' . $s0 . ').end(' . $e0 . ').granularity(HALF_HOUR).dimensions(["PRICING_CATEGORY"])';
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => 'Authorization: Bearer ' . $tok, 'timeout' => 8, 'ignore_errors' => true]]);
+        $j = json_decode((string)@file_get_contents('https://graph.facebook.com/' . $gv . '/' . rawurlencode((string)$id) . '?fields=' . rawurlencode($f), false, $ctx), true);
+        if (!is_array($j) || isset($j['error'])) continue;
+        foreach ((array)($j['pricing_analytics']['data'] ?? []) as $blk) foreach ((array)($blk['data_points'] ?? []) as $p) {
+            $t = (int)($p['start'] ?? 0); if ($t < $s0 || $t >= strtotime($b)) continue;
+            $k = strtolower((string)($p['pricing_category'] ?? '')); $k = strpos($k, 'marketing') === 0 ? 'm' : (in_array($k, ['utility', 'authentication', 'authentication_international'], true) ? 'u' : 's');
+            $o[$k . '_v'] += (int)($p['volume'] ?? 0); $o[$k . '_c'] += (float)($p['cost'] ?? 0); $o['all_c'] += (float)($p['cost'] ?? 0); $got = true;
+        }
+    }
+    if (!$got) return null;
+    foreach (['m_c', 'u_c', 's_c', 'all_c'] as $k) $o[$k] = round($o[$k], 2);
+    return $o;
+}
+/**
+ * 💸 Live page (owner, 1 Dec 2026): what WhatsApp cost in a sales-day window [$a, $b).
+ *   camp = Module A (campaign messages + their rescue utility) from our own records: delivered / read and not marked free (Meta bills a template when it is DELIVERED);
+ *          wait = sent, not delivered yet (paid only if it is delivered later); fail = failed (not paid).
+ *   meta = Meta's own cost of ALL messages of every account in the same window (exact, may lag up to an hour).
+ *   The campaign rupees use Meta's own price of that window when Meta gives one, else the HRMS rates. The page adds 18% GST.
+ */
+function wab_live_spend(PDO $pdo, string $a, string $b): array
+{
+    $R = wab_rates($pdo); $hasCols = wab_cols($pdo); $meta = null;
+    try { $meta = wab_meta_window($pdo, $a, $b); } catch (Throwable $e) { error_log('wab_meta_window: ' . $e->getMessage()); }
+    $rm = $meta && $meta['m_v'] > 0 ? $meta['m_c'] / $meta['m_v'] : (float)$R['marketing']; $ru = $meta && $meta['u_v'] > 0 ? $meta['u_c'] / $meta['u_v'] : (float)$R['utility'];
+    $sel = $hasCols ? 'm.bill_cat, m.billable' : "'' AS bill_cat, NULL AS billable"; $rows = [];
+    $recent = strtotime($a) > time() - 3 * 86400; $lim = $recent ? ' AND i.id > (SELECT MAX(id) - 500000 FROM wa_camp_items)' : '';      // today's items are among the newest half million (the same window the Campaigns page reads)
+    try { $q = $pdo->prepare("SELECT m.status, $sel, i.variant AS variant, COUNT(*) AS n FROM wa_camp_items i JOIN wa_messages m ON m.wamid = i.wamid WHERE i.sent_at >= ? AND i.sent_at < ? AND i.wamid <> ''$lim GROUP BY m.status, bill_cat, billable, variant"); $q->execute([$a, $b]); $rows = $q->fetchAll(); }
+    catch (Throwable $e) { error_log('wab_live_spend camp: ' . $e->getMessage()); }
+    try {      // Module A's rescue utility (wa_arsc): a few hundred a day — read by id, so the message table's own index is used
+        $q = $pdo->prepare("SELECT wamid FROM wa_arsc WHERE at >= ? AND at < ? AND ok = 1 AND wamid <> ''"); $q->execute([$a, $b]); $ids = array_values(array_unique(array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN))));
+        foreach (array_chunk($ids, 500) as $ch) { $q = $pdo->prepare("SELECT m.status, $sel, 'U' AS variant, COUNT(*) AS n FROM wa_messages m WHERE m.wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ") GROUP BY m.status, bill_cat, billable"); $q->execute($ch); foreach ($q->fetchAll() as $r) $rows[] = $r; }
+    } catch (Throwable $e) { }
+    $c = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
+    foreach ($rows as $r) {
+        $n = (int)$r['n']; $st = (string)$r['status'];
+        if ($st === 'failed') { $c['fail'] += $n; continue; }
+        if ($r['billable'] !== null && (int)$r['billable'] === 0) continue;
+        $cat = strtolower(trim((string)$r['bill_cat'])); if ($cat === '') $cat = (string)$r['variant'] === 'U' ? 'utility' : 'marketing';
+        $u = in_array($cat, ['utility', 'authentication'], true);
+        if (in_array($st, ['delivered', 'read'], true)) $c[$u ? 'u' : 'm'] += $n; else $c['wait'] += $n;
+    }
+    $c['rs'] = round($c['m'] * $rm + $c['u'] * $ru, 2);
+    return ['from' => $a, 'to' => $b, 'camp' => $c, 'rate' => ['m' => round($rm, 4), 'u' => round($ru, 4), 'meta' => $meta !== null], 'meta' => $meta, 'gst' => 18, 'at' => date('H:i')];
+}
+}
+
 $__wab = (string)($action ?? ($_GET['action'] ?? ''));
 if ($__wab === 'wa.bill') {
     $auth = require_auth();
