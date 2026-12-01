@@ -65,6 +65,7 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
         <button class="po-pill" id="cmpBtn">⬆ Compare with my sheet</button>
+        <button class="po-pill" id="recount">🔄 Count again from Total Budgeting</button>
         <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
       </div>
       <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
@@ -94,7 +95,25 @@
 
   async function load() {
     try { D = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
-    sel.clear(); Object.keys(amt).forEach((k) => delete amt[k]); G = ''; draw();
+    sel.clear(); Object.keys(amt).forEach((k) => delete amt[k]); G = ''; draw(); autoCount();
+  }
+  // 🔄 Payout counts everyone's month by itself: Total Budgeting runs hidden in the background (nothing on it changes, it is only read) and hands each person's total here
+  let counting = false;
+  function autoCount(force) {
+    if (counting || !D || !D.admin || K !== 'salary') return;
+    const src = D.source || {}, ageMin = src.at ? (Date.now() - new Date(String(src.at).replace(' ', 'T')).getTime()) / 60000 : 1e9;
+    if (!force && src.from === 'tb' && ageMin < 30) return;
+    counting = true; const was = src.at || '', m = $('monthPick').value;
+    $('progT').insertAdjacentHTML('beforeend', ' <span id="cnt" style="font-size:12px;color:#2563eb;font-weight:600">· 🔄 counting everyone (salary + commission) from Total Budgeting…</span>');
+    const fr = document.createElement('iframe'); fr.src = 'total_budgeting.html?month=' + m + '&po=1'; fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1;
+    fr.style.cssText = 'position:absolute;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden'; document.body.appendChild(fr);
+    let n = 0; const tick = async () => {
+      n++; let x = null; try { x = await api.get('po.list', { month: m, kind: 'salary' }); } catch (e) { /* try again */ }
+      if (x && x.source && x.source.from === 'tb' && x.source.at !== was) { fr.remove(); counting = false; if ($('monthPick').value === m && K === 'salary') { D = x; sel.clear(); draw(); say('✓ Everyone counted from Total Budgeting.'); } return; }
+      if (n >= 30) { fr.remove(); counting = false; const c = $('cnt'); if (c) c.textContent = '· could not count from Total Budgeting — open it once for this month'; return; }
+      setTimeout(tick, 4000);
+    };
+    setTimeout(tick, 6000);
   }
   const val = (r) => amt[r.pkey] != null ? amt[r.pkey] : r.pay_amount;
   const selTotal = () => D.rows.filter((r) => sel.has(r.pkey)).reduce((a, r) => a + val(r), 0);
@@ -186,6 +205,7 @@
     XLSX.writeFile(wb, (K === 'salary' ? 'salary_' : 'expenses_') + $('monthPick').value + '.xlsx');
   };
   $('cmpBtn').onclick = () => $('cmpFile').click();
+  $('recount').onclick = () => { if (K !== 'salary') { K = 'salary'; load(); return; } autoCount(true); };
   const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0aff ]/g, ' ').replace(/\s+/g, ' ').trim();
   const numOf = (v) => { const s2 = String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''); return s2 === '' || isNaN(Number(s2)) ? null : Number(s2); };
   let SH = null;      // the sheet read: {head, rows}
