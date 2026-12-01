@@ -11579,6 +11579,16 @@ function ct_slab_bucket(array $flashList, array $chart, array $o): int
     if ($pc > 0 && $pc <= 2.805) return 2;
     return 3;
 }
+/** 🏷 owner (1 Dec 2026): "Live still counts many orders at 2.8%; an order sold in an offer must count at the offer's 6%". The same bands as ct_slab_bucket, but read from
+ *  what the commission engine PAYS for the order (cm_paid_day: "Offer 6%", "Chart 2.8%" …), so Live and the Commission page say the same thing.
+ *  Returns [band, sold at an offer price?, the %], or null when the engine has no plain % for this order (then the old chart reading is used). */
+function ct_slab_engine(array $ord, array $o): ?array
+{
+    $k = (string)preg_replace('/\|/', ':', (string)($o['key'] ?? ''), 1); if ($k === '' || !isset($ord[$k][1])) return null;
+    if (!preg_match('/^(Chart|Offer) (\d+(?:\.\d+)?)%/', (string)$ord[$k][1], $m)) return null;
+    $pc = (float)$m[2]; $bk = $pc >= 6.995 ? 0 : (abs($pc - 6.0) < 0.005 ? 1 : (($pc > 0 && $pc <= 2.805) ? 2 : 3));
+    return [$bk, $m[1] === 'Offer' && empty($o['mp']), $pc];
+}
 /** The day's ad spend, the SAME way the Orders page / Detailed report / Leaders read it: the "All" box if typed, else the sum of the panel spends, else null (nothing typed). */
 function roas_day_spend(PDO $pdo, string $day): ?float
 {
@@ -12042,6 +12052,8 @@ function ct_snapshot(PDO $pdo, string $day): array
     $mv = $qaOld ? qm_range($pdo, $day, $day) : []; $mvOrd = $qaOld ? qm_orders_set($pdo) : [];      // ⇄ moved queries: who gave / received, and the orders tagged ↪
     $tgMap = ct_day_targets($pdo, $day);      // the SAME target as the Orders / Targets page (manual, automatic, absent, leave)
     $slabChart0 = ml_slab_get($pdo); $slabFlash = flash_offer_list_get($pdo);      // commission bands + prepaid per order (Live: 7% · 6% · 2.8% and Prepaid)
+    $slabEng = null; $ofQ = 0; $ofC = 0; $ofAmt = 0.0; $ofList = [];      // 🏷 the Live page asks for the bands the commission engine pays (an offer-price order = the offer's %); every other caller keeps the quick chart reading
+    if (!empty($GLOBALS['ct_slab_engine'])) { try { if (cm_engine_load($pdo)) { $__pd = cm_paid_day($pdo, $day); if (is_array($__pd) && empty($__pd['error']) && !empty($__pd['ord'])) $slabEng = (array)$__pd['ord']; } } catch (Throwable $e) { $slabEng = null; error_log('ct_snapshot slab engine: ' . $e->getMessage()); } }
     $eArrMemo = [];
     $PT = ['n' => 0, 'amt' => 0.0, 'paid' => 0.0, 'all' => 0.0, 'full' => 0, 'part' => 0, 'q' => 0, 'c' => 0, 'sq' => [0, 0, 0, 0], 'sc' => [0, 0, 0, 0]];
     foreach ($c['emps'] as $id => $m) {
@@ -12055,7 +12067,8 @@ function ct_snapshot(PDO $pdo, string $day): array
             if (!empty($x['pre'])) { $preN++; $preAmt += (float)$x['amt']; if ($isComm) $preC++; elseif ($t === 'query') $preQ++; }
             $pdAmt = (float)($x['paid'] ?? (!empty($x['pre']) ? $x['amt'] : 0)); $payPaid += $pdAmt; $payAll += (float)$x['amt'];     // money view: how much of the order value is already paid
             if ((float)$x['amt'] > 0) { if ($pdAmt >= (float)$x['amt'] - 0.5) $payFull++; elseif ($pdAmt > 0.5) $payPart++; }
-            if ($isComm || $t === 'query') { $bk = ct_slab_bucket($slabFlash, $chartE, $x); if ($isComm) $slC[$bk]++; else $slQ[$bk]++; }
+            if ($isComm || $t === 'query') { $__se = $slabEng !== null ? ct_slab_engine($slabEng, $x) : null; $bk = $__se !== null ? $__se[0] : ct_slab_bucket($slabFlash, $chartE, $x); if ($isComm) $slC[$bk]++; else $slQ[$bk]++;
+                if ($__se !== null && $__se[1]) { if ($isComm) $ofC++; else $ofQ++; $ofAmt += (float)$x['amt']; if (count($ofList) < 400) $ofList[] = ['o' => (string)($x['name'] ?? ''), 'e' => (int)$id, 'ml' => (int)($x['ml'] ?? 0), 'amt' => (int)round((float)$x['amt']), 'pct' => $__se[2], 'k' => $isComm ? 'c' : 'q']; } }
             if ($isComm) { $o['co']++; $cSales += (float)$x['amt']; $T['comm_ts'][] = (int)$x['ts']; $ks = (string)($qsMap[$x['key']] ?? ''); $o[$ks === 'in' ? 'kin' : ($ks === 'new' ? 'knew' : ($ks === 'comm' ? 'kcomm' : 'kun'))]++; }
             elseif ($t === 'query') { $o['qo']++; $qSales += (float)$x['amt']; }
             else $o['un']++;
@@ -12137,6 +12150,7 @@ function ct_snapshot(PDO $pdo, string $day): array
     $team['cq_in'] = $cqIn; $team['cq_new'] = $cqNew; $team['cq_comm'] = $cqComm; $team['cq'] = $cqIn + $cqNew + $cqComm; $team['cq_conv'] = $cqTeam; $team['cq_kind'] = $cqKind;
     $team['comm_target'] = (int)$cfg['comm_target']; $team['comm_checks'] = $checks;
     $team['pre_n'] = $PT['n']; $team['pre_amt'] = round($PT['amt']); $team['pre_paid'] = round($PT['paid']); $team['pre_all'] = round($PT['all']); $team['pre_cod'] = round(max(0, $PT['all'] - $PT['paid'])); $team['pre_full'] = $PT['full']; $team['pre_part'] = $PT['part']; $team['pre_q'] = $PT['q']; $team['pre_c'] = $PT['c']; $team['slab_q'] = $PT['sq']; $team['slab_c'] = $PT['sc'];
+    if ($slabEng !== null) $team['offer'] = ['q' => $ofQ, 'c' => $ofC, 'amt' => (int)round($ofAmt), 'list' => $ofList];      // 🏷 orders sold at an offer price (paid at the offer's %), for the Live tiles
     $team['prepaid_goal'] = (float)setting_get($pdo, 'ct_prepaid_goal', '0');
     $team['is_today'] = $isToday;
     return $memo[$day] = ['day' => $day, 'now' => date('Y-m-d H:i:s', $now), 'exp' => $exp, 'team' => $team, 'emps' => $emps, 'cfg' => $cfg];
@@ -23440,6 +23454,7 @@ switch ($action) {
         if (!ensure_ct_tables($pdo)) json_response(['error' => 'Could not prepare the Control Tower tables.'], 500);
         @set_time_limit(120);
         $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today;
+        $GLOBALS['ct_slab_engine'] = true;      // 🏷 Live: each order in the band the commission engine pays it in (see ct_snapshot)
         if ($day === $today) ct_run($pdo, isset($_GET['refresh']));
         $S = ct_snapshot($pdo, $day);
         $q = $pdo->prepare("SELECT * FROM ct_alerts WHERE (day = ? OR status = 'open') AND status IN ('open', 'resolved') ORDER BY (status = 'open') DESC, meet_admin DESC, FIELD(severity, 'red', 'warn', 'info'), id DESC LIMIT 120"); $q->execute([$day]);
@@ -23453,6 +23468,11 @@ switch ($action) {
         $emps = array_values($S['emps']);
         usort($emps, fn($a, $b) => ($b['orders'] <=> $a['orders']) ?: strcmp((string)$a['name'], (string)$b['name']));
         $S['team'] = array_merge($S['team'], ct_roas_block($pdo, $day, $day === $today, get_bearer_token(), (float)$S['team']['sales'], (float)($S['cfg']['roas_goal'] ?? 3)));
+        // 📥 owner (1 Dec): on the Query / Campaign tiles — how many NEW queries came, how many customers REPLIED to a campaign, how many of those count and how many are left out (feedback …)
+        try { $__cut = function_exists('qa_cut') ? (string)qa_cut($pdo) : ''; if ($__cut !== '' && $day >= $__cut) {
+            if (!function_exists('dw_day_flow') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+            if (function_exists('dw_day_flow')) { [$__fa, $__fb] = dw_day_window($pdo, $day); $S['team']['flow'] = hrms_memo('dw_flow1_' . $day, 60, function () use ($pdo, $__fa, $__fb) { return dw_day_flow($pdo, $__fa, $__fb); }); } } }
+        catch (Throwable $e) { error_log('ct.tower flow: ' . $e->getMessage()); }
         json_response(['day' => $day, 'today' => $today, 'now' => $S['now'], 'team' => $S['team'], 'emps' => $emps, 'alerts' => $alerts, 'cfg' => $S['cfg'], 'theme' => ct_theme($pdo),
             'leaders' => ct_leaders($pdo, $S, $day), 'can_settings' => convo_is_admin($auth), 'names' => array_map(fn($e) => ['id' => $e['id'], 'name' => $e['name']], $emps)]);
         break;

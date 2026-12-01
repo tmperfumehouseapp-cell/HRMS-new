@@ -120,6 +120,39 @@ function dw_real_counts(PDO $pdo, string $from, string $to): ?array
         return $o;
     } catch (Throwable $e) { error_log('dw_real_counts: ' . $e->getMessage()); return null; }
 }
+/**
+ * 📥 The whole team's day in a few numbers (owner, 1 Dec): how many NEW queries came (Meta ad / new / other: not a campaign reply), and how many customers REPLIED
+ * to a campaign or community message — how many of those replies count as a query, how many still wait for a person, and how many are left out and why
+ * (fb = feedback or rating · no = "not now" / "stop" · ack = only "ok / hi / yes" · after = order status · self = came back by himself · auto = a feedback tap the
+ * system closed by itself, so it never became a query). The same rule as dw_real_counts. Chats nobody holds yet are counted too. null = cannot be worked out here.
+ */
+function dw_day_flow(PDO $pdo, string $from, string $to): ?array
+{
+    if (!dw_real_table($pdo)) return null;
+    $o = ['fresh' => 0, 'fresh_wait' => 0, 'replies' => 0, 'counted' => 0, 'wait' => 0, 'out' => 0, 'why' => ['fb' => 0, 'no' => 0, 'ack' => 0, 'after' => 0, 'self' => 0, 'auto' => 0]];
+    try {
+        $q = $pdo->prepare("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN q.emp_id > 0 THEN 0 ELSE 1 END), 0) w FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id
+            WHERE q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community')");
+        $q->execute([$from, $to]); $r = $q->fetch(PDO::FETCH_ASSOC); $o['fresh'] = (int)($r['n'] ?? 0); $o['fresh_wait'] = (int)($r['w'] ?? 0);
+        $q = $pdo->prepare("SELECT CASE WHEN q.emp_id <= 0 THEN 'wait'
+                WHEN r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0) THEN 'real'
+                WHEN r.cls = 'buy' THEN 'self' ELSE r.cls END k, COUNT(*) n
+            FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id
+            WHERE q.opened_at >= ? AND q.opened_at < ? GROUP BY k");
+        $q->execute([$from, $to]);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $k = (string)$r['k']; $n = (int)$r['n']; $o['replies'] += $n;
+            if ($k === 'real') $o['counted'] += $n; elseif ($k === 'wait') $o['wait'] += $n;
+            else { $o['out'] += $n; $o['why'][isset($o['why'][$k]) && $k !== 'auto' ? $k : 'ack'] += $n; }      // a reply with no words at all sits with "only ok / hi"
+        }
+    } catch (Throwable $e) { error_log('dw_day_flow: ' . $e->getMessage()); return null; }
+    try {      // a feedback / "not now" tap the system resolved by itself: the customer replied to us, but it never became (or no longer is) a query
+        $q = $pdo->prepare("SELECT COUNT(DISTINCT m.phone) FROM wa_messages m WHERE m.dir = 'sys' AND m.mtype = 'event' AND m.ts >= ? AND m.ts < ? AND m.body LIKE '✅ Resolved automatically%'
+            AND NOT EXISTS (SELECT 1 FROM wa_queries q WHERE q.phone = m.phone AND q.opened_at >= ? AND q.opened_at < ?)");
+        $q->execute([$from, $to, $from, $to]); $a = (int)$q->fetchColumn(); $o['why']['auto'] = $a; $o['out'] += $a; $o['replies'] += $a;
+    } catch (Throwable $e) { error_log('dw_day_flow auto: ' . $e->getMessage()); }
+    return $o;
+}
 /** The clock window of one sales day: ['Y-m-d H:i:s' start, start of the next day]. */
 function dw_day_window(PDO $pdo, string $day): array
 {

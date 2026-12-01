@@ -89,4 +89,29 @@ ok($people[2]['q5'] === 30 && $people[2]['c5'] == 10.0, 'person 2: the "Stop" is
 ok($people0[1]['q5'] === 46, 'before the cut-over (no cut date) the day row is used as it is (40 + 6)');
 [$c, $r] = call('dw.board', ['date' => '2026-11-25']);
 ok($c === 200 && $r['real']['today']['1'] === ['cq' => 6, 'real' => 4] && $r['real']['today']['2'] === ['cq' => 1, 'real' => 0] && $r['real']['pending'] === 0, 'the page gets the day\'s campaign queries per person: all of them and the ones that count');
+// ---- 📥 the whole day in a few numbers (the Live tiles): new queries that came, campaign replies that came, how many count, how many wait, how many are left out and why
+$F = '2026-11-10'; [$fa, $fb] = dw_day_window($pdo, $F);
+$Q(101, 5, 'new', "$F 11:00:00", 'Hi, price?'); $Q(102, 0, 'meta', "$F 11:05:00", 'Hello');                           // a new query with a person, one still waiting
+$p = $Q(103, 5, 'new', "$F 11:10:00", 'Hello'); $pdo->exec("DELETE FROM wq_qtype WHERE query_id = 103");               // no type yet: a new query all the same
+$Q(110, 5, 'campaign', "$F 12:00:00", 'I want to order');                                                             // counts
+$p111 = $Q(111, 5, 'campaign', "$F 12:05:00", 'Very good');                                                           // feedback
+$Q(112, 5, 'campaign', "$F 12:10:00", 'Stop'); $Q(113, 5, 'campaign', "$F 12:15:00", 'ok'); $Q(114, 5, 'campaign', "$F 12:20:00", 'where is my order', 'text');      // not now · only ok · order status
+$p = $Q(115, 5, 'campaign', "$F 12:25:00", 'I want to order'); $old($p);                                              // came back by himself (nothing of ours in the 24 hours before)
+$Q(116, 0, 'campaign', "$F 12:30:00", 'I want to order');                                                             // nobody holds it yet: waiting
+$Q(117, 5, 'community', "$F 12:35:00", 'ok'); $pdo->exec("INSERT INTO wq_qstat VALUES (117, 1)");                      // only "ok", but an order came: counts
+$Q(120, 5, 'campaign', "2026-11-11 10:30:00", 'I want to order');                                                     // the next sales day: not this day's
+ok(dw_real_fill($pdo, $fa, $fb, microtime(true) + 5) === 7, 'the 7 replies a person holds are read (the waiting one is not)');
+$Q(118, 5, 'campaign', "$F 13:00:00", 'ok');                                                                          // came after the reading: counts until it is read
+$ev = function ($ph, $at, $txt = '✅ Resolved automatically: the customer only tapped a button (a rating or "not now"). It opens again when the customer writes.') use ($pdo) { $pdo->prepare("INSERT INTO wa_messages (phone, dir, mtype, body, ts, who, status) VALUES (?, 'sys', 'event', ?, ?, 'system', 'sent')")->execute([$ph, $txt, $at]); };
+$ev('9000000900', "$F 14:00:00"); $ev('9000000900', "$F 14:30:00");      // one customer whose feedback tap was closed by the system (twice): one reply, never a query
+$ev($p111, "$F 14:05:00");                                               // the same customer as query 111: not counted twice
+$ev('9000000901', "2026-11-09 23:00:00");                                // the sales day before
+$ev('9000000902', "$F 15:00:00", '↪ Given to Asha by Admin');            // another kind of event
+$fl = dw_day_flow($pdo, $fa, $fb);
+ok($fl['fresh'] === 3 && $fl['fresh_wait'] === 1, 'new queries: 3 came (one has no type yet), 1 still waits for a person');
+ok($fl['replies'] === 10 && $fl['counted'] === 3 && $fl['wait'] === 1 && $fl['out'] === 6, 'campaign replies: 10 came = 3 count + 1 waiting + 6 left out');
+ok($fl['why'] === ['fb' => 1, 'no' => 1, 'ack' => 1, 'after' => 1, 'self' => 1, 'auto' => 1], 'left out, one of each: feedback, not now, only ok, order status, came back by himself, feedback tap closed by the system');
+ok($fl['counted'] + $fl['wait'] + $fl['out'] === $fl['replies'], 'the three parts add up to the replies');
+$rc = dw_real_counts($pdo, $fa, $fb); ok($rc[5][1] === $fl['counted'], 'the same count as the buttons use (dw_real_counts)');
+$z = dw_day_flow($pdo, '2026-10-01 10:00:00', '2026-10-02 10:00:00'); ok($z['fresh'] === 0 && $z['replies'] === 0 && $z['out'] === 0 && $z['fresh_wait'] === 0, 'an empty day gives zeros, not blanks');
 echo ($bad ? "$bad of $n FAILED\n" : "all $n passed\n"); exit($bad ? 1 : 0);
