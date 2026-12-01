@@ -30,30 +30,17 @@ jobs:
           P="$1"
           cat > /tmp/cx_chk.php <<'PHP'
           <?php
-          /* READ-ONLY (08:15): today's lane chats that are closed with nobody holding them - when was the chat closed, and what kind of message closed it (yes/no flags and lengths only: no phone numbers, names or texts). Changes nothing. */
+          /* READ-ONLY (08:15): the lane chat kept today 07:23 and closed 07:25 - did the customer opt out (Stop)? Yes/no only. Changes nothing. */
           date_default_timezone_set('Asia/Kolkata');
           require $argv[1] . 'empmanagment/config.php';
           $d = new PDO('mysql:host=' . (defined('DB_HOST') ? DB_HOST : '127.0.0.1') . ';dbname=' . DB_NAME . ';charset=utf8mb4', DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION TRANSACTION READ ONLY"); } catch (Throwable $e) { }
           echo "now " . date('Y-m-d H:i:s') . "\n";
-          $rows = $d->query("SELECT phone, started_at, released_at, why FROM wa_simple_log WHERE lane = 1 AND reserved = 2 AND started_at >= '2026-11-30 00:00:00' ORDER BY id")->fetchAll();
-          $cq = $d->prepare("SELECT status, assigned_emp, closed_at FROM wa_contacts WHERE phone = ?");
-          $mq = $d->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone = ? AND dir IN ('in','out') AND ts >= ? ORDER BY id");
-          $seen = [];
-          foreach ($rows as $r) { $p = (string)$r['phone']; if (isset($seen[$p])) continue; $seen[$p] = 1;
-              $cq->execute([$p]); $c = $cq->fetch(); if (!$c || $c['status'] !== 'closed' || (int)$c['assigned_emp'] > 0) continue;
-              $mq->execute([$p, (string)$r['started_at']]); $ms = $mq->fetchAll(); $lastIn = null; $ins = 0; $outsBot = 0; $outsEmp = 0;
-              foreach ($ms as $m) { if ($m['dir'] === 'in') { $lastIn = $m; $ins++; } elseif (in_array($m['who'], ['emp', 'phone', 'person'], true)) $outsEmp++; else $outsBot++; }
-              $b = $lastIn ? mb_strtolower((string)$lastIn['body']) : '';
-              echo json_encode([
-                  'kept' => substr($r['started_at'], 5, 11), 'let go' => substr((string)$r['released_at'], 11, 5), 'why' => mb_substr((string)$r['why'], 0, 40),
-                  'closed at' => substr((string)$c['closed_at'], 5, 11), 'his last msg at' => $lastIn ? substr($lastIn['ts'], 11, 5) : null, 'closed within 1 min of his last msg' => $lastIn && $c['closed_at'] ? abs(strtotime($c['closed_at']) - strtotime($lastIn['ts'])) <= 60 : null,
-                  'his msgs' => $ins, 'bot msgs' => $outsBot, 'person msgs' => $outsEmp,
-                  'last msg: type' => $lastIn['mtype'] ?? null, 'chars' => mb_strlen($b),
-                  'has thank' => (bool)preg_match('/thank|dhanyavad|shukriya/u', $b), 'has contact/reach' => (bool)preg_match('/contact|reach|connect/u', $b), 'has business/hours/assist' => (bool)preg_match('/business|hours|assist|team|soon|shortly|get back/u', $b),
-                  'has price/order words' => (bool)preg_match('/price|order|kitna|kitne|rate|combo|ml|perfume|chahiye|buy|cod|link/u', $b), 'has a digit' => (bool)preg_match('/\d/u', $b),
-              ]) . "\n";
-          }
+          $rows = $d->query("SELECT phone FROM wa_simple_log WHERE lane = 1 AND started_at >= '2026-12-01 07:20:00' AND started_at < '2026-12-01 07:26:00' AND why LIKE 'his message waited 3 minutes%'")->fetchAll();
+          $cq = $d->prepare("SELECT status, optout FROM wa_contacts WHERE phone = ?");
+          $lq = $d->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1");
+          foreach ($rows as $r) { $cq->execute([$r['phone']]); $c = $cq->fetch(); $lq->execute([$r['phone']]); $b = (string)$lq->fetchColumn();
+              echo json_encode(['status' => $c['status'] ?? '?', 'opted out' => (int)($c['optout'] ?? 0) === 1, 'last msg is a Stop word' => (bool)preg_match('/^\s*(stop|unsubscribe|band karo|band kro|no more)\s*[.!]*\s*$/iu', $b), 'last msg is a Not-now word' => (bool)preg_match('/^\s*(not now|no thanks?|no thank you|abhi nahi|abhi nahin|nahi chahiye|nahin chahiye)\s*[.!]*\s*$/iu', $b)]) . "\n"; }
           PHP
           timeout 60 php /tmp/cx_chk.php "$P" ; rm -f /tmp/cx_chk.php
           REMOTE
