@@ -1,0 +1,155 @@
+<?php
+/**
+ * 💰 PAYOUT (owner 1 Dec 2026): Budgeting → Payout. The month's salaries and fixed expenses in one list, with each person's / payee's bank details.
+ *  - Bank details: a link (WhatsApp) where the employee or payee types them; only the Admin sees them (the list shows the last 4 digits).
+ *  - Today's budget (₹5,00,000 …): the Admin picks people, the total cannot pass the budget left; "Make bank file" gives a CSV for the bank's bulk upload.
+ *  - After the bank approves: "Mark paid" (with the UTR) — the row turns green. The owner sees paid / left at a glance. Only the Admin pays; Admin and HR see.
+ * Actions po.* (loaded by api.php). po.bank_form / po.bank_save are PUBLIC (a token), everything else needs a login.
+ */
+function po_tables(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_bank (pkey VARCHAR(80) PRIMARY KEY, name VARCHAR(160) NOT NULL DEFAULT '', holder VARCHAR(160) NOT NULL DEFAULT '', account VARCHAR(40) NOT NULL DEFAULT '',
+            ifsc VARCHAR(16) NOT NULL DEFAULT '', bank_name VARCHAR(120) NOT NULL DEFAULT '', upi VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_link (token CHAR(40) PRIMARY KEY, pkey VARCHAR(80) NOT NULL, name VARCHAR(160) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, used_at DATETIME NULL, KEY k_pl (pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_pay (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, pkey VARCHAR(80) NOT NULL, name VARCHAR(160) NOT NULL DEFAULT '',
+            amount DECIMAL(12,2) NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'in_bank', batch_id INT NOT NULL DEFAULT 0, utr VARCHAR(60) NOT NULL DEFAULT '', paid_on DATE NULL, by_name VARCHAR(120) NOT NULL DEFAULT '',
+            created_at DATETIME NOT NULL, UNIQUE KEY uq_pp (month, kind, pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_batch (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, total DECIMAL(12,2) NOT NULL, n INT NOT NULL, csv MEDIUMTEXT NOT NULL,
+            day DATE NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $ok = true;
+    } catch (Throwable $e) { error_log('po_tables: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+function po_mask(string $a): string { $a = preg_replace('/\s+/', '', $a); return $a === '' ? '' : '••' . substr($a, -4); }
+/** The month's list: salaries (Salary page's final pay) or fixed expenses (Total Budgeting). */
+function po_rows(PDO $pdo, string $month, string $kind): array
+{
+    $rows = [];
+    if ($kind === 'salary') {
+        $rules = function_exists('salary_rules_load') ? salary_rules_load($pdo) : [];
+        foreach ($pdo->query("SELECT e.*, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND e.monthly_salary > 0 ORDER BY e.full_name")->fetchAll() as $e) {
+            $net = 0.0; try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); } } catch (Throwable $x) { }
+            $rows[] = ['pkey' => 'e:' . (int)$e['employee_id'], 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => round($net, 2), 'phone' => (string)($e['mobile'] ?? '')];
+        }
+    } else {
+        $j = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true);
+        foreach ((array)($j['expenses'] ?? []) as $x) { $nm = trim((string)($x['name'] ?? '')); if ($nm === '') continue;
+            $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $nm, 'group' => 'Fixed expense', 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
+    }
+    return $rows;
+}
+function po_csv_cell(string $v): string { $v = str_replace('"', '""', $v); if (preg_match('/^[=+\-@]/', $v)) $v = "'" . $v; return '"' . $v . '"'; }
+
+function po_handle(PDO $pdo, string $action): void
+{
+    if (!po_tables($pdo)) json_response(['error' => 'Payout is not available on this server.'], 500);
+    $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+
+    // ---------- PUBLIC: the bank-details form behind a link ----------
+    if ($action === 'po.bank_form' || $action === 'po.bank_save') {
+        $tok = preg_replace('/[^a-f0-9]/', '', (string)($_GET['t'] ?? (json_input()['t'] ?? '')));
+        $q = $pdo->prepare("SELECT * FROM po_link WHERE token = ?"); $q->execute([$tok]); $l = $q->fetch();
+        if (!$l || strtotime((string)$l['created_at']) < time() - 30 * 86400) json_response(['error' => 'This link is not valid or has expired. Ask the office for a new one.'], 404);
+        $b = $pdo->prepare("SELECT * FROM po_bank WHERE pkey = ?"); $b->execute([(string)$l['pkey']]); $cur = $b->fetch();
+        if ($action === 'po.bank_form') json_response(['name' => (string)$l['name'], 'has' => $cur ? 1 : 0, 'account_end' => $cur ? po_mask((string)$cur['account']) : '']);
+        if (!$post) json_response(['error' => 'Method not allowed.'], 405);
+        $in = json_input();
+        $holder = trim(mb_substr((string)($in['holder'] ?? ''), 0, 160)); $acc = preg_replace('/\s+/', '', (string)($in['account'] ?? '')); $acc2 = preg_replace('/\s+/', '', (string)($in['account2'] ?? ''));
+        $ifsc = strtoupper(preg_replace('/\s+/', '', (string)($in['ifsc'] ?? ''))); $bank = trim(mb_substr((string)($in['bank_name'] ?? ''), 0, 120)); $upi = trim(mb_substr((string)($in['upi'] ?? ''), 0, 120));
+        if ($holder === '') json_response(['error' => 'Write the account holder\'s name (as in the bank).'], 422);
+        if (!preg_match('/^\d{6,20}$/', $acc)) json_response(['error' => 'The account number has only digits (6 to 20).'], 422);
+        if ($acc !== $acc2) json_response(['error' => 'The two account numbers are not the same. Type it again.'], 422);
+        if (!preg_match('/^[A-Z]{4}0[A-Z0-9]{6}$/', $ifsc)) json_response(['error' => 'The IFSC code looks wrong (like SBIN0001234: 4 letters, 0, then 6).'], 422);
+        if ($upi !== '' && !preg_match('/^[\w.\-]{2,}@[a-zA-Z]{2,}$/', $upi)) json_response(['error' => 'The UPI ID looks wrong (like name@okhdfcbank). Leave it empty if you do not have one.'], 422);
+        $pdo->prepare("INSERT INTO po_bank (pkey, name, holder, account, ifsc, bank_name, upi, updated_at, by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'link') ON DUPLICATE KEY UPDATE holder = VALUES(holder), account = VALUES(account), ifsc = VALUES(ifsc), bank_name = VALUES(bank_name), upi = VALUES(upi), updated_at = VALUES(updated_at), by_name = 'link'")
+            ->execute([(string)$l['pkey'], (string)$l['name'], $holder, $acc, $ifsc, $bank, $upi, date('Y-m-d H:i:s')]);
+        $pdo->prepare("UPDATE po_link SET used_at = ? WHERE token = ?")->execute([date('Y-m-d H:i:s'), $tok]);
+        json_response(['ok' => true, 'message' => 'Thank you! Your bank details are saved (account ending ' . substr($acc, -4) . ').']);
+    }
+
+    // ---------- the office: Admin and HR see, only the Admin pays ----------
+    $auth = require_auth(); $role = strtolower((string)($auth['role'] ?? '')); $admin = $role === 'admin';
+    if (!in_array($role, ['admin', 'hr'], true)) json_response(['error' => 'Only the Admin and HR can open Payout.'], 403);
+    $by = (string)($auth['full_name'] ?? $auth['username'] ?? '');
+    $month = (string)($_GET['month'] ?? (json_input()['month'] ?? date('Y-m'))); if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = date('Y-m');
+    $kind = (string)($_GET['kind'] ?? (json_input()['kind'] ?? 'salary')) === 'expense' ? 'expense' : 'salary';
+    $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
+    $budLeft = function () use ($pdo, $today) { $b = (float)setting_get($pdo, 'po_budget_' . $today, '0'); $s = $pdo->prepare("SELECT COALESCE(SUM(total), 0) FROM po_batch WHERE day = ?"); $s->execute([$today]); return [$b, (float)$s->fetchColumn()]; };
+
+    if ($action === 'po.list') {
+        $rows = po_rows($pdo, $month, $kind);
+        $bank = []; foreach ($pdo->query("SELECT pkey, holder, account, ifsc, bank_name, upi, updated_at FROM po_bank")->fetchAll() as $b) $bank[(string)$b['pkey']] = $b;
+        $pay = []; $q = $pdo->prepare("SELECT * FROM po_pay WHERE month = ? AND kind = ?"); $q->execute([$month, $kind]); foreach ($q->fetchAll() as $p) $pay[(string)$p['pkey']] = $p;
+        $links = []; foreach ($pdo->query("SELECT pkey, MAX(created_at) AS at FROM po_link GROUP BY pkey")->fetchAll() as $l) $links[(string)$l['pkey']] = (string)$l['at'];
+        $out = []; $tot = 0; $paid = 0; $inb = 0; $nPaid = 0; $noBank = 0;
+        foreach ($rows as $r) {
+            $b = $bank[$r['pkey']] ?? null; $p = $pay[$r['pkey']] ?? null; $amt = $p ? (float)$p['amount'] : $r['amount'];
+            $st = $p ? (string)$p['status'] : 'pending'; $tot += $amt; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b) $noBank++;
+            $out[] = $r + ['bank' => $b ? ['bank' => (string)$b['bank_name'], 'end' => po_mask((string)$b['account']), 'ifsc' => (string)$b['ifsc'], 'holder' => (string)$b['holder'], 'upi' => (string)$b['upi']] : null,
+                'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? ''];
+        }
+        [$bud, $used] = $budLeft();
+        $bs = $pdo->prepare("SELECT id, kind, total, n, day, by_name, created_at FROM po_batch WHERE month = ? ORDER BY id DESC LIMIT 20"); $bs->execute([$month]);
+        json_response(['month' => $month, 'kind' => $kind, 'admin' => $admin, 'rows' => $out, 'total' => round($tot, 2), 'paid' => round($paid, 2), 'in_bank' => round($inb, 2), 'left' => round($tot - $paid, 2), 'n_paid' => $nPaid, 'n' => count($out), 'no_bank' => $noBank,
+            'today' => $today, 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll()]);
+    }
+    if ($action === 'po.batch_csv') {
+        if (!$admin) json_response(['error' => 'Only the Admin.'], 403);
+        $q = $pdo->prepare("SELECT * FROM po_batch WHERE id = ?"); $q->execute([(int)($_GET['id'] ?? 0)]); $b = $q->fetch(); if (!$b) json_response(['error' => 'Not found.'], 404);
+        json_response(['name' => 'payout_' . $b['month'] . '_' . $b['kind'] . '_' . $b['id'] . '.csv', 'csv' => (string)$b['csv']]);
+    }
+    if (!$post) json_response(['error' => 'Method not allowed.'], 405);
+    if (!$admin) json_response(['error' => 'Only the Admin can do this.'], 403);
+    $in = json_input();
+    if ($action === 'po.link') {      // a bank-details link for one person / payee
+        $pk = (string)($in['pkey'] ?? ''); $nm = trim(mb_substr((string)($in['name'] ?? ''), 0, 160)); if (!preg_match('/^[ex]:[0-9a-f]{1,16}$/', $pk)) json_response(['error' => 'Bad person.'], 422);
+        $tok = bin2hex(random_bytes(20)); $pdo->prepare("INSERT INTO po_link (token, pkey, name, created_at) VALUES (?, ?, ?, ?)")->execute([$tok, $pk, $nm, date('Y-m-d H:i:s')]);
+        json_response(['ok' => true, 'token' => $tok]);
+    }
+    if ($action === 'po.budget') { $v = round((float)($in['amount'] ?? 0), 2); if ($v < 0 || $v > 100000000) json_response(['error' => 'Type the budget in rupees.'], 422); setting_set($pdo, 'po_budget_' . $today, (string)$v); json_response(['ok' => true, 'message' => 'Today\'s budget: ₹' . number_format($v, 0) . '.']); }
+    if ($action === 'po.batch_make') {      // the bank file for the people picked; their rows wait for the bank ("in bank")
+        $items = (array)($in['items'] ?? []); if (!$items || count($items) > 300) json_response(['error' => 'Pick the people to pay.'], 422);
+        $rows = []; foreach (po_rows($pdo, $month, $kind) as $r) $rows[$r['pkey']] = $r;
+        $bk = $pdo->prepare("SELECT * FROM po_bank WHERE pkey = ?"); $pp = $pdo->prepare("SELECT status FROM po_pay WHERE month = ? AND kind = ? AND pkey = ?");
+        $lines = []; $tot = 0.0; $list = [];
+        foreach ($items as $it) {
+            $pk = (string)($it['pkey'] ?? ''); $amt = round((float)($it['amount'] ?? 0), 2); if (!isset($rows[$pk])) json_response(['error' => 'Someone in the list is not in this month any more. Reload.'], 409);
+            if ($amt <= 0) json_response(['error' => $rows[$pk]['name'] . ': the amount must be more than ₹0.'], 422);
+            $bk->execute([$pk]); $b = $bk->fetch(); if (!$b) json_response(['error' => $rows[$pk]['name'] . ' has no bank details yet. Send the link first.'], 422);
+            $pp->execute([$month, $kind, $pk]); $s = (string)$pp->fetchColumn(); if ($s === 'paid' || $s === 'in_bank') json_response(['error' => $rows[$pk]['name'] . ' is already ' . ($s === 'paid' ? 'paid' : 'in a bank file') . ' for this month.'], 409);
+            $tot += $amt; $list[] = [$pk, $rows[$pk]['name'], $amt, $b];
+        }
+        [$bud, $used] = $budLeft(); if ($bud <= 0) json_response(['error' => 'Set today\'s budget first.'], 422);
+        if ($tot > $bud - $used + 0.01) json_response(['error' => 'This is ₹' . number_format($tot, 0) . ' but only ₹' . number_format(max(0, $bud - $used), 0) . ' of today\'s budget is left.'], 422);
+        $csv = "Beneficiary Name,Account Number,IFSC,Bank Name,Amount,Narration\n";
+        $nar = ($kind === 'salary' ? 'Salary ' : 'Payment ') . date('M Y', strtotime($month . '-01'));
+        foreach ($list as [$pk, $nm, $amt, $b]) $csv .= implode(',', [po_csv_cell((string)$b['holder']), po_csv_cell((string)$b['account']), po_csv_cell((string)$b['ifsc']), po_csv_cell((string)$b['bank_name']), number_format($amt, 2, '.', ''), po_csv_cell($nar)]) . "\n";
+        $pdo->beginTransaction();
+        try {
+            $pdo->prepare("INSERT INTO po_batch (month, kind, total, n, csv, day, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")->execute([$month, $kind, round($tot, 2), count($list), $csv, $today, $by, date('Y-m-d H:i:s')]);
+            $bid = (int)$pdo->lastInsertId(); $ins = $pdo->prepare("INSERT INTO po_pay (month, kind, pkey, name, amount, status, batch_id, by_name, created_at) VALUES (?, ?, ?, ?, ?, 'in_bank', ?, ?, ?) ON DUPLICATE KEY UPDATE amount = VALUES(amount), status = 'in_bank', batch_id = VALUES(batch_id), utr = '', paid_on = NULL, by_name = VALUES(by_name)");
+            foreach ($list as [$pk, $nm, $amt]) $ins->execute([$month, $kind, $pk, $nm, $amt, $bid, $by, date('Y-m-d H:i:s')]);
+            $pdo->commit();
+        } catch (Throwable $e) { $pdo->rollBack(); json_response(['error' => 'Could not make the file: ' . $e->getMessage()], 500); }
+        json_response(['ok' => true, 'batch_id' => $bid, 'name' => 'payout_' . $month . '_' . $kind . '_' . $bid . '.csv', 'csv' => $csv, 'message' => count($list) . ' people · ₹' . number_format($tot, 0) . ': upload the file in the bank, then press "Mark paid".']);
+    }
+    if ($action === 'po.mark') {      // after the bank: paid (with the UTR), or back to pending (the bank refused / a mistake)
+        $ids = array_values(array_filter(array_map('strval', (array)($in['pkeys'] ?? [])))); $st = (string)($in['status'] ?? 'paid'); if (!$ids) json_response(['error' => 'Pick who.'], 422);
+        if ($st === 'pending') { $d = $pdo->prepare("DELETE FROM po_pay WHERE month = ? AND kind = ? AND pkey = ?"); foreach ($ids as $pk) $d->execute([$month, $kind, $pk]); json_response(['ok' => true, 'message' => 'Back to pending.']); }
+        $utr = trim(mb_substr((string)($in['utr'] ?? ''), 0, 60)); $on = (string)($in['paid_on'] ?? $today); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $on)) $on = $today;
+        $u = $pdo->prepare("UPDATE po_pay SET status = 'paid', utr = ?, paid_on = ?, by_name = ? WHERE month = ? AND kind = ? AND pkey = ?"); $n = 0;
+        foreach ($ids as $pk) { $u->execute([$utr, $on, $by, $month, $kind, $pk]); $n += $u->rowCount(); }
+        json_response(['ok' => true, 'message' => $n . ' marked paid.']);
+    }
+    if ($action === 'po.bank_set') {      // the Admin types someone's bank details himself
+        $pk = (string)($in['pkey'] ?? ''); if (!preg_match('/^[ex]:[0-9a-f]{1,16}$/', $pk)) json_response(['error' => 'Bad person.'], 422);
+        $acc = preg_replace('/\s+/', '', (string)($in['account'] ?? '')); $ifsc = strtoupper(preg_replace('/\s+/', '', (string)($in['ifsc'] ?? ''))); $holder = trim(mb_substr((string)($in['holder'] ?? ''), 0, 160));
+        if ($holder === '' || !preg_match('/^\d{6,20}$/', $acc) || !preg_match('/^[A-Z]{4}0[A-Z0-9]{6}$/', $ifsc)) json_response(['error' => 'Check the name, the account number (digits) and the IFSC (like SBIN0001234).'], 422);
+        $pdo->prepare("INSERT INTO po_bank (pkey, name, holder, account, ifsc, bank_name, upi, updated_at, by_name) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?) ON DUPLICATE KEY UPDATE holder = VALUES(holder), account = VALUES(account), ifsc = VALUES(ifsc), bank_name = VALUES(bank_name), updated_at = VALUES(updated_at), by_name = VALUES(by_name)")
+            ->execute([$pk, trim(mb_substr((string)($in['name'] ?? ''), 0, 160)), $holder, $acc, $ifsc, trim(mb_substr((string)($in['bank_name'] ?? ''), 0, 120)), date('Y-m-d H:i:s'), $by]);
+        json_response(['ok' => true, 'message' => 'Bank details saved.']);
+    }
+    json_response(['error' => 'Unknown Payout action.'], 404);
+}
