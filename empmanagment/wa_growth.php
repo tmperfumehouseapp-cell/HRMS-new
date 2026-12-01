@@ -1789,12 +1789,25 @@ function wag_addon_gate(): bool
 function wag_cx_short_opinion(string $b): bool
 {
     $t = mb_strtolower(trim(preg_replace('/[\s.!?,👍👎🙏😊😡😠😞👌]+/u', ' ', $b)));
-    return $t === '' ? (bool)preg_match('/^[\s👍👎🙏😊😡😠😞👌]+$/u', $b) : (bool)preg_match('/^(very |too |so |bahut |bohot )?(worst|bad|poor|not good|not bad|good|nice|ok|okay|okk|fine|average|great|excellent|best|super|superb|awesome|amazing|perfect|could be better|bekar|bakwas|kharab|ghatiya|accha|achha|acha|badhiya|mast|thik|theek|thik hai|theek hai|saras|bekaar)$/u', $t);
+    if ($t === '') return (bool)preg_match('/^[\s👍👎🙏😊😡😠😞👌⭐🌟]+$/u', $b);
+    if (preg_match('/^(⭐+|🌟+|[1-9]|10|[1-9] ?(\/ ?(5|10))|[1-5] ?(star|stars|⭐)|(\d ?)?⭐+)$/u', $t)) return true;   // 🌟 owner (1 Dec 2026): a rating typed after our "kitne star denge?" message ("5", "4 star", "⭐⭐⭐⭐⭐")
+    return (bool)preg_match('/^(very |too |so |bahut |bohot |sab )?(worst|bad|poor|not good|not bad|good|nice|ok|okay|okk|fine|average|great|excellent|best|super|superb|awesome|amazing|perfect|could be better|bekar|bakwas|kharab|ghatiya|accha|achha|acha|badhiya|mast|thik|theek|thik hai|theek hai|saras|bekaar|theek thaak|thik thak|theek thak|badhiya he|badhiya hai|mast he|mast hai|accha he|accha hai|achha hai)( he| hai)?$/u', $t);
+}
+/** 🌟 owner (1 Dec 2026): "every query where the customer gives FEEDBACK — resolve it at once and put it in History; the offer may still go, then resolve". Our rating / feedback
+ *  questions in English and in the Hindi utility messages ("… 5 me se kitne star denge ?", "rating dijiye", "experience kaisa raha", "anubhav" …). */
+function wag_fb_question_rx(): string { return '/(how was your experience|your experience with us|kitne star|star denge|rating dijiye|apni rating|experience kaisa raha|experience rating|anubhav|kitne number denge|ek feedback chahiye|feedback on tm perfume|feedback matters|service me aapko kya behtar|jawab time par mila|doston ko batayenge|kaunsi khushbu use karte)/iu'; }
+/** the customer's feedback tap / one-word opinion is not a sales query: the query it opened (from the feedback on) leaves the counts — the chat stays as it is */
+function wag_fb_q_drop(PDO $pdo, string $k, string $ts): void
+{
+    try { $q = $pdo->prepare("SELECT id FROM wa_queries WHERE phone = ? AND opened_at >= ?"); $q->execute([$k, date('Y-m-d H:i:s', strtotime($ts) - 600)]); $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); if (!$ids) return; $in = implode(',', $ids);
+        foreach (['wq_qtype', 'wq_qstat'] as $t) { try { $pdo->exec("DELETE FROM $t WHERE query_id IN ($in)"); } catch (Throwable $e) { } }
+        $pdo->exec("DELETE FROM wa_queries WHERE id IN ($in)"); } catch (Throwable $e) { error_log('wag_fb_q_drop: ' . $e->getMessage()); }
 }
 function wag_cx_btn_close(PDO $pdo): int
 {
     $n = 0;
     try {
+        if (setting_get($pdo, 'wag_cxbtn_fb1', '') !== '1') { setting_set($pdo, 'wag_cxbtn_fb1', '1'); setting_set($pdo, 'wag_cxbtn_ts5', date('Y-m-d H:i:s', time() - 86400)); }   // 🌟 once: the feedback taps of the last day are looked at again with the new rule
         $cur = (string)setting_get($pdo, 'wag_cxbtn_ts5', ''); if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $cur)) $cur = date('Y-m-d H:i:s', time() - 2 * 86400);   // the first run starts 2 days back (10 days of old campaign taps took hours to get through and held nothing to resolve)
         $q = $pdo->prepare("SELECT m.id, m.phone, m.ts, m.body, m.mtype FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone AND c.status = 'open' WHERE m.dir = 'in' AND (m.mtype IN ('button', 'interactive') OR (m.mtype = 'text' AND CHAR_LENGTH(m.body) <= 24)) AND m.ts >= ? AND m.ts <= ? AND m.id = (SELECT MAX(x.id) FROM wa_messages x WHERE x.phone = m.phone AND x.dir = 'in') ORDER BY m.ts, m.id LIMIT 1500");   /* and only a tap that is the customer's LAST message (he wrote nothing after it) */   /* only chats still open: the 10-day backlog is cleared in a few runs */ $q->execute([$cur, date('Y-m-d H:i:s', time() - 120)]); $rows = $q->fetchAll(PDO::FETCH_ASSOC); if (!$rows) return 0;
         $prev = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1");
@@ -1807,17 +1820,17 @@ function wag_cx_btn_close(PDO $pdo): int
             $st->execute([$k]); if ((string)$st->fetchColumn() !== 'open') continue;
             if ((string)$m['mtype'] === 'text') {   // owner (25 Nov, "Could be better" tapped and then "worst" typed stayed in Requests): a one- or two-word opinion typed after our experience message is resolved like a tap; anything longer, a question or a complaint stays with a person
                 if (!wag_cx_short_opinion((string)$m['body'])) continue;
-                $prev3->execute([$k, (int)$m['id'], date('Y-m-d H:i:s', strtotime((string)$m['ts']) - 36 * 3600)]); $exp = false; foreach ($prev3->fetchAll(PDO::FETCH_COLUMN) as $pb) if (preg_match('/(how was your experience|your experience with us)/iu', (string)$pb)) { $exp = true; break; }
+                $prev3->execute([$k, (int)$m['id'], date('Y-m-d H:i:s', strtotime((string)$m['ts']) - 36 * 3600)]); $exp = false; foreach ($prev3->fetchAll(PDO::FETCH_COLUMN) as $pb) if (preg_match(wag_fb_question_rx(), (string)$pb)) { $exp = true; break; }
                 if (!$exp) continue;
                 $later->execute([$k, (int)$m['id']]); if ($later->fetchColumn()) continue;
-                $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; $n++;
+                $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; $n++; wag_fb_q_drop($pdo, $k, (string)$m['ts']);
                 if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the customer only gave a one-word opinion on our experience message. It opens again when the customer writes more.'); } catch (Throwable $e) { } }
                 continue;
             }
-            $tap = mb_strtolower(trim((string)$m['body'])); $closing = (bool)preg_match('/^(not now|no,? thanks?|no thank you|not interested|could be better|very good|good|great|excellent|average|okay|ok|bad|poor|maybe later|later)[.! ]*$/u', $tap);   // a rating or a "no": nothing to answer, whatever message it was under
-            if (!$closing) { $prev->execute([$k, (int)$m['id']]); if (!preg_match('/(how was your experience|your experience with us)/iu', (string)$prev->fetchColumn())) continue; }
+            $tap = mb_strtolower(trim((string)$m['body'])); $closing = (bool)preg_match('/^(not now|no,? thanks?|no thank you|not interested|could be better|very good|good|great|excellent|average|okay|ok|bad|poor|maybe later|later|bahut badhiya|theek thaak|sab badhiya he|abhi nahi|⭐+|[1-5] ?(star|stars|⭐))[.! ]*$/u', $tap);   // 🌟 + the rating buttons of the Hindi messages (other buttons close only under one of our rating / feedback questions, below)   // a rating or a "no": nothing to answer, whatever message it was under
+            if (!$closing) { $prev->execute([$k, (int)$m['id']]); if (!preg_match(wag_fb_question_rx(), (string)$prev->fetchColumn())) continue; }
             $later->execute([$k, (int)$m['id']]); if ($later->fetchColumn()) continue;          // the customer wrote, or a person is talking to him: a live chat
-            $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; $n++;
+            $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; $n++; wag_fb_q_drop($pdo, $k, (string)$m['ts']);
             if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the customer only tapped a button (a rating or "not now"). It opens again when the customer writes.'); } catch (Throwable $e) { } }
         }
         setting_set($pdo, 'wag_cxbtn_ts5', count($rows) >= 1500 ? $cur : date('Y-m-d H:i:s', time() - 300));
