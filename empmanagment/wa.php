@@ -1384,7 +1384,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 if (isset($_GET['bt'])) {   // 📅 the new Select-chats filter (18 Nov): All / Query / Campaign (+ Community = the same kind of customer) and, for the last two, a day: Today / Yesterday / Last 7 days / a custom date or range
                     $bt = (string)$_GET['bt'];
                     if ($bt === 'query') $w[] = "c.source = 'query'"; elseif ($bt === 'camp') $w[] = "c.source IN ('campaign', 'community')";
-                    if ($bt !== '') {
+                    {   // 📅 owner (1 Dec 2026): Today / Yesterday / Last 7 days / a date work with All too (the customer wrote that day), not only with Query / Campaign
                         if ($bd === 'today') { $w[] = 'c.last_in_at >= ?'; $p[] = $bs; }
                         elseif ($bd === 'yesterday') { $w[] = 'c.last_in_at >= ?'; $p[] = date('Y-m-d H:i:s', strtotime($bs) - 86400); $w[] = 'c.last_in_at < ?'; $p[] = $bs; }
                         elseif ($bd === '7d') { $w[] = 'c.last_in_at >= ?'; $p[] = date('Y-m-d H:i:s', time() - 7 * 86400); }
