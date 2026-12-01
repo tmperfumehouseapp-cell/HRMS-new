@@ -305,6 +305,52 @@ function wq_qtype_set(PDO $pdo, array $q, array $d, int $setBy = 0, bool $auto =
         ->execute([$qid, (string)$q['phone'], $d['type'], mb_substr((string)$d['reason'], 0, 220), $auto ? 1 : 0, (int)($d['rule_id'] ?? 0), (int)($d['camp_id'] ?? 0), (int)($d['camp_emp'] ?? 0), $setBy, $now, (string)$q['opened_at'], $d['st'] ?? 'ok']);
     $pdo->prepare("INSERT INTO wq_tlog (query_id, type, reason, set_by, auto, at) VALUES (?,?,?,?,?,?)")->execute([$qid, $d['type'], mb_substr((string)$d['reason'], 0, 220), $setBy, $auto ? 1 : 0, $now]);
     if ($d['type'] !== 'unclear') wq_tags_apply($pdo, (string)$q['phone'], $d['type'], wq_ts($q['opened_at']));
+    wq_back_move($pdo, $qid, (string)$d['type']);
+}
+/**
+ * 🔁 owner (1 Dec 2026): a CAMPAIGN or COMMUNITY query counts only when it is the customer's FIRST reply ("campaigns went to him for 10-15 days and today he answers for the
+ * first time"). A customer who had already written to us (an earlier message of his, any time before) and answers a campaign / community message again is NOT a query:
+ * it is counted nowhere and shown nowhere. His orders still count. The chat works as before (it stays with its person; auto-assign reads the chat, not this row).
+ * How: when such a query gets its type it is MOVED out of the query ledger (wa_queries) into wa_queries_back, so every count, list and board leaves it out by itself.
+ * While the customer keeps writing (24 h), wag_q_touch continues that moved row instead of opening a new query. From the business day in setting wq_back_skip_from
+ * (default 2026-12-01; 'off' = old behaviour). Fresh (Meta ad / new) queries are not touched.
+ */
+function wq_back_from(PDO $pdo): string { $d = trim((string)wq_get($pdo, 'wq_back_skip_from', '2026-12-01')); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : ''; }
+function wq_back_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_queries_back (id INT NOT NULL PRIMARY KEY, phone VARCHAR(12) NOT NULL, opened_at DATETIME NOT NULL, last_in_at DATETIME NULL, src VARCHAR(10) NOT NULL DEFAULT '', again TINYINT NOT NULL DEFAULT 0,
+        emp_id INT NOT NULL DEFAULT 0, first_emp INT NOT NULL DEFAULT 0, type VARCHAR(12) NOT NULL DEFAULT '', moved_at DATETIME NULL, KEY k_phone (phone, id), KEY k_open (opened_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); return $ok = true; }
+    catch (Throwable $e) { error_log('wq_back_table: ' . $e->getMessage()); return $ok = false; }
+}
+function wq_back_move(PDO $pdo, int $qid, string $type): bool
+{
+    try {
+        if (!in_array($type, ['campaign', 'community'], true)) return false; $from = wq_back_from($pdo); if ($from === '') return false;
+        $q = wq_query_row($pdo, $qid); if (!$q) return false; $op = (string)$q['opened_at'];
+        if ($op < wq_dt(wq_day_start($pdo, $from)) || wq_ts($op) < wq_now() - 3 * 86400) return false;   // only new queries: an old one typed again by hand stays where it is
+        $m = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts < ? LIMIT 1"); $m->execute([(string)$q['phone'], wq_dt(wq_ts($op) - 180)]); if (!$m->fetchColumn()) return false;   // his first reply ever: a real query
+        if (!wq_back_table($pdo)) return false;
+        $pdo->prepare("INSERT IGNORE INTO wa_queries_back (id, phone, opened_at, last_in_at, src, again, emp_id, first_emp, type, moved_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            ->execute([$qid, (string)$q['phone'], $op, $q['last_in_at'], (string)$q['src'], (int)$q['again'], (int)$q['emp_id'], (int)$q['first_emp'], $type, wq_dt()]);
+        foreach (['wq_qtype', 'wq_qstat'] as $t) { try { $pdo->prepare("DELETE FROM $t WHERE query_id = ?")->execute([$qid]); } catch (Throwable $e) { } }
+        $pdo->prepare("DELETE FROM wa_queries WHERE id = ?")->execute([$qid]);
+        return true;
+    } catch (Throwable $e) { error_log('wq_back_move: ' . $e->getMessage()); return false; }
+}
+/** once per start day: the came-back campaign / community queries typed before this rule came in (from the start day) are moved out the same way */
+function wq_back_fill(PDO $pdo, float $deadline): int
+{
+    $from = wq_back_from($pdo); if ($from === '' || wq_meta_get($pdo, 'back_fill_v1', '') === $from) return 0; $n = 0;
+    try {
+        $cur = (int)wq_meta_get($pdo, 'back_fill_id', '0');      // where the last round stopped (queries are read once each)
+        $st = $pdo->prepare("SELECT q.id, t.type FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') WHERE q.opened_at >= ? AND q.id > ? ORDER BY q.id LIMIT 500"); $st->execute([wq_dt(wq_day_start($pdo, $from)), $cur]);
+        $rows = $st->fetchAll(PDO::FETCH_NUM);
+        foreach ($rows as $r) { if (microtime(true) > $deadline) break; if (wq_back_move($pdo, (int)$r[0], (string)$r[1])) $n++; $cur = (int)$r[0]; }
+        wq_meta_put($pdo, 'back_fill_id', (string)$cur);
+        if (count($rows) < 500 && ($rows === [] || $cur === (int)end($rows)[0])) wq_meta_put($pdo, 'back_fill_v1', $from);   // all read: done (new queries are handled when they are typed)
+    } catch (Throwable $e) { error_log('wq_back_fill: ' . $e->getMessage()); }
+    return $n;
 }
 /** Types one query (when it has no type yet or $redo). Never throws. Returns the decision or null. */
 function wq_type_query(PDO $pdo, int $qid, array $opt = []): ?array
@@ -1365,6 +1411,7 @@ function wq_tick(PDO $pdo, array $opt = []): array
             $GLOBALS['__wq_memo'] = []; wq_deps($pdo);
             $r['noans'] = wq_noans_scan($pdo, $deadline);
             $bf = wq_backfill_chunk($pdo, $deadline, !empty($opt['light']) ? 20 : 100); $r['typed'] = $bf['typed']; $r['untyped_left'] = $bf['left'];
+            if (microtime(true) < $deadline) $r['back_moved'] = wq_back_fill($pdo, $deadline);   // 🔁 once: today's came-back campaign / community queries leave the ledger
             if (microtime(true) < $deadline) $r['reach_fix'] = wq_reach_fix($pdo, min($deadline, microtime(true) + 4));   // one-time: the last 4 days re-typed by the current rules (queries first, then the robot's orders). Here, also in the light round, and not with the heavy jobs below: those often use up the whole budget
             if (empty($opt['light'])) {
                 if (microtime(true) < $deadline) $r['orders'] = wq_ord_sync($pdo, $deadline);
