@@ -1512,6 +1512,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
       if (!q) return true;
       const qDigits = q.replace(/\D/g, '');
       return (o.order_name || '').toLowerCase().includes(q)
+        || (o.mp_no || '').toLowerCase().includes(q)   // the shop's own number (TM12138) of a website order
         || (o.customer || '').toLowerCase().includes(q)
         || (o.store || '').toLowerCase().includes(q)
         || (o.salesman || '').toLowerCase().includes(q)
@@ -3176,7 +3177,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 
     const rowHtml = (o) => `
         <tr>
-          <td style="font-weight:600;"><a href="#" onclick="openDetail(${o._i}); return false;">${o.order_name}</a>${/^#?WM-\d+/i.test(String(o.order_name || '')) ? ` <button type="button" class="wm-upd" onclick="wmUpdate('${String(o.order_name).replace(/^#/, '').replace(/[^A-Za-z0-9-]/g, '')}')" title="Remove or add perfumes in this manual order (until a tracking ID is given)">✏️ Update</button>` : ''}${o.manual_order_id ? ` <button class="danger-link" title="Delete this manual order" aria-label="Delete order" style="background:none;border:1px solid #f3c9c9;border-radius:6px;cursor:pointer;color:var(--bad-fg);font-size:12px;padding:4px 8px;margin-left:6px;line-height:1;" onclick="deleteManual(${o.manual_order_id}, '${o.batch || ''}')">✕</button>` : ''}</td>
+          <td style="font-weight:600;"><a href="#" onclick="openDetail(${o._i}); return false;"${o.channel === 'TM Store' && o.mp_no ? ` title="Website order ${esEsc(o.mp_no)} · the same order is ${esEsc(o.order_name)} in the HRMS"` : ''}>${o.channel === 'TM Store' && o.mp_no ? esEsc(o.mp_no) : o.order_name}</a>${o.channel === 'TM Store' && o.mp_no ? `<div style="font-size:11px; font-weight:500; color:var(--muted);">${esEsc(o.order_name)}</div>` : ''}${/^#?WM-\d+/i.test(String(o.order_name || '')) ? ` <button type="button" class="wm-upd" onclick="wmUpdate('${String(o.order_name).replace(/^#/, '').replace(/[^A-Za-z0-9-]/g, '')}')" title="Remove or add perfumes in this manual order (until a tracking ID is given)">✏️ Update</button>` : ''}${o.manual_order_id ? ` <button class="danger-link" title="Delete this manual order" aria-label="Delete order" style="background:none;border:1px solid #f3c9c9;border-radius:6px;cursor:pointer;color:var(--bad-fg);font-size:12px;padding:4px 8px;margin-left:6px;line-height:1;" onclick="deleteManual(${o.manual_order_id}, '${o.batch || ''}')">✕</button>` : ''}</td>
           <td><span style="color:var(--muted);">${o.store}</span></td>
           <td>${o.salesman || '—'}${(o.house_tags || []).length > 1 ? '<div style="font-size:11px; color:#c81e1e;" title="This order has more than one house tag, so it is counted under its store\'s house">⚠ 2 house tags</div>' : ''}</td>
           <td>${ocCell(o)}</td>
