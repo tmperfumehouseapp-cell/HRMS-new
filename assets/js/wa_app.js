@@ -864,6 +864,7 @@
       const nm = (c) => String(c.name || '').trim().toLowerCase(), t = (c) => String(c.last_at || '');
       if (F.sort === 'new') L = L.slice().sort((a, b) => t(b).localeCompare(t(a))); else if (F.sort === 'old') L = L.slice().sort((a, b) => t(a).localeCompare(t(b)));
       else if (F.sort === 'az' || F.sort === 'za') { const d = F.sort === 'az' ? 1 : -1; L = L.slice().sort((a, b) => (!nm(a)) - (!nm(b)) || d * nm(a).localeCompare(nm(b)) || d * String(a.phone).localeCompare(String(b.phone))); }
+      if (!has('cx')) L = L.filter((c) => !c.cx).concat(L.filter((c) => c.cx));   // 🎫 owner (1 Dec 2026): complaint chats at the very bottom under any filter / sort
       return L;
     }
     function openFilter() {
