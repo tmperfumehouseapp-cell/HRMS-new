@@ -842,7 +842,7 @@
       if (T.leaders) ['today'].forEach(k => { if (T.leaders[k] && T.leaders[k].rows) T.leaders[k].rows = onlyWorking(T.leaders[k].rows); });      // the 7-day view keeps everyone who worked in those days
       if (!$('datePick').value) $('datePick').value = T.day;
       $('tabSet').style.display = T.can_settings ? '' : 'none'; $('tabLib').style.display = T.can_settings ? '' : 'none'; $('tabConv').style.display = T.can_settings ? '' : 'none';
-      renderToday(); renderAlerts(); renderQb(); ofChips(); renderDayStrip(); loadPaceCards(); rxTileLoad(); giftLoad(); baLoad(); try { if (window.dwRender) window.dwRender(T); } catch (eDw) { }   // 🚦 Down watch on top of Queries
+      renderToday(); renderAlerts(); renderQb(); ofChips(); renderDayStrip(); loadPaceCards(); rxTileLoad(); giftLoad(); baLoad(); waSpLoad(); try { if (window.dwRender) window.dwRender(T); } catch (eDw) { }   // 🚦 Down watch on top of Queries
       loadEffort();
       try { if (typeof GQ !== 'undefined' && GQ) renderGive(); } catch (e2) { /* those tabs draw when opened */ }
       const open = (T.alerts || []).filter(a => a.status === 'open' && a.kind !== 'digest').length;
@@ -991,12 +991,33 @@
   }
 
   // 💸 owner (1 Dec 2026): what WhatsApp cost in this sales day (10 AM → now) — the campaigns (Module A) under Campaign orders + 18% GST, return on it, and every message together (Meta's own bill)
+  // the spend comes on its own (wa.live_spend, counted on the server every 5 minutes — up to half a minute), never holding the Live numbers back
+  let WSP = null, WSPB = false, WSPT = 0;
+  const waSpOf = (t) => (WSP && T && WSP.day === T.day ? WSP : (t && t.wa_spend) || null);
+  async function waSpLoad() {
+    if (WSPB || !T || !T.day || (WSP && WSP.day === T.day && Date.now() - WSPT < 120000)) return; WSPB = true;
+    try { const r = await api.get('wa.live_spend', { date: T.day }); if (r && r.ok) { WSP = r; WSPT = Date.now(); renderToday(); } } catch (e) { /* the lines simply stay away */ }
+    finally { WSPB = false; }
+  }
   const waSp = (t, cS) => {
-    const w = t && t.wa_spend; if (!w || !w.camp) return '';
+    const w = waSpOf(t); if (!w || !w.camp) return '';
     const g = 1 + (Number(w.gst) || 18) / 100, c = w.camp, cg = Number(c.rs || 0) * g, m = w.meta, roas = cg > 0 && cS > 0 ? (cS / cg).toFixed(1) + '×' : '–';
     const tip = 'Campaign (Module A): ' + Number(c.m || 0).toLocaleString('en-IN') + ' marketing + ' + Number(c.u || 0).toLocaleString('en-IN') + ' utility messages delivered (paid) · ' + Number(c.wait || 0).toLocaleString('en-IN') + ' not delivered yet (paid only if delivered) · ' + Number(c.fail || 0).toLocaleString('en-IN') + ' failed (not paid) · price ' + (w.rate && w.rate.meta ? "Meta's own of today" : 'the HRMS rate') + ': marketing ₹' + (w.rate ? w.rate.m : '') + ', utility ₹' + (w.rate ? w.rate.u : '') + ' · counted at ' + (w.at || '');
     return '<span style="display:block;margin:3px 0 0;color:#b45309;font-weight:800;" title="' + esc(tip) + '">💸 Campaign ખર્ચ ' + inr(c.rs) + ' + GST = ' + inr(cg) + ' · પાછા ' + roas + '</span>'
+      + (w.all ? '<span style="display:block;margin:0;color:#b45309;font-weight:700;">💸 બધા module ' + inr(w.all.rs) + ' + GST = ' + inr(Number(w.all.rs || 0) * g) + '</span>' : '')
       + (m ? '<span style="display:block;margin:0;color:#64748b;font-weight:700;" title="Meta\'s own bill of every WhatsApp message today (all modules, all numbers): marketing ' + inr(m.m_c) + ' · utility ' + inr(m.u_c) + ' · service ' + inr(m.s_c) + ' — Meta\'s figures can lag up to an hour">📊 WhatsApp કુલ (Meta) ' + inr(m.all_c) + ' + GST = ' + inr(m.all_c * g) + '</span>' : '');
+  };
+
+  // 💸 every module apart (owner, 2 Dec 2026): A, salesperson bulk from Chats, B, C, After-Order, Lineup, Cold … — marketing and utility, ₹ and with 18% GST; waiting / failed are not paid
+  const waSpMods = (t) => {
+    const w = waSpOf(t); if (!w || !Array.isArray(w.mods)) return '';
+    const g = 1 + (Number(w.gst) || 18) / 100, n = (v) => Number(v || 0).toLocaleString('en-IN'), m = w.meta;
+    const td = 'padding:4px 6px;text-align:right;white-space:nowrap', th = td + ';font-size:11px;opacity:.75';
+    const row = (x, b) => '<tr' + (b ? ' style="font-weight:800;border-top:1px solid #e5e7eb"' : '') + '><td style="padding:4px 6px;text-align:left">' + esc(x.name) + '</td><td style="' + td + '">' + n(x.m) + '</td><td style="' + td + '">' + n(x.u) + '</td><td style="' + td + '">' + inr(x.rs) + '</td><td style="' + td + '">' + inr(Number(x.rs || 0) * g) + '</td><td style="' + td + ';opacity:.7">' + n(x.wait) + ' · ' + n(x.fail) + '</td></tr>';
+    return `<details class="cl-sp" style="margin-top:10px"${window.CLSP_OPEN ? ' open' : ''} ontoggle="window.CLSP_OPEN = this.open"><summary style="cursor:pointer;font-weight:800">💸 આજનો WhatsApp ખર્ચ — બધા module · ${inr(w.all ? w.all.rs : 0)} + GST = ${inr((w.all ? w.all.rs : 0) * g)}</summary>
+      <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums"><thead><tr><th style="${th};text-align:left">Module</th><th style="${th}">Marketing</th><th style="${th}">Utility</th><th style="${th}">₹</th><th style="${th}">GST સાથે</th><th style="${th}">બાકી · fail</th></tr></thead>
+      <tbody>${w.mods.map((x) => row(x)).join('')}${w.all ? row(Object.assign({ name: 'કુલ' }, w.all), true) : ''}</tbody></table></div>
+      <div class="sub" style="font-size:11px;margin-top:4px">Marketing / Utility = deliver થયેલા (paid) મેસેજ. "બાકી" = હજી deliver નથી થયા (deliver થશે ત્યારે જ પૈસા), "fail" = પૈસા નહીં. ભાવ: ${w.rate && w.rate.meta ? 'Meta નો આજનો' : 'HRMS નો'} — marketing ₹${w.rate ? w.rate.m : ''}, utility ₹${w.rate ? w.rate.u : ''}. ${m ? 'Meta નું પોતાનું કુલ bill (service સાથે): ' + inr(m.all_c) + ' + GST = ' + inr(m.all_c * g) + ' — Meta ના આંકડા 1 કલાક સુધી પાછળ હોઈ શકે.' : ''} ગણતરી ${esc(w.at || '')} વાગ્યે · દર 5 મિનિટે નવી · સવારે ${'10'} વાગ્યે નવો દિવસ.</div></details>`;
   };
 
   // Every refresh (resolve, remark, auto-reload) keeps the sections you opened and the scroll position — the panel no longer jumps / folds up.
@@ -1094,7 +1115,7 @@
           <div class="cl-sub q"><div class="cl-k">🎯 Query collection</div><div class="cl-v q">${inr(qS)}</div>
             <div class="cl-s"><b>${t.query_orders ?? 0}</b> query orders · ticket ${tkOf(qS, t.query_orders)}</div></div>
           <div class="cl-sub c"><div class="cl-k">📣 Campaign collection</div><div class="cl-v c">${inr(cS)}</div>
-            <div class="cl-s"><b>${t.community_orders ?? 0}</b> campaign orders · ticket ${tkOf(cS, t.community_orders)}</div><div class="cl-s">${waSp(t, cS)}</div></div></div></div>`;
+            <div class="cl-s"><b>${t.community_orders ?? 0}</b> campaign orders · ticket ${tkOf(cS, t.community_orders)}</div><div class="cl-s">${waSp(t, cS)}</div></div></div>${waSpMods(t)}</div>`;
     // 💸 orders by commission band (7% · 6% · 2.8% · other) and 💳 prepaid — shown only when the server sends them (new api.php)
     const slabRow = (a) => !Array.isArray(a) ? '' : `<div class="slabh">💸 Orders by commission</div><div class="slab"><div class="a"><b>${a[0]}</b><small>7%</small></div><div class="b"><b>${a[1]}</b><small>6%</small></div><div class="c"><b>${a[2]}</b><small>2.8%</small></div><div><b>${a[3]}</b><small>other</small></div></div>`;
     const k2 = (v) => { v = Math.round(Number(v || 0)); return v >= 100000 ? (v / 100000).toFixed(1).replace('.0', '') + 'L' : v >= 1000 ? (v / 1000).toFixed(1).replace('.0', '') + 'k' : String(v); };

@@ -59,12 +59,19 @@ jobs:
             ['B (re-send utility)', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_ru_log WHERE at >= ? AND kind <> 'cnev' AND wamid <> ''"],
             ['C', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_ru_log WHERE at >= ? AND kind = 'cnev' AND wamid <> ''"],
             ['Cold funnel', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_cold_log WHERE at >= ? AND wamid <> ''"],
-            ['30-Day Lineup', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_line_plan WHERE sent_at >= ? AND wamid <> ''"],
+            ['30-Day Lineup', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_line_plan WHERE id > " . (int)$d->query("SELECT MAX(id) FROM wa_line_plan")->fetchColumn() . " - 800000 AND sent_at >= ? AND wamid <> ''"],
             ['After-Order', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_aft_plan WHERE sent_at >= ? AND wamid <> ''"],
           ];
           $from = date('Y-m-d H:i:s', strtotime($t0) - 1800);
-          foreach ($logs as $L) { try { $q = $d->prepare($L[1]); $q->execute([$from]); foreach ($q as $r) { $w = (string)$r['wamid']; if (!isset($M[$w]) || isset($mod[$w])) continue; $mod[$w] = $L[0];
-                $c = (string)($r['variant'] ?? '') === 'U' ? 'utility' : ($cat[(int)($r['tpl'] ?? 0)] ?? ''); if ($c !== '') $tcat[$w] = $c; } } catch (Throwable $e) { echo "  (" . $L[0] . " log not read: " . substr($e->getMessage(), 0, 90) . ")\n"; } }
+          echo "module logs  (rows in the window · with a message id · found among today's templates)\n";
+          foreach ($logs as $L) { $lr = 0; $lf = 0; try { $q = $d->prepare($L[1]); $q->execute([$from]); foreach ($q as $r) { $lr++; $w = (string)$r['wamid']; if (!isset($M[$w])) continue; $lf++; if (isset($mod[$w])) continue; $mod[$w] = $L[0];
+                $c = (string)($r['variant'] ?? '') === 'U' ? 'utility' : ($cat[(int)($r['tpl'] ?? 0)] ?? ''); if ($c !== '') $tcat[$w] = $c; } printf("  %-22s %8d · %8d\n", $L[0], $lr, $lf); } catch (Throwable $e) { echo "  (" . $L[0] . " log not read: " . substr($e->getMessage(), 0, 90) . ")\n"; } }
+          foreach (['wa_cold_log' => 'at'] as $tb => $tcol) { try { $x = $d->query("SELECT COUNT(*) n, SUM(wamid <> '') w, MAX($tcol) last FROM $tb WHERE $tcol >= '" . $from . "'")->fetch(); echo "  $tb today: " . (int)$x['n'] . " rows, " . (int)$x['w'] . " with id, last " . ($x['last'] ?? '-') . "\n"; $x = $d->query("SELECT MAX($tcol) FROM $tb")->fetchColumn(); echo "  $tb last ever: " . ($x ?: '-') . "\n"; } catch (Throwable $e) { echo "  $tb: " . substr($e->getMessage(), 0, 90) . "\n"; } }
+          try { $x = $d->prepare("SELECT who, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? GROUP BY who"); $x->execute([$t0]); echo "  templates by sender: "; foreach ($x as $r) echo $r['who'] . "=" . $r['n'] . "  "; echo "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT COUNT(*) FROM wa_bulk_log WHERE at >= ?"); $x->execute([$t0]); echo "  bulk sends from Chats (wa_bulk_log) today: " . (int)$x->fetchColumn() . "\n"; } catch (Throwable $e) { echo "  wa_bulk_log: " . substr($e->getMessage(), 0, 80) . "\n"; }
+          try { $x = $d->prepare("SELECT emp_id, COUNT(*) n, SUM(status = 'failed') f FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY emp_id ORDER BY n DESC LIMIT 8"); $x->execute([$t0]); echo "  'emp' templates by employee id (top 8): "; foreach ($x as $r) echo "#" . $r['emp_id'] . "=" . $r['n'] . " (failed " . $r['f'] . ")  "; echo "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT LEFT(COALESCE(body, ''), 40) b, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY b ORDER BY n DESC LIMIT 6"); $x->execute([$t0]); echo "  'emp' templates, most used openings:\n"; foreach ($x as $r) echo "    " . $r['n'] . " × " . preg_replace('/\d{6,}/', '#', str_replace(["\n", "\r"], ' ', $r['b'])) . "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT HOUR(ts) h, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY h ORDER BY h"); $x->execute([$t0]); echo "  'emp' templates by hour: "; foreach ($x as $r) echo $r['h'] . "h=" . $r['n'] . " "; echo "\n"; } catch (Throwable $e) { }
           $who = ['campaign' => 'A (campaigns)', 'followup' => 'Follow-ups', 'order' => 'Order updates', 'flow' => 'Flows', 'emp' => 'Sent by salespeople', 'bulk' => 'Bulk from Chats'];
           // count: paid = delivered or read and not marked free by Meta; waiting = not delivered yet (Meta bills it only when it is delivered); failed = not paid
           $T = []; $exact = 0; $blank = ['m' => 0, 'u' => 0, 'mw' => 0, 'uw' => 0, 'free' => 0, 'fail' => 0];
@@ -102,6 +109,13 @@ jobs:
           }
           $mt = 0.0; ksort($mc); foreach ($mc as $k => $x) { $mt += $x['c']; printf("  %-34s %9s msgs  %12s\n", $k, $n($x['v']), $rs($x['c'])); }
           if ($mc) echo "  META TOTAL  " . $rs($mt) . "  + GST 18% " . $rs($mt * 0.18) . "  = " . $rs($mt * 1.18) . "   (from " . date('Y-m-d H:i', $s0) . ", Meta's half-hour steps; Meta's figures can lag 15–60 minutes)\n";
+          // the Live page's own counter (wab_live_spend), timed, for the same window: it must give the same module figures
+          if (!function_exists('json_response')) { function json_response($x, $c = 200) { } }
+          $pdo = $d; $action = ''; require $argv[1] . 'empmanagment/wa_bill.php';
+          if (function_exists('wab_live_spend')) { $tt = microtime(true); $mem0 = memory_get_peak_usage(true); $L = wab_live_spend($d, $t0, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400));
+            echo "\nLIVE PAGE COUNTER  " . round(microtime(true) - $tt, 1) . " s · peak memory " . round(memory_get_peak_usage(true) / 1048576) . " MB · price marketing ₹" . $L['rate']['m'] . " utility ₹" . $L['rate']['u'] . ($L['rate']['meta'] ? " (Meta's own)" : " (HRMS)") . "\n";
+            foreach ($L['mods'] as $x) printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s  waiting %6s  failed %6s\n", $x['name'], $n($x['m']), $n($x['u']), number_format($x['rs'], 0), number_format($x['rs'] * 1.18, 0), $n($x['wait']), $n($x['fail']));
+            printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s\n", 'ALL', $n($L['all']['m']), $n($L['all']['u']), number_format($L['all']['rs'], 0), number_format($L['all']['rs'] * 1.18, 0)); }
           PHP
           php /tmp/spend_today.php "$P"; rm -f /tmp/spend_today.php
           REMOTE
