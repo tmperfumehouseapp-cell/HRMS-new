@@ -131,7 +131,10 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
     $__isoBack = function () use ($pdo, $__iso) { if ($__iso === 'REPEATABLE-READ') { try { $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'); } catch (Throwable $e) { } } };
     $mark = time();   // changes from this moment on belong to the NEXT light update
     // ⚡ light update: between two full rebuilds (one an hour) only the customers who changed are recomputed — the full rebuild of every customer took ~90 s of each engine round
-    if (!$force && (int)setting_get($pdo, 'wa_cust_full_at', '0') > time() - 3600) {
+    // 🛡 owner, 2 Dec 00:55: "Whole WhatsApp is not working". On a loaded server the full rebuild ran over 4 minutes and every incoming message's UPDATE wa_contacts waited 30 s+ behind it.
+    //    While the server is busy (hrms_busy) the light update goes on for up to 6 hours, and a full rebuild is not started at all (below).
+    $__busy = !$force && function_exists('hrms_busy') && hrms_busy();
+    if (!$force && (int)setting_get($pdo, 'wa_cust_full_at', '0') > time() - ($__busy ? 21600 : 3600)) {
         $n = null; $t0 = microtime(true);
         try { $n = wa_cust_patch($pdo, (int)setting_get($pdo, 'wa_cust_mark', '0')); } catch (Throwable $e) { if (function_exists('wag_log')) wag_log($pdo, 'engine', false, 'Customer light update failed (full rebuild instead): ' . mb_substr($e->getMessage(), 0, 160)); }
         if ($n !== null) {
@@ -140,6 +143,11 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
             $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
             return true;
         }
+    }
+    if ($__busy && wa_cust_age($pdo) < 999999) {      // 🛡 a summary exists and the server is busy: keep it, try the full rebuild when the server is calm
+        if (function_exists('wag_log') && (int)setting_get($pdo, 'wa_cust_busy_log', '0') < time() - 900) { setting_set($pdo, 'wa_cust_busy_log', (string)time()); wag_log($pdo, 'engine', true, 'Customer summary: the server is busy, the full rebuild waits (the last summary stays).'); }
+        $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+        return true;
     }
     try {
         ignore_user_abort(true); @set_time_limit(300); $t0 = microtime(true);
