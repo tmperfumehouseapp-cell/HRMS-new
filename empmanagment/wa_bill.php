@@ -169,11 +169,13 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
     $newest = function (string $tb, int $back) use ($pdo) { try { return max(0, (int)$pdo->query("SELECT MAX(id) FROM $tb")->fetchColumn() - $back); } catch (Throwable $e) { return 0; } };
     $logs = [['C', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind = 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
              ['B', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind <> 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
-             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_aft_plan', 600000],
-             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_line_plan', 800000],
+             // After-Order and Lineup rows are written days BEFORE they are sent (a plan), so they are not looked up by their newest ids: After-Order by its send time,
+             // the big Lineup plan through its (status, due_at) index — a row is sent at or after its due time, so due in the 3 days before is enough
+             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE 0 < ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],
+             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE 0 < ? AND status = 'sent' AND due_at >= DATE_SUB(?, INTERVAL 3 DAY) AND due_at < ? AND wamid <> ''", '', 0],
              ['K', "SELECT wamid, tpl_id FROM wa_cold_log WHERE id > ? AND at >= ? AND at < ? AND wamid <> ''", 'wa_cold_log', 400000],
              ['a', "SELECT wamid, 0 FROM wa_arsc WHERE 0 < ? AND at >= ? AND at < ? AND ok = 1 AND wamid <> ''", '', 0],      // Module A's rescue utility
-             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE id > ? AND sent_at >= ? AND sent_at < ? AND variant = 'U' AND wamid <> ''", 'wa_camp_items', 500000],      // Module A's utility twins
+             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE 0 < ? AND variant = 'U' AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],      // (its variant index)      // Module A's utility twins
              ['H', "SELECT wamid, tpl_id FROM wa_bulk_log WHERE 0 < ? AND at >= ? AND at < ? AND wamid <> ''", '', 0]];      // Chats → Select chats (only the utility ones need remembering)
     $recent = strtotime($a) > time() - 3 * 86400;
     foreach ($logs as $L) {
@@ -222,4 +224,15 @@ if ($__wab === 'wa.bill') {
     $r = wab_report($pdo, $from, $to, (string)($_GET['by'] ?? 'day'), $src);
     if (!empty($_GET['meta'])) { $m = wab_meta($pdo, $from, $to); $r['meta'] = ['error' => $m['error'], 'total' => round(array_sum($m['days']), 2), 'days' => $m['days']]; }
     json_response($r);
+}
+// 💸 Live page (owner, 2 Dec 2026): the spend of a sales day, every module apart — asked by the page on its own (it takes up to half a minute to count), kept 5 minutes for everybody
+if ($__wab === 'wa.live_spend') {
+    $auth = require_auth();
+    $ok = function_exists('ct_admin_ok') ? ct_admin_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true);
+    if (!$ok) json_response(['error' => 'Not allowed.'], 403);
+    $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
+    if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+    [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
+    $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
+    json_response(['ok' => true, 'day' => $day] + (array)$r);
 }
