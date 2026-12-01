@@ -8,7 +8,8 @@ function setting_set($pdo, $k, $v): void { $GLOBALS['SET'][$k] = $v; $GLOBALS['S
 function biz_today($pdo): string { return '2026-12-01'; }
 function qb_ok($pdo, array $auth): bool { return ($auth['role'] ?? '') === 'Admin'; }
 function coach_expected($pdo, string $day, int $now): float { return 0.4; }
-function rating_emps($pdo): array { return [1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1, 7 => 1]; }      // 6 has left the team
+function rating_emps($pdo): array { $o = []; foreach ([1, 2, 3, 4, 5, 8] as $e) $o[$e] = ['department_name' => 'Sales Executive', 'designation' => '']; $o[7] = ['department_name' => 'Sales Head', 'designation' => '']; return $o; }      // 6 has left the team, 7 is a head
+function sales_role_kind($d, $g = '') { return stripos((string)$d, 'head') !== false ? 'head' : 'executive'; }
 function cp_day_rows($pdo, $day) { $GLOBALS['BUILT'][] = $day; return [9 => ['off' => 0, 'n' => 10, 's' => 30000, 'q' => 40, 'qo' => 10]]; }      // 9 is not in the sales team
 $pdo = new PDO("sqlite::memory:"); $n = 0; $bad = 0; function ok($c, $m) { global $n, $bad; $n++; if (!$c) { $bad++; echo "FAIL: $m\n"; } }
 function call($act, $auth, $get = []) { global $pdo; $GLOBALS['AUTH'] = $auth; $_GET = $get; $action = $act;
@@ -18,7 +19,8 @@ $ADMIN = ['role' => 'Admin'];
 $SET = [];
 for ($i = 19; $i <= 30; $i++) {
     $rows = [1 => ['off' => 0, 'n' => 20, 's' => 52000, 'q' => 60, 'qo' => 18], 2 => ['off' => 0, 'n' => 4, 's' => 8000, 'q' => 40, 'qo' => 4], 3 => ['off' => 0, 'n' => 8, 's' => 19200, 'q' => 40, 'qo' => 8],
-        4 => ['off' => $i % 2, 'n' => $i % 2 ? 0 : 6, 's' => $i % 2 ? 0 : 15000, 'q' => $i % 2 ? 0 : 30, 'qo' => $i % 2 ? 0 : 6], 6 => ['off' => 0, 'n' => 1, 's' => 2000, 'q' => 20, 'qo' => 1], 7 => ['off' => 0, 'n' => 0, 's' => 0, 'q' => 2, 'qo' => 0]];
+        4 => ['off' => $i % 2, 'n' => $i % 2 ? 0 : 6, 's' => $i % 2 ? 0 : 15000, 'q' => $i % 2 ? 0 : 30, 'qo' => $i % 2 ? 0 : 6], 6 => ['off' => 0, 'n' => 1, 's' => 2000, 'q' => 20, 'qo' => 1], 7 => ['off' => 0, 'n' => 3, 's' => 6000, 'q' => 2, 'qo' => 0],
+        8 => $i <= 24 ? ['off' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0] : ['off' => 0, 'n' => 6, 's' => 14400, 'q' => 30, 'qo' => 6]];      // 8 was at work but not selling until the 24th
     if ($i >= 28) $rows[5] = ['off' => 0, 'n' => 5, 's' => 12000, 'q' => 25, 'qo' => 5];
     $SET['cp_d_2026-11-' . $i] = json_encode(['at' => time() - 100, 'rows' => $rows]);
 }
@@ -33,7 +35,8 @@ ok($P['1']['days'] === 12 && $P['1']['sales'] === 52000 && $P['1']['orders'] == 
 ok($P['4']['days'] === 6 && $P['4']['sales'] === 15000, 'days off are not counted in the average');
 ok(!isset($P['6']), 'a person who left is not shown');
 ok($P['5']['days'] === 3 && $P['5']['watch'] === 0, 'a new joiner (under 10 worked days) is not on the watch list');
-ok($P['7']['watch'] === 0, 'a head with no orders is not on the watch list');
+ok(!isset($P['7']), 'a head is not shown');
+ok($P['8']['days'] === 6 && $P['8']['sales'] === 14400, 'a day with no order and no query is not a worked day');
 ok($P['2']['watch'] === 1 && $P['3']['watch'] === 2 && $P['1']['watch'] === 3, 'the lowest person is number 1 on the watch list');
 ok(count($GLOBALS['BUILT']) === 3 && $b['days'] === 15, 'at most 3 missing days are worked out in one call; the saved ones are simply read');
 ok(count(array_filter($GLOBALS['SAVED'], function ($k) { return strpos($k, 'cp_d_') === 0; })) === 3, 'a worked-out day is saved like the Team board saves it');

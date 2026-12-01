@@ -7,7 +7,7 @@
  *     → { day, today, exp, window: [from, to], days, people: { id: { days, sales, orders, conv, ticket, watch } }, watch_n }
  *       exp     = how much of a day's sales is normally done by this time of the day, in % (100 for a closed day)
  *       people  = each person's AVERAGE worked day over the 30 closed sales days before that day:
- *                 sales ₹ / day, orders / day, query orders ÷ queries %, ₹ per order; watch = his place in the lowest 20 (1 = lowest), 0 = not in it
+ *                 (sales executives only; a worked day = not off, and at least one order or one query) sales ₹ / day, orders / day, query orders ÷ queries %, ₹ per order; watch = his place in the lowest 20 (1 = lowest), 0 = not in it
  *
  * The average is read from Live's own saved day rows (setting cp_d_<day>: the same rows as Team performance and Follow-up) — no second calculation.
  * Today's numbers are NOT here: the page already has them (ct.tower). Read-only, nothing is written except those saved day rows. PHP 7.4 safe.
@@ -36,7 +36,7 @@ function dw_avg(PDO $pdo, string $day, string $today, int $span = 30): array
         $d = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); if ($d >= $today) continue;      // only closed days
         $rows = dw_day_rows($pdo, $d, $today, $budget); if (!$rows) continue; $read++;
         foreach ($rows as $e => $x) {
-            if (!empty($x['off'])) continue; $e = (int)$e;
+            if (!empty($x['off']) || ((int)($x['n'] ?? 0) <= 0 && (int)($x['q'] ?? 0) <= 0)) continue; $e = (int)$e;      // a day off, or a day with no order and no query (not selling that day), is not a worked day
             if (!isset($per[$e])) $per[$e] = ['days' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0];
             $per[$e]['days']++; $per[$e]['n'] += (int)($x['n'] ?? 0); $per[$e]['s'] += (int)($x['s'] ?? 0); $per[$e]['q'] += (int)($x['q'] ?? 0); $per[$e]['qo'] += (int)($x['qo'] ?? 0);
         }
@@ -87,6 +87,7 @@ if ($__dw === 'dw.board') {
     $build = function () use ($pdo, $day, $today) {
         [$people, $from, $to, $read] = dw_avg($pdo, $day, $today);
         $team = []; try { if (function_exists('rating_emps')) $team = rating_emps($pdo); } catch (Throwable $e) { $team = []; }      // people who left are not shown and not ranked
+        if ($team && function_exists('sales_role_kind')) $team = array_filter($team, function ($x) { return !is_array($x) || sales_role_kind((string)($x['department_name'] ?? ''), (string)($x['designation'] ?? '')) === 'executive'; });   // sales executives only: a head or a helper has no selling average
         if ($team) $people = array_intersect_key($people, $team);
         $people = dw_watch($people); $wn = 0; foreach ($people as $p) if ($p['watch'] > 0) $wn++;
         return ['window' => [$from, $to], 'days' => $read, 'people' => $people, 'watch_n' => $wn];

@@ -76,7 +76,7 @@
     css();
     if (!A) { box.innerHTML = '<div class="card dw"><div class="card-head"><div><h2>🚦 Today vs own average</h2><div class="sub">Loading the averages…</div></div></div></div>'; return; }
     const exp = Number(A.exp) || 0, order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
-    const list = (T.emps_all || T.emps || []).map((e) => judge(e, exp)).filter((o) => o.a || o.sales > 0);      // heads / helpers with no sales and no average are left out
+    const list = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map((e) => judge(e, exp)).filter((o) => o.a || o.sales > 0);      // sales executives only (a head or a helper has no selling average)
     const sortFn = (x, y) => (order[x.lv] - order[y.lv]) || ((x.ratio == null ? 1e9 : x.ratio) - (y.ratio == null ? 1e9 : y.ratio)) || String(x.e.name).localeCompare(String(y.e.name));
     const watch = list.filter((o) => o.a && o.a.watch > 0).sort(sortFn), rest = list.filter((o) => !(o.a && o.a.watch > 0)).sort(sortFn);
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });

@@ -41,7 +41,7 @@ jobs:
           $wd = array_fill(0, 7, '10:00'); try { foreach ($pdo->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
           $st = $wd[(int)date('w')]; $today = date('H:i') >= $st ? date('Y-m-d') : date('Y-m-d', time() - 86400); $st = $wd[(int)date('w', strtotime($today))];
           [$people, $from, $to, $read] = dw_avg($pdo, $today, $today);
-          $team = []; $names = []; foreach ($pdo->query("SELECT e.employee_id, e.full_name, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex'")->fetchAll() as $r) { if (stripos((string)$r['department_name'], 'sales') === false) continue; $team[(int)$r['employee_id']] = 1; $names[(int)$r['employee_id']] = trim((string)$r['full_name']); }
+          $team = []; $names = []; foreach ($pdo->query("SELECT e.employee_id, e.full_name, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex'")->fetchAll() as $r) { if (stripos((string)$r['department_name'], 'sales') === false || stripos((string)$r['department_name'], 'executive') === false) continue; $team[(int)$r['employee_id']] = 1; $names[(int)$r['employee_id']] = trim((string)$r['full_name']); }
           $people = dw_watch(array_intersect_key($people, $team));
           $cp = json_decode((string)setting_get($pdo, 'waa_cp', ''), true); $rows = (is_array($cp) && ($cp['day'] ?? '') === $today) ? (array)$cp['rows'] : [];
           $exp = null; $f = sys_get_temp_dir() . '/hrms_coach_curve_' . $today . '.json'; $c = @json_decode((string)@file_get_contents($f), true);
