@@ -210,24 +210,26 @@ function fup_tm4u_numbers_update(PDO $pdo): void
 /** Once: a NEW TM4U topic with the rest of the owner's Uploadings sheet (order IDs, prepaid, COD, buying, courier charges, total profit, Asti 15%); orders and collection are in Today's numbers. Hand-written. */
 /** Marketplaces (Flipkart, Myntra, Amazon, Meesho …) are NOT connected to the HRMS: their numbers are written by hand.
  *  The "online" numbers (on_*) are the own website only — they must never sit on a marketplace topic (owner 1 Dec: Flipkart showed the website's sales and orders). */
-function fup_is_market(string $t): bool { return (bool)preg_match('/flip\s*kart|myntra|amazon|meesho|ajio|nykaa|jiomart|marketplace/i', $t); }
+function fup_is_market(string $t): bool { return (bool)preg_match('/flip\s*kart|myntra|amazon|meesho|ajio|nykaa|jiomart|marketplace|ફ્લિપ|ફલીપ|મિંત્રા|એમેઝોન|फ्लिप|मिंत्रा|अमेज़न/iu', $t); }
 function fup_market_manual(PDO $pdo): void
 {
     try {
-        if ((string)setting_get($pdo, 'fup_market_manual_v1', '') === '1') return;
+        if ((string)setting_get($pdo, 'fup_market_manual_v2', '') === '1') return;
         $rows = $pdo->query("SELECT t.id, t.title, t.source, t.metrics, s.name AS sec FROM fu_topics t LEFT JOIN fu_sections s ON s.id = t.section_id")->fetchAll();
         $u = $pdo->prepare("UPDATE fu_topics SET source = ?, metrics = ? WHERE id = ?");
         foreach ($rows as $r) {
             if (!fup_is_market((string)$r['title'] . ' ' . (string)$r['sec'])) continue;
-            $src = (string)$r['source']; $mx = array_values(array_filter(array_map('trim', explode(',', (string)$r['metrics'])), fn($k) => $k !== '' && strpos($k, 'on_') !== 0));
-            $src2 = strpos($src, 'on_') === 0 ? '' : $src; if ($src2 === $src && implode(',', $mx) === (string)$r['metrics']) continue;
+            // a marketplace is connected to NOTHING in the HRMS: every system number goes (v2: not only the website's)
+            $src = (string)$r['source']; $mx = []; $src2 = '';
+            if ($src === '' && trim((string)$r['metrics']) === '') { $pdo->prepare("UPDATE fu_updates SET val = NULL, vals = NULL, auto = 0 WHERE topic_id = ? AND auto = 1")->execute([(int)$r['id']]); continue; }
             $u->execute([$src2, implode(',', $mx), (int)$r['id']]);
-            if ($src2 === '' && strpos($src, 'on_') === 0) {      // the website's numbers the HRMS put on its days go; what people wrote stays
+            if (true) {      // the website's numbers the HRMS put on its days go; what people wrote stays
                 $pdo->prepare("DELETE FROM fu_updates WHERE topic_id = ? AND auto = 1 AND TRIM(COALESCE(txt, '')) = '' AND (fvals IS NULL OR fvals = '')")->execute([(int)$r['id']]);
                 $pdo->prepare("UPDATE fu_updates SET val = NULL, vals = NULL, auto = 0 WHERE topic_id = ? AND auto = 1")->execute([(int)$r['id']]);
-            } else { $pdo->prepare("UPDATE fu_updates SET vals = NULL WHERE topic_id = ?")->execute([(int)$r['id']]); }
+            }
+            $pdo->prepare("UPDATE fu_updates SET vals = NULL WHERE topic_id = ?")->execute([(int)$r['id']]);
         }
-        setting_set($pdo, 'fup_market_manual_v1', '1');
+        setting_set($pdo, 'fup_market_manual_v2', '1');
     } catch (Throwable $e) { error_log('fup_market_manual: ' . $e->getMessage()); }
 }
 /** Once: a box called "Order ID(s)" that was made as a NUMBER box takes words (several IDs like "56, 57, 58" are not one number: the Save was refused). */
@@ -1766,6 +1768,16 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn), JSON_UNESCAPED_UNICODE), $id]);
             }
             if (array_key_exists('min_words', $in)) { try { $pdo->prepare("UPDATE fu_topics SET min_words = ? WHERE id = ?")->execute([$minW, $id]); } catch (Throwable $e) { } }
+            // owner 1 Dec: numbers UNTICKED here (the topic is now written by hand) leave the old days too — the system's numbers it put there are wiped, what people wrote stays
+            if ($id > 0 && isset($t) && is_array($t)) {
+                try {
+                    if ((string)$t['source'] !== '' && $source === '') {
+                        $pdo->prepare("DELETE FROM fu_updates WHERE topic_id = ? AND auto = 1 AND TRIM(COALESCE(txt, '')) = '' AND (fvals IS NULL OR fvals = '')")->execute([$id]);
+                        $pdo->prepare("UPDATE fu_updates SET val = NULL, vals = NULL, auto = 0 WHERE topic_id = ? AND auto = 1")->execute([$id]);
+                    }
+                    if ((string)$t['metrics'] !== $mx || (string)$t['source'] !== $source) $pdo->prepare("UPDATE fu_updates SET vals = NULL WHERE topic_id = ?")->execute([$id]);
+                } catch (Throwable $e) { error_log('fup clear auto: ' . $e->getMessage()); }
+            }
             if ($source !== '') {   // the last 7 days are filled at once, so the sheet (and Claude) can compare from the first day
                 try { $tt = $topicRow($id); $td = fup_today($pdo); for ($i = 0; $i < 7; $i++) { $d = date('Y-m-d', strtotime($td . ' -' . $i . ' day')); $v = fup_source_val($pdo, $source, $d); if ($v !== null) { $q0 = $pdo->prepare("SELECT val, auto FROM fu_updates WHERE topic_id = ? AND day = ?"); $q0->execute([$id, $d]); $r0 = $q0->fetch(); if ($r0 ? ($r0['val'] === null || (int)$r0['auto'] === 1) : ($v != 0.0 || $d === $td)) fup_put($pdo, $id, $d, ['val' => $v, 'auto' => 1]); } if ($mx !== '') fup_fetch_extra($pdo, $tt, $d); } } catch (Throwable $e) { error_log('fup backfill: ' . $e->getMessage()); }
             }
