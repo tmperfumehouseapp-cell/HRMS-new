@@ -37,6 +37,18 @@ ok($P['1']['d30'] === 10 && $P['1']['c30'] == 11.3, 'the 30-day figure uses only
 ok($P['4']['d5'] === 5 && $P['4']['c5'] == 20.0, 'days off are skipped: the last 5 WORKING days (30 ÷ 150)');
 ok($P['5']['d5'] === 3 && $P['5']['c5'] == 20.0, 'a new joiner with 3 days and 75 queries already has a line');
 ok(!isset($P['1']['raw']), 'working fields are not sent');
+// 💰 collection: 1 sells ₹52,000 a day and ₹26,000 on the last two days; 2 ₹8,000; 3 ₹19,200; 4 ₹15,000 on his 6 worked days; 8 ₹14,400 on 6 days; 5 ₹12,000 on 3 days
+ok($P['1']['sd5'] === 5 && $P['1']['s5'] === 41600 && $P['1']['sd20'] === 12 && $P['1']['s20'] === 47667, 'collection a day: his last 5 worked days (208,000 ÷ 5) and the last 20 closed days (572,000 ÷ 12)');
+ok($P['4']['s5'] === 15000 && $P['4']['sd20'] === 6, 'days off are not counted in the collection a day');
+ok($b['team']['s20'] === 21780 && $b['team']['s5'] > 0, 'the team: rupees per person per worked day (1,110,800 ÷ 51 worked person-days)');
+ok($b['best']['sids20'] === [1, 3, 4] && $b['best']['s20'] === 27289, 'best 3 by collection of 20 days: 1, 3, 4 (5 has only 3 worked days) → their average');
+ok($b['best']['sids5'] === [1, 3, 4] && $b['best']['s5'] === 25267, 'best 3 by collection of the last 5 worked days');
+ok($P['1']['d20'] === 10 && $P['1']['q20'] === 1600 && $P['1']['c20'] == 11.3, 'the 20-day figure: the last 20 closed days, from the cut-over (180 ÷ 1600)');
+ok($b['team']['c20'] !== null, 'the team has a 20-day line too');
+ok($b['best']['ids20'] === [3, 1, 2] && $b['best']['c20'] == 13.8 && $b['best']['id20'] === 3, 'best 3 of 20 days = the three highest among people with a real load: 3 (20%), 1 (11.3%), 2 (10%) → average 13.8; 4, 5 and 8 also have 20% but hold under half the average load (234)');
+ok($b['best']['ids5'] === [3, 4, 8] && $b['best']['c5'] == 20.0, 'best 3 of the last 5 working days, same rule (5 has 20% on only 75 queries: not counted)');
+$two = dw_best([1 => ['c20' => 10.0, 'q20' => 100, 'c5' => null, 'q5' => 0], 2 => ['c20' => 20.0, 'q20' => 100, 'c5' => null, 'q5' => 0]]); ok($two['ids20'] === [2, 1] && $two['c20'] == 15.0 && $two['ids5'] === [], 'only two people qualify: the average of those two');
+$solo = dw_best([7 => ['c20' => null, 'q20' => 0, 'c5' => null, 'q5' => 0]]); ok($solo['id20'] === 0 && $solo['c20'] === null && $solo['ids20'] === [], 'nobody qualifies: no best');
 ok($b['team']['c5'] !== null && $b['team']['c5'] < 20 && $b['team']['c30'] !== null, 'the team line is there');
 ok($P['4']['days'] === 6 && $P['4']['sales'] === 15000, 'days off are not counted in the average');
 ok(!isset($P['6']), 'a person who left is not shown');

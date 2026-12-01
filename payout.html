@@ -31,7 +31,8 @@
   .po-row{display:grid; grid-template-columns:34px 1fr 150px 190px 170px; gap:10px; align-items:center; padding:11px 14px; border-top:1px solid #f0f1f4;}
   .po-row:first-child{border-top:0;} .po-row.hd{background:#f8fafc; font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.4px;}
   .po-row.paid{background:#f1fbf5;} .po-row.inb{background:#fffbf0;}
-  .po-who{display:flex; gap:10px; align-items:center; min-width:0;} .po-av{width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; flex-shrink:0; background:#eef2ff; color:#3730a3;}
+  .po-who{display:flex; gap:10px; align-items:center; min-width:0;} .po-no{min-width:30px; height:24px; padding:0 6px; border-radius:8px; background:#111827; color:#fff; font-size:12px; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-variant-numeric:tabular-nums;}
+  .po-row.paid .po-no{background:#16945a;} .po-row.zero{opacity:.6;} .po-ds{display:inline-block; font-size:10.5px; font-weight:700; color:#3730a3; background:#eef2ff; border-radius:6px; padding:1px 6px; margin-left:6px; vertical-align:middle;} .po-av{width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; flex-shrink:0; background:#eef2ff; color:#3730a3;}
   .po-row.paid .po-av{background:#16945a; color:#fff;} .po-who b{display:block; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;} .po-who small{display:block; font-size:11.5px; color:var(--muted);}
   .po-row.paid .po-who b{color:#0f7a41;}
   .po-st{display:inline-block; font-size:12px; font-weight:700; padding:4px 10px; border-radius:20px;} .po-st.paid{background:#dcf5e6; color:#0f7a41;} .po-st.inb{background:#fff1cc; color:#8a5300;} .po-st.pend{background:#f1f5f9; color:#475569;}
@@ -65,6 +66,7 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
         <button class="po-pill" id="cmpBtn">⬆ Compare with my sheet</button>
+        <button class="po-pill" id="recount">🔄 Count again from Total Budgeting</button>
         <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
       </div>
       <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
@@ -94,7 +96,25 @@
 
   async function load() {
     try { D = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
-    sel.clear(); Object.keys(amt).forEach((k) => delete amt[k]); G = ''; draw();
+    sel.clear(); Object.keys(amt).forEach((k) => delete amt[k]); G = ''; draw(); autoCount();
+  }
+  // 🔄 Payout counts everyone's month by itself: Total Budgeting runs hidden in the background (nothing on it changes, it is only read) and hands each person's total here
+  let counting = false;
+  function autoCount(force) {
+    if (counting || !D || !D.admin || K !== 'salary') return;
+    const src = D.source || {}, ageMin = src.at ? (Date.now() - new Date(String(src.at).replace(' ', 'T')).getTime()) / 60000 : 1e9;
+    if (!force && src.from === 'tb' && ageMin < 30) return;
+    counting = true; const was = src.at || '', m = $('monthPick').value;
+    $('progT').insertAdjacentHTML('beforeend', ' <span id="cnt" style="font-size:12px;color:#2563eb;font-weight:600">· 🔄 counting everyone (salary + commission) from Total Budgeting…</span>');
+    const fr = document.createElement('iframe'); fr.src = 'total_budgeting.html?month=' + m + '&po=1'; fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1;
+    fr.style.cssText = 'position:absolute;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden'; document.body.appendChild(fr);
+    let n = 0; const tick = async () => {
+      n++; let x = null; try { x = await api.get('po.list', { month: m, kind: 'salary' }); } catch (e) { /* try again */ }
+      if (x && x.source && x.source.from === 'tb' && x.source.at !== was) { fr.remove(); counting = false; if ($('monthPick').value === m && K === 'salary') { D = x; sel.clear(); draw(); say('✓ Everyone counted from Total Budgeting.'); } return; }
+      if (n >= 30) { fr.remove(); counting = false; const c = $('cnt'); if (c) c.textContent = '· could not count from Total Budgeting — open it once for this month'; return; }
+      setTimeout(tick, 4000);
+    };
+    setTimeout(tick, 6000);
   }
   const val = (r) => amt[r.pkey] != null ? amt[r.pkey] : r.pay_amount;
   const selTotal = () => D.rows.filter((r) => sel.has(r.pkey)).reduce((a, r) => a + val(r), 0);
@@ -108,7 +128,7 @@
       + kc('nobank', 'r', '🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div><span class="go">Who ›</span>')
       + (D.admin ? '<div class="po-k"><div class="ic b">💼</div><div><small>Today\'s budget left</small><b>' + inr(left) + '</b><em>of ' + inr(D.budget) + ' set for today</em></div></div>' : '');
     const pp = D.total > 0 ? D.paid * 100 / D.total : 0, pb = D.total > 0 ? D.in_bank * 100 / D.total : 0;
-    $('progT').textContent = mName + ' ' + w; $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
+    $('progT').innerHTML = esc(mName + ' ' + w) + (D.source && D.source.from === 'tb' ? ' <span style="font-size:12px;color:#0f7a41;font-weight:600">· ✓ from Total Budgeting' + (D.source.upto ? ' (up to ' + esc(D.source.upto) + ')' : '') + ' · ' + esc(String(D.source.at).slice(0, 16)) + '</span>' : (K === 'salary' ? ' <span style="font-size:12px;color:#b45309;font-weight:600">· only fixed salaries — open Total Budgeting for ' + esc(mName) + ' once (as Admin) to take everyone with commission</span>' : '')); $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
     $('deps').innerHTML = Object.entries(D.groups || {}).map(([g, x]) => '<button class="po-dep' + (G === g ? ' on' : '') + '" data-g="' + esc(g) + '"><b>' + esc(g) + '</b><small>' + x.n + ' · ' + inr(x.amount) + (x.paid ? ' · ✓ ' + inr(x.paid) : '') + '</small></button>').join('');
     $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
     document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
@@ -127,15 +147,16 @@
     const lab = { all: 'Everyone', paid: '✅ Paid', left: '⏳ Left to pay', pending: 'Pending', in_bank: '⏳ In the bank file', nobank: '🏦 Bank details missing' }[F] || '';
     const head = '<div class="po-row" style="background:#111827;color:#fff;font-weight:700;font-size:13px"><span></span><span>' + lab + ' · ' + list.length + ' people · ' + inr(list.reduce((a, r) => a + r.pay_amount, 0)) + (G ? ' · ' + esc(G) : '') + '</span><span></span><span></span><span>' + (F !== 'all' || G ? '<a href="#" data-f="all" style="color:#cbd5e1;font-size:12px">show everyone</a>' : '') + '</span></div>'
       + '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
-    $('list').innerHTML = head + (list.map((r) => {
+    $('list').innerHTML = head + (list.map((r, ix) => {
       const st = r.status, can = D.admin && st === 'pending' && r.bank, tick = D.admin && (can || st === 'in_bank');
-      const det = K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
+      const tb = r.zero ? null : r.tb, part = (v, l) => v ? l + ' ' + inr(v) : '';
+      const det = r.zero ? 'Nothing to pay this month' : tb ? [part(tb.sal, 'Salary'), part(tb.comm, '+ Online'), part(tb.store, '+ Store'), part(tb.retail, '+ Retail'), part(tb.lead, '+ Leader/helper'), tb.pen ? '− Penalty ' + inr(tb.pen) : ''].filter(Boolean).join(' ') : K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
       const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
         : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
       const stt = st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>'
         : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' : '<span class="po-st pend">Pending</span>';
-      return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
-        + '<div class="po-who"><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
+      return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + (r.zero ? ' zero' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
+        + '<div class="po-who"><span class="po-no">' + (ix + 1) + '</span><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + (r.desig ? '<span class="po-ds">' + esc(r.desig) + '</span>' : '') + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
         + '<div>' + (can ? '<input type="number" class="po-amt" data-amt="' + r.pkey + '" value="' + Math.round(val(r)) + '" min="0" step="1">' : '<b>' + inr(r.pay_amount) + '</b>') + '</div>'
         + '<div class="c4">' + bank + '</div><div class="c5">' + stt + (D.admin && st !== 'pending' ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</div></div>';
     }).join('') || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
@@ -185,6 +206,7 @@
     XLSX.writeFile(wb, (K === 'salary' ? 'salary_' : 'expenses_') + $('monthPick').value + '.xlsx');
   };
   $('cmpBtn').onclick = () => $('cmpFile').click();
+  $('recount').onclick = () => { if (K !== 'salary') { K = 'salary'; load(); return; } autoCount(true); };
   const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0aff ]/g, ' ').replace(/\s+/g, ' ').trim();
   const numOf = (v) => { const s2 = String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''); return s2 === '' || isNaN(Number(s2)) ? null : Number(s2); };
   let SH = null;      // the sheet read: {head, rows}
