@@ -1357,6 +1357,30 @@ function fup_person_done(?array $u, array $t): bool
  * The checks that need no AI (always shown): no update today, silent for days, deadline close / late, the same words copied again.
  * Returns a list of [level red|amber, topic_id, text, type late|due|nobody|empty|copy|ai, who, days].
  */
+/** 🌴 LEAVE (owner 1 Dec): a person who was on leave that day owes no update. Marked by hand in the follow-up ("🌴 On leave") by the Admin / HR / the section's boss,
+ *  or taken by itself from an APPROVED leave in the HRMS. The owner sees "🌴 On leave" in that person's cells and no "not written" warning. */
+function fup_leave_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS fu_leave (id INT AUTO_INCREMENT PRIMARY KEY, emp_id INT NOT NULL, day DATE NOT NULL, note VARCHAR(200) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '',
+        created_at DATETIME NOT NULL, UNIQUE KEY uq_ful (emp_id, day)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $ok = true; } catch (Throwable $e) { error_log('fu_leave: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+/** [emp_id => [day => ['note', 'by', 'auto']]] for these people between two days; also kept in $GLOBALS['FUP_LEAVE'] for the warnings. */
+function fup_leave_load(PDO $pdo, array $emps, string $from, string $to): array
+{
+    $emps = array_values(array_unique(array_filter(array_map('intval', $emps)))); $out = [];
+    if ($emps && fup_leave_table($pdo)) {
+        $in = implode(',', $emps);
+        try { $q = $pdo->prepare("SELECT emp_id, day, note, by_name FROM fu_leave WHERE emp_id IN ($in) AND day BETWEEN ? AND ?"); $q->execute([$from, $to]);
+            foreach ($q->fetchAll() as $r) $out[(int)$r['emp_id']][(string)$r['day']] = ['note' => (string)$r['note'], 'by' => (string)$r['by_name'], 'auto' => 0, 'id' => 1]; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT employee_id, leave_type, date_from, date_to FROM leave_requests WHERE employee_id IN ($in) AND status = 'approved' AND date_to >= ? AND date_from <= ?"); $q->execute([$from, $to]);
+            foreach ($q->fetchAll() as $r) for ($d = max($from, (string)$r['date_from']); $d <= min($to, (string)$r['date_to']); $d = date('Y-m-d', strtotime($d . ' +1 day')))
+                if (!isset($out[(int)$r['employee_id']][$d])) $out[(int)$r['employee_id']][$d] = ['note' => (string)$r['leave_type'] === 'half_leave' ? 'Half-day leave (approved)' : 'Leave (approved in the HRMS)', 'by' => '', 'auto' => 1]; } catch (Throwable $e) { }
+    }
+    foreach ($out as $e => $m) foreach ($m as $d => $x) $GLOBALS['FUP_LEAVE'][$e][$d] = $x;
+    return $out;
+}
 function fup_checks(array $topics, array $ups, array $names, string $today): array
 {
     $out = [];
@@ -1373,6 +1397,7 @@ function fup_checks(array $topics, array $ups, array $names, string $today): arr
         $dd = fup_due_day($t, $today); $dn = $dd === $today ? 'today' : ($dd === date('Y-m-d', strtotime($today . ' -1 day')) ? 'yesterday' : date('l', strtotime($dd))); $created = fup_start_day($t);
         if ($created !== '' && $dd < $created) continue;   // the topic did not exist on the day that is due: nothing can be missing yet
         if (fup_off_day($today) || fup_off_day($dd)) continue;      // 🌴 Sunday: nothing is due (an update written anyway is welcome)
+        if (isset($GLOBALS['FUP_LEAVE'][(int)$t['assignee_emp']][$dd])) continue;      // 🌴 on leave that day: nothing is missing
         $ut = $u[$dd] ?? null;
         if (fup_has_text($ut) && ($ut['q'] ?? '') !== '' && !fup_covered($ut, $t)) { $out[] = ['amber', $id, $t['title'] . ': the update is not clear and Claude\'s question is not answered (' . $who . ')', 'empty', $who, 1]; continue; }
         if (fup_has_text($ut) && in_array((string)($ut['ai'] ?? ''), ['vague', 'no_progress', 'mismatch'], true) && (string)($ut['ai_note'] ?? '') !== '') $out[] = [(string)$ut['ai'] === 'mismatch' ? 'red' : 'amber', $id, $t['title'] . ': Claude — ' . $ut['ai_note'] . ' (' . $who . ')', 'ai', $who, 0];
@@ -1687,13 +1712,14 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $tOut = []; $cOut = [];
                 $topics = fup_topics($pdo, $sec, $w); fup_autofetch($pdo, $topics, $today);
                 $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
+                $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
                 foreach ($topics as $t) {
                     $id = (int)$t['id']; $can = !empty($sec['own']) || (int)$t['assignee_emp'] === $w['emp'];
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
                         'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? []),
-                        'cum' => fup_cum($pdo, (string)$t['source'], $days)];
+                        'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? [])];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
                 return [$tOut, $cOut];
@@ -1825,6 +1851,18 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $counted = 0; try { $st = $pdo->prepare(fup_cum_sources()[$src]); $st->execute([fup_today($pdo)]); $counted = (int)$st->fetchColumn(); } catch (Throwable $e) { }
             $base = isset($in['total_now']) ? $n - $counted : $n;
             setting_set($pdo, 'fup_cum_base_' . $src, (string)$base); json_response(['ok' => true, 'message' => 'Saved: the total today is ' . $n . ' (' . $counted . ' counted by the HRMS + ' . $base . ' from before).']);
+        }
+
+        case 'fup.leave_set': case 'fup.leave_del': {      // 🌴 mark / un-mark a person's day as leave (Admin / HR / the section's boss)
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); $in = json_input(); $emp = (int)($in['emp_id'] ?? 0); $day = (string)($in['day'] ?? '');
+            if ($emp <= 0 || !fup_is_day($day)) json_response(['error' => 'Choose the person and the day.'], 422);
+            $mine = $w['manager']; if (!$mine) foreach (fup_my_sections($pdo, $w) as $s3) if (!empty($s3['own'])) { $mine = true; break; }
+            if (!$mine) json_response(['error' => 'Only the Admin, HR or the section\'s boss can mark a leave.'], 403);
+            if (!fup_leave_table($pdo)) json_response(['error' => 'Leave marks are not available on this server.'], 500);
+            if ($action === 'fup.leave_del') { $pdo->prepare("DELETE FROM fu_leave WHERE emp_id = ? AND day = ?")->execute([$emp, $day]); json_response(['ok' => true, 'message' => 'Leave mark removed.']); }
+            $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 200));
+            $pdo->prepare("INSERT INTO fu_leave (emp_id, day, note, by_name, created_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE note = VALUES(note), by_name = VALUES(by_name)")->execute([$emp, $day, $note, (string)($auth['full_name'] ?? $auth['username'] ?? ''), fup_now()]);
+            json_response(['ok' => true, 'message' => '🌴 Marked as leave.']);
         }
 
         case 'fup.update_one': {      // ✅ the follow-up page checks a save itself when the answer was lost on the way (weak internet)
