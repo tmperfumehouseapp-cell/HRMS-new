@@ -47,9 +47,11 @@
 
   // One person today against the own line (colour) and against the team line (stripes). ratio = today's conversion ÷ own line, in % (null = cannot be judged).
   function judge(e) {
-    const a = A && A.people ? A.people[e.id] : null, n = Number(e.orders) || 0, q = (Number(e.queries) || 0) + (Number(e.cq) || 0);
+    // 🧹 campaign / community queries: only the REAL ones count (a wish to buy, an order, or given by hand) — the server sends today's count per person; before it arrives the page's own count is used
+    const rt = A && A.real && A.real.today ? (A.real.today[e.id] || { cq: 0, real: 0 }) : null, fq = Number(e.queries) || 0, cqAll = rt ? Number(rt.cq) || 0 : Number(e.cq) || 0, cqReal = rt ? Number(rt.real) || 0 : cqAll;
+    const a = A && A.people ? A.people[e.id] : null, n = Number(e.orders) || 0, q = fq + cqReal;
     const base = a ? (a.c5 != null ? a.c5 : a.c30) : null;
-    const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0, team: null, needT: 0, needTRs: 0, belowT: false };
+    const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0, team: null, needT: 0, needTRs: 0, belowT: false, fq: fq, cqReal: cqReal, cqOut: Math.max(0, cqAll - cqReal) };
     if (e.working === false) { o.why = 'off'; return o; }
     if (q < MINQ) { o.why = 'early'; return o; }
     if (base == null || !(base > 0)) { o.why = 'new'; return o; }
@@ -100,7 +102,7 @@
       + row('Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c20), '')
       + row('Best 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c20), '') + '</div></div><div>' + tbS + '</div></div>'
       + '<div style="opacity:.75">' + (o.q >= MINQ ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
-      + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
+      + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ' (' + o.fq + ' fresh + ' + o.cqReal + ' campaign' + (o.cqOut > 0 ? '; ' + o.cqOut + ' more campaign repl' + (o.cqOut === 1 ? 'y' : 'ies') + ' not counted: feedback / not now / only ok' : '') + ')' + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
       + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '')
       + ((sbt || sb5 || sb20) ? '<div style="opacity:.75">Best 3 collection' + (sbt ? ' · today (' + esc(sbt) + ')' : '') + (sb5 ? ' · 5 days (' + esc(sb5) + ')' : '') + (sb20 ? ' · 20 days (' + esc(sb20) + ')' : '') + '</div>' : '');
@@ -127,7 +129,7 @@
     // 🏅 owner (1 Dec 2026): ONE line in rank order — 1 first, then 2, 3 … (the same rank: more queries first); people without a rank yet (under MINQ queries) after them. 👀 on a chip = on the watch list.
     const ranked = list.slice().sort((x, y) => (x.rank && y.rank) ? ((x.rank - y.rank) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name))) : (x.rank ? -1 : y.rank ? 1 : sortFn(x, y)));
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
-    let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
+    let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0, outN = 0; list.forEach((o) => { tn += o.n; tq += o.q; outN += o.cqOut; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
     NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
@@ -149,7 +151,8 @@
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
-        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>')
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ the queries that count, %. A campaign or community reply counts only when the customer wants to buy, an order came, or it was given by hand (feedback taps, "not now", only "ok / yes", order status are left out). <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>'
+        + (outN > 0 || (A.real && A.real.pending > 0) ? '<div class="dw-k">' + (outN > 0 ? '🧹 Today ' + outN + ' campaign repl' + (outN === 1 ? 'y is' : 'ies are') + ' not counted as queries.' : '') + (A.real && A.real.pending > 0 ? ' Still reading ' + A.real.pending + ' older campaign replies — the lines of the last days settle in a few minutes.' : '') + '</div>' : ''))
       + '</div>');
   }
 
