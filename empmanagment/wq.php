@@ -315,7 +315,8 @@ function wq_qtype_set(PDO $pdo, array $q, array $d, int $setBy = 0, bool $auto =
  * While the customer keeps writing (24 h), wag_q_touch continues that moved row instead of opening a new query. From the business day in setting wq_back_skip_from
  * (default 2026-12-01; 'off' = old behaviour). Fresh (Meta ad / new) queries are not touched.
  */
-function wq_back_from(PDO $pdo): string { $d = trim((string)wq_get($pdo, 'wq_back_skip_from', '2026-12-01')); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : ''; }
+function wq_back_from(PDO $pdo): string { $d = trim((string)wq_get($pdo, 'wq_back_skip_from', '2026-11-01'));   // owner (1 Dec 2026): the last 20 / 5 days of Today vs own line must follow the same rule — the past days are done too (wq_back_days)
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : ''; }
 function wq_back_table(PDO $pdo): bool
 {
     static $ok = null; if ($ok !== null) return $ok;
@@ -323,12 +324,12 @@ function wq_back_table(PDO $pdo): bool
         emp_id INT NOT NULL DEFAULT 0, first_emp INT NOT NULL DEFAULT 0, type VARCHAR(12) NOT NULL DEFAULT '', moved_at DATETIME NULL, KEY k_phone (phone, id), KEY k_open (opened_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); return $ok = true; }
     catch (Throwable $e) { error_log('wq_back_table: ' . $e->getMessage()); return $ok = false; }
 }
-function wq_back_move(PDO $pdo, int $qid, string $type): bool
+function wq_back_move(PDO $pdo, int $qid, string $type, bool $any = false): bool
 {
     try {
         if (!in_array($type, ['campaign', 'community'], true)) return false; $from = wq_back_from($pdo); if ($from === '') return false;
         $q = wq_query_row($pdo, $qid); if (!$q) return false; $op = (string)$q['opened_at'];
-        if ($op < wq_dt(wq_day_start($pdo, $from)) || wq_ts($op) < wq_now() - 3 * 86400) return false;   // only new queries: an old one typed again by hand stays where it is
+        if ($op < wq_dt(wq_day_start($pdo, $from)) || (!$any && wq_ts($op) < wq_now() - 3 * 86400)) return false;   // only new queries: an old one typed again by hand stays where it is
         $m = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts < ? LIMIT 1"); $m->execute([(string)$q['phone'], wq_dt(wq_ts($op) - 180)]); if (!$m->fetchColumn()) return false;   // his first reply ever: a real query
         if (!wq_back_table($pdo)) return false;
         $pdo->prepare("INSERT IGNORE INTO wa_queries_back (id, phone, opened_at, last_in_at, src, again, emp_id, first_emp, type, moved_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
@@ -337,6 +338,37 @@ function wq_back_move(PDO $pdo, int $qid, string $type): bool
         $pdo->prepare("DELETE FROM wa_queries WHERE id = ?")->execute([$qid]);
         return true;
     } catch (Throwable $e) { error_log('wq_back_move: ' . $e->getMessage()); return false; }
+}
+/**
+ * 🔁 The PAST days (owner, 1 Dec 2026: "do it for the last 20 days, so the last 5 / 20 days of Today vs own line are accurate"): day by day, from the start day (or the
+ * WhatsApp Sales cut-over, or 30 days back — the latest of the three) up to yesterday, the came-back campaign / community queries of that day leave the ledger in one go,
+ * and the saved day rows (setting cp_d_<day>: Team performance, Today vs own line, Follow-up) are counted again. A few days per round of wq_tick, remembered in wq_meta.
+ */
+function wq_back_days(PDO $pdo, float $deadline): array
+{
+    $out = []; $from = wq_back_from($pdo); if ($from === '' || !wq_back_table($pdo)) return $out;
+    $today = wq_day_of($pdo, wq_now()); $cut = wq_cutover_date($pdo); $start = max($from, $cut !== '' ? $cut : $from, wq_day_add($today, -30));
+    $done = wq_meta_get($pdo, 'back_days_done', ''); if (substr($done, 0, 10) !== '' && strpos($done, '|') !== false) { [$st0, $d0] = explode('|', $done, 2); if ($st0 !== $start) $done = ''; else $done = $d0; } else $done = '';
+    $d = $done !== '' ? wq_day_add($done, 1) : $start;
+    if ($d >= $today) return $out;
+    if (!function_exists('cp_day_rows') && is_file(__DIR__ . '/ct_people.php')) { $GLOBALS['cp_funcs_only'] = true; try { require_once __DIR__ . '/ct_people.php'; } catch (Throwable $e) { } unset($GLOBALS['cp_funcs_only']); }
+    while ($d < $today && microtime(true) < $deadline) {
+        $a = wq_dt(wq_day_start($pdo, $d)); $b = wq_dt(wq_day_start($pdo, wq_day_add($d, 1)));
+        try {
+            $ins = $pdo->prepare("INSERT IGNORE INTO wa_queries_back (id, phone, opened_at, last_in_at, src, again, emp_id, first_emp, type, moved_at)
+                SELECT q.id, q.phone, q.opened_at, q.last_in_at, q.src, q.again, q.emp_id, q.first_emp, t.type, ? FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community')
+                WHERE q.opened_at >= ? AND q.opened_at < ? AND EXISTS (SELECT 1 FROM wa_messages bm WHERE bm.phone = q.phone AND bm.dir = 'in' AND bm.ts < DATE_SUB(q.opened_at, INTERVAL 180 SECOND))");
+            $ins->execute([wq_dt(), $a, $b]); $n = $ins->rowCount();
+            foreach (['wq_qtype', 'wq_qstat'] as $t) $pdo->prepare("DELETE FROM $t WHERE query_id IN (SELECT id FROM wa_queries_back WHERE opened_at >= ? AND opened_at < ?)")->execute([$a, $b]);
+            $pdo->prepare("DELETE q FROM wa_queries q JOIN wa_queries_back k ON k.id = q.id WHERE k.opened_at >= ? AND k.opened_at < ?")->execute([$a, $b]);
+            if (function_exists('cp_day_rows') && function_exists('ct_snapshot') && function_exists('setting_set')) { $r = (array)cp_day_rows($pdo, $d); if ($r) setting_set($pdo, 'cp_d_' . $d, json_encode(['at' => time(), 'rows' => $r])); }   // the day's saved rows, counted again
+            elseif (function_exists('setting_set')) setting_set($pdo, 'cp_d_' . $d, '');   // (no engine here: the next page that needs the day counts it again)
+            $out[$d] = $n; wq_meta_put($pdo, 'back_days_done', $start . '|' . $d);
+        } catch (Throwable $e) { error_log('wq_back_days ' . $d . ': ' . $e->getMessage()); $out[$d] = 'error'; break; }
+        $d = wq_day_add($d, 1);
+    }
+    if ($d >= $today && $out && function_exists('hrms_memo_drop')) { foreach (['dw_avg5_', 'dw_avg6_', 'dw_avg7_'] as $k) hrms_memo_drop($k . $today); }   // Today vs own line reads the new lines at once
+    return $out;
 }
 /** once per start day: the came-back campaign / community queries typed before this rule came in (from the start day) are moved out the same way */
 function wq_back_fill(PDO $pdo, float $deadline): int
@@ -1412,6 +1444,7 @@ function wq_tick(PDO $pdo, array $opt = []): array
             $r['noans'] = wq_noans_scan($pdo, $deadline);
             $bf = wq_backfill_chunk($pdo, $deadline, !empty($opt['light']) ? 20 : 100); $r['typed'] = $bf['typed']; $r['untyped_left'] = $bf['left'];
             if (microtime(true) < $deadline) $r['back_moved'] = wq_back_fill($pdo, $deadline);   // 🔁 once: today's came-back campaign / community queries leave the ledger
+            if (microtime(true) < $deadline) $r['back_days'] = wq_back_days($pdo, $deadline);   // 🔁 the past days (last 30, from the cut-over) the same way, a few days a round
             if (microtime(true) < $deadline) $r['reach_fix'] = wq_reach_fix($pdo, min($deadline, microtime(true) + 4));   // one-time: the last 4 days re-typed by the current rules (queries first, then the robot's orders). Here, also in the light round, and not with the heavy jobs below: those often use up the whole budget
             if (empty($opt['light'])) {
                 if (microtime(true) < $deadline) $r['orders'] = wq_ord_sync($pdo, $deadline);
