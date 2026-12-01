@@ -10,7 +10,8 @@
 <style>
   .po-wrap{display:flex; flex-direction:column; gap:14px;}
   .po-hero{display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px;}
-  .po-k{background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px; display:flex; gap:12px; align-items:center;}
+  .po-k{background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px; display:flex; gap:12px; align-items:center; cursor:pointer; text-align:left; width:auto; min-height:0; color:var(--text); font:inherit; transition:border-color .15s, box-shadow .15s;}
+  .po-k:hover{border-color:#94a3b8;} .po-k.on{border-color:#111827; box-shadow:0 0 0 2px #111827 inset;} .po-k .go{margin-left:auto; font-size:12px; color:var(--muted); font-weight:700;}
   .po-k .ic{width:42px; height:42px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;}
   .po-k small{display:block; color:var(--muted); font-size:12px; font-weight:600;} .po-k b{font-size:21px; letter-spacing:-.3px;} .po-k em{display:block; font-style:normal; font-size:11.5px; color:var(--muted);}
   .ic.t{background:#eef2ff;} .ic.g{background:#e7f7ee;} .ic.o{background:#fff4e0;} .ic.r{background:#fdecec;} .ic.b{background:#f1f5f9;}
@@ -61,9 +62,15 @@
         <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
         <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
       </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
+        <button class="po-pill" id="cmpBtn">⬆ Compare with my sheet</button>
+        <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
+      </div>
+      <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
       <div class="po-bar2">
         <input type="search" id="q" placeholder="🔍 Search a name, department, bank…" autocomplete="off">
-        <button class="po-pill on" data-f="all">All</button><button class="po-pill" data-f="pending">Pending</button><button class="po-pill" data-f="in_bank">⏳ In bank</button><button class="po-pill" data-f="paid">✓ Paid</button><button class="po-pill" data-f="nobank">✗ No bank</button>
+        <button class="po-pill on" data-f="all">All</button><button class="po-pill" data-f="left">Left to pay</button><button class="po-pill" data-f="pending">Pending</button><button class="po-pill" data-f="in_bank">⏳ In bank</button><button class="po-pill" data-f="paid">✓ Paid</button><button class="po-pill" data-f="nobank">✗ No bank</button>
       </div>
       <div class="po-list" id="list"><div class="po-row"><span></span><span>Loading…</span></div></div>
       <details class="po-out" id="outBox" style="display:none;"><summary id="outSum"></summary><div class="po-list" id="outList"></div></details>
@@ -93,10 +100,12 @@
   const selTotal = () => D.rows.filter((r) => sel.has(r.pkey)).reduce((a, r) => a + val(r), 0);
   function draw() {
     const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), w = K === 'salary' ? 'salary' : 'fixed expenses', left = Math.max(0, D.budget - D.budget_used);
-    $('cards').innerHTML = '<div class="po-k"><div class="ic t">🧾</div><div><small>Total ' + w + ' · ' + esc(mName) + '</small><b>' + inr(D.total) + '</b><em>' + D.n + (K === 'salary' ? ' people on salary' : ' payments') + '</em></div></div>'
-      + '<div class="po-k"><div class="ic g">✅</div><div><small>Paid</small><b style="color:#0f7a41">' + inr(D.paid) + '</b><em>' + D.n_paid + ' of ' + D.n + ' done</em></div></div>'
-      + '<div class="po-k"><div class="ic o">⏳</div><div><small>Left to pay</small><b style="color:#b45309">' + inr(D.left) + '</b><em>' + (D.in_bank ? inr(D.in_bank) + ' waiting in the bank' : 'nothing in the bank') + '</em></div></div>'
-      + '<div class="po-k"><div class="ic r">🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div></div>'
+    const kc = (f, ic, inner) => '<button type="button" class="po-k' + (F === f ? ' on' : '') + '" data-f="' + f + '" title="Click to see who"><div class="ic ' + ic + '">' + inner + '</button>';
+    const nLeft = D.rows.filter((r) => r.status === 'pending' || r.status === 'in_bank').length;
+    $('cards').innerHTML = kc('all', 't', '🧾</div><div><small>Total ' + w + ' · ' + esc(mName) + '</small><b>' + inr(D.total) + '</b><em>' + D.n + (K === 'salary' ? ' people on salary' : ' payments') + '</em></div><span class="go">See all ›</span>')
+      + kc('paid', 'g', '✅</div><div><small>Paid</small><b style="color:#0f7a41">' + inr(D.paid) + '</b><em>' + D.n_paid + ' of ' + D.n + ' done</em></div><span class="go">Who ›</span>')
+      + kc('left', 'o', '⏳</div><div><small>Left to pay</small><b style="color:#b45309">' + inr(D.left) + '</b><em>' + nLeft + ' people' + (D.in_bank ? ' · ' + inr(D.in_bank) + ' in the bank' : '') + '</em></div><span class="go">Who ›</span>')
+      + kc('nobank', 'r', '🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div><span class="go">Who ›</span>')
       + (D.admin ? '<div class="po-k"><div class="ic b">💼</div><div><small>Today\'s budget left</small><b>' + inr(left) + '</b><em>of ' + inr(D.budget) + ' set for today</em></div></div>' : '');
     const pp = D.total > 0 ? D.paid * 100 / D.total : 0, pb = D.total > 0 ? D.in_bank * 100 / D.total : 0;
     $('progT').textContent = mName + ' ' + w; $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
@@ -113,9 +122,11 @@
   function rows() {
     const q = $('q').value.trim().toLowerCase();
     const list = D.rows.filter((r) => r.status !== 'out' && (!G || (r.group || 'Other') === G)
-      && (F === 'all' || (F === 'nobank' ? !r.bank : r.status === F))
+      && (F === 'all' || (F === 'nobank' ? !r.bank : F === 'left' ? (r.status === 'pending' || r.status === 'in_bank') : r.status === F))
       && (!q || (r.name + ' ' + r.group + ' ' + (r.bank ? r.bank.bank + ' ' + r.bank.ifsc : '')).toLowerCase().includes(q)));
-    const head = '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
+    const lab = { all: 'Everyone', paid: '✅ Paid', left: '⏳ Left to pay', pending: 'Pending', in_bank: '⏳ In the bank file', nobank: '🏦 Bank details missing' }[F] || '';
+    const head = '<div class="po-row" style="background:#111827;color:#fff;font-weight:700;font-size:13px"><span></span><span>' + lab + ' · ' + list.length + ' people · ' + inr(list.reduce((a, r) => a + r.pay_amount, 0)) + (G ? ' · ' + esc(G) : '') + '</span><span></span><span></span><span>' + (F !== 'all' || G ? '<a href="#" data-f="all" style="color:#cbd5e1;font-size:12px">show everyone</a>' : '') + '</span></div>'
+      + '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
     $('list').innerHTML = head + (list.map((r) => {
       const st = r.status, can = D.admin && st === 'pending' && r.bank, tick = D.admin && (can || st === 'in_bank');
       const det = K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
@@ -136,7 +147,7 @@
   document.addEventListener('input', (e) => { const a = e.target.closest('[data-amt]'); if (a) { amt[a.dataset.amt] = Number(a.value) || 0; selDraw(); } });
   document.addEventListener('click', async (e) => {
     const k = e.target.closest('[data-kind]'); if (k) { K = k.dataset.kind; load(); return; }
-    const f = e.target.closest('[data-f]'); if (f) { F = f.dataset.f; draw(); return; }
+    const f = e.target.closest('[data-f]'); if (f) { if (f.tagName === 'A') { e.preventDefault(); G = ''; $('q').value = ''; } F = f.dataset.f; draw(); if (f.classList.contains('po-k')) $('list').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     const g = e.target.closest('[data-g]'); if (g) { G = G === g.dataset.g ? '' : g.dataset.g; draw(); return; }
     const a = e.target.closest('[data-ask]'); if (a) { e.preventDefault(); const r = D.rows.find((x) => x.pkey === a.dataset.ask);
       try { const x = await api.post('po.link', { pkey: r.pkey, name: r.name }); const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'bank_details.html?t=' + x.token;
@@ -161,7 +172,62 @@
     const utr = prompt('The bank paid ' + ids.length + ' people. UTR / reference (optional):', ''); if (utr === null) return;
     try { const r = await api.post('po.mark', { month: D.month, kind: K, pkeys: ids, status: 'paid', utr }); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
   };
-  $('monthPick').addEventListener('change', load);
+  // ---------- ⬇ Export / ⬆ compare with the office's own salary sheet (read only in this browser, never sent to the server) ----------
+  const loadXLSX = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('Could not load the Excel reader. Check the internet.')); document.head.appendChild(sc); });
+  const mLabel = () => new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  $('exBtn').onclick = async () => {
+    try { await loadXLSX(); } catch (x) { say(x.message, 'error'); return; }
+    const head = K === 'salary' ? ['Name', 'Code', 'Department', 'Monthly salary', 'Paid days', 'Penalty', 'Extra pay', 'Amount to pay', 'Bank', 'IFSC', 'Status', 'Paid on', 'UTR', 'Note'] : ['Name', 'Group', 'Amount to pay', 'Bank', 'IFSC', 'Status', 'Paid on', 'UTR'];
+    const body = D.rows.map((r) => K === 'salary'
+      ? [r.name, r.code || '', r.group, r.monthly || 0, r.pay_days || 0, r.penalty || 0, r.extra || 0, Math.round(r.pay_amount), r.bank ? (r.bank.bank + ' ' + r.bank.end).trim() : 'missing', r.bank ? r.bank.ifsc : '', r.status === 'out' ? 'not counted' : r.status, r.paid_on || '', r.utr || '', r.out || '']
+      : [r.name, r.group, Math.round(r.pay_amount), r.bank ? (r.bank.bank + ' ' + r.bank.end).trim() : 'missing', r.bank ? r.bank.ifsc : '', r.status, r.paid_on || '', r.utr || '']);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head].concat(body)), K === 'salary' ? 'Salary' : 'Expenses');
+    XLSX.writeFile(wb, (K === 'salary' ? 'salary_' : 'expenses_') + $('monthPick').value + '.xlsx');
+  };
+  $('cmpBtn').onclick = () => $('cmpFile').click();
+  const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0aff ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const numOf = (v) => { const s2 = String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''); return s2 === '' || isNaN(Number(s2)) ? null : Number(s2); };
+  let SH = null;      // the sheet read: {head, rows}
+  $('cmpFile').onchange = async () => {
+    const f = $('cmpFile').files[0]; $('cmpFile').value = ''; if (!f) return;
+    try { await loadXLSX(); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }); const ws = wb.Sheets[wb.SheetNames[0]]; const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      let hi = aoa.findIndex((r) => r.filter((c) => String(c).trim() !== '').length >= 2); if (hi < 0) throw new Error('The sheet looks empty.');
+      SH = { file: f.name, head: aoa[hi].map((h, i) => String(h).trim() || ('Column ' + (i + 1))), rows: aoa.slice(hi + 1).filter((r) => r.some((c) => String(c).trim() !== '')) };
+      const find = (rx) => SH.head.findIndex((h) => rx.test(h));
+      SH.cName = Math.max(0, find(/name|naam|નામ|employee/i)); SH.cCode = find(/code|emp\s*id|id/i);
+      let ca = find(/net|final|payable|to pay|amount|total/i); if (ca < 0) ca = find(/salary|pagar|પગાર/i); SH.cAmt = ca < 0 ? SH.head.length - 1 : ca;
+      cmpDraw();
+    } catch (x) { say(x.message || 'Could not read the sheet.', 'error'); }
+  };
+  function cmpDraw() {
+    if (!SH) return; const opt = (sel) => SH.head.map((h, i) => '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(h) + '</option>').join('');
+    const hr = D.rows.filter((r) => r.status !== 'out'), used = new Set(), out = [];
+    const byCode = {}, byName = {}; hr.forEach((r) => { if (r.code) byCode[nk(r.code)] = r; byName[nk(r.name)] = r; });
+    SH.rows.forEach((row) => {
+      const nm = String(row[SH.cName] || '').trim(), amt = numOf(row[SH.cAmt]); if (!nm) return;
+      let r = SH.cCode >= 0 && row[SH.cCode] !== '' ? byCode[nk(row[SH.cCode])] : null;
+      if (!r) r = byName[nk(nm)];
+      if (!r) { const t = nk(nm).split(' '); const c = hr.filter((h) => !used.has(h.pkey) && t.every((w) => nk(h.name).split(' ').some((y) => y.startsWith(w)))); if (c.length === 1) r = c[0]; }
+      if (r && used.has(r.pkey)) r = null;
+      if (r) { used.add(r.pkey); out.push({ name: r.name, sheetName: nm, h: Math.round(r.pay_amount), m: amt }); } else out.push({ name: nm, sheetName: nm, h: null, m: amt });
+    });
+    hr.forEach((r) => { if (!used.has(r.pkey)) out.push({ name: r.name, h: Math.round(r.pay_amount), m: null }); });
+    out.forEach((o) => { o.t = o.h != null && o.m != null ? (Math.abs(o.h - o.m) < 1 ? 'same' : 'diff') : o.h != null ? 'hrms' : 'mine'; o.d = (o.h || 0) - (o.m || 0); });
+    const ord = { diff: 0, mine: 1, hrms: 2, same: 3 }; out.sort((a, b) => ord[a.t] - ord[b.t] || Math.abs(b.d) - Math.abs(a.d));
+    const cnt = (t) => out.filter((o) => o.t === t).length, sum = (k) => out.reduce((a, o) => a + (o[k] || 0), 0);
+    const lab = { same: ['✓ Same', '#0f7a41', '#e7f7ee'], diff: ['≠ Different', '#b42318', '#fdecec'], hrms: ['Only in HRMS', '#8a5300', '#fff4e0'], mine: ['Only in my sheet', '#8a5300', '#fff4e0'] };
+    $('cmpBox').style.display = '';
+    $('cmpBox').innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><b>⬆ ' + esc(SH.file) + ' vs HRMS · ' + esc(mLabel()) + '</b><span><button class="po-pill" id="cmpDl">⬇ Download this comparison</button> <button class="po-pill" id="cmpX">Close</button></span></div>'
+      + '<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;margin:10px 0">Name column <select id="cN">' + opt(SH.cName) + '</select> Amount column <select id="cA">' + opt(SH.cAmt) + '</select> Code column <select id="cC"><option value="-1">— none —</option>' + opt(SH.cCode) + '</select></div>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">' + ['same', 'diff', 'hrms', 'mine'].map((t) => '<div style="background:' + lab[t][2] + ';color:' + lab[t][1] + ';border-radius:10px;padding:8px 10px;font-weight:700">' + lab[t][0] + ' <span style="font-size:18px">' + cnt(t) + '</span></div>').join('') + '</div>'
+      + '<div style="font-size:12.5px;color:var(--muted);margin:8px 0">Total · HRMS <b>' + inr(sum('h')) + '</b> · My sheet <b>' + inr(sum('m')) + '</b> · Difference <b>' + inr(sum('h') - sum('m')) + '</b></div>'
+      + '<div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>HRMS</th><th>My sheet</th><th>Difference</th><th>Result</th></tr></thead><tbody>' + out.map((o) => '<tr><td>' + esc(o.name) + (o.sheetName && nk(o.sheetName) !== nk(o.name) ? '<div style="font-size:11px;color:var(--muted)">sheet: ' + esc(o.sheetName) + '</div>' : '') + '</td><td>' + (o.h == null ? '—' : inr(o.h)) + '</td><td>' + (o.m == null ? '—' : inr(o.m)) + '</td><td style="font-weight:700">' + (o.t === 'diff' ? (o.d > 0 ? '+' : '−') + inr(Math.abs(o.d)) : '—') + '</td><td style="color:' + lab[o.t][1] + ';font-weight:700">' + lab[o.t][0] + '</td></tr>').join('') + '</tbody></table></div>';
+    $('cN').onchange = () => { SH.cName = +$('cN').value; cmpDraw(); }; $('cA').onchange = () => { SH.cAmt = +$('cA').value; cmpDraw(); }; $('cC').onchange = () => { SH.cCode = +$('cC').value; cmpDraw(); };
+    $('cmpX').onclick = () => { $('cmpBox').style.display = 'none'; SH = null; };
+    $('cmpDl').onclick = () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Name', 'HRMS', 'My sheet', 'Difference', 'Result']].concat(out.map((o) => [o.name, o.h == null ? '' : o.h, o.m == null ? '' : o.m, o.t === 'diff' ? o.d : '', lab[o.t][0]]))), 'Comparison'); XLSX.writeFile(wb, 'salary_comparison_' + $('monthPick').value + '.xlsx'); };
+    $('cmpBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  $('monthPick').addEventListener('change', () => { load(); $('cmpBox').style.display = 'none'; SH = null; });
   load();
 </script>
 </body>
