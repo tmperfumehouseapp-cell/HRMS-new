@@ -980,7 +980,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 <script src="assets/js/layout.js?v=36"></script>
 <script src="assets/js/must3.js?v=8"></script>
 <script src="assets/js/side_chat.js?v=2"></script>
-<script src="assets/js/ml_slab.js?v=261120c"></script>
+<script src="assets/js/ml_slab.js?v=0112a"></script>
 <script src="assets/js/addon_view.js?v=2"></script>
 <script src="assets/js/wmo_edit.js?v=1"></script>
 <script src="assets/js/order_source.js?v=4" defer></script>
@@ -3030,14 +3030,14 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   // The chart for this order's day and salesman (📅 special days from Commission Rules applied).
   const mlDay = (o) => ML_CHART && MLSLAB.forDay ? MLSLAB.forDay(ML_CHART, o.biz_date || '', o.employee_id) : ML_CHART;
   let CM_OFFERS = [], CM_WIN = 110;
-  api.get('ml_slab.get').then((d) => { ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (allOrders.length) try { renderPage(); summaryRefresh(); } catch (e) {} }).catch(() => {});
+  api.get('ml_slab.get').then((d) => { if (d && d.offer_min_from && window.MLSLAB && MLSLAB.setMinFrom) MLSLAB.setMinFrom(d.offer_min_from); ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (allOrders.length) try { renderPage(); summaryRefresh(); } catch (e) {} }).catch(() => {});
   function mlInfo(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
     const key = (o.store_key || o.source || '') + ':' + o.id;
     const ex = commValid() && COMM.res.ord ? COMM.res.ord[key] : null;      // [₹, note, rule kind] from the Commission page
     const pre = MLSLAB.isPre(o.financial_status);
     const r = m && m.total && ML_CHART ? (MLSLAB.offerCom(CM_OFFERS, CM_WIN, ML_CHART, { ml: m.total, extra: m.extra, day: o.biz_date || '', amt: Number(o.total || 0), pre, code: o.code || '' }) || MLSLAB.orderCom(MLSLAB.preview(ML_CHART), { ml: m.total, day: o.biz_date || '', emp: o.employee_id, amt: Number(o.total || 0), pre, code: o.code || '' }, null)) : null;   // daily target not known here: no bonus / cut (the Commission page has it)
-    let x = m && m.total && ML_CHART ? MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre) : null;   // extra ML by price
+    let x = m && m.total && ML_CHART ? MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre, o.biz_date || '') : null;   // extra ML by price
     // Campaign orders (Type = Campaign on Order Allocation): the campaign price is the set price → no extra ML counted.
     if (x && orderTagType(o.tags) === 'campaign') x = Object.assign({}, x, { extra: 0, value: 0, campaign: true });
     return { m, r, ex, x };
@@ -3087,7 +3087,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const o = allOrders[i]; if (!o) return;
     const ML_CHART = mlDay(o);      // this order's day + salesman (📅 special days)
     const { m, r, ex, x } = mlInfo(o);
-    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status);
+    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status) && !(MLSLAB.minFrom && String(o.biz_date || '').slice(0, 10) >= MLSLAB.minFrom());   // 💳 no prepaid add-back from the offer_min_from day (30 Nov 2026)
     const line = (n, t) => `<div style="display:flex; gap:10px; padding:7px 0; border-bottom:1px solid #f1f3f6; font-size:13.5px; line-height:1.5;"><b style="flex:none; width:22px; height:22px; border-radius:50%; background:#6d28d9; color:#fff; font-size:11.5px; display:flex; align-items:center; justify-content:center; margin-top:1px;">${n}</b><div>${t}</div></div>`;
     let h = `<div style="font-size:13px; color:var(--muted); margin-bottom:8px;">${esEsc(o.order_name)} · ${esEsc(o.salesman || '—')} · ${fmtMoney(amt, 'INR')} · ${esEsc(o.financial_status || '—')}${o.code ? ' · code ' + esEsc(o.code) : ' · <b style="color:#b91c1c;">no code</b>'}</div>`;
     let n = 1;
