@@ -37,11 +37,11 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         try { if (!function_exists('lh_people') && is_file(__DIR__ . '/leader_helper.php')) require_once __DIR__ . '/leader_helper.php'; if (function_exists('lh_people')) foreach (lh_people($pdo) as $hp) $why[(int)$hp['id']] = $why[(int)$hp['id']] ?? 'Leaders Helper — paid by the helper payout'; } catch (Throwable $x) { }
         $rules = function_exists('salary_rules_load') ? salary_rules_load($pdo) : [];
         foreach ($pdo->query("SELECT e.*, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND e.monthly_salary > 0 ORDER BY e.full_name")->fetchAll() as $e) {
-            $net = 0.0; $earned = 0.0; $pen = 0.0; $dp = 0;
-            try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); $earned = (float)($r['earned'] ?? 0); $pen = (float)($r['penalty_total'] ?? 0); $dp = (float)($r['pay_days'] ?? 0); } } catch (Throwable $x) { }
+            $net = 0.0; $earned = 0.0; $pen = 0.0; $dp = 0; $ext = 0.0;
+            try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); $earned = (float)($r['earned'] ?? 0); $pen = (float)($r['penalty_total'] ?? 0); $dp = (float)($r['pay_days'] ?? 0); $ext = (float)($r['extra_total'] ?? 0); } } catch (Throwable $x) { }
             $id = (int)$e['employee_id'];
             $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => round($net, 2), 'phone' => (string)($e['mobile'] ?? ''),
-                'monthly' => (float)$e['monthly_salary'], 'earned' => round($earned, 2), 'penalty' => round($pen, 2), 'pay_days' => $dp, 'out' => $why[$id] ?? ''];
+                'monthly' => (float)$e['monthly_salary'], 'earned' => round($earned, 2), 'penalty' => round($pen, 2), 'pay_days' => $dp, 'extra' => round($ext, 2), 'code' => (string)($e['employee_code'] ?? ''), 'out' => $why[$id] ?? ''];
         }
     } else {
         $j = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true);
