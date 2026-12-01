@@ -2752,6 +2752,23 @@ function hrms_memo(string $key, int $ttl, callable $fn)
     if (mt_rand(1, 400) === 1) foreach ((array)@glob(dirname($f) . '/hrms_memo_*') as $g) if ($now - (int)@filemtime($g) > 2400) @unlink($g);
     $mem[$key] = [time(), $v]; return $v;
 }
+/** 🛡 Is the server busy right now (1-minute load above $per × the CPU cores, at least 6)? Owner, 1 Dec 2026 23:55: "HRMS is not working" — two 7-day counts over the WhatsApp
+ *  messages ran 6 minutes each and started again and again while the load was 47 on 8 cores. A heavy count that already has a stored answer asks this first and, while the
+ *  server is busy, gives the stored answer instead of starting another long scan. Costs no database call. ($load / $cores are given only by the test.) */
+function hrms_busy(float $per = 2.0, ?array $load = null, ?int $cores = null): bool
+{
+    static $r = null; $own = $load === null && $cores === null && $per === 2.0; if ($own && $r !== null) return $r;
+    $v = false;
+    try {
+        if ($load === null) $load = function_exists('sys_getloadavg') ? @sys_getloadavg() : null;
+        if (is_array($load) && isset($load[0])) {
+            if ($cores === null) { $c = @file_get_contents('/proc/cpuinfo'); $cores = $c !== false ? (int)preg_match_all('/^processor\s*:/m', (string)$c) : 0; }
+            $v = (float)$load[0] > max(6.0, $per * max(1, (int)$cores));
+        }
+    } catch (Throwable $e) { $v = false; }
+    if ($own) $r = $v;
+    return $v;
+}
 /** Throws one shared hrms_memo() answer away, so the next request counts it afresh (used when something just changed what it holds). */
 function hrms_memo_drop(string $key): void
 {
