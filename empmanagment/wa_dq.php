@@ -284,7 +284,8 @@ function wa_msg_rank_run(PDO $pdo, int $days, int $maxAge, bool $orders, string 
 /** The usual RANGE of the hourly delivery rate over the last 7 days (each date+hour with 300+ messages, receipts given 2 hours): p25 / p50 / p75. Judging "good" or "low" against a range, not one number. Remembered for 10 min. */
 function wa_dq_range(PDO $pdo): array
 {
-    try { $hit = json_decode((string)setting_get($pdo, 'wa_dq_range', ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 3600) return $hit;   // 10 min -> 1 h (30 Nov 20:25: the 7-day count ran longer than its 90 s lock and piled up)
+    try { $hit = json_decode((string)setting_get($pdo, 'wa_dq_range', ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 10800) return $hit;   // 1 h -> 3 h (1 Dec 23:55: the 7-day count ran 6 minutes on a loaded server, again every hour)
+        if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 86400 && function_exists('hrms_busy') && hrms_busy()) return $hit;   // 🛡 the server is busy: the last copy (up to a day old) instead of another long count
         if (is_array($hit) && (int)setting_get($pdo, 'wa_dq_range_lock', '0') > time() - 900) return $hit;   // another request is already recounting: use the last copy (seven copies at once were freezing the database)
         setting_set($pdo, 'wa_dq_range_lock', (string)time()); } catch (Throwable $e) { }
     $o = ['t' => time(), 'p25' => 0.0, 'p50' => 0.0, 'p75' => 0.0, 'n' => 0];
@@ -459,7 +460,7 @@ function wa_dq_hours(PDO $pdo, int $maxAge = 900): array
 }
 function wa_dq_precompute(PDO $pdo): void
 {
-    try { if ((int)setting_get($pdo, 'wa_dq_pre_at', '0') > time() - 120) return; setting_set($pdo, 'wa_dq_pre_at', (string)time()); wa_dq_hours($pdo, 120); if ((int)setting_get($pdo, 'wa_dq_rank_at', '0') <= time() - 1200) { setting_set($pdo, 'wa_dq_rank_at', (string)time()); $want = json_decode((string)setting_get($pdo, 'wa_rank_want', ''), true); if (is_array($want) && count($want) === 2) { setting_set($pdo, 'wa_rank_want', ''); wa_msg_rank($pdo, (int)$want[0], 1200, true, (string)$want[1]); } else { $n = (int)setting_get($pdo, 'wa_dq_pre_n', '0'); setting_set($pdo, 'wa_dq_pre_n', (string)($n + 1)); wa_msg_rank($pdo, [14, 7, 14, 30][$n % 4], 1200, true); } }   /* the heavy message ranking: one window every 20 minutes (was every 2) */ wa_meta_spend_cached($pdo, true); } catch (Throwable $e) { }
+    try { if ((int)setting_get($pdo, 'wa_dq_pre_at', '0') > time() - 120) return; setting_set($pdo, 'wa_dq_pre_at', (string)time()); wa_dq_hours($pdo, (function_exists('hrms_busy') && hrms_busy()) ? 900 : 120); /* 🛡 busy server: the background refresh waits (a copy up to 15 minutes old, the same age a page accepts) */ if ((int)setting_get($pdo, 'wa_dq_rank_at', '0') <= time() - 1200) { setting_set($pdo, 'wa_dq_rank_at', (string)time()); $want = json_decode((string)setting_get($pdo, 'wa_rank_want', ''), true); if (is_array($want) && count($want) === 2) { setting_set($pdo, 'wa_rank_want', ''); wa_msg_rank($pdo, (int)$want[0], 1200, true, (string)$want[1]); } else { $n = (int)setting_get($pdo, 'wa_dq_pre_n', '0'); setting_set($pdo, 'wa_dq_pre_n', (string)($n + 1)); wa_msg_rank($pdo, [14, 7, 14, 30][$n % 4], 1200, true); } }   /* the heavy message ranking: one window every 20 minutes (was every 2) */ wa_meta_spend_cached($pdo, true); } catch (Throwable $e) { }
 }
 function wa_dq_hours_build(PDO $pdo): array
 {
@@ -477,7 +478,7 @@ function wa_dq_hours_build(PDO $pdo): array
     /* owner 21 Nov 2026: the purple U = ALL utility follow-ups, Module A (the utility twin sent inside a campaign) + Module B */
     try { $q = $pdo->prepare("SELECT HOUR(i.sent_at) AS h, COUNT(*) AS n, SUM(m.status IN ('delivered', 'read')) AS d FROM wa_camp_items i LEFT JOIN wa_messages m ON m.wamid = i.wamid AND i.wamid <> '' WHERE i.variant = 'U' AND i.status = 'sent' AND i.sent_at >= ? AND i.sent_at < ? GROUP BY HOUR(i.sent_at)"); $q->execute([$from, $to]); foreach ($q->fetchAll() as $x) { $h = (int)$x['h']; $o['ru_today'][$h] = [(int)($o['ru_today'][$h][0] ?? 0) + (int)$x['n'], (int)($o['ru_today'][$h][1] ?? 0) + (int)$x['d']]; } } catch (Throwable $e) { }
     $__old = function () use ($run, $from) { return $run(date('Y-m-d H:i:s', time() - 7 * 86400), $from); };
-    $__wk = function_exists('hrms_memo') ? (array)hrms_memo('wa_dq_week_old:' . $from, 900, $__old) : $__old();
+    $__wk = function_exists('hrms_memo') ? (array)hrms_memo('wa_dq_week_old:' . $from, 3600, $__old)   /* 15 min -> 1 h (1 Dec: the days before today hardly change; this 7-day read ran 5 minutes on a loaded server) */ : $__old();
     $o['week'] = []; foreach ([$__wk, (strtotime($from) <= time() ? $o['today'] : [])] as $__part) foreach ($__part as $h => $x) { $h = (int)$h; $o['week'][$h] = [($o['week'][$h][0] ?? 0) + (int)$x[0], ($o['week'][$h][1] ?? 0) + (int)$x[1], ($o['week'][$h][2] ?? 0) + (int)$x[2]]; }
     return $o;
 }
