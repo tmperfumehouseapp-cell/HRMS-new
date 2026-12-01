@@ -34,10 +34,10 @@ ok(!wql_build([1 => ['n' => 5, 'q' => 20, 'off' => 0], 2 => ['n' => 2, 'q' => 20
 // the live state: switch, query mode, sales executives only, campaign queries counted
 $GLOBALS['ROWS'] = []; for ($e = 1; $e <= 40; $e++) $GLOBALS['ROWS'][$e] = ['n' => 41 - $e, 'q' => 60, 'cq' => 40, 'off' => 0];
 $GLOBALS['ROWS'][99] = ['n' => 90, 'q' => 60, 'cq' => 40, 'off' => 0];      // a Sales Head with many orders: not in the ladder
-$GLOBALS['EXEC'] = range(1, 40); $GLOBALS['MODE'] = 'om'; $GLOBALS['SET'] = [];
-ok(!wql_state($pdo, true)['active'] && wql_wait($pdo, 25) === 0 && wql_block_msg($pdo, 25, 5) === '', 'switched off (the default): nobody waits');
-$GLOBALS['SET']['wq_ladder'] = '1'; $S = wql_state($pdo, true);
-ok($S['active'] && $S['ranked'] === 40 && !isset($S['rank'][99]), 'switched on in Open market: it runs, for sales executives only');
+$GLOBALS['EXEC'] = range(1, 40); $GLOBALS['MODE'] = 'om'; $GLOBALS['SET'] = ['wq_ladder' => '0'];
+ok(!wql_state($pdo, true)['active'] && wql_wait($pdo, 25) === 0 && wql_block_msg($pdo, 25, 5) === '', 'the emergency setting 0 stops it: nobody waits');
+$GLOBALS['SET'] = []; $S = wql_state($pdo, true);
+ok($S['active'] && $S['ranked'] === 40 && !isset($S['rank'][99]), 'no setting at all (the normal case): it runs in Open market, for sales executives only'); ok(wql_setting_on($pdo), 'it is on by itself: there is no on / off button');
 ok($S['rank'][1] === 1 && wql_wait($pdo, 1) === 0 && wql_wait($pdo, 15) === 60 && wql_wait($pdo, 25) === 120 && wql_wait($pdo, 35) === 180 && wql_wait($pdo, 99) === 0 && wql_wait($pdo, 0) === 0, 'each person\'s wait by his number; a head or an admin never waits');
 ok(wql_block_msg($pdo, 5, 2) === '' && wql_block_msg($pdo, 15, 59) !== '' && wql_block_msg($pdo, 15, 60) === '' && wql_block_msg($pdo, 25, 100) !== '' && wql_block_msg($pdo, 25, 120) === '' && wql_block_msg($pdo, 35, 179) !== '' && wql_block_msg($pdo, 35, 180) === '', 'a chat opens for 11–20 after 60 s, for 21–30 after 120 s, for the rest after 180 s');
 $m = wql_block_msg($pdo, 15, 20); ok(strpos($m, 'number 15') !== false && strpos($m, 'in 40 s') !== false, 'the words say his number and the seconds left');

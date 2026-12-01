@@ -7,7 +7,7 @@
  *   • A person who has under 10 queries today has no rank yet: he takes as before (no wait), so he can reach 10.
  *   • Admins, heads and helpers are never held back. Chats given by hand, taken over or grabbed after a late reply are not touched.
  *   • While the ladder runs, the Fair-share first-chance wait is not applied (the ladder decides who goes first).
- * Switch: setting wq_ladder = 1 (off until an Admin turns it on in 🚦 Today vs own line). Loaded only where it is used (Requests list, taking a chat, dw.board). PHP 7.4 safe.
+ * Always on (owner, 1 Dec: no on / off button). The setting wq_ladder = 0 stops it in an emergency. Loaded only where it is used (Requests list, taking a chat, dw.board). PHP 7.4 safe.
  */
 if (!function_exists('wql_build')) {
 
@@ -26,7 +26,7 @@ function wql_build(array $rows, int $minQ = 10, float $minTeam = 8.0, float $sha
     foreach ($ids as $e) { $v = (string)$rk[$e]; if ($v !== $last) { $r++; $last = $v; } $o['rank'][$e] = $r; $o['wait'][$e] = $r <= 10 ? 0 : ($r <= 20 ? 60 : ($r <= 30 ? 120 : 180)); }
     $o['active'] = true; return $o;
 }
-function wql_setting_on(PDO $pdo): bool { try { return (string)setting_get($pdo, 'wq_ladder', '0') === '1'; } catch (Throwable $e) { return false; } }
+function wql_setting_on(PDO $pdo): bool { try { return (string)setting_get($pdo, 'wq_ladder', '1') !== '0'; } catch (Throwable $e) { return false; } }      // on unless the setting says 0
 /** The ladder of this moment (kept 60 seconds for everybody). */
 function wql_state(PDO $pdo, bool $fresh = false): array
 {

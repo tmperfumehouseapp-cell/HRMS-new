@@ -3,7 +3,6 @@
  * 🚦 DOWN WATCH — Sales → Live → Queries: one small chip per salesperson, TODAY's conversion against his OWN last 5 working days (owner, 1 Dec).
  * Loaded by api.php only for  dw.*  actions (keep this file in the SAME folder as api.php).
  *
- *   dw.ladder_set  POST {on: 0|1}   Admin / HR → the 🪜 rank ladder on or off (wq_ladder.php)
  *   dw.board  GET  ?date=YYYY-MM-DD   (whoever may open the Queries page)
  *     → { day, today, window: [from, to], days, team: { c5, c20, c30, s5, s20 }, best: { c20, ids20, c5, ids5, s20, sids20, s5, sids5 }, people: { id: { … } }, watch_n }
  *       conversion here = ALL orders ÷ the queries that count, in %: every fresh query + the campaign / community queries that are REAL
@@ -241,14 +240,6 @@ function dw_watch(array $people, int $n = 20, int $minDays = 10): array
 
 if (!empty($GLOBALS['dw_funcs_only'])) return;   // loaded by wq_ladder.php only for the functions above: stop here (the actions below — and the closing "Unknown action" — are for dw.* calls only)
 $__dw = (string)($action ?? '');
-if ($__dw === 'dw.ladder_set') {   // 🪜 Rank ladder on / off — Admin / HR only (it decides who may take a new query first)
-    $auth = require_auth();
-    if (!((function_exists('convo_is_admin') && convo_is_admin($auth)) || in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Only Admin / HR can switch the rank ladder.'], 403);
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
-    $in = function_exists('json_input') ? (array)json_input() : []; $on = !empty($in['on']) ? '1' : '0';
-    setting_set($pdo, 'wq_ladder', $on); if (function_exists('hrms_memo_drop')) { try { hrms_memo_drop('wql_state'); } catch (Throwable $e) { } }
-    json_response(['ok' => true, 'on' => $on === '1']);
-}
 if ($__dw === 'dw.board') {
     $auth = require_auth();
     if (!(function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Not allowed.'], 403);
@@ -279,8 +270,7 @@ if ($__dw === 'dw.board') {
     // 🪜 Rank ladder: is it switched on, is it running right now, and why not (shown in the strip's header)
     $lad = null; try { if (!function_exists('wql_state') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
         if (function_exists('wql_state')) { $ls = wql_state($pdo); $tiers = [0, 0, 0, 0]; foreach ((array)$ls['wait'] as $w) $tiers[min(3, (int)((int)$w / 60))]++;
-            $lad = ['on' => wql_setting_on($pdo), 'active' => !empty($ls['active']), 'why' => (string)$ls['why'], 'ranked' => (int)$ls['ranked'], 'working' => (int)$ls['working'], 'tiers' => $tiers, 'mode' => function_exists('wa_query_mode') ? wa_query_mode($pdo) : '',
-                'can_set' => (function_exists('convo_is_admin') && convo_is_admin($auth)) || in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true)]; } } catch (Throwable $e) { $lad = null; }
+            $lad = ['on' => wql_setting_on($pdo), 'active' => !empty($ls['active']), 'why' => (string)$ls['why'], 'ranked' => (int)$ls['ranked'], 'working' => (int)$ls['working'], 'tiers' => $tiers, 'mode' => function_exists('wa_query_mode') ? wa_query_mode($pdo) : '']; } } catch (Throwable $e) { $lad = null; }
     json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
         'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending], 'ladder' => $lad]);      // 🧹 today's campaign queries per person: all of them and the ones that count; pending = older ones not read yet
 }
