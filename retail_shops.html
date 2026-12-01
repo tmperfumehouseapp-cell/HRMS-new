@@ -459,6 +459,17 @@
   .rt-card.s-missed{border-color:#fca5a5; border-left-color:#dc2626; background:#fef2f2;} .rt-card.s-missed .vt{color:#b91c1c;}
   .rt-card.s-today{border-left-color:#f59e0b;} .rt-card.s-next{border-left-color:#d1d5db;}
   .rt-card.pri{box-shadow:0 0 0 2px #fbbf24 inset;}
+  /* 🏢 office loop: orange = carried forward to today · red = owes more than the due limit · 🔥 must visit (orders often, visited twice a cycle) */
+  .rt-card.s-carry{border-color:#fdba74; border-left-color:#ea580c; background:#fff7ed;} .rt-card.s-carry .vt{color:#c2410c;}
+  .rt-card.red{border-color:#fca5a5; border-left-color:#dc2626; background:#fef2f2;}
+  .rt-card.s-carry.red{background:linear-gradient(90deg,#fff7ed 0,#fff7ed 60%,#fef2f2 100%); border-left-color:#ea580c;}
+  .rt-card.s-missed{border-color:#d1d5db; border-left-color:#9ca3af; background:#f9fafb;}
+  .rt-card .tg{display:inline-block; border-radius:6px; padding:0 6px; font-size:10.5px; font-weight:800; margin:4px 4px 0 0;}
+  .rt-card .tg.must{background:#7c2d12; color:#fff;} .rt-card .tg.car{background:#ea580c; color:#fff;} .rt-card .tg.sec{background:#fde68a; color:#78350f;} .rt-card .tg.red{background:#dc2626; color:#fff;}
+  .rt-card.nodrag{cursor:pointer;}
+  .rt-office{display:flex; align-items:center; gap:6px; background:#111827; color:#fff; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:700;} .rt-office small{opacity:.7; font-weight:600;}
+  .rt-moved{background:#fff7ed; border:1px dashed #fdba74; color:#9a3412; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:600;}
+  .rt-ch .mp{display:inline-block; margin-top:5px; font-size:11.5px; font-weight:700; color:#1d4ed8; text-decoration:none;}
   .rt-drop{height:4px; border-radius:4px; background:#2563eb; margin:-2px 0;}
   .rt-empty{text-align:center; background:#fff; border-radius:20px; padding:36px 20px; color:var(--muted); max-width:640px;} .rt-empty b{display:block; color:var(--ink); font-size:18px; margin-bottom:6px;}
   .rt-acts{display:flex; flex-direction:column; gap:8px;} .rt-acts .btn{width:100%;}
@@ -883,7 +894,7 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="btn secondary" id="rtMakeBtn" style="width:auto;">⚙ Make routes again</button></div>
         </div>
         <div class="rt-kp" id="rtKp"></div>
-        <div class="rt-leg"><span><i style="background:#16a34a"></i>Visited</span><span><i style="background:#8b5cf6"></i>Visited, display pending</span><span><i style="background:#dc2626"></i>Day passed, not visited</span><span><i style="background:#f59e0b"></i>Today</span><span><i style="background:#fff;border-color:#d1d5db"></i>Coming</span><span>⭐ = top priority (visited first)</span><span style="background:#dc2626;color:#fff;border-radius:6px;padding:0 6px;font-weight:700;">missing</span><span>= a perfume of the shop's list is not on its display</span></div>
+        <div class="rt-leg" id="rtLeg"><span><i style="background:#16a34a"></i>Visited</span><span><i style="background:#ea580c"></i>Carried forward (its day passed, not visited → today)</span><span><i style="background:#dc2626"></i>Owes more than <b id="rtLegDue">₹2,100</b></span><span><i style="background:#8b5cf6"></i>Visited, display pending</span><span><i style="background:#fff;border-color:#d1d5db"></i>Coming</span><span style="background:#7c2d12;color:#fff;border-radius:6px;padding:0 6px;font-weight:700;">🔥 Must visit</span><span>= orders often: visited twice a cycle</span><span>⭐ = visited first</span><span>🏢 = every day starts and ends at the office</span><span style="background:#dc2626;color:#fff;border-radius:6px;padding:0 6px;font-weight:700;">missing</span><span>= a perfume of its list is not on the display</span></div>
         <div id="rtBoard"><div class="rt-empty">Loading…</div></div>
       </div>
 
@@ -901,10 +912,19 @@
 <div class="modal-overlay" id="rtMakeModal">
   <div class="modal" style="max-width:460px;">
     <h3 id="rtMakeTitle">Make the routes</h3>
-    <div class="sub" style="margin-bottom:12px;">Every active shop of the city is put on one route, area by area (nearest area next, nearest shop next). One route a day; after the last day it starts again with route 1.</div>
+    <div class="sub" style="margin-bottom:12px;">Every active shop of the city is put on one route. Each day is one side of the city seen from the office, area by area, walked as one loop: office → nearest shop → … → back to the office. After the last day it starts again with route 1.</div>
     <label>How many days (routes)</label><input type="number" id="rtDays" min="1" max="31" value="10">
     <label style="margin-top:10px;">First day</label><input type="date" id="rtStart">
     <label style="display:flex; gap:8px; align-items:center; margin-top:12px; text-transform:none; letter-spacing:0; font-weight:600;"><input type="checkbox" id="rtKeep" checked style="width:16px; height:16px; min-height:0;"> Keep ⭐ priority and display flags</label>
+    <div style="border-top:1px solid var(--line); margin-top:14px; padding-top:12px;">
+      <b style="font-size:13.5px;">🏢 Office (every day starts and ends here)</b>
+      <div class="sub" id="rtOffNow" style="margin:2px 0 6px;"></div>
+      <label>Office pin: Google Maps link or "lat, lng"</label><input type="text" id="rtOffLink" placeholder="Paste the Google Maps link of the office">
+      <label style="margin-top:8px;">Office name</label><input type="text" id="rtOffName" placeholder="Office · Gaurav Path, Pal">
+      <div style="display:flex; gap:10px; margin-top:8px;"><div style="flex:1"><label>Red when due is above ₹</label><input type="number" id="rtDue" min="0" step="100" value="2100"></div><div style="flex:1"><label>🔥 Must visit: orders in 90 days ≥</label><input type="number" id="rtMust" min="0" max="100" value="3"></div></div>
+      <div class="sub" style="margin-top:6px;">Must visit 0 = off. A must-visit shop is visited twice a cycle (its day + half a cycle later).</div>
+      <button type="button" class="btn secondary" id="rtSetSave" style="width:auto; margin-top:8px;">Save these only (keep the routes)</button>
+    </div>
     <div id="rtMakeWarn" class="sub" style="margin-top:10px; color:#b45309;"></div>
     <div class="actions" style="flex-wrap:wrap;">
       <button type="button" class="btn secondary" id="rtClear" style="width:auto; margin-right:auto; color:#b91c1c;">Remove routes</button>
@@ -2169,19 +2189,21 @@
     catch (err) { if (my === rt.seq) rtEl('rtBoard').innerHTML = `<div class="rt-empty"><b>Could not load the routes</b>${esc(err.message)}</div>`; }
   }
   function rtFacts(x, long) {
-    const f = [];
+    const f = [], redTag = x.high_due && x.status !== 'done' && x.status !== 'disp' && !long;   // the red "Due ₹…" tag already says it
     if (x.orders) f.push(`<span class="o" title="Orders in these 10 days">🧾 ${x.orders} · ${inr(x.order_amt)}</span>`);
     if (x.paid > 0.5) f.push(`<span class="pd" title="Money received in these 10 days">₹ ${inr(x.paid)} in</span>`);
-    if (x.balance > 0.5) f.push(`<span class="due" title="Outstanding">${inr(x.balance)} due</span>`);
+    if (x.balance > 0.5 && !redTag) f.push(`<span class="due" title="Outstanding">${inr(x.balance)} due</span>`);
     if (x.disp_pcs) f.push(`<span title="Pieces on the display">🧴 ${x.disp_pcs}</span>`);
     if (x.disp_todo > 0 || x.disp_flag) f.push(`<span class="dp" title="Display still to give / set">display ${x.disp_todo > 0 ? x.disp_todo + ' pcs ' : ''}pending</span>`);
     if (x.missing && x.missing.length) f.push(`<span class="mi" title="${esc(x.missing.join(', '))}">❗ ${x.missing.length} missing</span>`);
     return f.length ? `<div class="fx">${f.join('')}</div>` + (long && x.missing && x.missing.length ? `<div class="rt-mi"><b>Missing from the display:</b> ${esc(x.missing.join(', '))}</div>` : '') : '';
   }
   function rtCard(x) {
-    const vt = x.visited_at ? `✓ ${esc(rtTime(x.visited_at))}${x.visited_by ? ' · ' + esc(x.visited_by) : ''}${x.early ? ' (on ' + esc(fmtDS(x.early)) + ')' : ''}` : (x.status === 'missed' ? '✕ Not visited' : (x.status === 'today' ? 'To visit today' : ''));
-    return `<div class="rt-card s-${x.status}${x.priority ? ' pri' : ''}" draggable="true" data-sid="${x.shop_id}"><button type="button" class="star${x.priority ? ' on' : ''}" data-rt="star" title="Top priority">⭐</button>
-      <div class="nm"><span class="n">${x.pos}.</span>${esc(x.name)}</div><div class="ar">${esc([x.area, x.owner].filter(Boolean).join(' · ') || '—')}</div>${rtFacts(x)}${vt ? `<div class="vt">${vt}</div>` : ''}</div>`;
+    const vis = x.status === 'done' || x.status === 'disp', red = x.high_due && !vis, extra = x.kind !== 'route';
+    const vt = x.visited_at ? `✓ ${esc(rtTime(x.visited_at))}${x.visited_by ? ' · ' + esc(x.visited_by) : ''}${x.early ? ' (on ' + esc(fmtDS(x.early)) + ')' : ''}` : (x.status === 'carry' ? `⏩ Was due ${esc(fmtDS(x.due_date))} (Day ${x.route_day}) · ${x.late_days} day${x.late_days === 1 ? '' : 's'} late` : (x.status === 'missed' ? (x.kind === 'second' ? '2nd visit not done' : '✕ Not visited') : (x.status === 'today' ? 'To visit today' : '')));
+    const tags = (x.must ? `<span class="tg must" title="${x.must_orders} orders in the last 90 days">🔥 Must visit</span>` : '') + (x.kind === 'second' ? '<span class="tg sec">2nd visit</span>' : '') + (x.status === 'carry' ? '<span class="tg car">Carried</span>' : '') + (red ? `<span class="tg red">Due ${inr(x.balance)}</span>` : '');
+    return `<div class="rt-card s-${x.status}${red ? ' red' : ''}${x.priority ? ' pri' : ''}${extra ? ' nodrag' : ''}" draggable="${extra ? 'false' : 'true'}" data-sid="${x.shop_id}" data-kind="${x.kind || 'route'}">${extra ? '' : `<button type="button" class="star${x.priority ? ' on' : ''}" data-rt="star" title="Top priority">⭐</button>`}
+      <div class="nm"><span class="n">${x.pos}.</span>${esc(x.name)}</div><div class="ar">${esc([x.area, x.owner].filter(Boolean).join(' · ') || '—')}</div>${tags ? `<div>${tags}</div>` : ''}${rtFacts(x)}${vt ? `<div class="vt">${vt}</div>` : ''}</div>`;
   }
   function rtDraw() {
     const d = rt.data; if (!d) return;
@@ -2197,18 +2219,21 @@
     rtEl('rtRange').textContent = `${city} · ${fmtDS(d.cycle_from)} – ${fmtDS(d.cycle_to)}`;
     rtEl('rtSub').textContent = `Cycle ${d.cycle} · ${d.days_n} days · started ${fmtDS(d.start_date)}${d.today_cycle ? ' · this cycle' : (d.cycle_from > d.today ? ' · coming' : ' · past')}`;
     const t = d.totals;
-    rtEl('rtKp').innerHTML = [['Shops', t.shops], ['Visited', t.visited + ' / ' + t.shops], ['Not visited (day passed)', t.missed], ['New orders', t.orders + ' · ' + inr(t.order_amt)], ['Money received', inr(t.paid)], ['Outstanding', inr(t.balance)]]
+    rtEl('rtLegDue').textContent = inr(d.due_limit || 2100);
+    rtEl('rtKp').innerHTML = [['Shops', t.shops], ['Visited', t.visited + ' / ' + t.shops], ['⏩ Carried to today', t.carried || 0], ['🔴 Due above ' + inr(d.due_limit || 2100), t.red || 0], ['🔥 Must visit', t.must || 0], ['New orders', t.orders + ' · ' + inr(t.order_amt)], ['Outstanding', inr(t.balance)]]
       .map(k => `<div><b>${k[1]}</b>${k[0]}</div>`).join('');
-    rtEl('rtBoard').innerHTML = `<div class="rt-board">${d.days.map(day => {
+    const off = d.office;
+    rtEl('rtBoard').innerHTML = (off && !off.exact ? `<div class="sub" style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:8px 10px;margin-bottom:8px;color:#92400e;">🏢 The office pin is approximate (Gaurav Path, Pal). Open <b>⚙ Make routes again</b> and paste the exact Google Maps link of the office for exact routes.</div>` : '') + `<div class="rt-board">${d.days.map(day => {
       const s = day.sum, pct = s.shops ? Math.round(s.visited * 100 / s.shops) : 0;
       return `<div class="rt-col${day.is_today ? ' today' : ''}" data-route="${day.route_no}"><div class="rt-ch"><div class="d">Day ${day.route_no}<small>${esc(rtDay(day.date))}${day.is_today ? ' · today' : ''}</small></div>
         <div class="s">${s.shops} shop${s.shops === 1 ? '' : 's'} · ${s.visited} visited${s.missed ? ` · <b style="color:#b91c1c">${s.missed} missed</b>` : ''}${s.disp ? ` · ${s.disp} display` : ''}${s.missing ? ` · <b style="color:#dc2626">${s.missing} missing</b>` : ''}</div>
-        <div class="s">${s.orders ? `🧾 ${inr(s.order_amt)} · ` : ''}${s.balance > 0.5 ? `${inr(s.balance)} due` : 'no dues'}</div><div class="bar"><i style="width:${pct}%"></i></div></div>
-        <div class="rt-cards">${day.cards.map(rtCard).join('') || '<div class="sub" style="text-align:center; padding:12px;">Drop shops here</div>'}</div></div>`;
+        <div class="s">${s.orders ? `🧾 ${inr(s.order_amt)} · ` : ''}${s.balance > 0.5 ? `${inr(s.balance)} due` : 'no dues'}${s.carried ? ` · <b style="color:#c2410c">${s.carried} carried</b>` : ''}${s.second ? ` · 🔥 ${s.second} 2nd` : ''}</div>
+        ${day.km ? `<div class="s">🚗 about ${day.km} km loop${day.map_url ? `<br><a class="mp" href="${esc(day.map_url)}" target="_blank" rel="noopener">🗺 Open the day's route</a>` : ''}</div>` : ''}<div class="bar"><i style="width:${pct}%"></i></div></div>
+        <div class="rt-cards">${off ? `<div class="rt-office">🏢 Start · ${esc(off.name)}</div>` : ''}${(day.moved || []).length ? `<div class="rt-moved" title="${esc(day.moved.map(m => m.name).join(', '))}">⏩ ${day.moved.length} not visited → moved to today</div>` : ''}${day.cards.map(rtCard).join('') || '<div class="sub" style="text-align:center; padding:12px;">Drop shops here</div>'}${off && day.cards.length ? `<div class="rt-office">🏢 Back to the office</div>` : ''}</div></div>`;
     }).join('')}</div>`;
     if (rt.c === 0) { const col = rtEl('rtBoard').querySelector('.rt-col.today'); if (col && col.offsetLeft > 600) col.parentElement.scrollLeft = col.offsetLeft - 280; }   /* yesterday stays in sight (its red cards) */
   }
-  const rtFind = (sid) => { for (const day of (rt.data ? rt.data.days : [])) for (const x of day.cards) if (x.shop_id === sid) return { x, day }; return null; };
+  const rtFind = (sid, route, kind) => { let any = null; for (const day of (rt.data ? rt.data.days : [])) for (const x of day.cards) if (x.shop_id === sid) { if ((!route || day.route_no === route) && (!kind || (x.kind || 'route') === kind)) return { x, day }; if (!any && (x.kind || 'route') === 'route') any = { x, day }; } return any; };
   async function rtCall(action, body, msg) {
     if (rt.busy) return; rt.busy = true;
     try { const d = await api.post(action, Object.assign({ c: rt.c }, body)); rt.data = d; rtDraw(); if (msg !== false) showAlert(msg || d.message); return d; }
@@ -2231,12 +2256,12 @@
   rtBoardEl.addEventListener('drop', async (e) => {
     const col = e.target.closest('.rt-col'); if (!col || !rt.drag) return; e.preventDefault();
     const list = col.querySelector('.rt-cards'), { i } = rtIndexAt(list, e.clientY), sid = rt.drag; rt.drag = 0; rtClearMark();
-    const f = rtFind(sid), route = Number(col.dataset.route); if (!f) return;
+    const f = rtFind(sid, 0, 'route'), route = Number(col.dataset.route); if (!f) return;
     const nm = f.x.name; await rtCall('retail.route_move', { shop_id: sid, route_no: route, index: i }, route === f.day.route_no ? nm + ' moved.' : `${nm} → Day ${route}.`);
   });
   rtBoardEl.addEventListener('click', async (e) => {
     if (e.target.closest('[data-rt="make"]')) { rtOpenMake(); return; }
-    const c = e.target.closest('.rt-card'); if (!c) return; const sid = Number(c.dataset.sid), f = rtFind(sid); if (!f) return;
+    const c = e.target.closest('.rt-card'); if (!c) return; const sid = Number(c.dataset.sid), col = c.closest('.rt-col'), f = rtFind(sid, col ? Number(col.dataset.route) : 0, c.dataset.kind); if (!f) return;
     if (e.target.closest('[data-rt="star"]')) { await rtCall('retail.route_flag', { shop_id: sid, priority: f.x.priority ? 0 : 1 }, f.x.priority ? f.x.name + ' is no longer on top.' : '⭐ ' + f.x.name + ' is visited first now.'); return; }
     rtOpenCard(f);
   });
@@ -2263,6 +2288,8 @@
   function rtOpenMake() {
     const d = rt.data || {}; rtEl('rtMakeTitle').textContent = (d.has_route ? 'Make the routes again · ' : 'Make the routes · ') + (d.city || '');
     rtEl('rtStart').value = d.tomorrow || todayStr(); rtEl('rtDays').value = d.days_n || 10; rtEl('rtClear').style.display = d.has_route ? '' : 'none';
+    const o = d.office; rtEl('rtOffNow').textContent = o ? `Now: ${o.name} (${Number(o.lat).toFixed(5)}, ${Number(o.lng).toFixed(5)})${o.exact ? '' : ' — approximate, paste the exact pin'}` : 'No office set for this city: days start at the edge of the city.';
+    rtEl('rtOffLink').value = ''; rtEl('rtOffName').value = o && o.exact ? o.name : (o ? o.name.replace(/\s*\(approx\. pin\)\s*$/, '') : ''); rtEl('rtDue').value = d.due_limit != null ? d.due_limit : 2100; rtEl('rtMust').value = d.must_orders != null ? d.must_orders : 3;
     rtEl('rtMakeWarn').textContent = d.has_route ? 'The shops are shared out again from the start (moves you made by hand are lost). Visits already done stay.' : '';
     modalScrollY = window.scrollY; rtEl('rtMakeModal').classList.add('open');
   }
@@ -2270,7 +2297,9 @@
   rtEl('rtMakeBtn').addEventListener('click', rtOpenMake);
   rtEl('rtMakeClose').addEventListener('click', rtCloseMake);
   rtEl('rtMakeModal').addEventListener('click', (e) => { if (e.target === rtEl('rtMakeModal')) rtCloseMake(); });
-  rtEl('rtMakeGo').addEventListener('click', async () => { const b = rtEl('rtMakeGo'); b.disabled = true; rt.c = 0; const d = await rtCall('retail.route_make', { days: Number(rtEl('rtDays').value) || 10, start_date: rtEl('rtStart').value, keep_priority: rtEl('rtKeep').checked ? 1 : 0 }); b.disabled = false; if (d) rtCloseMake(); });
+  const rtSettings = () => { const b = { office_name: rtEl('rtOffName').value.trim(), due_limit: Number(rtEl('rtDue').value) || 0, must_orders: Number(rtEl('rtMust').value) || 0 }; const l = rtEl('rtOffLink').value.trim(); if (l) b.office_link = l; return b; };
+  rtEl('rtSetSave').addEventListener('click', async () => { const d = await rtCall('retail.route_settings', rtSettings(), 'Saved: office, due limit and must visit.'); if (d) rtCloseMake(); });
+  rtEl('rtMakeGo').addEventListener('click', async () => { const b = rtEl('rtMakeGo'); b.disabled = true; rt.c = 0; const st = await rtCall('retail.route_settings', rtSettings(), false); if (!st) { b.disabled = false; return; } const d = await rtCall('retail.route_make', { days: Number(rtEl('rtDays').value) || 10, start_date: rtEl('rtStart').value, keep_priority: rtEl('rtKeep').checked ? 1 : 0 }); b.disabled = false; if (d) rtCloseMake(); });
   rtEl('rtClear').addEventListener('click', async () => { if (!confirm('Remove all the routes of ' + ((rt.data || {}).city || 'this city') + '?')) return; rtCloseMake(); rt.c = 0; await rtCall('retail.route_clear', {}); });
   rtEl('rtPrev').addEventListener('click', () => { rt.c--; rtLoad(); });
   rtEl('rtNext').addEventListener('click', () => { rt.c++; rtLoad(); });
