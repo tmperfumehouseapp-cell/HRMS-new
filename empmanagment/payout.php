@@ -31,12 +31,18 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         // ✅ owner 1 Dec: the month of each person comes from TOTAL BUDGETING (salary + every commission + leader / helper − penalties), so both totals are the same
         $tb = json_decode((string)setting_get($pdo, 'po_tb_' . $month, ''), true);
         if (is_array($tb) && !empty($tb['people'])) {
-            $info = []; foreach ($pdo->query("SELECT e.employee_id, e.mobile, e.employee_code, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll() as $e) $info[(int)$e['employee_id']] = $e;
-            foreach ((array)$tb['people'] as $p) { $id = (int)($p['id'] ?? 0); if ($id <= 0) continue; $e = $info[$id] ?? [];
+            $info = []; foreach ($pdo->query("SELECT e.employee_id, e.full_name, e.status, e.designation, e.mobile, e.employee_code, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll() as $e) $info[(int)$e['employee_id']] = $e;
+            $seen = [];
+            foreach ((array)$tb['people'] as $p) { $id = (int)($p['id'] ?? 0); if ($id <= 0) continue; $e = $info[$id] ?? []; $seen[$id] = 1;
                 $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)($p['name'] ?? ''), 'group' => (string)(($e['department_name'] ?? '') ?: ($p['dept'] ?? '')), 'amount' => max(0, round((float)($p['total'] ?? 0), 2)), 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
-                    'tb' => ['sal' => (float)($p['sal'] ?? 0), 'comm' => (float)($p['comm'] ?? 0), 'store' => (float)($p['store'] ?? 0), 'retail' => (float)($p['retail'] ?? 0), 'lead' => (float)($p['lead'] ?? 0), 'pen' => (float)($p['pen'] ?? 0)], 'out' => ''];
+                    'tb' => ['sal' => (float)($p['sal'] ?? 0), 'comm' => (float)($p['comm'] ?? 0), 'store' => (float)($p['store'] ?? 0), 'retail' => (float)($p['retail'] ?? 0), 'lead' => (float)($p['lead'] ?? 0), 'pen' => (float)($p['pen'] ?? 0)], 'out' => '',
+                    'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))];
             }
-            usort($rows, fn($a, $b) => strcasecmp($a['name'], $b['name']));
+            // owner 1 Dec: EVERY employee is in the list (₹0 when the month pays them nothing)
+            foreach ($info as $id => $e) { if (isset($seen[$id]) || (string)$e['status'] === 'ex') continue;
+                $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => 0.0, 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
+                    'tb' => ['sal' => 0, 'comm' => 0, 'store' => 0, 'retail' => 0, 'lead' => 0, 'pen' => 0], 'out' => '', 'zero' => 1, 'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))]; }
+            usort($rows, fn($a, $b) => [$a['rank'], strcasecmp($a['group'], $b['group']), strcasecmp($a['name'], $b['name'])] <=> [$b['rank'], 0, 0]);
             return $rows;
         }
         // the same people Total Budgeting pays a salary: NOT the leaders (paid by the leader commission), the Leaders Helper people (paid by their own payout)
@@ -47,19 +53,31 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         foreach ((array)($cfg['people'] ?? []) as $eid => $pp) if (is_array($pp) && !empty($pp['np'])) $why[(int)$eid] = $why[(int)$eid] ?? 'Set "no pay" in Total Budgeting';
         try { if (!function_exists('lh_people') && is_file(__DIR__ . '/leader_helper.php')) require_once __DIR__ . '/leader_helper.php'; if (function_exists('lh_people')) foreach (lh_people($pdo) as $hp) $why[(int)$hp['id']] = $why[(int)$hp['id']] ?? 'Leaders Helper — paid by the helper payout'; } catch (Throwable $x) { }
         $rules = function_exists('salary_rules_load') ? salary_rules_load($pdo) : [];
-        foreach ($pdo->query("SELECT e.*, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND e.monthly_salary > 0 ORDER BY e.full_name")->fetchAll() as $e) {
+        foreach ($pdo->query("SELECT e.*, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' ORDER BY e.full_name")->fetchAll() as $e) {
+            if ((float)$e['monthly_salary'] <= 0) { $rows[] = ['pkey' => 'e:' . (int)$e['employee_id'], 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => 0.0, 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''), 'out' => '', 'zero' => 1, 'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))]; continue; }
             $net = 0.0; $earned = 0.0; $pen = 0.0; $dp = 0; $ext = 0.0;
             try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); $earned = (float)($r['earned'] ?? 0); $pen = (float)($r['penalty_total'] ?? 0); $dp = (float)($r['pay_days'] ?? 0); $ext = (float)($r['extra_total'] ?? 0); } } catch (Throwable $x) { }
             $id = (int)$e['employee_id'];
             $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => round($net, 2), 'phone' => (string)($e['mobile'] ?? ''),
-                'monthly' => (float)$e['monthly_salary'], 'earned' => round($earned, 2), 'penalty' => round($pen, 2), 'pay_days' => $dp, 'extra' => round($ext, 2), 'code' => (string)($e['employee_code'] ?? ''), 'out' => $why[$id] ?? ''];
+                'monthly' => (float)$e['monthly_salary'], 'earned' => round($earned, 2), 'penalty' => round($pen, 2), 'pay_days' => $dp, 'extra' => round($ext, 2), 'code' => (string)($e['employee_code'] ?? ''), 'out' => $why[$id] ?? '', 'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))];
         }
+        usort($rows, fn($a, $b) => [$a['rank'], strcasecmp($a['group'], $b['group']), strcasecmp($a['name'], $b['name'])] <=> [$b['rank'], 0, 0]);
     } else {
         $j = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true);
         foreach ((array)($j['expenses'] ?? []) as $x) { $nm = trim((string)($x['name'] ?? '')); if ($nm === '') continue;
             $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $nm, 'group' => 'Fixed expense', 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
     }
     return $rows;
+}
+/** 🔢 the order of the list: top of the company first (CEO, director, GM, managers, heads, leaders …), then by department and name. Lower = higher up. */
+function po_rank(string $desig, string $dept): int
+{
+    $t = mb_strtolower($desig . ' ' . $dept);
+    $L = ['/\b(ceo|founder|owner|chairman|managing director|\bmd\b)/' => 1, '/\bdirector\b/' => 2, '/general manager|\bgm\b/' => 3, '/\bcoo\b|\bcfo\b|\bcto\b|vice president|\bvp\b/' => 4,
+          '/hr manager|\bhr\b.*(head|manager)|human resource/' => 5, '/\bmanager\b/' => 6, '/\bhead\b/' => 7, '/accountant|accounts/' => 8, '/\blead(er)?\b|supervisor|team lead|incharge|in-charge/' => 9,
+          '/senior|\bsr\b/' => 10, '/executive|associate|coordinator/' => 12, '/intern|trainee|helper|peon|office boy/' => 15];
+    foreach ($L as $rx => $n) if (preg_match($rx, $t)) return $n;
+    return 13;
 }
 function po_csv_cell(string $v): string { $v = str_replace('"', '""', $v); if (preg_match('/^[=+\-@]/', $v)) $v = "'" . $v; return '"' . $v . '"'; }
 
