@@ -31,8 +31,10 @@ jobs:
           cat > /tmp/spend_today.php <<'PHP'
           <?php
           require $argv[1] . "empmanagment/config.php";
+          date_default_timezone_set('Asia/Kolkata');      // the HRMS saves every time in India time (api.php does the same); the server clock is Berlin
           $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
           try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 60000"); } catch (Throwable $e) { }
+          try { $d->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
           $set = function ($k, $def = '') use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } };
           // the sales day: starts at the day-start time (10:00, or the date-specific / weekday time of Day timing)
           $now = time(); $day = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $st = '10:00';
