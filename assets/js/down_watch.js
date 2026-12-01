@@ -22,6 +22,7 @@
     q: { lab: 'Query', ico: '🆕', n: (e) => Number(e.qo) || 0, q: (e) => Number(e.queries) || 0, s: (e) => Number(e.qsales) || 0, on: 'query order', qn: 'fresh quer', qw: 'query orders ÷ fresh queries' },
     c: { lab: 'Campaign', ico: '📣', n: (e) => Number(e.co) || 0, q: (e) => Number(e.cq) || 0, s: (e) => Number(e.csales) || 0, on: 'campaign order', qn: 'campaign / community quer', qw: 'campaign + community orders ÷ campaign + community queries' },
   };
+  const mq = () => (MODE === 'q' ? 5 : MINQ);      // 🆕 Query: a % from 5 fresh queries today (owner, 1 Dec 2026: ~8 fresh queries a person a day, 10 left most chips grey)
   const pm = (a) => (!a ? null : MODE === 'a' ? a : ((a.m && a.m[MODE]) || null));      // a person's past figures for the open view
   const TM = () => (!A ? {} : MODE === 'a' ? (A.team || {}) : ((A.team_m || {})[MODE] || {}));
   const BS = () => (!A ? {} : MODE === 'a' ? (A.best || {}) : ((A.best_m || {})[MODE] || {}));
@@ -63,7 +64,7 @@
     const base = a ? (a.c5 != null ? a.c5 : a.c30) : null;
     const o = { e: e, a: a, a0: a0, s: D.s(e), n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0, team: null, needT: 0, needTRs: 0, belowT: false };
     if (e.working === false) { o.why = 'off'; return o; }
-    if (q < MINQ) { o.why = 'early'; return o; }
+    if (q < mq()) { o.why = 'early'; return o; }
     if (base == null || !(base > 0)) { o.why = 'new'; return o; }
     o.ratio = Math.round(o.today / base * 100);
     o.need = Math.max(0, Math.ceil(base * q / 100 - 1e-9) - n);      // orders still missing to stand on his own line with the queries he has now
@@ -77,9 +78,9 @@
 
   function chip(o) {
     const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
-    const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
+    const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + mq() + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
     // third line: orders still needed today — first to the own line, then (A) to today's TEAM AVERAGE; ✓ = already there. The collection and the 5-day team line are in the tap detail.
-    const gA = (NOW.team != null && NOW.team > 0 && o.q >= MINQ && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
+    const gA = (NOW.team != null && NOW.team > 0 && o.q >= mq() && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
     const third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : [o.ratio != null ? (o.need > 0 ? '+' + o.need : '✓') : '', gA == null ? '' : 'A' + (gA > 0 ? '+' + gA : '✓')].filter(Boolean).join(' · ') || '&nbsp;';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + esc(nick(o.e.name)) + '</b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
@@ -96,8 +97,8 @@
     const ids = (l, one) => (Array.isArray(l) && l.length ? l : (one ? [one] : [])).map(nm).filter(Boolean).join(', '), b3t = NOW.bestNames.join(', '), b35 = ids(bs.ids5, bs.id5), b37 = ids(bs.ids7, bs.id7), b320 = ids(bs.ids20, bs.id20);      // the names of the best 3 (an older server answer names one)
     const row = (l, x, y, w, z, cls) => '<div class="' + cls + '">' + l + '</div><div class="' + cls + '">' + x + '</div><div class="' + cls + '">' + y + '</div><div class="' + cls + '">' + w + '</div><div class="' + cls + '">' + z + '</div>';
     // (+2) beside a figure = the orders still needed TODAY, from the queries held now, to stand on that figure; (✓) = already there
-    const gap = (v) => (v == null || !(v > 0) || o.q < MINQ ? 0 : Math.max(0, Math.ceil(v * o.q / 100 - 1e-9) - o.n));
-    const nd = (v) => (v == null || !(v > 0) || o.q < MINQ ? '' : ' <span class="dw-nd">(' + (gap(v) > 0 ? '+' + gap(v) : '✓') + ')</span>');
+    const gap = (v) => (v == null || !(v > 0) || o.q < mq() ? 0 : Math.max(0, Math.ceil(v * o.q / 100 - 1e-9) - o.n));
+    const nd = (v) => (v == null || !(v > 0) || o.q < mq() ? '' : ' <span class="dw-nd">(' + (gap(v) > 0 ? '+' + gap(v) : '✓') + ')</span>');
     const cell = (v) => pc(v) + nd(v), tk = (a && a.ticket) || 2400, gT = gap(NOW.team);
     // 💰 the same table for collection (₹ a day): today's rupees against the own, the team's and the best 3's day; (+7.8k) = rupees still to collect today to reach that figure
     const k1 = (n) => { n = Number(n) || 0; return n >= 100000 ? (n / 100000).toFixed(1) + 'L' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n)); };
@@ -112,12 +113,12 @@
       + row(esc(nick(e.name)), pc(o.today), cell(a ? a.c5 : null), cell(a ? a.c7 : null), cell(own20), 'dw-me')
       + row('🥇 Top 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c7), cell(bs.c20), '')
       + row('👥 Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c7), cell(tm.c20), '') + '</div></div><div>' + tbS + '</div></div>'
-      + '<div style="opacity:.75">' + (o.q >= MINQ ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
+      + '<div style="opacity:.75">' + (o.q >= mq() ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
       + '<div style="opacity:.75">Today: ' + o.n + ' ' + D.on + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' ' + D.qn + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
       + ((b3t || b35 || b37 || b320) ? '<div style="opacity:.75">Top 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b37 ? ' · 7 days (' + esc(b37) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '')
       + ((sbt || sb5 || sb7 || sb20) ? '<div style="opacity:.75">Top 3 collection' + (sbt ? ' · today (' + esc(sbt) + ')' : '') + (sb5 ? ' · 5 days (' + esc(sb5) + ')' : '') + (sb7 ? ' · 7 days (' + esc(sb7) + ')' : '') + (sb20 ? ' · 20 days (' + esc(sb20) + ')' : '') + '</div>' : '');
-    if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
+    if (o.why === 'early') h += '<div>Under ' + mq() + ' queries so far — too early to judge.</div>';
     else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more ' + D.on + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
       + (NOW.team != null ? '<div>Team average today ' + p1(NOW.team) + '%: ' + (gT > 0 ? '<b>' + gT + ' more ' + D.on + (gT === 1 ? '' : 's') + ' (about ' + inr(gT * tk) + ')</b> reach it.' : 'on or above it.') + '</div>' : '')
       + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more ' + D.on + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
@@ -140,14 +141,14 @@
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = TM(), tToday = tq > 0 ? tn / tq * 100 : null, D = MD[MODE], noM = MODE !== 'a' && !A.team_m;
     NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
-    const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
+    const top3 = all.filter((o) => o.why !== 'off' && o.q >= 2 * mq() && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
     if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
     // 💰 collection today: the team's average per working person, and the best 3 so far
     const sl = (o) => Number(o.s) || 0; let sSum = 0; list.forEach((o) => { sSum += sl(o); }); NOW.teamS = list.length ? sSum / list.length : null;
     const topS = list.filter((o) => sl(o) > 0).sort((x, y) => sl(y) - sl(x)).slice(0, 3); NOW.bestS = null; NOW.bestSNames = [];
     if (topS.length) { NOW.bestS = topS.reduce((x, o) => x + sl(o), 0) / topS.length; NOW.bestSNames = topS.map((o) => nick(o.e.name)); }
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
-      + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
+      + '<span title="under ' + mq() + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
       + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
       + (offs.length ? '<button type="button" class="dw-t" data-dwo="1">' + offs.length + ' off ' + (OFFS ? '▴' : '▾') + '</button>' : '')
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';

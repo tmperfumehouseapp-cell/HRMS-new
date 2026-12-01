@@ -80,11 +80,12 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
             unset($p);
         }
     }
-    $pc = function ($n, $a) { return $a >= 30 ? round($n / $a * 100, 1) : null; };
-    $mk = function (array $z, int $days, $conv) use ($pc) {
+    $pc = function ($n, $a, $min = 30) { return $a >= $min ? round($n / $a * 100, 1) : null; };
+    // a line needs 30 queries — 🆕 Query only 15 fresh queries (owner, 1 Dec 2026: a person gets ~8 fresh queries a day, 30 left most people with no line)
+    $mk = function (array $z, int $days, $conv, int $min = 30) use ($pc) {
         return ['days' => $days, 'sales' => $z['SD'] > 0 ? (int)round($z['S'] / $z['SD']) : null, 'orders' => round($z['N'] / max(1, $days), 1), 'conv' => $conv, 'ticket' => $z['SN'] > 0 ? (int)round($z['S'] / $z['SN']) : null, 'watch' => 0,
-            'c5' => $pc($z['n5'], $z['a5']), 'q5' => $z['a5'], 'd5' => $z['d5'], 'c7' => $pc($z['n7'], $z['a7']), 'q7' => $z['a7'], 'd7' => $z['d7'],
-            'c30' => $pc($z['n30'], $z['a30']), 'd30' => $z['d30'], 'c20' => $pc($z['n20'], $z['a20']), 'q20' => $z['a20'], 'd20' => $z['d20'],
+            'c5' => $pc($z['n5'], $z['a5'], $min), 'q5' => $z['a5'], 'd5' => $z['d5'], 'c7' => $pc($z['n7'], $z['a7'], $min), 'q7' => $z['a7'], 'd7' => $z['d7'],
+            'c30' => $pc($z['n30'], $z['a30'], $min), 'd30' => $z['d30'], 'c20' => $pc($z['n20'], $z['a20'], $min), 'q20' => $z['a20'], 'd20' => $z['d20'],
             's5' => $z['sd5'] > 0 ? (int)round($z['sv5'] / $z['sd5']) : null, 'sd5' => $z['sd5'], 's7' => $z['sd7'] > 0 ? (int)round($z['sv7'] / $z['sd7']) : null, 'sd7' => $z['sd7'],
             's20' => $z['sd20'] > 0 ? (int)round($z['sv20'] / $z['sd20']) : null, 'sd20' => $z['sd20'],
             'raw' => [$z['tn5'], $z['ta5'], $z['n30'], $z['a30'], $z['n20'], $z['a20'], $z['tsv5'], $z['tsd5'], $z['sv20'], $z['sd20'], $z['tn7'], $z['ta7'], $z['tsv7'], $z['tsd7']]];      // for the team line (dw_team), taken off before the answer goes out
@@ -92,7 +93,7 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
     $out = [];
     foreach ($per as $e => $x) {
         $qConv = $x['qq'] >= 30 ? round($x['qo'] / $x['qq'] * 100, 1) : null;      // the watch list's conversion: query orders ÷ fresh queries (ALL and Query), campaign orders ÷ campaign queries (Campaign)
-        $out[$e] = $mk($x['m']['a'], $x['days'], $qConv) + ['m' => ['q' => $mk($x['m']['q'], $x['days'], $qConv), 'c' => $mk($x['m']['c'], $x['days'], $x['cq'] >= 30 ? round($x['co'] / $x['cq'] * 100, 1) : null)]];
+        $out[$e] = $mk($x['m']['a'], $x['days'], $qConv) + ['m' => ['q' => $mk($x['m']['q'], $x['days'], $x['qq'] >= 15 ? round($x['qo'] / $x['qq'] * 100, 1) : null, 15), 'c' => $mk($x['m']['c'], $x['days'], $x['cq'] >= 30 ? round($x['co'] / $x['cq'] * 100, 1) : null)]];
     }
     return [$out, $from, $to, $read];
 }
@@ -205,7 +206,7 @@ if ($__dw === 'dw.board') {
         return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'team_m' => $teamM, 'best' => $best, 'best_m' => $bestM, 'people' => $people, 'watch_n' => $wn, 'partial' => !empty($GLOBALS['dw_partial'])];
     };
     // the days saved before the Query ₹ / Campaign ₹ split are counted again a few at a time: until they are all done the answer is kept only 2½ minutes
-    $mk = 'dw_avg7_' . $day; $full = (string)setting_get($pdo, 'dw_split_full', '') === $day;
+    $mk = 'dw_avg8_' . $day; $full = (string)setting_get($pdo, 'dw_split_full', '') === $day;
     $a = function_exists('hrms_memo') ? hrms_memo($mk, $full ? 1800 : 150, $build) : $build();
     if (!$full && empty($a['partial']) && empty($GLOBALS['dw_partial'])) { try { setting_set($pdo, 'dw_split_full', $day); } catch (Throwable $e) { } }
     json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'team_m' => $a['team_m'] ?? null, 'best' => $a['best'] ?? null, 'best_m' => $a['best_m'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'], 'partial' => !empty($a['partial'])]);
