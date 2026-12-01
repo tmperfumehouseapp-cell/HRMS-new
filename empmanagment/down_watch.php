@@ -1,0 +1,121 @@
+<?php
+/**
+ * 🚦 DOWN WATCH — Sales → Live → Queries: one small chip per salesperson, TODAY's conversion against his OWN last 5 working days (owner, 1 Dec).
+ * Loaded by api.php only for  dw.*  actions (keep this file in the SAME folder as api.php).
+ *
+ *   dw.board  GET  ?date=YYYY-MM-DD   (whoever may open the Queries page)
+ *     → { day, today, window: [from, to], days, team: { c5, c30 }, people: { id: { … } }, watch_n }
+ *       conversion here = ALL orders ÷ ALL queries (fresh + campaign + community), in %
+ *       people (sales executives only), from the 30 closed sales days before that day:
+ *         c5 / q5 / d5   his conversion, queries and day count over his LAST 5 WORKING DAYS  (c5 = null under 30 queries)  ← the line he has to beat today
+ *         c30 / d30      the same over the whole window (only days from the WhatsApp Sales cut-over, where campaign queries are counted the same way)
+ *         days, sales, orders, conv, ticket   his average worked day: ₹ / day, orders / day, query orders ÷ fresh queries %, ₹ per order
+ *         watch          his place in the lowest 20 of the window (1 = lowest), 0 = not in it
+ *       team: the same two conversions for the whole team
+ *
+ * Read from Live's own saved day rows (setting cp_d_<day>: the same rows as Team performance and Follow-up) — no second calculation.
+ * Today's numbers are NOT here: the page already has them (ct.tower). Read-only, nothing is written except those saved day rows. PHP 7.4 safe.
+ */
+if (!function_exists('dw_avg')) {
+
+/** One closed sales day of everybody: the saved row when there is one, else worked out once and saved (at most $budget days in one call — the rest come on the next call). */
+function dw_day_rows(PDO $pdo, string $day, string $today, int &$budget): array
+{
+    $c = json_decode((string)setting_get($pdo, 'cp_d_' . $day, ''), true); $have = is_array($c) && !empty($c['rows']);
+    $recent = $day >= date('Y-m-d', strtotime($today . ' -3 day'));      // late allocations still move the last 3 days: those are kept 15 minutes, like Team performance does
+    if ($have && (!$recent || time() - (int)($c['at'] ?? 0) < 900)) return (array)$c['rows'];
+    if ($budget <= 0) return $have ? (array)$c['rows'] : [];
+    if (!function_exists('cp_day_rows') && is_file(__DIR__ . '/ct_people.php')) { $GLOBALS['cp_funcs_only'] = true; try { require_once __DIR__ . '/ct_people.php'; } catch (Throwable $e) { } unset($GLOBALS['cp_funcs_only']); }
+    if (!function_exists('cp_day_rows')) return $have ? (array)$c['rows'] : [];
+    $budget--;
+    try { $r = (array)cp_day_rows($pdo, $day); if ($r) { setting_set($pdo, 'cp_d_' . $day, json_encode(['at' => time(), 'rows' => $r])); return $r; } } catch (Throwable $e) { error_log('dw_day_rows: ' . $e->getMessage()); }
+    return $have ? (array)$c['rows'] : [];
+}
+
+/**
+ * Everybody over the $span closed days before $day. $cut = the first day campaign queries are counted like today ('' = every day).
+ * A worked day = not off, and at least one order or one query. Returns [people, from, to, days read].
+ */
+function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $span = 30): array
+{
+    $per = []; $read = 0; $budget = 3; $to = date('Y-m-d', strtotime($day . ' -1 day')); $from = date('Y-m-d', strtotime($day . ' -' . $span . ' day'));
+    $td5 = 0;      // the team's line uses the last 5 closed days of the calendar
+    for ($i = 1; $i <= $span; $i++) {      // newest day first, so each person's first 5 worked days are his last 5
+        $d = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); if ($d >= $today) continue;      // only closed days
+        $rows = dw_day_rows($pdo, $d, $today, $budget); if (!$rows) continue; $read++;
+        $inCut = $cut === '' || $d >= $cut; $t5 = $td5 < 5 && $inCut; if ($t5) $td5++;
+        foreach ($rows as $e => $x) {
+            $n = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0); $a = $q + (int)($x['cq'] ?? 0);
+            if (!empty($x['off']) || ($n <= 0 && $a <= 0)) continue; $e = (int)$e;
+            if (!isset($per[$e])) $per[$e] = ['days' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0, 'n5' => 0, 'a5' => 0, 'd5' => 0, 'n30' => 0, 'a30' => 0, 'd30' => 0, 'tn5' => 0, 'ta5' => 0];
+            $p = &$per[$e];
+            $p['days']++; $p['n'] += $n; $p['s'] += (int)($x['s'] ?? 0); $p['q'] += $q; $p['qo'] += (int)($x['qo'] ?? 0);
+            if ($inCut) { $p['n30'] += $n; $p['a30'] += $a; $p['d30']++; if ($p['d5'] < 5) { $p['n5'] += $n; $p['a5'] += $a; $p['d5']++; } if ($t5) { $p['tn5'] += $n; $p['ta5'] += $a; } }
+            unset($p);
+        }
+    }
+    $out = [];
+    foreach ($per as $e => $x) {
+        $out[$e] = ['days' => $x['days'], 'sales' => (int)round($x['s'] / $x['days']), 'orders' => round($x['n'] / $x['days'], 1),
+            'conv' => $x['q'] >= 30 ? round($x['qo'] / $x['q'] * 100, 1) : null, 'ticket' => $x['n'] > 0 ? (int)round($x['s'] / $x['n']) : null, 'watch' => 0,
+            'c5' => $x['a5'] >= 30 ? round($x['n5'] / $x['a5'] * 100, 1) : null, 'q5' => $x['a5'], 'd5' => $x['d5'],
+            'c30' => $x['a30'] >= 30 ? round($x['n30'] / $x['a30'] * 100, 1) : null, 'd30' => $x['d30'],
+            'raw' => [$x['tn5'], $x['ta5'], $x['n30'], $x['a30']]];      // for the team line (dw_team), taken off before the answer goes out
+    }
+    return [$out, $from, $to, $read];
+}
+
+/** The team's own two conversions, from the people who are shown (so a helper holding thousands of campaign queries does not pull the team line down). Takes 'raw' off. */
+function dw_team(array &$people): array
+{
+    $t = [0, 0, 0, 0]; foreach ($people as $e => $p) { foreach ((array)($p['raw'] ?? []) as $i => $v) $t[$i] += (int)$v; unset($people[$e]['raw']); }
+    return ['c5' => $t[1] > 0 ? round($t[0] / $t[1] * 100, 1) : null, 'c30' => $t[3] > 0 ? round($t[2] / $t[3] * 100, 1) : null];
+}
+
+/**
+ * The lowest $n people of the period, 1 = lowest. Only people who worked at least $minDays days and sell at least one order a day on average are ranked
+ * (a new joiner is not put on the list). Score = how far from the team average: sales a day 45%, query conversion 35%, ₹ per order 20%.
+ */
+function dw_watch(array $people, int $n = 20, int $minDays = 10): array
+{
+    $pool = []; foreach ($people as $e => $p) if ($p['days'] >= $minDays && $p['orders'] >= 1) $pool[$e] = $p;
+    if (count($pool) < 2) return $people;
+    $w = ['sales' => 45, 'conv' => 35, 'ticket' => 20]; $st = [];
+    foreach ($w as $k => $x) {
+        $v = []; foreach ($pool as $p) if ($p[$k] !== null) $v[] = (float)$p[$k];
+        if (count($v) < 2) { $st[$k] = null; continue; }
+        $m = array_sum($v) / count($v); $sd = 0.0; foreach ($v as $y) $sd += ($y - $m) * ($y - $m); $sd = sqrt($sd / count($v));
+        $st[$k] = $sd > 0 ? [$m, $sd] : null;
+    }
+    $score = [];
+    foreach ($pool as $e => $p) {
+        $sum = 0.0; $ws = 0.0;
+        foreach ($w as $k => $x) { if ($st[$k] === null || $p[$k] === null) continue; $z = max(-2.5, min(2.5, ((float)$p[$k] - $st[$k][0]) / $st[$k][1])); $sum += $x * $z; $ws += $x; }
+        $score[$e] = $ws > 0 ? $sum / $ws : 0.0;
+    }
+    asort($score); $i = 0;
+    foreach ($score as $e => $s) { if (++$i > $n) break; $people[$e]['watch'] = $i; }
+    return $people;
+}
+
+}
+
+$__dw = (string)($action ?? '');
+if ($__dw === 'dw.board') {
+    $auth = require_auth();
+    if (!(function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Not allowed.'], 403);
+    $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
+    @set_time_limit(120);
+    $build = function () use ($pdo, $day, $today) {
+        $cut = ''; try { if (function_exists('qa_cut')) $cut = (string)qa_cut($pdo); } catch (Throwable $e) { $cut = ''; }
+        [$people, $from, $to, $read] = dw_avg($pdo, $day, $today, $cut);
+        $team = []; try { if (function_exists('rating_emps')) $team = rating_emps($pdo); } catch (Throwable $e) { $team = []; }      // people who left are not shown and not ranked
+        if ($team && function_exists('sales_role_kind')) $team = array_filter($team, function ($x) { return !is_array($x) || sales_role_kind((string)($x['department_name'] ?? ''), (string)($x['designation'] ?? '')) === 'executive'; });   // sales executives only: a head or a helper has no selling average
+        if ($team) $people = array_intersect_key($people, $team);
+        $teamC = dw_team($people); $people = dw_watch($people); $wn = 0; foreach ($people as $p) if ($p['watch'] > 0) $wn++;
+        return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'people' => $people, 'watch_n' => $wn];
+    };
+    $a = function_exists('hrms_memo') ? hrms_memo('dw_avg2_' . $day, 1800, $build) : $build();
+    json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'people' => (object)$a['people'], 'watch_n' => $a['watch_n']]);
+}
+json_response(['error' => 'Unknown action.'], 404);

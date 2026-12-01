@@ -971,6 +971,16 @@ function wa_notice_add(PDO $pdo, int $to, int $by, string $phone, string $cname,
     try { $pdo->prepare("INSERT INTO wa_notices (to_emp, by_emp, phone, cname, kind, at, seen) VALUES (?, ?, ?, ?, ?, ?, 0)")->execute([$to, $by, $phone, mb_substr($cname, 0, 120), $kind, date('Y-m-d H:i:s')]); } catch (Throwable $e) { }
 }
 /** 🏪 OPEN MARKET track record (owner, 21 Nov): who was offered a chat, who took it and after how long, who dropped it. kind: offered | taken | dropped | released. */
+/** 🟠 owner, 1 Dec 2026: "a query that is in OPEN (its holder did not answer, a hot customer waits, the bot handed it back) may be picked up by a salesperson even in Auto assign mode".
+ *  true = the chat was put in OPEN in the last 24 hours (wa_mkt 'offered' for nobody, or the orange / red open-market mark) and nobody has taken it since. */
+function wa_is_open_chat(PDO $pdo, string $phone): bool
+{
+    try {
+        $q = $pdo->prepare("SELECT MAX(at) FROM wa_mkt WHERE phone = ? AND kind = 'offered' AND at >= ?"); $q->execute([$phone, date('Y-m-d H:i:s', time() - 86400)]); $off = (string)$q->fetchColumn();
+        if ($off === '') { $t = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag IN ('orange', 'red') LIMIT 1"); $t->execute([$phone]); return (bool)$t->fetchColumn(); }
+        $k = $pdo->prepare("SELECT 1 FROM wa_mkt WHERE phone = ? AND kind = 'taken' AND at > ? LIMIT 1"); $k->execute([$phone, $off]); return !$k->fetchColumn();
+    } catch (Throwable $e) { return false; }
+}
 function wa_mkt_note(PDO $pdo, string $phone, int $emp, string $kind, int $waitS = -1, string $note = ''): void
 {
     static $ok = null; if ($ok === null) { $ok = true; try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_mkt (id INT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(12) NOT NULL, emp_id INT NOT NULL DEFAULT 0, kind VARCHAR(10) NOT NULL, at DATETIME NOT NULL, wait_s INT NOT NULL DEFAULT -1, note VARCHAR(80) NOT NULL DEFAULT '', KEY k_emp (emp_id, at), KEY k_ph (phone, id), KEY k_kind (kind, at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) { $ok = false; } }
@@ -1662,6 +1672,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 $me = (int)($auth['employee_id'] ?? 0);
                 if ($me <= 0 || $emp !== $me) json_response(['error' => 'Only an admin can assign a chat to someone else. Use Transfer for your own chats.'], 403);
                 if ((int)$c0['assigned_emp'] > 0) json_response(['error' => 'This chat is already with ' . (employee_names_by_id($pdo)[(int)$c0['assigned_emp']] ?? 'someone') . '.'], 409);
+                if (wa_query_mode($pdo) === 'aa' && (string)setting_get($pdo, 'wq_aa_req_take', '0') !== '1' && !wa_is_open_chat($pdo, $key)) json_response(['error' => '🔒 Auto assign is on: the system gives the queries one by one. Taking a chat yourself (Take it) is closed for salespeople (owner\'s rule). Wait for your next query.'], 409);   // owner, 1 Dec 2026: the same rule as Requests
                 if (function_exists('wag_bot_block_msg') && ($__bm = wag_bot_block_msg($pdo, $c0)) !== '') json_response(['error' => $__bm, 'bot_lock' => 1], 423);
                 if (function_exists('wag_mkt_gate_msg') && ($__gm = wag_mkt_gate_msg($pdo, $me, $c0)) !== '') json_response(['error' => $__gm, 'gate' => 1], 423);
                 wa_assign_to($pdo, $key, $me, $me, 'take'); json_response(['ok' => true]);
