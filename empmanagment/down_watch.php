@@ -269,15 +269,13 @@ function dw_watch(array $people, int $n = 20, int $minDays = 10): array
     return $people;
 }
 
-}
 
-if (!empty($GLOBALS['dw_funcs_only'])) return;   // loaded by wq_ladder.php only for the functions above: stop here (the actions below — and the closing "Unknown action" — are for dw.* calls only)
-$__dw = (string)($action ?? '');
-if ($__dw === 'dw.board') {
-    $auth = require_auth();
-    if (!(function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Not allowed.'], 403);
-    $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
-    @set_time_limit(120);
+/**
+ * The whole board of one day (the answer of dw.board): averages, team, best 3, watch list, today's real campaign counts and the rank ladder.
+ * Shared by dw.board (Admin / HR) and dw.team (the salesperson's own My Sales). PHP 7.4 safe.
+ */
+function dw_board_payload(PDO $pdo, string $day, string $today): array
+{
     // 🧹 read the campaign replies that were not read yet: this day first, then back over the window; a few seconds a call, one caller at a time
     $cut0 = ''; try { if (function_exists('qa_cut')) $cut0 = (string)qa_cut($pdo); } catch (Throwable $e) { $cut0 = ''; }
     $todayReal = null; $pending = 0;
@@ -304,7 +302,44 @@ if ($__dw === 'dw.board') {
     $lad = null; try { if (!function_exists('wql_state') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
         if (function_exists('wql_state')) { $ls = wql_state($pdo); $tiers = [0, 0, 0, 0]; foreach ((array)$ls['wait'] as $w) $tiers[min(3, (int)((int)$w / max(1, wql_step())))]++;
             $lad = ['on' => wql_setting_on($pdo), 'active' => !empty($ls['active']), 'why' => (string)$ls['why'], 'ranked' => (int)$ls['ranked'], 'working' => (int)$ls['working'], 'tiers' => $tiers, 'mode' => function_exists('wa_query_mode') ? wa_query_mode($pdo) : '']; } } catch (Throwable $e) { $lad = null; }
-    json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
-        'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending], 'ladder' => $lad]);      // 🧹 today's campaign queries per person: all of them and the ones that count; pending = older ones not read yet
+    return ['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
+        'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending], 'ladder' => $lad];
+}
+
+}
+
+if (!empty($GLOBALS['dw_funcs_only'])) return;   // loaded by wq_ladder.php only for the functions above: stop here (the actions below — and the closing "Unknown action" — are for dw.* calls only)
+$__dw = (string)($action ?? '');
+if ($__dw === 'dw.board') {
+    $auth = require_auth();
+    if (!(function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Not allowed.'], 403);
+    $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
+    @set_time_limit(120);
+    json_response(dw_board_payload($pdo, $day, $today));
+}
+// 🏅 dw.team (owner, 1 Dec 2026): the same board for the SALESPERSON's own My Sales — where he stands today, his colour, and everybody else's line, so he sees it clear-cut.
+// Read-only, today only. Built once for everybody and kept 90 seconds (a phone asks every 2 minutes). Only the figures the board needs: no customer data, no targets, no punch times.
+if ($__dw === 'dw.team') {
+    $auth = require_auth(); $me = (int)($auth['employee_id'] ?? 0);
+    $ok = function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true);
+    if (!$ok && $me > 0) { try { $q = $pdo->prepare("SELECT d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.employee_id = ? AND e.status != 'ex'"); $q->execute([$me]); $ok = stripos((string)$q->fetchColumn(), 'sales') !== false; } catch (Throwable $e) { $ok = false; } }
+    if (!$ok) json_response(['error' => 'Not allowed.'], 403);
+    $today = biz_today($pdo);
+    $build = function () use ($pdo, $today) {
+        @set_time_limit(120);
+        $emps = [];
+        try {
+            if (function_exists('ensure_ct_tables')) ensure_ct_tables($pdo);
+            $S = function_exists('ct_snapshot') ? ct_snapshot($pdo, $today) : ['emps' => []];
+            foreach ((array)($S['emps'] ?? []) as $e) $emps[] = ['id' => (int)$e['id'], 'name' => (string)$e['name'], 'role_kind' => (string)($e['role_kind'] ?? ''), 'queries' => (int)($e['queries'] ?? 0), 'cq' => (int)($e['cq'] ?? 0),
+                'orders' => (int)($e['orders'] ?? 0), 'sales' => (int)round((float)($e['sales'] ?? 0)), 'working' => array_key_exists('working', $e) ? (bool)$e['working'] : true];
+        } catch (Throwable $e) { error_log('dw.team: ' . $e->getMessage()); }
+        return ['day' => $today, 'emps' => $emps, 'board' => dw_board_payload($pdo, $today, $today)];
+    };
+    $o = function_exists('hrms_memo') ? hrms_memo('dw_team_' . $today, 90, $build) : $build();
+    if (isset($o['board']['people'])) $o['board']['people'] = (object)$o['board']['people'];      // a saved answer comes back as arrays: keep the id → person map an object
+    if (isset($o['board']['real']['today'])) $o['board']['real']['today'] = (object)$o['board']['real']['today'];
+    $o['me'] = $me;
+    json_response($o);
 }
 json_response(['error' => 'Unknown action.'], 404);
