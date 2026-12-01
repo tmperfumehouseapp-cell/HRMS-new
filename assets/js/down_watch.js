@@ -36,10 +36,10 @@
       + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
       + '.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.2) 0 3px,transparent 3px 8px)}.dw-y.dw-bt,.dw-g1.dw-bt,.dw-n.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.16) 0 3px,transparent 3px 8px)}'      // stripes = below the team line
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
-      + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 16px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}'
+      + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
-      + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
+      + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-tb{gap:1px 9px;font-size:12px}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
     document.head.appendChild(s);
   }
 
@@ -77,15 +77,21 @@
     const own20 = a ? (a.c20 != null ? a.c20 : a.c30) : null;
     const ids = (l, one) => (Array.isArray(l) && l.length ? l : (one ? [one] : [])).map(nm).filter(Boolean).join(', '), b3t = NOW.bestNames.join(', '), b35 = ids(bs.ids5, bs.id5), b320 = ids(bs.ids20, bs.id20);      // the names of the best 3 (an older server answer names one)
     const row = (l, x, y, z, cls) => '<div class="' + cls + '">' + l + '</div><div class="' + cls + '">' + x + '</div><div class="' + cls + '">' + y + '</div><div class="' + cls + '">' + z + '</div>';
+    // (+2) beside a figure = the orders still needed TODAY, from the queries held now, to stand on that figure; (✓) = already there
+    const gap = (v) => (v == null || !(v > 0) || o.q < MINQ ? 0 : Math.max(0, Math.ceil(v * o.q / 100 - 1e-9) - o.n));
+    const nd = (v) => (v == null || !(v > 0) || o.q < MINQ ? '' : ' <span class="dw-nd">(' + (gap(v) > 0 ? '+' + gap(v) : '✓') + ')</span>');
+    const cell = (v) => pc(v) + nd(v), tk = (a && a.ticket) || 2400, gT = gap(NOW.team);
     h += '<div class="dw-tb">' + row('', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
-      + row(esc(nick(e.name)), pc(o.today), pc(a ? a.c5 : null), pc(own20), 'dw-me')
-      + row('Team average', pc(NOW.team), pc(tm.c5), pc(tm.c20), '')
-      + row('Best 3 average', pc(NOW.best), pc(bs.c5), pc(bs.c20), '') + '</div>'
+      + row(esc(nick(e.name)), pc(o.today), cell(a ? a.c5 : null), cell(own20), 'dw-me')
+      + row('Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c20), '')
+      + row('Best 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c20), '') + '</div>'
+      + (o.q >= MINQ ? '<div style="opacity:.75">(+2) = orders still needed today, from the queries held now, to reach that figure · (✓) = already there</div>' : '')
       + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
       + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '');
     if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
     else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
+      + (NOW.team != null ? '<div>Team average today ' + p1(NOW.team) + '%: ' + (gT > 0 ? '<b>' + gT + ' more order' + (gT === 1 ? '' : 's') + ' (about ' + inr(gT * tk) + ')</b> reach it.' : 'on or above it.') + '</div>' : '')
       + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more order' + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
     h += '<div style="opacity:.75">Sales today ' + inr(e.sales) + (a ? ' · average day ' + inr(a.sales) + ', ' + a.orders + ' orders' : '') + (e.arrive ? ' · came in ' + esc(e.arrive) : '') + '</div>';
     return h;
