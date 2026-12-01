@@ -163,12 +163,13 @@
       const det = r.zero ? 'Nothing to pay this month' : tb ? [part(tb.sal, 'Salary'), part(tb.comm, '+ Online'), part(tb.store, '+ Store'), part(tb.retail, '+ Retail'), part(tb.lead, '+ Leader/helper'), tb.pen ? '− Penalty ' + inr(tb.pen) : ''].filter(Boolean).join(' ') : K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
       const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
         : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
+      const bankEd = D.admin && st === 'pending' ? '<div><a href="#" data-bed="' + r.pkey + '" style="font-size:11.5px;color:#2563eb;font-weight:600">✎ ' + (r.bank ? 'Change' : 'Type') + ' bank details</a></div>' : '';
       const stt = st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>'
         : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' : '<span class="po-st pend">Pending</span>';
       return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + (r.zero ? ' zero' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
         + '<div class="po-who"><span class="po-no">' + (ix + 1) + '</span><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + (r.desig ? '<span class="po-ds">' + esc(r.desig) + '</span>' : '') + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
         + '<div>' + (can ? '<input type="number" class="po-amt" data-amt="' + r.pkey + '" value="' + Math.round(val(r)) + '" min="0" step="1">' : '<b>' + inr(r.pay_amount) + '</b>') + '</div>'
-        + '<div class="c4">' + bank + '</div><div class="c5">' + stt + (D.admin && st !== 'pending' ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</div></div>';
+        + '<div class="c4">' + bank + bankEd + '</div><div class="c5">' + stt + (D.admin && st !== 'pending' ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</div></div>';
     }).join('') || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
   }
   function selDraw() { if (!D || !D.admin) return; const t = selTotal(), left = Math.max(0, D.budget - D.budget_used); $('selTxt').innerHTML = sel.size ? sel.size + ' ticked · ' + inr(t) + (t > left ? ' <span style="color:#b42318">— more than today\'s budget left (' + inr(left) + ')</span>' : '') : '<span style="color:var(--muted);font-weight:500">Tick people below to pay them</span>'; }
@@ -186,6 +187,7 @@
         const ph = String(r.phone || '').replace(/\D/g, '').slice(-10);
         if (ph.length === 10) window.open('https://wa.me/91' + ph + '?text=' + encodeURIComponent(msg), '_blank'); else { try { await navigator.clipboard.writeText(msg); } catch (z) {} prompt('No mobile number saved. Copy this message and send it:', msg); }
         load(); } catch (x) { say(x.message, 'error'); } return; }
+    const be = e.target.closest('[data-bed]'); if (be) { e.preventDefault(); bankForm(D.rows.find((x) => x.pkey === be.dataset.bed)); return; }
     const c = e.target.closest('[data-csv]'); if (c) { e.preventDefault(); try { const x = await api.get('po.batch_csv', { id: c.dataset.csv }); download(x.name, x.csv); } catch (x) { say(x.message, 'error'); } return; }
     const u = e.target.closest('[data-undo]'); if (u) { e.preventDefault(); if (!confirm('Put this back to Pending? (Only if the bank did not pay.)')) return;
       try { await api.post('po.mark', { month: D.month, kind: K, pkeys: [u.dataset.undo], status: 'pending' }); load(); } catch (x) { say(x.message, 'error'); } return; }
@@ -210,6 +212,32 @@
       : '<span style="color:#b42318">Nobody could be picked</span>' + (noBank ? ' — ' + noBank + ' have no bank details' : '') + (skip ? ' — ' + skip + ' are bigger than the budget left' : '') + '.';
   };
   $('pkClr').onclick = () => { sel.clear(); $('pkMsg').textContent = ''; draw(); };
+  // ✎ the Admin types the bank details himself (Rent, Electricity, family, a vendor … anyone who will not fill a link)
+  function bankForm(r) {
+    let bg = $('bfBg'); if (bg) bg.remove();
+    bg = document.createElement('div'); bg.id = 'bfBg'; bg.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:500;display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;overflow-y:auto';
+    const b = r.bank || {};
+    bg.innerHTML = '<div style="background:#fff;border-radius:16px;width:100%;max-width:420px;padding:18px 20px">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px">🏦 Bank details · ' + esc(r.name) + '</b><button type="button" id="bfX" style="width:auto;min-height:0;border:0;background:none;font-size:22px;cursor:pointer" aria-label="Close">×</button></div>'
+      + (r.bank ? '<div style="font-size:12px;color:var(--muted);margin-top:4px">Saved now: ' + esc(b.bank || '') + ' ' + esc(b.end || '') + ' · ' + esc(b.ifsc || '') + '. Type them again to change.</div>' : '')
+      + '<label style="display:block;font-size:12.5px;font-weight:600;margin-top:12px" for="bfH">Account holder name (as in the bank)</label><input id="bfH" value="' + esc(b.holder || '') + '">'
+      + '<label style="display:block;font-size:12.5px;font-weight:600;margin-top:10px" for="bfA">Account number</label><input id="bfA" inputmode="numeric" autocomplete="off">'
+      + '<label style="display:block;font-size:12.5px;font-weight:600;margin-top:10px" for="bfA2">Account number again</label><input id="bfA2" inputmode="numeric" autocomplete="off">'
+      + '<label style="display:block;font-size:12.5px;font-weight:600;margin-top:10px" for="bfI">IFSC (like SBIN0001234)</label><input id="bfI" value="' + esc(b.ifsc || '') + '" autocapitalize="characters">'
+      + '<label style="display:block;font-size:12.5px;font-weight:600;margin-top:10px" for="bfB">Bank name</label><input id="bfB" value="' + esc(b.bank || '') + '">'
+      + '<div id="bfE" style="color:#b42318;font-size:12.5px;margin-top:8px"></div>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn secondary" id="bfC" style="width:auto">Cancel</button><button class="btn" id="bfS" style="width:auto">Save</button></div></div>';
+    document.body.appendChild(bg); $('bfH').focus();
+    const close = () => bg.remove(); $('bfX').onclick = close; $('bfC').onclick = close; bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+    $('bfS').onclick = async () => {
+      const g = (i) => $(i).value.trim(), a = g('bfA').replace(/\s+/g, ''), a2 = g('bfA2').replace(/\s+/g, '');
+      if (!/^\d{6,20}$/.test(a)) { $('bfE').textContent = 'The account number has only digits (6 to 20).'; return; }
+      if (a !== a2) { $('bfE').textContent = 'The two account numbers are not the same.'; return; }
+      $('bfS').disabled = true;
+      try { const x = await api.post('po.bank_set', { pkey: r.pkey, name: r.name, holder: g('bfH'), account: a, ifsc: g('bfI').toUpperCase(), bank_name: g('bfB') }); close(); say(x.message + ' (' + r.name + ')'); load(); }
+      catch (x) { $('bfE').textContent = x.message; $('bfS').disabled = false; }
+    };
+  }
   $('budSave').onclick = async () => { try { const r = await api.post('po.budget', { amount: Number($('bud').value) || 0 }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } };
   $('makeFile').onclick = async () => {
     const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
