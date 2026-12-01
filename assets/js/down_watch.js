@@ -102,7 +102,7 @@
       + row('Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c20), '')
       + row('Best 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c20), '') + '</div></div><div>' + tbS + '</div></div>'
       + '<div style="opacity:.75">' + (o.q >= MINQ ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
-      + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ' (' + o.fq + ' fresh + ' + o.cqReal + ' campaign' + (o.cqOut > 0 ? '; ' + o.cqOut + ' more campaign repl' + (o.cqOut === 1 ? 'y' : 'ies') + ' not counted: feedback / not now / only ok' : '') + ')' + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
+      + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ' (' + o.fq + ' fresh + ' + o.cqReal + ' campaign' + (o.cqOut > 0 ? '; ' + o.cqOut + ' more campaign repl' + (o.cqOut === 1 ? 'y' : 'ies') + ' not counted: feedback / not now / only ok / came back by himself with no campaign in the 24 hours before' : '') + ')' + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
       + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '')
       + ((sbt || sb5 || sb20) ? '<div style="opacity:.75">Best 3 collection' + (sbt ? ' · today (' + esc(sbt) + ')' : '') + (sb5 ? ' · 5 days (' + esc(sb5) + ')' : '') + (sb20 ? ' · 20 days (' + esc(sb20) + ')' : '') + '</div>' : '');
@@ -112,6 +112,15 @@
       + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more order' + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
     h += '<div style="opacity:.75">Sales today ' + inr(e.sales) + (a ? ' · average day ' + inr(a.sales) + ', ' + a.orders + ' orders' : '') + (e.arrive ? ' · came in ' + esc(e.arrive) : '') + '</div>';
     return h;
+  }
+
+  // 🪜 Rank ladder (Open market): a new query is open to today's ranks 1–10 in its first minute, then 11–20, then 21–30, then everybody. It starts by itself once the day has formed; this line only shows its state.
+  function ladder() {
+    const L = A && A.ladder; if (!L) return '';
+    const t = L.tiers || [0, 0, 0, 0];
+    const st = !L.on ? 'off' : (L.active ? '<b>running</b> · a new query: 1st minute ranks 1–10 (' + t[0] + ' people), 2nd minute + 11–20 (' + t[1] + '), 3rd minute + 21–30 (' + t[2] + '), then everybody (' + t[3] + ' more)'
+      : 'waiting to start: ' + esc(L.why || ''));
+    return '<div class="dw-k">🪜 Rank ladder: ' + st + '</div>';
   }
 
   function draw() {
@@ -147,11 +156,12 @@
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
       + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
+      + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
-        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ the queries that count, %. A campaign or community reply counts only when the customer wants to buy, an order came, or it was given by hand (feedback taps, "not now", only "ok / yes", order status are left out). <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>'
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ the queries that count, %. A campaign or community reply counts only when the customer wants to buy, an order came, or it was given by hand (feedback taps, "not now", only "ok / yes", order status are left out; so is an old customer who comes back by himself with no campaign of ours in the 24 hours before). <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>'
         + (outN > 0 || (A.real && A.real.pending > 0) ? '<div class="dw-k">' + (outN > 0 ? '🧹 Today ' + outN + ' campaign repl' + (outN === 1 ? 'y is' : 'ies are') + ' not counted as queries.' : '') + (A.real && A.real.pending > 0 ? ' Still reading ' + A.real.pending + ' older campaign replies — the lines of the last days settle in a few minutes.' : '') + '</div>' : ''))
       + '</div>');
   }
