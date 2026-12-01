@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111827">
+<title>Payout — HRMS</title>
+<link rel="stylesheet" href="assets/css/style.css?v=1">
+<style>
+  .po-cards{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; padding:14px 20px 0;}
+  .po-card{background:#f6f7f9; border-radius:10px; padding:10px 12px;} .po-card small{display:block; color:var(--muted); font-size:12px;} .po-card b{font-size:19px;}
+  .po-bar{margin:10px 20px 0; height:10px; border-radius:6px; background:#eef0f3; overflow:hidden;} .po-bar i{display:block; height:100%; background:#16945a;}
+  .po-tabs{display:flex; gap:8px; flex-wrap:wrap; padding:12px 20px 0;} .po-tabs button{width:auto; min-height:0; padding:7px 14px;}
+  tr.paid td{background:#e9f8ef;} tr.paid td.nm{color:#0f7a41; font-weight:700;} tr.inb td{background:#fff8e6;}
+  .po-st{font-size:12px; font-weight:700;} .po-st.paid{color:#0f7a41;} .po-st.inb{color:#8a5300;} .po-st.pend{color:var(--muted);}
+  .po-act{display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:12px 20px;} .po-act button{width:auto; min-height:0; padding:8px 14px;}
+  .po-amt{width:110px; padding:5px 8px; border:1px solid var(--line); border-radius:6px; min-height:0;}
+  .po-link{font-size:12px; color:#b45309; font-weight:600;}
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="sidebar"></div>
+  <main class="main">
+    <div class="topbar">
+      <h1 id="pageTitle">💰 Payout</h1>
+      <input type="month" id="monthPick" style="padding:8px 10px; border:1px solid var(--line); border-radius:6px; font-size:13px;">
+    </div>
+    <div class="content">
+      <div id="alertBox"></div>
+      <div class="card">
+        <div class="po-tabs"><button class="btn" data-kind="salary">Salary</button><button class="btn secondary" data-kind="expense">Fixed expenses</button></div>
+        <div class="po-cards" id="cards"></div>
+        <div class="po-bar"><i id="bar" style="width:0"></i></div>
+        <div id="barTxt" style="padding:4px 20px 0; font-size:12px; color:var(--muted);"></div>
+        <div class="po-act" id="adminBar" style="display:none;">
+          <span>Today's budget ₹ <input type="number" id="bud" class="po-amt" min="0" step="1000"></span><button class="btn secondary" id="budSave">Set</button>
+          <span id="selTxt" style="font-weight:700;"></span>
+          <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
+          <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
+        </div>
+        <div style="overflow-x:auto;"><table><thead><tr><th style="width:30px;"></th><th>Name</th><th>Group</th><th>Amount</th><th>Bank</th><th>Status</th></tr></thead><tbody id="rows"><tr><td colspan="6" class="loading">Loading...</td></tr></tbody></table></div>
+        <div id="batches" style="padding:12px 20px; font-size:13px;"></div>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="assets/js/config.js?v=1"></script>
+<script src="assets/js/api.js?v=14"></script>
+<script src="assets/js/layout.js?v=44"></script>
+<script>
+  guardPage();
+  renderSidebar('commission');
+  const $ = (i) => document.getElementById(i), inr = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const say = (m, type = 'success') => { $('alertBox').innerHTML = '<div class="alert ' + type + '">' + esc(m) + '</div>'; setTimeout(() => { $('alertBox').innerHTML = ''; }, 6000); };
+  let K = 'salary', D = null; const sel = new Set();
+  const n0 = new Date(); $('monthPick').value = n0.getFullYear() + '-' + String(n0.getMonth() + 1).padStart(2, '0');
+  if (n0.getDate() <= 15) { const p = new Date(n0.getFullYear(), n0.getMonth() - 1, 1); $('monthPick').value = p.getFullYear() + '-' + String(p.getMonth() + 1).padStart(2, '0'); }   // early in the month: last month's salary is what gets paid
+
+  async function load() {
+    try { D = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('rows').innerHTML = '<tr><td colspan="6"><div class="alert error">' + esc(e.message) + '</div></td></tr>'; return; }
+    sel.clear(); draw();
+  }
+  function selTotal() { let t = 0; D.rows.forEach((r) => { if (sel.has(r.pkey)) { const x = document.querySelector('[data-amt="' + r.pkey + '"]'); t += x ? Number(x.value) || 0 : r.pay_amount; } }); return t; }
+  function draw() {
+    const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), w = K === 'salary' ? 'salary' : 'fixed expenses';
+    const left = Math.max(0, D.budget - D.budget_used);
+    $('cards').innerHTML = '<div class="po-card"><small>Total ' + w + ' · ' + mName + '</small><b>' + inr(D.total) + '</b></div>'
+      + '<div class="po-card"><small>✓ Paid (' + D.n_paid + ' of ' + D.n + ')</small><b style="color:#0f7a41;">' + inr(D.paid) + '</b></div>'
+      + '<div class="po-card"><small>Left to pay</small><b style="color:#b45309;">' + inr(D.left) + '</b>' + (D.in_bank ? '<small>' + inr(D.in_bank) + ' waiting in the bank</small>' : '') + '</div>'
+      + '<div class="po-card"><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + ';">' + D.no_bank + '</b></div>'
+      + (D.admin ? '<div class="po-card"><small>Today\'s budget left</small><b>' + inr(left) + '</b><small>of ' + inr(D.budget) + '</small></div>' : '');
+    const pct = D.total > 0 ? Math.round(D.paid * 100 / D.total) : 0; $('bar').style.width = pct + '%'; $('barTxt').textContent = pct + '% of ' + mName + ' ' + w + ' paid';
+    $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
+    document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('secondary', b.dataset.kind !== K));
+    $('rows').innerHTML = D.rows.map((r) => {
+      const st = r.status, can = D.admin && st === 'pending' && r.bank;
+      const bank = r.bank ? esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<div style="font-size:11px;color:var(--muted)">' + esc(r.bank.ifsc) + '</div>'
+        : (D.admin ? '<a href="#" class="po-link" data-ask="' + r.pkey + '">✗ missing — send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span style="color:#b42318;font-size:12px">✗ missing</span>');
+      const stt = st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>'
+        : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' : '<span class="po-st pend">Pending</span>';
+      return '<tr class="' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + '"><td>' + (D.admin && (can || st === 'in_bank') ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:auto;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</td>'
+        + '<td class="nm">' + esc(r.name) + '</td><td style="font-size:12px;color:var(--muted)">' + esc(r.group) + '</td>'
+        + '<td>' + (can ? '<input type="number" class="po-amt" data-amt="' + r.pkey + '" value="' + Math.round(r.pay_amount) + '" min="0" step="1">' : inr(r.pay_amount)) + '</td><td>' + bank + '</td><td>' + stt + (D.admin && st !== 'pending' ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</td></tr>';
+    }).join('') || '<tr><td colspan="6" class="empty-state">Nobody for this month.</td></tr>';
+    $('batches').innerHTML = (D.batches || []).length ? '<b>Bank files this month</b>' + D.batches.map((b) => '<div style="margin-top:4px">#' + b.id + ' · ' + esc(b.kind) + ' · ' + b.n + ' people · ' + inr(b.total) + ' · ' + esc(b.day) + ' · by ' + esc(b.by_name) + (D.admin ? ' · <a href="#" data-csv="' + b.id + '">download</a>' : '') + '</div>').join('') : '';
+    selDraw();
+  }
+  function selDraw() { if (!D || !D.admin) return; const t = selTotal(), left = Math.max(0, D.budget - D.budget_used); $('selTxt').innerHTML = sel.size ? sel.size + ' ticked · ' + inr(t) + (t > left ? ' <span style="color:#b42318">— more than today\'s budget left (' + inr(left) + ')</span>' : '') : ''; }
+  function download(name, csv) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+  document.addEventListener('change', (e) => { const s = e.target.closest('[data-sel]'); if (s) { s.checked ? sel.add(s.dataset.sel) : sel.delete(s.dataset.sel); selDraw(); } });
+  document.addEventListener('input', (e) => { if (e.target.closest('[data-amt]')) selDraw(); });
+  document.addEventListener('click', async (e) => {
+    const k = e.target.closest('[data-kind]'); if (k) { K = k.dataset.kind; load(); return; }
+    const a = e.target.closest('[data-ask]'); if (a) { e.preventDefault(); const r = D.rows.find((x) => x.pkey === a.dataset.ask);
+      try { const x = await api.post('po.link', { pkey: r.pkey, name: r.name }); const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'bank_details.html?t=' + x.token;
+        const msg = 'Hi ' + r.name.split(' ')[0] + ', please fill your bank details for your salary here (takes 1 minute): ' + url + ' — TM Perfume House';
+        const ph = String(r.phone || '').replace(/\D/g, '').slice(-10);
+        if (ph.length === 10) window.open('https://wa.me/91' + ph + '?text=' + encodeURIComponent(msg), '_blank'); else { try { await navigator.clipboard.writeText(msg); } catch (z) {} prompt('No mobile number saved. Copy this message and send it:', msg); }
+        load(); } catch (x) { say(x.message, 'error'); } return; }
+    const c = e.target.closest('[data-csv]'); if (c) { e.preventDefault(); try { const x = await api.get('po.batch_csv', { id: c.dataset.csv }); download(x.name, x.csv); } catch (x) { say(x.message, 'error'); } return; }
+    const u = e.target.closest('[data-undo]'); if (u) { e.preventDefault(); if (!confirm('Put this back to Pending? (Use it only if the bank did not pay.)')) return;
+      try { await api.post('po.mark', { month: D.month, kind: K, pkeys: [u.dataset.undo], status: 'pending' }); load(); } catch (x) { say(x.message, 'error'); } return; }
+  });
+  $('budSave').onclick = async () => { try { const r = await api.post('po.budget', { amount: Number($('bud').value) || 0 }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } };
+  $('makeFile').onclick = async () => {
+    const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: Number((document.querySelector('[data-amt="' + r.pkey + '"]') || {}).value) || 0 }));
+    if (!items.length) { say('Tick the people (pending, with bank details) to pay.', 'error'); return; }
+    if (!confirm('Make the bank file for ' + items.length + ' people · ' + inr(items.reduce((a, b) => a + b.amount, 0)) + '?')) return;
+    try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); download(r.name, r.csv); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
+  };
+  $('markPaid').onclick = async () => {
+    const ids = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'in_bank').map((r) => r.pkey);
+    if (!ids.length) { say('Tick the people that are "In the bank file" and that the bank has paid.', 'error'); return; }
+    const utr = prompt('The bank paid ' + ids.length + ' people. UTR / reference (optional):', ''); if (utr === null) return;
+    try { const r = await api.post('po.mark', { month: D.month, kind: K, pkeys: ids, status: 'paid', utr }); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
+  };
+  $('monthPick').addEventListener('change', load);
+  load();
+</script>
+</body>
+</html>
