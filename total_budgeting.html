@@ -381,7 +381,7 @@ body.emb .tabs{display:none;}
     if (S.billsFor !== month) { S.bills = null; }
     S.warn = warn; S.edit = JSON.parse(JSON.stringify({ target: bud.target, lump: bud.lump, expenses: bud.expenses, goals: Object.assign({ sales: 0, leader: 0, helper: 0, retail: 0, store: 0, other: 0 }, bud.goals || {}), retail: Object.assign({ pct: 0, basis: 'paid', target: 0, bonus_type: 'flat', bonus_v: 0, minus_type: 'flat', minus_v: 0 }, bud.retail || {}) }));
     S.claudeFor = '';
-    render(); askClaude();
+    render(); askClaude(); snapToPayout(month);
     if (!firstLoad) { const back = () => { window.scrollTo(0, keepY); if (mainEl) mainEl.scrollTop = keepM; }; back(); requestAnimationFrame(back); setTimeout(back, 120); }
   }
 
@@ -507,6 +507,18 @@ body.emb .tabs{display:none;}
   });
 
   /* ---------- the one set of numbers every tab reads ---------- */
+  // 💰 Payout takes each person's month from HERE (owner 1 Dec: "the Payout total must be the Total Budgeting total"): salary + online + store + retail commission + leader / helper − penalties cut
+  function snapToPayout(month) {
+    try {
+      const u = api.currentUser && api.currentUser(); if (!u || String(u.role || '') !== 'Admin') return;
+      const M = S.M, D = (M.days || []).slice(), sumD = (fn) => D.reduce((a, d) => a + (fn(d) || 0), 0);
+      const people = M.all.filter((r) => r.empId).map((r) => { const sal = sumD((d) => Number(d.slice(8)) <= PAYDAYS ? perDayAt(r, d) : 0), cm = sumD((d) => r.comm[d]), sc = sumD((d) => r.scomm[d]), rcm = sumD((d) => rc(r, d)), ld = sumD((d) => lpay(r, d) + ((r.hpay && r.hpay[d]) || 0)), cut = sumD((d) => penCut(r, d));
+        return { id: r.empId, name: r.name, dept: r.dept || '', sal: Math.round(sal), comm: Math.round(cm), store: Math.round(sc), retail: Math.round(rcm), lead: Math.round(ld), pen: Math.round(cut), total: Math.round(sal + cm + sc + rcm + ld - cut) }; })
+        .filter((x) => x.sal || x.comm || x.store || x.retail || x.lead || x.pen);
+      if (!people.length) return;
+      api.post('po.tb_snap', { month, upto: M.shown || '', people }).catch(() => {});
+    } catch (e) { /* the page works without it */ }
+  }
   const penCut = (r, d) => r.pen[addDay(d, -1)] || 0;          // a penalty logged on a day is cut the next day
   const rc = (r, d) => { const x = r.rs && r.rs[d]; return x ? (x[S.edit.retail.basis === 'billed' ? 'billed' : 'paid'] || 0) * (((r.at && r.at[d]) || r).np ? 0 : (((r.at && r.at[d]) || r).rpct != null ? ((r.at && r.at[d]) || r).rpct : (Number(S.edit.retail.pct) || 0))) / 100 : 0; };   // retail wholesale commission: the % on that day's retail sales
   const lpay = (r, d) => { const l = r.leader && S.M.leaders.find(x => x.empId === r.empId); return l ? (l.fin[d] || 0) : 0; };   // a leader's set commission for the day (shown on their row; counted once in the Leaders line)

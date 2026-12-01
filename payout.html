@@ -108,7 +108,7 @@
       + kc('nobank', 'r', '🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div><span class="go">Who ›</span>')
       + (D.admin ? '<div class="po-k"><div class="ic b">💼</div><div><small>Today\'s budget left</small><b>' + inr(left) + '</b><em>of ' + inr(D.budget) + ' set for today</em></div></div>' : '');
     const pp = D.total > 0 ? D.paid * 100 / D.total : 0, pb = D.total > 0 ? D.in_bank * 100 / D.total : 0;
-    $('progT').textContent = mName + ' ' + w; $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
+    $('progT').innerHTML = esc(mName + ' ' + w) + (D.source && D.source.from === 'tb' ? ' <span style="font-size:12px;color:#0f7a41;font-weight:600">· ✓ from Total Budgeting' + (D.source.upto ? ' (up to ' + esc(D.source.upto) + ')' : '') + ' · ' + esc(String(D.source.at).slice(0, 16)) + '</span>' : (K === 'salary' ? ' <span style="font-size:12px;color:#b45309;font-weight:600">· only fixed salaries — open Total Budgeting for ' + esc(mName) + ' once (as Admin) to take everyone with commission</span>' : '')); $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
     $('deps').innerHTML = Object.entries(D.groups || {}).map(([g, x]) => '<button class="po-dep' + (G === g ? ' on' : '') + '" data-g="' + esc(g) + '"><b>' + esc(g) + '</b><small>' + x.n + ' · ' + inr(x.amount) + (x.paid ? ' · ✓ ' + inr(x.paid) : '') + '</small></button>').join('');
     $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
     document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
@@ -129,7 +129,8 @@
       + '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
     $('list').innerHTML = head + (list.map((r) => {
       const st = r.status, can = D.admin && st === 'pending' && r.bank, tick = D.admin && (can || st === 'in_bank');
-      const det = K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
+      const tb = r.tb, part = (v, l) => v ? l + ' ' + inr(v) : '';
+      const det = tb ? [part(tb.sal, 'Salary'), part(tb.comm, '+ Online'), part(tb.store, '+ Store'), part(tb.retail, '+ Retail'), part(tb.lead, '+ Leader/helper'), tb.pen ? '− Penalty ' + inr(tb.pen) : ''].filter(Boolean).join(' ') : K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
       const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
         : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
       const stt = st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>'
