@@ -42,8 +42,9 @@
     if (!a || a.days < 5 || !(a.sales > 0)) { o.why = 'new'; return o; }
     const pct = typeof e.exp_arr === 'number' ? e.exp_arr : exp;      // counted from the time he came in
     o.expNow = a.sales * pct / 100;
-    if (o.expNow < Math.max(1500, (a.ticket || 2400) * 0.6)) { o.why = 'early'; return o; }      // under about one order expected: too early to judge
-    o.ratio = Math.round(sales / o.expNow * 100);
+    const floor = Math.max(1500, (a.ticket || 2400) * 0.6);      // about one order
+    if (o.expNow < floor && sales < floor) { o.why = 'early'; return o; }      // he normally has under one order by now, and has none yet: too early to judge
+    o.ratio = Math.round(sales / Math.max(o.expNow, floor) * 100);      // already selling before his usual time counts as ahead, never as "not judged"
     for (let i = LV.length - 1; i >= 0; i--) if (o.ratio >= LV[i][1]) { o.lv = LV[i][0]; break; }
     return o;
   }
