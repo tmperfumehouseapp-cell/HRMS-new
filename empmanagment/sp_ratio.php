@@ -14,6 +14,30 @@
  *  can_take   = queries that can still be taken without a new order and stay at or above the team (floor(orders ÷ team%) − queries)
  *  after_take = the same, once need_team orders came
  */
+/**
+ * 🆕📣 owner (1 Dec 2026): the campaign queries a person must take for his fresh ones — 5 fresh → 10 campaign · 10 → 18 · 20 → 32 (30-35) · 50 → 65 (60-70),
+ * straight lines in between; above 50 the 20 → 50 line goes on (about 1.1 campaign a fresh query). Setting sp_mix_pts = JSON [[fresh, campaign], …] changes the points.
+ */
+if (!function_exists('sp_mix_need')) {
+    function sp_mix_pts(PDO $pdo): array
+    {
+        static $p = null; if ($p !== null) return $p; $p = [[0, 0], [5, 10], [10, 18], [20, 32], [50, 65]];
+        try { $j = json_decode((string)setting_get($pdo, 'sp_mix_pts', ''), true); if (is_array($j) && count($j) >= 2) { $x = []; foreach ($j as $r) if (is_array($r) && count($r) >= 2) $x[] = [(float)$r[0], (float)$r[1]]; usort($x, function ($a, $b) { return $a[0] <=> $b[0]; }); if (count($x) >= 2) $p = $x; } } catch (Throwable $e) { }
+        return $p;
+    }
+    function sp_mix_need(array $pts, float $f): float
+    {
+        if ($f <= 0) return 0.0; $n = count($pts);
+        for ($i = 1; $i < $n; $i++) { [$a, $na] = $pts[$i - 1]; [$b, $nb] = $pts[$i]; if ($f <= $b) return $na + ($f - $a) * ($nb - $na) / max(1e-9, $b - $a); }
+        [$a, $na] = $pts[$n - 2]; [$b, $nb] = $pts[$n - 1]; $slope = ($nb - $na) / max(1e-9, $b - $a); return $nb + ($f - $b) * max(1.0, min(2.0, $slope));
+    }
+    /** of $k more queries: the most fresh ones that keep the rule (campaign taken ≥ needed for the fresh ones) → [fresh, campaign] */
+    function sp_mix_split(array $pts, int $f, int $c, int $k): array
+    {
+        $best = 0; for ($x = 0; $x <= $k; $x++) if ($c + ($k - $x) >= sp_mix_need($pts, $f + $x) - 1e-9) $best = $x;
+        return [$best, $k - $best];
+    }
+}
 if ((string)($action ?? '') === 'sp.ratio') {
     $auth = require_auth(); $me = (int)($auth['employee_id'] ?? 0);
     if ($me <= 0) json_response(['ok' => true, 'me' => null]);
@@ -32,7 +56,7 @@ if ((string)($action ?? '') === 'sp.ratio') {
         foreach ($rows as $e => $x) {
             $e = (int)$e; if (is_array($ex) && $ex && !isset($ex[$e])) continue;
             $n = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0) + ($real !== null ? (int)($real[$e][1] ?? 0) : (int)($x['cq'] ?? 0)); $off = !empty($x['off']);
-            $P[$e] = [$n, $q, (int)($x['s'] ?? 0), $off ? 1 : 0];
+            $fq = (int)($x['q'] ?? 0); $P[$e] = [$n, $q, (int)($x['s'] ?? 0), $off ? 1 : 0, $fq, $q - $fq];   // … , fresh, campaign (the ones that count)
             if (!$off) { $tn += $n; $tq += $q; }
         }
         return ['p' => $P, 'tn' => $tn, 'tq' => $tq, 'at' => time()];
@@ -61,9 +85,13 @@ if ((string)($action ?? '') === 'sp.ratio') {
     $canTake = $tp > 0 ? max(0, (int)floor($n / $tp + 1e-9) - $q) : null;
     $after = $tp > 0 ? max(0, (int)floor(($n + $needTeam) / $tp + 1e-9) - $q) : null;
     $needLine = $ln ? max(0, (int)ceil($ln[0] / 100 * $q - 1e-9) - $n) : null;
+    // 🆕📣 fresh / campaign mix (owner, 1 Dec 2026)
+    $fq = (int)($mine[4] ?? 0); $cq = (int)($mine[5] ?? max(0, $q - $fq)); $pts = sp_mix_pts($pdo); $mNeed = (int)ceil(sp_mix_need($pts, (float)$fq) - 1e-9);
+    $mix = ['fresh' => $fq, 'camp' => $cq, 'need' => $mNeed, 'due' => max(0, $mNeed - $cq), 'take_f' => 0, 'take_c' => 0];
+    if ($canTake !== null && $canTake > 0) { [$mix['take_f'], $mix['take_c']] = sp_mix_split($pts, $fq, $cq, (int)$canTake); }
     json_response(['ok' => true, 'day' => $day, 'minq' => $minQ,
         'me' => ['n' => $n, 'q' => $q, 'pct' => $q > 0 ? round($n / $q * 100, 1) : null, 's' => $s],
         'team' => ['n' => (int)$T['tn'], 'q' => (int)$T['tq'], 'pct' => $tp > 0 ? round($tp * 100, 1) : null],
         'line' => $ln ? ['pct' => round($ln[0], 1), 'n' => $ln[1], 'q' => $ln[2], 'days' => $ln[3]] : null,
-        'need_team' => $needTeam, 'can_take' => $canTake, 'after_take' => $after, 'need_line' => $needLine, 'ticket' => $ticket, 'at' => (int)($T['at'] ?? time())]);
+        'need_team' => $needTeam, 'can_take' => $canTake, 'after_take' => $after, 'need_line' => $needLine, 'ticket' => $ticket, 'mix' => $mix, 'at' => (int)($T['at'] ?? time())]);
 }
