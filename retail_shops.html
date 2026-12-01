@@ -588,6 +588,7 @@
         <button class="btn secondary" id="btnLedgerAll">📒 Ledger</button>
         <button class="btn secondary" id="btnCash">💰 Cash box</button>
         <button class="btn secondary" id="btnDisplay">🧴 Display</button>
+        <button class="btn secondary" id="btnSalary" style="display:none;">🧾 Salary</button>
         <button class="btn secondary" id="btnTotals">📊 Totals</button>
         <button class="btn secondary" id="btnBudgetPay">💵 Wholesale pay</button>
         <button class="btn secondary" id="btnMapView">📍 Map view</button>
@@ -796,6 +797,17 @@
       </div>
 
       <!-- ===== DISPLAY: perfume demo displays (date, display, amount; pending or paid) ===== -->
+      <!-- ===== 🧾 SALARY (Admin / HR only): fixed + % of the city's collection ===== -->
+      <div id="viewSalary" style="display:none;">
+        <div class="card">
+          <div class="card-head" style="flex-wrap:wrap; gap:10px;"><h2>🧾 Salary · wholesale salespeople</h2>
+            <span style="display:flex; gap:8px; align-items:center; margin-left:auto; flex-wrap:wrap;"><input type="month" id="slMonth" style="width:auto; min-height:0; padding:6px 10px;"><button class="btn secondary" id="slPeople" style="width:auto;">⚙ People</button><button class="btn secondary" id="slCsv" style="width:auto;">⬇ Excel</button></span></div>
+          <div class="sub" id="slRule" style="margin:-4px 0 10px;"></div>
+          <div class="stat-grid" id="slTot"></div>
+        </div>
+        <div id="slList"><div class="empty-state">Loading…</div></div>
+      </div>
+
       <div id="viewDisplay" style="display:none;">
         <div class="card-head" style="padding:0 0 12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
           <div><h2 style="margin:0;">Display</h2><div class="sub" id="dpSub">Perfume demo displays</div></div>
@@ -1616,6 +1628,8 @@
     document.getElementById('viewTotals').style.display = v === 'totals' ? '' : 'none';
     document.getElementById('viewCash').style.display = v === 'cash' ? '' : 'none';
     document.getElementById('viewDisplay').style.display = v === 'display' ? '' : 'none';
+    document.getElementById('viewSalary').style.display = v === 'salary' ? '' : 'none';
+    document.getElementById('btnSalary').textContent = v === 'salary' ? '☰ List view' : '🧾 Salary';
     document.getElementById('viewLedger').style.display = v === 'ledger' ? '' : 'none';
     document.getElementById('viewLedgerAll').style.display = v === 'ledgerAll' ? '' : 'none';
     document.getElementById('viewRegister').style.display = v === 'register' ? '' : 'none';
@@ -1646,6 +1660,69 @@
   })();
   document.getElementById('btnTotals').addEventListener('click', () => { if (view === 'totals') showView('list'); else { showView('totals'); loadTotals(); } });
   document.getElementById('btnCash').addEventListener('click', () => { if (view === 'cash') showView('list'); else { showView('cash'); cbLoad(); } });
+  // ---------- 🧾 Salary (Admin / HR only; the server checks it too) ----------
+  (function () {
+    const me = (typeof api !== 'undefined' && api.currentUser && api.currentUser()) || {};
+    if (me.role !== 'Admin' && me.role !== 'HR') return;
+    const el = (id) => document.getElementById(id); el('btnSalary').style.display = '';
+    let SL = null; el('slMonth').value = new Date().toISOString().slice(0, 7);
+    const monthName = (m) => new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    async function slLoad() { el('slList').innerHTML = '<div class="empty-state">Loading…</div>'; try { SL = await api.get('retail.salary_get', { month: el('slMonth').value }); slDraw(); } catch (e) { el('slList').innerHTML = `<div class="card"><div class="empty-state">${esc(e.message)}</div></div>`; } }
+    function slDraw() {
+      const d = SL; el('slRule').textContent = d.rule + ' · ' + monthName(d.month);
+      const t = d.totals; el('slTot').innerHTML = [['Fixed', inr(t.fixed)], ['Collection', inr(t.collection)], ['Commission', inr(t.commission)], ['Adjustments', inr(t.adj_total)], ['Total pay', inr(t.total)]].map(c => `<div class="stat-card"><div class="label">${c[0]}</div><div class="value">${c[1]}</div></div>`).join('');
+      el('slList').innerHTML = d.people.length ? d.people.map(p => `<div class="card" data-emp="${p.emp_id}">
+        <div class="card-head" style="flex-wrap:wrap;"><h2>${esc(p.name)} <span class="sub" style="font-weight:600;">· ${esc(p.city)}</span></h2><b style="margin-left:auto; font-size:22px;">${inr(p.total)}</b></div>
+        <table class="no-stack" style="width:100%; font-size:14px;"><tbody>
+          <tr><td>Fixed salary</td><td style="text-align:right;">${inr(p.fixed)}</td></tr>
+          <tr><td>Collection in ${esc(p.city)} (${p.shops_paid} shops paid)</td><td style="text-align:right;">${inr(p.collection)}</td></tr>
+          <tr><td><b>Commission ${p.pct}% of collection</b></td><td style="text-align:right;"><b>${inr(p.commission)}</b></td></tr>
+          ${p.adjustments.map(a => `<tr><td>${a.amount >= 0 ? '➕' : '➖'} ${esc(a.note)} <small class="sub">· ${esc(a.by)}</small> <button type="button" class="link" data-sl="rmadj" data-id="${a.id}" style="color:#b91c1c;">remove</button></td><td style="text-align:right;">${inr(a.amount)}</td></tr>`).join('')}
+          <tr style="border-top:2px solid var(--line);"><td><b>Total pay</b></td><td style="text-align:right;"><b>${inr(p.total)}</b></td></tr>
+        </tbody></table>
+        <div class="sub" style="margin-top:8px;">🗓 ${p.visits} visits on ${p.days_worked} days · ${p.shops_visited} shops · 🧾 ${p.new_orders} new orders (${inr(p.new_order_amt)}) in ${esc(p.city)}</div>
+        <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"><button type="button" class="btn secondary" data-sl="adj" style="width:auto;">+ Bonus / advance / fine</button></div>
+        ${p.top_shops.length ? `<details style="margin-top:10px;"><summary style="cursor:pointer; font-weight:700;">Where the collection came from</summary><table class="no-stack" style="width:100%; font-size:13px; margin-top:6px;">${p.top_shops.map(x => `<tr><td>${esc(x.shop)}</td><td>${x.n} payment${x.n === 1 ? '' : 's'}</td><td style="text-align:right;">${inr(x.amount)}</td></tr>`).join('')}</table></details>` : ''}
+        ${p.per_day.length ? `<details style="margin-top:6px;"><summary style="cursor:pointer; font-weight:700;">Day by day</summary><table class="no-stack" style="width:100%; font-size:13px; margin-top:6px;">${p.per_day.map(x => `<tr><td>${esc(fmtDS(x.day))}</td><td style="text-align:right;">${inr(x.amount)}</td></tr>`).join('')}</table></details>` : ''}
+      </div>`).join('') : '<div class="card"><div class="empty-state">Nobody on the salary list yet. Press ⚙ People and add Krish Patel (Surat) and Ravi (Vadodara).</div></div>';
+    }
+    async function slCall(action, body, msg) { try { SL = await api.post(action, Object.assign({ month: el('slMonth').value }, body)); slDraw(); showAlert(msg || SL.message); return true; } catch (e) { showAlert(e.message, 'error'); return false; } }
+    el('slList').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-sl]'); if (!b) return; const emp = Number(b.closest('[data-emp]').dataset.emp);
+      if (b.dataset.sl === 'rmadj') { if (confirm('Remove this line?')) await slCall('retail.salary_adj', { id: Number(b.dataset.id), remove: 1 }); return; }
+      const amt = prompt('Amount: + for a bonus, − for an advance / fine (e.g. -2000)'); if (amt === null) return;
+      const note = prompt('What is it for? (e.g. Advance on 10 Dec, Diwali bonus)'); if (note === null) return;
+      await slCall('retail.salary_adj', { emp_id: emp, amount: Number(amt), note });
+    });
+    el('slPeople').addEventListener('click', () => {
+      const d = SL || { people: [], employees: [], cities: ['Surat', 'Vadodara'] };
+      const ov = document.createElement('div'); ov.className = 'modal-overlay open';
+      const row = (p) => `<div style="display:grid; grid-template-columns:1.4fr 1fr .8fr .6fr auto; gap:6px; align-items:center; margin-top:6px;" data-row>
+        <select data-f="emp">${d.employees.map(e => `<option value="${e.emp_id}"${p && p.emp_id === e.emp_id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+        <select data-f="city">${d.cities.map(c => `<option${p && p.city === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+        <input type="number" data-f="fixed" value="${p ? p.fixed : 13000}" title="Fixed ₹"><input type="number" data-f="pct" step="0.5" value="${p ? p.pct : 6}" title="% of collection">
+        <span>${p ? `<button type="button" class="link" data-x="rm" style="color:#b91c1c;">Remove</button>` : ''}</span></div>`;
+      ov.innerHTML = `<div class="modal" style="max-width:640px;"><h3>⚙ Salary people</h3><div class="sub">Employee · city whose collection counts · fixed ₹ · commission %</div><div id="slRows">${d.people.map(row).join('')}${row(null)}</div>
+        <div class="actions"><button type="button" class="btn secondary" data-x="close" style="width:auto;">Close</button><button type="button" class="btn" data-x="save" style="width:auto;">Save</button></div></div>`;
+      document.body.appendChild(ov);
+      ov.addEventListener('click', async (e) => {
+        if (e.target === ov || e.target.closest('[data-x="close"]')) { ov.remove(); return; }
+        const rm = e.target.closest('[data-x="rm"]'); if (rm) { const r = rm.closest('[data-row]'); if (confirm('Remove from the salary list?') && await slCall('retail.salary_person', { emp_id: Number(r.querySelector('[data-f="emp"]').value), remove: 1 })) ov.remove(); return; }
+        if (e.target.closest('[data-x="save"]')) {
+          const rows = [...ov.querySelectorAll('[data-row]')]; let ok = true;
+          for (const [i, r] of rows.entries()) { if (i === rows.length - 1 && !confirm('Also add the last line (' + r.querySelector('[data-f="emp"] option:checked').textContent + ')?')) continue; ok = await slCall('retail.salary_person', { emp_id: Number(r.querySelector('[data-f="emp"]').value), city: r.querySelector('[data-f="city"]').value, fixed: Number(r.querySelector('[data-f="fixed"]').value), pct: Number(r.querySelector('[data-f="pct"]').value) }, 'Saved.') && ok; }
+          if (ok) ov.remove();
+        }
+      });
+    });
+    el('slCsv').addEventListener('click', () => {
+      if (!SL || !SL.people.length) return; const rows = [['Month', 'Name', 'City', 'Fixed', 'Collection', 'Commission %', 'Commission', 'Adjustments', 'Total pay', 'Visits', 'Days', 'New orders', 'New order amount']];
+      SL.people.forEach(p => rows.push([SL.month, p.name, p.city, p.fixed, p.collection, p.pct, p.commission, p.adj_total, p.total, p.visits, p.days_worked, p.new_orders, p.new_order_amt]));
+      saveCsv(`wholesale-salary-${SL.month}.csv`, rows);
+    });
+    el('slMonth').addEventListener('change', slLoad);
+    el('btnSalary').addEventListener('click', () => { if (view === 'salary') showView('list'); else { showView('salary'); slLoad(); } });
+  })();
   document.getElementById('btnDisplay').addEventListener('click', () => { if (view === 'display') showView('list'); else { showView('display'); dpLoad(); } });
 
   // ---------- Cash box: collected from shops (ledger receipts) vs used (paid out) vs in hand, cash / upi ----------
