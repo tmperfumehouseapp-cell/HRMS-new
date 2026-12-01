@@ -4442,7 +4442,17 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const cur = esRows().find(x => x.id === id && x.b === b);
     try {
       // The typed amount belongs to that panel only (TM Perfume House, TM4U …); the person's other panels keep their own targets.
-      await api.post('targets.save_daily', { date: teamData.from, employee_id: id, group_key: PANEL_GK[b], amount });
+      // 🌐 owner, 1 Dec 2026: "Failed to fetch" when a target was set by hand - the target WAS saved, only the answer was lost on the way (a busy server dropped the connection).
+      // Saving the same target twice is harmless, so a lost answer is tried again once; if it is lost again the sheet is read again and shows what the server has.
+      const body = { date: teamData.from, employee_id: id, group_key: PANEL_GK[b], amount };
+      const lost = (x) => x instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/i.test(String((x && x.message) || ''));
+      try { await api.post('targets.save_daily', body); }
+      catch (e1) {
+        if (!lost(e1)) throw e1;
+        await new Promise((r) => setTimeout(r, 1200));
+        try { await api.post('targets.save_daily', body); }
+        catch (e2) { if (!lost(e2)) throw e2; esEditTg = ''; esReload(); alert('The connection dropped while saving (the server is busy). The sheet is read again now: check that the target shows ' + (amount === null ? 'automatic' : '₹' + Number(amount).toLocaleString('en-IN')) + '.'); return; }
+      }
       esEditTg = '';
       if (amount !== null) rw.panels[b] = Object.assign({}, rw.panels[b] || {}, { target: amount, src: 'manual', how: 'Set by hand for this day', shared: false });
       esReload();      // the automatic value (when "back to automatic") comes with the fresh data
