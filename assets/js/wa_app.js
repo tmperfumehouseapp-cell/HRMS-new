@@ -541,7 +541,7 @@
           + (L && d.need_line != null && !early ? '<tr><td>To my own line</td><td class="v">' + (d.need_line > 0 ? '+' + one(d.need_line, 'order') : '✓') + '</td></tr>' : '')
           + (!early && t.pct != null ? '<tr><td>To the team</td><td class="v">' + (d.need_team > 0 ? '+' + one(d.need_team, 'order') + ' (≈ ' + rs(d.need_team * (d.ticket || 2400)) + ')' : '✓') + '</td></tr>' : '')
           + (!early && t.pct != null && d.need_team > 0 && d.after_take > 0 ? '<tr><td>After that</td><td class="v">' + qs(d.after_take) + ' more</td></tr>' : '')
-          + (!early && above && d.can_take > 0 ? '<tr><td>Each new order</td><td class="v">≈ ' + qs(Math.max(1, Math.floor(100 / t.pct))) + ' more</td></tr>' : '')
+          + (!early && above && d.can_take > 0 ? '<tr><td>Every new order adds</td><td class="v">+' + qs(Math.max(1, Math.floor(100 / t.pct))) + '</td></tr>' : '')
           + '</table>';
         el.className = cls; el.innerHTML = l1 + '<div class="l2">' + l2 + '</div>' + det; el.title = 'Tap for details'; };
       const paintRt = async () => { try { RTD = await api.get('sp.ratio'); } catch (e) { return; } rtDraw(); };
