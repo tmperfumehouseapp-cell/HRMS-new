@@ -70,6 +70,16 @@
         <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
       </div>
       <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
+      <div class="po-admin" id="pickBar" style="display:none; border-style:solid; border-color:#c7d2fe; background:#f5f7ff;">
+        <b>✨ Auto-pick</b>
+        <select id="pkDept" style="padding:7px 8px; border:1px solid var(--line); border-radius:8px; min-height:0; width:auto;"></select>
+        <input type="number" id="pkN" class="po-amt" min="1" placeholder="How many (all)" style="width:130px;">
+        <select id="pkOrd" style="padding:7px 8px; border:1px solid var(--line); border-radius:8px; min-height:0; width:auto;">
+          <option value="list">In the list's order (top first)</option><option value="small">Smallest amount first (more people)</option><option value="big">Biggest amount first</option></select>
+        <button class="btn" id="pkGo">✨ Pick within today's budget</button>
+        <button class="btn secondary" id="pkClr">Clear ticks</button>
+        <span id="pkMsg" style="font-size:12.5px; flex-basis:100%;"></span>
+      </div>
       <div class="po-bar2">
         <input type="search" id="q" placeholder="🔍 Search a name, department, bank…" autocomplete="off">
         <button class="po-pill on" data-f="all">All</button><button class="po-pill" data-f="left">Left to pay</button><button class="po-pill" data-f="pending">Pending</button><button class="po-pill" data-f="in_bank">⏳ In bank</button><button class="po-pill" data-f="paid">✓ Paid</button><button class="po-pill" data-f="nobank">✗ No bank</button>
@@ -133,7 +143,7 @@
     $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
     document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
     document.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('on', b.dataset.f === F));
-    rows(); selDraw();
+    rows(); selDraw(); pickFill();
     const outs = D.rows.filter((r) => r.status === 'out');
     $('outBox').style.display = outs.length ? '' : 'none'; $('outSum').textContent = 'Not counted here (' + outs.length + ' · ' + inr(outs.reduce((a, r) => a + r.pay_amount, 0)) + '): leaders, Leaders Helper and “no pay” people — Total Budgeting pays them another way';
     $('outList').innerHTML = outs.map((r) => '<div class="po-row"><span></span><div class="po-who"><div class="po-av">' + esc(ini(r.name)) + '</div><div><b>' + esc(r.name) + '</b><small>' + esc(r.group) + '</small></div></div><div>' + inr(r.pay_amount) + '</div><div class="c4" style="font-size:12px;color:var(--muted)">' + esc(r.out) + '</div><div class="c5"></div></div>').join('');
@@ -180,6 +190,26 @@
     const u = e.target.closest('[data-undo]'); if (u) { e.preventDefault(); if (!confirm('Put this back to Pending? (Only if the bank did not pay.)')) return;
       try { await api.post('po.mark', { month: D.month, kind: K, pkeys: [u.dataset.undo], status: 'pending' }); load(); } catch (x) { say(x.message, 'error'); } return; }
   });
+  // ✨ AUTO-PICK: from the people that can be paid (pending, bank details given, more than ₹0), in a department or all, up to N people, without passing today's budget left
+  function pickFill() {
+    if (!D || !D.admin) return; $('pickBar').style.display = '';
+    const cur = $('pkDept').value, gs = Object.keys(D.groups || {});
+    $('pkDept').innerHTML = '<option value="">All departments</option>' + gs.map((g) => '<option value="' + esc(g) + '"' + (g === cur ? ' selected' : '') + '>' + esc(g) + ' (' + D.groups[g].n + ')</option>').join('');
+  }
+  $('pkGo').onclick = () => {
+    const left = Math.max(0, D.budget - D.budget_used); if (left <= 0) { $('pkMsg').innerHTML = '<span style="color:#b42318">Set today\'s budget first (above).</span>'; return; }
+    const dep = $('pkDept').value, max = Number($('pkN').value) || 1e9, ord = $('pkOrd').value;
+    let pool = D.rows.filter((r) => r.status === 'pending' && !r.out && (!dep || (r.group || 'Other') === dep));
+    const noBank = pool.filter((r) => !r.bank).length; pool = pool.filter((r) => r.bank && val(r) > 0);
+    if (ord === 'small') pool.sort((a, b) => val(a) - val(b)); else if (ord === 'big') pool.sort((a, b) => val(b) - val(a));
+    let room = left - selTotal(), n = 0, sum = 0, skip = 0;
+    for (const r of pool) { if (n >= max) break; if (sel.has(r.pkey)) continue; const v = val(r); if (v > room) { skip++; continue; } sel.add(r.pkey); room -= v; sum += v; n++; }
+    F = 'all'; G = dep; draw();
+    $('pkMsg').innerHTML = n ? '<span style="color:#0f7a41;font-weight:700">✓ Picked ' + n + ' people · ' + inr(sum) + '</span> · ' + inr(Math.max(0, room)) + ' of today\'s budget still free'
+      + (skip ? ' · ' + skip + ' did not fit in the budget' : '') + (noBank ? ' · <span style="color:#b45309">' + noBank + ' skipped: no bank details</span>' : '') + ' — check the ticks, then “Make bank file”.'
+      : '<span style="color:#b42318">Nobody could be picked</span>' + (noBank ? ' — ' + noBank + ' have no bank details' : '') + (skip ? ' — ' + skip + ' are bigger than the budget left' : '') + '.';
+  };
+  $('pkClr').onclick = () => { sel.clear(); $('pkMsg').textContent = ''; draw(); };
   $('budSave').onclick = async () => { try { const r = await api.post('po.budget', { amount: Number($('bud').value) || 0 }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } };
   $('makeFile').onclick = async () => {
     const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
