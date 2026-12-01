@@ -17,9 +17,9 @@ $rows = []; for ($e = 1; $e <= 40; $e++) $rows[$e] = ['n' => 41 - $e, 'q' => 100
 $L = wql_build($rows);
 ok($L['active'] && $L['ranked'] === 40 && $L['working'] === 40, 'everybody has 10 queries and the team ratio is formed: the ladder runs');
 ok($L['rank'][1] === 1 && $L['rank'][10] === 10 && $L['rank'][11] === 11 && $L['rank'][40] === 40, 'the best ratio is number 1');
-ok($L['wait'][1] === 0 && $L['wait'][10] === 0 && $L['wait'][11] === 60 && $L['wait'][20] === 60 && $L['wait'][21] === 120 && $L['wait'][30] === 120 && $L['wait'][31] === 180 && $L['wait'][40] === 180, 'first minute 1–10, second 11–20, third 21–30, then everybody');
+ok(wql_step() === 120 && $L['wait'][1] === 0 && $L['wait'][10] === 0 && $L['wait'][11] === 120 && $L['wait'][20] === 120 && $L['wait'][21] === 240 && $L['wait'][30] === 240 && $L['wait'][31] === 360 && $L['wait'][40] === 360, 'first 2 minutes 1–10, the next 2 also 11–20, the next 2 also 21–30, after 6 minutes everybody');
 // the same ratio shares a number
-$t = $rows; $t[2]['n'] = 40; $L2 = wql_build($t); ok($L2['rank'][1] === 1 && $L2['rank'][2] === 1 && $L2['rank'][3] === 2 && $L2['wait'][11] === 0 && $L2['wait'][12] === 60, 'two people with the same ratio share number 1; the people behind them move up one place');
+$t = $rows; $t[2]['n'] = 40; $L2 = wql_build($t); ok($L2['rank'][1] === 1 && $L2['rank'][2] === 1 && $L2['rank'][3] === 2 && $L2['wait'][11] === 0 && $L2['wait'][12] === 120, 'two people with the same ratio share number 1; the people behind them move up one place');
 // the day has not formed yet
 $t = $rows; for ($e = 21; $e <= 40; $e++) $t[$e]['q'] = 6; $L3 = wql_build($t);
 ok(!$L3['active'] && $L3['ranked'] === 20 && strpos($L3['why'], '20 of 40') === 0, 'only 20 of 40 have 10 queries: the ladder does not run yet');
@@ -38,9 +38,9 @@ $GLOBALS['EXEC'] = range(1, 40); $GLOBALS['MODE'] = 'om'; $GLOBALS['SET'] = ['wq
 ok(!wql_state($pdo, true)['active'] && wql_wait($pdo, 25) === 0 && wql_block_msg($pdo, 25, 5) === '', 'the emergency setting 0 stops it: nobody waits');
 $GLOBALS['SET'] = []; $S = wql_state($pdo, true);
 ok($S['active'] && $S['ranked'] === 40 && !isset($S['rank'][99]), 'no setting at all (the normal case): it runs in Open market, for sales executives only'); ok(wql_setting_on($pdo), 'it is on by itself: there is no on / off button');
-ok($S['rank'][1] === 1 && wql_wait($pdo, 1) === 0 && wql_wait($pdo, 15) === 60 && wql_wait($pdo, 25) === 120 && wql_wait($pdo, 35) === 180 && wql_wait($pdo, 99) === 0 && wql_wait($pdo, 0) === 0, 'each person\'s wait by his number; a head or an admin never waits');
-ok(wql_block_msg($pdo, 5, 2) === '' && wql_block_msg($pdo, 15, 59) !== '' && wql_block_msg($pdo, 15, 60) === '' && wql_block_msg($pdo, 25, 100) !== '' && wql_block_msg($pdo, 25, 120) === '' && wql_block_msg($pdo, 35, 179) !== '' && wql_block_msg($pdo, 35, 180) === '', 'a chat opens for 11–20 after 60 s, for 21–30 after 120 s, for the rest after 180 s');
-$m = wql_block_msg($pdo, 15, 20); ok(strpos($m, 'number 15') !== false && strpos($m, 'in 40 s') !== false, 'the words say his number and the seconds left');
+ok($S['rank'][1] === 1 && wql_wait($pdo, 1) === 0 && wql_wait($pdo, 15) === 120 && wql_wait($pdo, 25) === 240 && wql_wait($pdo, 35) === 360 && wql_wait($pdo, 99) === 0 && wql_wait($pdo, 0) === 0, 'each person\'s wait by his number; a head or an admin never waits');
+ok(wql_block_msg($pdo, 5, 2) === '' && wql_block_msg($pdo, 15, 119) !== '' && wql_block_msg($pdo, 15, 120) === '' && wql_block_msg($pdo, 25, 200) !== '' && wql_block_msg($pdo, 25, 240) === '' && wql_block_msg($pdo, 35, 359) !== '' && wql_block_msg($pdo, 35, 360) === '', 'a chat opens for 11–20 after 2 minutes, for 21–30 after 4, for the rest after 6');
+$m = wql_block_msg($pdo, 15, 20); ok(strpos($m, 'number 15') !== false && strpos($m, 'in 100 s') !== false, 'the words say his number and the seconds left');
 $GLOBALS['MODE'] = 'aa'; ok(!wql_state($pdo, true)['active'] && wql_wait($pdo, 35) === 0, 'in Auto assign (not Open market) the ladder does nothing');
 $GLOBALS['MODE'] = 'om'; $GLOBALS['SET']['wq_ladder'] = '0'; ok(!wql_state($pdo, true)['active'], 'switched off again: nothing');
 echo ($bad ? "$bad of $n FAILED\n" : "all $n passed\n"); exit($bad ? 1 : 0);
