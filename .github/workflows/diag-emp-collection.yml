@@ -31,18 +31,33 @@ jobs:
           require $argv[1] . "empmanagment/config.php";
           date_default_timezone_set("Asia/Kolkata");
           $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          // READ-ONLY: after the deploy — is the new code on the server, what do the day's flow numbers say (the real function), how long it takes, and the engine's offer / chart split. Counts only.
-          echo "VERIFY now " . date('Y-m-d H:i:s') . "\n";
-          $P = $argv[1];
-          echo "VERIFY code on server: dw_day_flow " . (strpos((string)@file_get_contents($P . 'empmanagment/down_watch.php'), 'function dw_day_flow') !== false ? 'yes' : 'NO') . " · ct_slab_engine " . (strpos((string)@file_get_contents($P . 'empmanagment/api.php'), 'function ct_slab_engine') !== false ? 'yes' : 'NO') . " · tiles " . (strpos((string)@file_get_contents($P . 'sales.html'), 'flowBox()') !== false ? 'yes' : 'NO') . "\n";
+          // READ-ONLY hourly check of the rank ladder: is it running, who took the new chats of the last hour and how old they were, is anything stuck in Requests. Counts only.
+          echo "LADDER now " . date('Y-m-d H:i:s') . "\n";
+          $S = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '' : (string)$v; };
+          $mode = $S('wq_mode'); $sw = $S('wq_ladder'); echo "LADDER mode " . ($mode === '' ? '(not set)' : $mode) . " · switch " . ($sw === '' ? 'on (no setting)' : $sw) . "\n";
           $day = date('H:i') >= '10:00' ? date('Y-m-d') : date('Y-m-d', time() - 86400); $a = $day . ' 10:00:00'; $b = date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00';
-          try { $GLOBALS['dw_funcs_only'] = true; $pdo = $d; require $P . 'empmanagment/down_watch.php'; unset($GLOBALS['dw_funcs_only']);
-            $t0 = microtime(true); $f = dw_day_flow($d, $a, $b); echo "VERIFY " . $day . " flow (" . round(microtime(true) - $t0, 2) . "s): " . json_encode($f) . "\n";
-            $rc = dw_real_counts($d, $a, $b); $s = 0; $all = 0; foreach ((array)$rc as $v) { $all += $v[0]; $s += $v[1]; } echo "VERIFY buttons' rule, whole team: campaign queries held " . $all . " · count " . $s . "\n";
-          } catch (Throwable $e) { echo "VERIFY flow: " . $e->getMessage() . "\n"; }
-          try { $q = $d->prepare("SELECT ver, at, data FROM cm_paid_cache WHERE day = ?"); $q->execute([$day]); $c = $q->fetch();
-            if ($c) { $j = json_decode((string)$c['data'], true); $w = []; foreach ((array)($j['ord'] ?? []) as $k => $v) { $y = preg_replace('/ · no code: half| \+ gel \/ attar \/ others/', '', (string)$v[1]); $w[$y] = ($w[$y] ?? 0) + 1; } arsort($w); echo "VERIFY " . $day . " engine (kept " . date('H:i:s', (int)$c['at']) . ") orders by rule: "; foreach ($w as $k => $n) echo $k . " = " . $n . " · "; echo "\n"; }
-          } catch (Throwable $e) { echo "VERIFY engine: " . $e->getMessage() . "\n"; }
+          $exec = []; foreach ($d->query("SELECT e.employee_id, e.full_name, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex'")->fetchAll() as $r) if (stripos((string)$r['department_name'], 'sales') !== false && stripos((string)$r['department_name'], 'executive') !== false) $exec[(int)$r['employee_id']] = trim((string)$r['full_name']);
+          $cp = json_decode($S('waa_cp'), true); $rows = (is_array($cp) && ($cp['day'] ?? '') === $day) ? (array)($cp['rows'] ?? []) : [];
+          $real = []; try { $q = $d->prepare("SELECT q.emp_id e, SUM(CASE WHEN r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0) THEN 1 ELSE 0 END) rl FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 GROUP BY q.emp_id"); $q->execute([$a, $b]); foreach ($q->fetchAll() as $r) $real[(int)$r['e']] = (int)$r['rl']; } catch (Throwable $e) { echo "LADDER real counts: " . $e->getMessage() . "\n"; }
+          $work = 0; $rk = []; $tn = 0; $tq = 0;
+          foreach ($rows as $e => $x) { $e = (int)$e; if (!isset($exec[$e]) || !empty($x['off'])) continue; $work++; $n = (int)($x['n'] ?? 0); $qq = (int)($x['q'] ?? 0) + (int)($real[$e] ?? 0); $tn += $n; $tq += $qq; if ($qq >= 10) $rk[$e] = round($n / $qq * 100, 1); }
+          $team = $tq > 0 ? round($tn / $tq * 100, 1) : 0; $need = max(10, (int)ceil(0.8 * $work)); $active = ($sw !== '0') && $mode === 'om' && count($rk) >= $need && $team >= 8;
+          echo "LADDER state " . ($active ? 'RUNNING' : 'NOT running') . " · working " . $work . " · with 10+ queries " . count($rk) . " (starts at " . $need . ") · team ratio " . $team . "% (starts at 8%) · day rows kept at " . (is_array($cp) ? date('H:i', (int)($cp['at'] ?? 0)) : '-') . "\n";
+          $ids = array_keys($rk); usort($ids, function ($x, $y) use ($rk) { return ($rk[$y] <=> $rk[$x]) ?: ($x <=> $y); }); $rank = []; $r0 = 0; $last = null; foreach ($ids as $e) { $v = (string)$rk[$e]; if ($v !== $last) { $r0++; $last = $v; } $rank[$e] = $r0; }
+          $tier = function ($e) use ($rank, $exec) { if (!isset($exec[$e])) return 'other'; if (!isset($rank[$e])) return 'no_rank'; $r = $rank[$e]; return $r <= 10 ? 'r1_10' : ($r <= 20 ? 'r11_20' : ($r <= 30 ? 'r21_30' : 'r31_plus')); };
+          $tc = []; foreach ($rank as $e => $r) { $t = $tier($e); $tc[$t] = ($tc[$t] ?? 0) + 1; } echo "LADDER people per step " . json_encode($tc) . "\n";
+          // the chats a salesperson took himself in the last 60 minutes: how old was the customer's waiting message when he took it
+          $q = $d->prepare("SELECT l.phone, l.to_emp, l.how, l.at FROM wa_assign_log l WHERE l.at >= ? AND l.to_emp > 0 AND l.from_emp = 0 AND l.by_emp = l.to_emp AND l.how IN ('request', 'take', 'manual')"); $q->execute([date('Y-m-d H:i:s', time() - 3600)]);
+          $m = $d->prepare("SELECT MAX(ts) FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts <= ?");
+          $T = []; $bad = []; $n = 0;
+          foreach ($q->fetchAll() as $r) { $n++; $e = (int)$r['to_emp']; $t = $tier($e); $m->execute([$r['phone'], $r['at']]); $li = $m->fetchColumn(); $age = $li ? strtotime((string)$r['at']) - strtotime((string)$li) : 99999;
+            $ab = $age < 120 ? 'under_2min' : ($age < 240 ? '2_4min' : ($age < 360 ? '4_6min' : 'over_6min')); $T[$t][$ab] = ($T[$t][$ab] ?? 0) + 1; $T[$t]['all'] = ($T[$t]['all'] ?? 0) + 1;
+            $wait = ['r1_10' => 0, 'r11_20' => 120, 'r21_30' => 240, 'r31_plus' => 360][$t] ?? 0; if ($age < $wait - 15) $bad[] = $t . ' ' . $r['how'] . ' ' . $age . 's ' . substr((string)$r['at'], 11, 8); $H[substr((string)$r['at'], 11, 4) . '0'][$r['how']] = ($H[substr((string)$r['at'], 11, 4) . '0'][$r['how']] ?? 0) + 1; }
+          echo "LADDER last 60 min: " . $n . " chats taken by a salesperson himself\n"; ksort($T); foreach ($T as $t => $v) echo "LADDER   " . str_pad($t, 9) . " took " . ($v['all'] ?? 0) . " · chat under 2 min old: " . ($v['under_2min'] ?? 0) . " · 2-4 min: " . ($v['2_4min'] ?? 0) . " · 4-6 min: " . ($v['4_6min'] ?? 0) . " · over 6 min: " . ($v['over_6min'] ?? 0) . "\n";
+          echo "LADDER taken before the person's turn (ranks as of now; a few can be rank changes): " . count($bad) . "\n"; foreach (array_chunk($bad, 5) as $c) echo "LADDER   early: " . implode(' | ', $c) . "\n"; ksort($H); echo "LADDER takes per 10 minutes by how: " . json_encode($H) . "\n";
+          $q = $d->query("SELECT COUNT(*) n, SUM(last_in_at >= '" . date('Y-m-d H:i:s', time() - 360) . "') u6, SUM(last_in_at < '" . date('Y-m-d H:i:s', time() - 900) . "') o15 FROM wa_contacts WHERE (assigned_emp IS NULL OR assigned_emp = 0) AND status = 'open' AND optout = 0 AND last_in_at >= '" . date('Y-m-d H:i:s', time() - 6 * 3600) . "' AND (cx_id IS NULL OR cx_id = 0)"); $r = $q->fetch();
+          echo "LADDER waiting in Requests now: " . (int)$r['n'] . " · under 6 min old: " . (int)$r['u6'] . " · over 15 min old: " . (int)$r['o15'] . "\n";
+          $q = $d->prepare("SELECT COUNT(*) FROM wa_queries WHERE opened_at >= ?"); $q->execute([date('Y-m-d H:i:s', time() - 3600)]); echo "LADDER new queries opened in the last 60 min: " . $q->fetchColumn() . "\n";
           PHP
           php /tmp/rq_state.php "$P"; rm -f /tmp/rq_state.php
           REMOTE
