@@ -1,0 +1,53 @@
+# READ-ONLY: runs the Orders page "Stock clearance — hour by hour" report (wa_clrrep.php) on the server for one sales day and prints it. Changes nothing.
+name: Stock clearance hourly report (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Sales day YYYY-MM-DD (empty = today)'
+        required: false
+        default: ''
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Report (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAY: ${{ github.event.inputs.day }}
+        run: |
+          D=$(printf '%s' "$DAY" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "${D:-x}" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/clr_h.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata"); ini_set("memory_limit", "1024M");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          function employee_names_by_id($pdo) { $o = []; foreach ($pdo->query("SELECT employee_id, full_name FROM employees") as $r) $o[(int)$r["employee_id"]] = $r["full_name"]; return $o; }
+          function biz_today($pdo) { return date("G") >= 10 ? date("Y-m-d") : date("Y-m-d", time() - 86400); }
+          function biz_window($pdo, $a, $b) { return [$a . " 10:00:00", date("Y-m-d 09:59:59", strtotime($b . " +1 day"))]; }
+          require $argv[1] . "empmanagment/wa_clrrep.php";
+          $day = preg_match("/^\d{4}-\d{2}-\d{2}$/", $argv[2]) ? $argv[2] : biz_today($pdo); $t = microtime(true);
+          $R = wclr_day($pdo, $day, true); echo "day $day · window " . $R["from"] . " → " . $R["to"] . " · took " . round(microtime(true) - $t, 1) . " s" . (isset($R["error"]) ? " · ERROR " . $R["error"] : "") . (isset($R["note"]) ? " · " . $R["note"] : "") . "\n";
+          $T = $R["tot"]; echo "TOTAL: sent to " . ($T["cust"] ?? 0) . " · reached " . ($T["reached"] ?? 0) . " · read " . ($T["read"] ?? 0) . " · replied " . ($T["replied"] ?? 0) . " · want to order " . ($T["interested"] ?? 0) . " · stop " . ($T["stop"] ?? 0) . " · orders " . ($T["orders"] ?? 0) . " · Rs " . round($T["rs"] ?? 0) . "\n";
+          $line = function ($l, $x) { echo "  " . str_pad(mb_substr($l, 0, 30), 31) . str_pad((string)$x["cust"], 7) . str_pad((string)$x["reached"], 8) . str_pad((string)$x["read"], 6) . str_pad((string)$x["replied"], 8) . str_pad((string)$x["interested"], 6) . str_pad((string)$x["stop"], 6) . str_pad((string)$x["orders"], 6) . round($x["rs"]) . "\n"; };
+          echo "\n  " . str_pad("HOUR", 31) . "sent   reached read  replied want  stop  ord   Rs\n"; foreach ($R["hours"] as $x) $line(substr($x["h"], 11, 5), $x);
+          echo "\n  " . str_pad("SALESPERSON", 31) . "sent   reached read  replied want  stop  ord   Rs\n"; foreach ($R["emps"] as $x) $line($x["name"], $x);
+          echo "\n  " . str_pad("MODULE", 31) . "sent   reached read  replied want  stop  ord   Rs\n"; foreach ($R["mods"] as $x) $line($x["name"], $x);
+          echo "\ncommonest replies:\n"; foreach ($R["replies"] as $x) echo "  " . $x["n"] . "  " . $x["t"] . "\n";
+          PHP
+          php /tmp/clr_h.php "$P" "$D"; rm -f /tmp/clr_h.php
+          REMOTE

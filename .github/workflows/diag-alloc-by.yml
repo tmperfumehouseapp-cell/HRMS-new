@@ -1,0 +1,51 @@
+# READ-ONLY: for the website / quick-entry orders of the last N days, per day: how many are given to a salesperson, by what the row says (created_by),
+# how many have a "who gave it" log line (manual_alloc_log) and how many have a Boss-Engine note (bd_log "website order given / moved to ...") that names who did it. Counts only. Changes nothing.
+name: Who gave the website orders - coverage (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days back'
+        required: true
+        default: '7'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Coverage (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          N=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "${N:-7}" <<'REMOTE' || true
+          P="$1"; N="$2"
+          cat > /tmp/ab.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $since = date("Y-m-d 00:00:00", time() - (int)$argv[2] * 86400);
+          $log = []; try { foreach ($d->query("SELECT DISTINCT manual_order_id FROM manual_alloc_log") as $r) $log[(int)$r["manual_order_id"]] = 1; } catch (Throwable $e) { echo "no manual_alloc_log yet\n"; }
+          $bd = []; try { $q = $d->prepare("SELECT ref, actor, detail, at FROM bd_log WHERE kind = 'order' AND at >= ? AND (detail LIKE 'website order given%' OR detail LIKE 'website order moved%')"); $q->execute([$since]); foreach ($q->fetchAll() as $r) $bd[strtoupper((string)$r["ref"])] = $r; } catch (Throwable $e) { }
+          $q = $d->prepare("SELECT manual_order_id id, mp_no, channel, created_by, employee_id, is_direct, DATE(order_date) dd FROM manual_orders WHERE order_date >= ? AND (employee_id > 0 OR is_direct = 1)"); $q->execute([$since]);
+          $by = []; foreach ($q->fetchAll() as $r) { $dd = $r["dd"]; $cb = (string)$r["created_by"]; $k = $cb === "auto (pending)" ? "pending-row" : ($cb === "auto (WhatsApp)" ? "robot" : "typed by a person"); $by[$dd][$k]["n"] = ($by[$dd][$k]["n"] ?? 0) + 1;
+            if (isset($log[(int)$r["id"]])) $by[$dd][$k]["log"] = ($by[$dd][$k]["log"] ?? 0) + 1; if (isset($bd[strtoupper((string)$r["mp_no"])])) $by[$dd][$k]["bd"] = ($by[$dd][$k]["bd"] ?? 0) + 1; }
+          ksort($by); echo "day | kind | given orders | with who-log | with a Boss-Engine note\n";
+          foreach ($by as $dd => $ks) foreach ($ks as $k => $x) echo "$dd | $k | " . $x["n"] . " | " . ($x["log"] ?? 0) . " | " . ($x["bd"] ?? 0) . "\n";
+          echo "\nBoss-Engine notes in the period: " . count($bd) . "\n";
+          PHP
+          php /tmp/ab.php "$P" "$N"; rm -f /tmp/ab.php
+          REMOTE

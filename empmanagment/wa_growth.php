@@ -480,7 +480,8 @@ function wag_inbox(PDO $pdo, int $emp, bool $all, array $cfg, bool $tag = false,
     $fa = "(c.assigned_emp > 0 AND c.assigned_at IS NOT NULL AND c.assigned_at >= '" . date('Y-m-d H:i:s', $now - 86400) . "' AND NOT EXISTS (SELECT 1 FROM wa_messages hm WHERE hm.phone = c.phone AND hm.dir = 'out' AND hm.who IN ('emp','phone') AND hm.ts >= c.assigned_at))";
     $base = ($tag ? "c.last_in_at IS NOT NULL AND c.last_in_at >= '" . date('Y-m-d H:i:s', $now - 30 * 86400) . "' AND (c.assigned_emp = " . (int)$emp . " OR c.phone IN (SELECT l.phone FROM wa_assign_log l WHERE l.to_emp = " . (int)$emp . "))"   // 🏷 my tag: every chat that was ever mine (30 days), wherever it is now
                 : ($all ? "c.status = 'open' AND c.last_in_at IS NOT NULL AND c.last_in_at >= '" . date('Y-m-d H:i:s', $now - 86400) . "' AND c.assigned_emp > 0"
-                    : "c.status = 'open' AND c.assigned_emp = " . (int)$emp . " AND ((c.last_in_at IS NOT NULL AND c.last_in_at >= '" . ($wide ? date('Y-m-d 00:00:00', strtotime('-1 day')) : date('Y-m-d H:i:s', $now - 86400)) . "') OR " . $fa . ")"));   // 📥 a chat given to me that no person has answered yet shows here even if the customer wrote long ago
+                    : "c.status = 'open' AND c.assigned_emp = " . (int)$emp . " AND ((c.last_in_at IS NOT NULL AND c.last_in_at >= '" . ($wide ? date('Y-m-d 00:00:00', strtotime('-1 day')) : date('Y-m-d H:i:s', $now - 86400)) . "') OR " . $fa . ")"));
+    if (!$all && function_exists('wa_cx_hide_sql') && ($__cxh = wa_cx_hide_sql($pdo, $emp)) !== '') $base = "(" . $base . ") AND " . $__cxh;   // 🎫 an open complaint: not in the salesperson's chats until Customer Care solves it (owner, 1 Dec 2026)   // 📥 a chat given to me that no person has answered yet shows here even if the customer wrote long ago
     $sql = "SELECT c.*, " . ($utIn !== '' ? "IF(" . $base . ", 0, 1)" : "0") . " AS ut_extra, IF(" . $fa . ", 1, 0) AS fresh_agent, lm.body AS last_body, lm.mtype AS last_type, lm.dir AS last_dir,
             (SELECT COUNT(*) FROM wa_messages u WHERE u.phone = c.phone AND u.dir = 'in' AND u.id > c.seen_msg_id) AS unread
             FROM wa_contacts c LEFT JOIN wa_messages lm ON lm.id = (SELECT m.id FROM wa_messages m WHERE m.phone = c.phone AND m.dir != 'sys' ORDER BY m.id DESC LIMIT 1) WHERE " . ($utIn !== '' ? "((" . $base . ") OR " . $utIn . ")" : $base)
@@ -504,6 +505,7 @@ function wag_inbox(PDO $pdo, int $emp, bool $all, array $cfg, bool $tag = false,
         $cnt['all']++; if ($waiting) $cnt['waiting']++; if ($overdue) $cnt['overdue']++; if ((int)$r['hot'] === 1 && (int)($r['cx_id'] ?? 0) === 0 && (string)$r['tag'] !== 'complaint') $cnt['hot']++;   // a complaint chat is never counted as hot
     }
     usort($out, function ($a, $b) {
+        if (!empty($a['cx']) !== !empty($b['cx'])) return empty($a['cx']) ? -1 : 1;   // 🎫 owner (1 Dec 2026): a complaint chat always sits below every chat without a complaint
         $ba = $a['overdue'] ? 0 : ($a['waiting'] && $a['window'] ? 1 : 2); $bb = $b['overdue'] ? 0 : ($b['waiting'] && $b['window'] ? 1 : 2);
         if ($ba !== $bb) return $ba <=> $bb;
         return $ba === 0 ? strcmp($a['last_at'], $b['last_at']) : strcmp($b['last_at'], $a['last_at']);   // overdue: longest wait first · the others: newest customer message first
@@ -657,8 +659,8 @@ function wag_price_enforce0(PDO $pdo, array $msgs, string $reply): array
         $firstQuote = (wag_price_depth($msgs, $row) < 0);   // (a price said before counts also as a x99 price)
         $__lcE = ''; foreach (array_reverse($msgs) as $__mm) if (($__mm['who'] ?? '') === 'customer') { $__lcE = (string)($__mm['text'] ?? ''); break; } $__objE = wag_price_talk($__lcE);
         $__dp = wag_price_depth($msgs, $row); $fixIdx = max(0, $__dp); $__arr = wag_arrival_idx($row, $msgs); if ($__arr >= 0) { $__dp = max($__dp, $__arr); $firstQuote = false; $fixIdx = $__dp; }   // the customer's own price is the level already on the table   // owner, 23 Nov (a 1000 ml customer got 8,530 > 8,270 > 8,000 > 7,470 in four follow-ups within 100 minutes, then 12 x 100 ml at the lowest column): a FOLLOW-UP before step 9 never goes lower than the price already said; the night steps 9 / 10 may go one column down
-        preg_match_all('/(?:rs\.?|₹)\s*([\d,]{3,6})/iu', $reply, $am); $bad = false;
-        foreach ($am[1] as $a) { $v = (int)str_replace(',', '', $a); if ($v < 500 || isset($custNums[$v])) continue;
+        preg_match_all('/(?:rs\.?|₹)\s*([\d,]{3,6})/iu', $reply, $am); $bad = false; $__clrA = function_exists('wa_clr_amounts') ? wa_clr_amounts($reply, $pdo) : [];   // 🚨 the stock clearance deal's own price (owner 30 Nov 2026: Rs 1,999 everywhere)
+        foreach ($am[1] as $a) { $v = (int)str_replace(',', '', $a); if ($v < 500 || isset($custNums[$v]) || isset($__clrA[$v])) continue;
             $__jn = wag_near_idx((array)$row['p'], $v); if ($__jn >= 0) $v = (int)$row['p'][$__jn]; else { $__oth = false; foreach ((array)($c['rows'] ?? []) as $__r2) if ((int)($__r2['ml'] ?? 0) !== $row['ml'] && wag_near_idx((array)($__r2['p'] ?? []), $v) >= 0) { $__oth = true; break; } if ($__oth) { $bad = true; break; } }   // a x99 price is its column; a x99 price of another size is the other size's
             if (isset($other[$v])) { $bad = true; break; }                                  // the price of another size
             if (isset($mine[$v]) && $v !== $row['chart'] && $firstQuote) { $bad = true; break; }   // the first price said is not the chart price
@@ -1097,7 +1099,12 @@ function wag_complaint_sweep(PDO $pdo, int $max = 6): int
         $h = cx_looks_like($pdo, $key, true); if (!$h) continue;   // strict: whole words only, and "exchange / replace" alone is a question, not a complaint (owner, 25 Nov)
         // 🛡 only what the customer wrote AFTER the last answer counts, and a question about the policy ("refund karna rahe, koi damage rahe to ...", "if ... then") or a short "ok / thik hai" is NOT a complaint (owner, 21 Nov: a customer asked about the return policy, a person answered, he said "Thik hai" and the bot raised a damage complaint)
         try {
-            $__lo = $ans ? date('Y-m-d H:i:s', $now - 23 * 3600) : (string)($c['last_out_at'] ?? ''); $__q = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' AND mtype = 'text' AND ts > ? ORDER BY id DESC LIMIT 4"); $__q->execute([$key, $__lo !== '' ? $__lo : '2000-01-01 00:00:00']);
+            $__lo = $ans ? date('Y-m-d H:i:s', $now - 23 * 3600) : (string)($c['last_out_at'] ?? '');
+            /* 🛡 owner, 1 Dec 2026 (C-2205): a complaint solved (from the chat or the board) was re-opened by this sweep in the same second, from the SAME refund words of before the solve.
+               Only words the customer wrote AFTER the last solve may raise / re-open a ticket. */
+            $__rs = (string)setting_get($pdo, 'cxres_' . $key, ''); try { $__rq = $pdo->prepare("SELECT MAX(COALESCE(resolved_at, closed_at, updated_at)) FROM cx_cases WHERE phone = ? AND status IN ('resolved', 'closed')"); $__rq->execute([$key]); $__r2 = (string)$__rq->fetchColumn(); if ($__r2 > $__rs) $__rs = $__r2; } catch (Throwable $e) { }
+            if ($__rs !== '' && $__rs > $__lo) $__lo = $__rs;
+            $__q = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' AND mtype = 'text' AND ts > ? ORDER BY id DESC LIMIT 4"); $__q->execute([$key, $__lo !== '' ? $__lo : '2000-01-01 00:00:00']);
             $__t = ' ' . mb_strtolower(implode(' ', array_column($__q->fetchAll(), 'body'))) . ' ';
             $__pk = function_exists('cx_text_problem') ? cx_text_problem($__t, true) : ''; if ($__pk === '') continue;   // 🛡 owner (25 Nov 2026): the customer's NEW words must name a real problem — whole words only ("fireplace" is not "replace"), and exchange / replace / quality alone do not count
             if (in_array($__pk, ['notdelivered', 'quality', 'refund'], true) && !$ans && !wag_cx_has_order($pdo, $key)) continue;   // "kab aayega", "refund milega?", "fake to nahi?" from somebody who never ordered is a sales question (a parcel that leaked / a wrong item needs no such check)
@@ -1534,8 +1541,15 @@ function wag_holder_busy(PDO $pdo, int $emp, int $secs = 120): bool
     $c[$k] = [time(), $b]; return $b;
 }
 /** True while a salesperson has pressed "Take over" on this chat (36 h) or has written to the customer in the last 20 minutes: the bot never talks over a person. */
+/** 💬 Feedback mode (feedback.php → fb_active): this customer is inside the feedback flow of a delivered order. Only the Feedback page talks to him then. */
+function wag_fb_on(PDO $pdo, string $key): bool
+{
+    if (!function_exists('fb_active') && is_file(__DIR__ . '/feedback.php')) { try { require_once __DIR__ . '/feedback.php'; } catch (Throwable $e) { return false; } }
+    return function_exists('fb_active') && fb_active($pdo, $key);
+}
 function wag_bot_off(PDO $pdo, string $key, bool $ignoreHand = false): bool
 {
+    if (wag_fb_on($pdo, $key)) return true;   // 💬 feedback mode: the sales bots stay quiet, the Feedback page and its team answer
     try { $__oh = (int)wag_meta_get($pdo, 'offerhold:' . substr(preg_replace('/\D+/', '', $key), -10), '0'); if ($__oh > time() && !(function_exists('wsimp_lane_after_offer') && wsimp_lane_after_offer($pdo, $key))) return true; } catch (Throwable $e) { }   // owner 26 Nov: he tapped a button of an automatic message: the price offer answers him (wof_tap), the bot waits 4 minutes - in a sales-lane chat only for the message the offer answered (his next one gets the bot at once: the lane lets a chat go after 3 minutes of waiting)
     if (function_exists('wa_bot_paused') && wa_bot_paused($pdo, $key) !== null) return true;   // ⏸ the salesperson stopped bot messages for this customer for a time (also beats the 'person is busy, bot may help' exception)
     try { if (false) return false; $t = wag_meta_get($pdo, 'botoff:' . $key, ''); if ($t !== '' && strtotime($t) > time() - 36 * 3600) return true; $h = wag_meta_get($pdo, 'bothand:' . $key, ''); return !$ignoreHand && $h !== '' && strtotime($h) > time() - 2 * 3600; } catch (Throwable $e) { return false; }   // taken by a person (36 h) or handed to a person by the bot (2 h)
@@ -1789,6 +1803,7 @@ function wag_cx_btn_close(PDO $pdo): int
         $st = $pdo->prepare("SELECT status FROM wa_contacts WHERE phone = ?"); $cl = $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ? AND status = 'open'");
         foreach ($rows as $m) {
             $cur = (string)$m['ts']; $k = (string)$m['phone'];
+            if (wag_fb_on($pdo, $k)) continue;   // 💬 feedback mode: a rating tap or a one-word opinion on our feedback message is never closed by itself (a bad one needs a person)
             $st->execute([$k]); if ((string)$st->fetchColumn() !== 'open') continue;
             if ((string)$m['mtype'] === 'text') {   // owner (25 Nov, "Could be better" tapped and then "worst" typed stayed in Requests): a one- or two-word opinion typed after our experience message is resolved like a tap; anything longer, a question or a complaint stays with a person
                 if (!wag_cx_short_opinion((string)$m['body'])) continue;
@@ -1822,6 +1837,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
         if ($o['sent'] + $o['handoff'] >= $max) break; $key = (string)$c['phone']; $age = $now - strtotime((string)$c['last_in_at']);
         $__mv = wag_meta_get($pdo, 'bgm:' . $key, ''); if ($__mv !== '') { $__mp = explode('|', $__mv, 2); if ($__mp[0] === (string)$c['last_in_at'] && (int)($__mp[1] ?? 0) > time()) continue; } wag_meta_put($pdo, 'bgm:' . $key, $c['last_in_at'] . '|' . (time() + 20));   // a chat looked at is not looked at again for 45 s (kept in the database: every tick is a new short request, no memory between them)
         if (!empty($c['cx_id'])) continue;   // the chat is with the Complaint team: the bot never answers it
+        if (wag_fb_on($pdo, $key)) continue;   // 💬 feedback mode: the Feedback page answers this customer (also no 'cover' for a busy holder)
         $__ad = wag_meta_get($pdo, 'addon:' . $key, ''); if (strpos($__ad, 'offered|') === 0) {   // an add-on offer is waiting for the answer (also in a chat a salesperson holds): code answers it, the AI stays quiet
             $__a0 = $pdo->prepare("SELECT id, mtype, body, wamid FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $__a0->execute([$key]); $__m0 = $__a0->fetch();
             if ($__m0 && in_array((string)$__m0['mtype'], ['text', 'button', 'interactive'], true) && wag_addon_handle($pdo, $c, $key, $__m0)) $o['sent']++; continue; }
@@ -1992,9 +2008,13 @@ function wag_bot_followup(PDO $pdo, int $max = 6): int   // owner, 21 Nov: follo
         foreach (array_keys($__lset) as $__lp) { if (isset($__have[(string)$__lp])) continue; $__lq->execute([(string)$__lp, date('Y-m-d H:i:s', $now - 22 * 3600 - 1800), date('Y-m-d H:i:s', $now - 150)]); $__x = $__lq->fetch(); if ($__x) $__rows[] = $__x; } } catch (Throwable $e) { } }   // 🤖 sales-lane chats where our OFFER message / a template / a flow spoke last (not the bot) are followed up too (live 29 Nov: 3 of 6 lane chats went quiet after the Black Friday offer)
     if (function_exists('wsimp_lane_nudge')) { try { $n += wsimp_lane_nudge($pdo); } catch (Throwable $e) { } }   // 🔔 the lane's cart / link reminders
     $psteps = [600, 1200, 2400, 3600, 7200, 14400, 28800, 64800]; $D = ['pc' => count(array_filter($__rows, function ($__z) { return !empty($__z['_p']); })), 'cand' => count($__rows), 'early' => 0, 'old' => 0, 'off' => 0, 'hand' => 0, 'hotp' => 0, 'notsales' => 0, 'ai' => 0, 'handoff' => 0, 'unsafe' => 0, 'same' => 0, 'send' => 0, 'sent' => 0, 'err' => '']; $__tries = 0; $__i = 0; $__t0 = microtime(true); $__trMax = max(6, min(30, (int)setting_get($pdo, 'wag_bfu_tries', '12'))); $__secMax = max(14, min(30, (int)setting_get($pdo, 'wag_bfu_secs', '22')));   /* owner 24 Nov 2026: "you can increase the limit": 12 AI writes or 22 s per look (was 6 / 14 s): the tick stopped after 6 writes with ~430 of 560 candidates never looked at */ setting_set($pdo, 'wag_bfu_dbg', json_encode(['start' => date('H:i:s'), 'cand' => count($__rows)]));
+    /* 🤖→🧑 owner, 1 Dec 2026: once the sales lane has handed a chat over to the salespeople (1 minute without a reply, hand-over, his message waited ...), the bot sends NO follow-up
+       while the chat waits for a salesperson (live: a follow-up went 1 minute after the hand-over). A salesperson's own chat keeps its ladder. Switch: wag_bfu_after_lane = 1. */
+    $__rel = []; if ((string)setting_get($pdo, 'wag_bfu_after_lane', '0') !== '1') { try { $__rq = $pdo->prepare("SELECT phone FROM wa_simple_log WHERE reserved = 2 AND released_at >= ? AND why NOT LIKE 'ordered%'"); $__rq->execute([date('Y-m-d H:i:s', $now - 86400)]); foreach ($__rq->fetchAll(PDO::FETCH_COLUMN) as $__rp) $__rel[(string)$__rp] = 1; } catch (Throwable $e) { } }
     foreach ($__rows as $c) {
         try {
         if ($n >= $max || $__tries >= $__trMax || microtime(true) - $__t0 > $__secMax) break; $key = (string)$c['phone']; $li = (string)$c['last_in_at']; $liT = strtotime($li);
+        if ((int)($c['assigned_emp'] ?? 0) === 0 && isset($__rel[$key])) { $D['lane_gone'] = (int)($D['lane_gone'] ?? 0) + 1; continue; }   // handed over by the bot, waiting for a salesperson: no bot follow-up
         $f = wag_meta_get($pdo, 'bgf:' . $key, ''); $fp = $f === '' ? [] : explode('|', $f); $cnt = ($fp && ($fp[0] ?? '') === $li) ? (int)($fp[1] ?? 0) : 0; $lastF = ($fp && ($fp[0] ?? '') === $li) ? (int)($fp[2] ?? 0) : 0;
         $__pp = !empty($c['_p']) || ($cnt > 0 && (($fp[3] ?? '') === 'p')); $stp = $__pp ? $psteps : $steps;
         $__lst = ''; if (isset($__lset[$key]) && function_exists('wsimp_held')) { $__lh = wsimp_held($pdo, $key); if ($__lh && (int)($__lh['lane'] ?? 0) === 1) $__lst = (string)$__lh['stage']; }   // 🤖 a sales-lane chat: its stage

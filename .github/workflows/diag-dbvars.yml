@@ -1,0 +1,49 @@
+# READ-ONLY check (changes nothing): the old database server's settings that the NEW database server must copy (SQL mode, character set, time zone, memory, sign-in method), which plugins it has, and where its config files are. No values of data are read.
+name: Database settings to copy (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Look
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/dbv.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f;
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
+          $vars = ["version", "sql_mode", "character_set_server", "collation_server", "default_collation_for_utf8mb4", "lower_case_table_names", "time_zone", "system_time_zone", "explicit_defaults_for_timestamp", "innodb_page_size", "innodb_data_file_path", "innodb_buffer_pool_size", "innodb_buffer_pool_instances", "innodb_redo_log_capacity", "innodb_flush_log_at_trx_commit", "innodb_flush_method", "innodb_io_capacity", "innodb_io_capacity_max", "innodb_file_per_table", "innodb_lock_wait_timeout", "innodb_doublewrite", "innodb_numa_interleave", "innodb_undo_tablespaces", "innodb_strict_mode", "max_connections", "max_allowed_packet", "table_open_cache", "table_definition_cache", "open_files_limit", "thread_cache_size", "tmp_table_size", "max_heap_table_size", "sort_buffer_size", "join_buffer_size", "read_rnd_buffer_size", "group_concat_max_len", "wait_timeout", "interactive_timeout", "max_execution_time", "log_bin", "sync_binlog", "binlog_format", "binlog_row_image", "gtid_mode", "enforce_gtid_consistency", "server_id", "server_uuid", "transaction_isolation", "default_authentication_plugin", "authentication_policy", "mysql_native_password", "require_secure_transport", "have_ssl", "ssl_ca", "local_infile", "event_scheduler", "performance_schema", "slow_query_log", "long_query_time", "log_error", "datadir", "socket", "port", "bind_address", "mysqlx_bind_address", "skip_name_resolve", "default_storage_engine", "ft_min_word_len", "innodb_ft_min_token_size", "block_encryption_mode", "log_timestamps", "thread_handling", "thread_pool_size", "default_table_encryption", "innodb_adaptive_hash_index", "optimizer_switch"];
+          foreach ($vars as $v) { try { $r = $d->query("SHOW GLOBAL VARIABLES LIKE '" . $v . "'")->fetch(PDO::FETCH_NUM); echo str_pad($v, 34) . ($r === false ? "(not there)" : $r[1]) . "\n"; } catch (Throwable $e) { echo $v . ": " . substr($e->getMessage(), 0, 60) . "\n"; } }
+          try { $r = $d->query("SELECT @@session.sql_mode, @@session.time_zone, @@session.collation_connection")->fetch(PDO::FETCH_NUM); echo "session sql_mode: " . $r[0] . "\nsession time_zone: " . $r[1] . " · collation_connection: " . $r[2] . "\n"; } catch (Throwable $e) { }
+          try { $u = (string)$d->query("SELECT CURRENT_USER()")->fetchColumn(); echo "current user: " . $u . "\n"; $c = (string)$d->query("SHOW CREATE USER CURRENT_USER()")->fetchColumn(); echo "sign-in method: " . (preg_match("/IDENTIFIED WITH [`']?([a-z0-9_]+)/i", $c, $m) ? $m[1] : "?") . "\n"; } catch (Throwable $e) { echo "create user: " . substr($e->getMessage(), 0, 90) . "\n"; }
+          try { echo "plugins: "; foreach ($d->query("SELECT PLUGIN_NAME, PLUGIN_STATUS FROM information_schema.PLUGINS WHERE PLUGIN_LIBRARY IS NOT NULL OR PLUGIN_NAME IN ('clone','mysql_native_password','caching_sha2_password')")->fetchAll(PDO::FETCH_NUM) as $p) echo $p[0] . "=" . $p[1] . " "; echo "\n"; } catch (Throwable $e) { echo "plugins: " . substr($e->getMessage(), 0, 90) . "\n"; }
+          try { echo "components: "; foreach ($d->query("SELECT component_urn FROM mysql.component")->fetchAll(PDO::FETCH_COLUMN) as $p) echo $p . " "; echo "\n"; } catch (Throwable $e) { echo "(components not readable)\n"; }
+          try { echo "schemas visible: "; foreach ($d->query("SHOW DATABASES")->fetchAll(PDO::FETCH_COLUMN) as $p) echo $p . " "; echo "\n"; } catch (Throwable $e) { }
+          try { $r = $d->query("SELECT COUNT(*) t, SUM(ENGINE <> 'InnoDB') ni, SUM(ROW_FORMAT = 'Compressed') cz, SUM(CREATE_OPTIONS LIKE '%ENCRYPTION%') en FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()")->fetch(PDO::FETCH_NUM); echo "tables: " . $r[0] . " · not InnoDB: " . (int)$r[1] . " · compressed: " . (int)$r[2] . " · encrypted: " . (int)$r[3] . "\n"; } catch (Throwable $e) { }
+          try { foreach (["ROUTINES" => "ROUTINE_SCHEMA", "TRIGGERS" => "TRIGGER_SCHEMA", "EVENTS" => "EVENT_SCHEMA", "VIEWS" => "TABLE_SCHEMA"] as $t => $c) echo strtolower($t) . ": " . (int)$d->query("SELECT COUNT(*) FROM information_schema." . $t . " WHERE " . $c . " = DATABASE()")->fetchColumn() . "  "; echo "\n"; } catch (Throwable $e) { }
+          try { $r = $d->query("SELECT COUNT(*) FROM information_schema.TABLES t LEFT JOIN information_schema.TABLE_CONSTRAINTS k ON k.TABLE_SCHEMA = t.TABLE_SCHEMA AND k.TABLE_NAME = t.TABLE_NAME AND k.CONSTRAINT_TYPE = 'PRIMARY KEY' WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' AND k.TABLE_NAME IS NULL")->fetchColumn(); echo "tables without a primary key: " . (int)$r . "\n"; } catch (Throwable $e) { }
+          PHP
+          php /tmp/dbv.php "$P"; rm -f /tmp/dbv.php
+          echo; echo "== config files (names only)"; ls -la /etc/mysql/ 2>/dev/null | cut -c1-120; ls /etc/mysql/conf.d /etc/mysql/mysql.conf.d /etc/mysql/percona-server.conf.d 2>/dev/null
+          echo; echo "== can this user read them / is xtrabackup there"; for f in /etc/mysql/my.cnf /etc/mysql/mysql.conf.d/mysqld.cnf /etc/mysql/percona-server.conf.d/mysqld.cnf /etc/mysql/conf.d/mysql.cnf; do [ -r "$f" ] && { echo "--- $f"; grep -vE "^\s*(#|$)" "$f" | grep -viE "password" | head -60; }; done
+          which xtrabackup percona-release clpctl 2>/dev/null; id | cut -c1-120; echo "other config.php files:"; ls "$P"tmpos/includes/config.php "$P"tmpos/config.php "$P"analytics/config.php 2>/dev/null
+          for f in "$P"tmpos/includes/db.php "$P"analytics/config.php "$P"tmpos/config.php; do [ -r "$f" ] && { echo "--- $f (host / db name lines only)"; grep -iE "DB_HOST|DB_NAME|host\s*=|dbname" "$f" | grep -viE "pass" | head -6 | cut -c1-160; }; done
+          REMOTE

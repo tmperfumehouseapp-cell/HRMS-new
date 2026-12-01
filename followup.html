@@ -165,7 +165,14 @@ guardPage(); renderSidebar('followup');
   // the extra numbers of a row (a day-wise sales topic has ten): label on the left, the number on the right
   const extras = (u) => { const ks = u && u.vals ? Object.keys(u.vals) : []; return ks.length ? '<div class="fu-vals">' + ks.map((k) => { const so = srcOf(k); return so ? '<span>' + esc(short(so.label)) + '</span><b>' + fmt(u.vals[k], so.unit) + '</b>' : ''; }).join('') + '</div>' : ''; };
   const numTxtOld = (t, u) => (u && u.val != null ? '<div class="fu-num">' + (t.unit === '₹' ? inr(u.val) : Number(u.val).toLocaleString('en-IN') + (t.unit ? ' ' + esc(t.unit) : '')) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' : '');
-  const numTxt = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
+  // 📈 running total (community, numbers saved, Google reviews): "50 till yesterday + 6 today = 56 total"
+  const cumTxt = (t, d) => { const c = t.cum && t.cum.days && t.cum.days[d]; if (!c) return ''; const n = (x) => Number(x).toLocaleString('en-IN'), td = d === D.today;
+    return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
+      + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
+      + (t.cum.google ? '<br><small style="color:#6b7280">total from Google itself</small>' : '')
+      + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumtot="' + c.total + '" style="color:#6b7280;font-size:11px">✎ set total</a>' : '') + '</div>'; };
+  const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
+  const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
     return '<div class="fu-num">' + (many && so ? '<small style="font-size:11px;display:block">' + esc(short(so.label)) + '</small>' : '') + fmt(u.val, t.unit) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' + extras(u); };
   const canDay = (t, d) => t.can_write && t.status !== 'done' && (D.manager || d >= D.days[t.lag ? 2 : 1] || d === D.today);
   const isUp = (ty) => ty === 'file' || ty === 'photo' || ty === 'video';   // fields that take an upload
@@ -250,11 +257,26 @@ guardPage(); renderSidebar('followup');
     if (u.ai && u.ai_note) return '<div class="fu-ai ' + (u.ai === 'mismatch' ? 'q' : 'w') + '">Claude: ' + esc(u.ai_note) + '</div>';
     return '';
   }
+  // 🌴 leave: the person owes no update that day (marked here, or an approved leave in the HRMS)
+  const onLeave = (t, d) => (t.leave && t.leave[d]) || null;
+  const canMarkLeave = () => !!(D && (D.manager || (typeof sec === 'function' && sec() && sec().own)));
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest && e.target.closest('[data-lvmark],[data-lvdel]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    if (a.dataset.lvmark) { const [emp, day] = a.dataset.lvmark.split('|'); const note = prompt('🌴 ' + (a.dataset.lvname || 'This person') + ' was on leave on ' + new Date(day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' }) + '.\n\nReason (optional, like Sick, Family function):', ''); if (note === null) return;
+      try { const r = await api.post('fup.leave_set', { emp_id: +emp, day, note: note.trim() }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } return; }
+    const [emp, day] = a.dataset.lvdel.split('|'); if (!confirm('Remove the leave mark?')) return;
+    try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
+  }, true);
   function cell(t, d) {
     const u = t.updates[d], w = canDay(t, d);
-    let h = numTxt(t, u) + fvals(t, d, u);
+    let h = numTxt(t, u, d) + fvals(t, d, u);
     if (u && u.pct != null) h += '<div class="fu-bar"><i style="width:' + u.pct + '%"></i></div><div class="fu-by">' + u.pct + '% done</div>';
+    const lv = onLeave(t, d), mk = canMarkLeave() && t.assignee_emp > 0;
+    if (lv && !(u && u.text)) h += '<div class="fu-lv" style="background:#fff7e6;color:#8a5300;border-radius:8px;padding:6px 8px;font-weight:700;font-size:13px">🌴 ' + esc(t.assignee || 'The person') + ' was on leave'
+      + (lv.note ? '<div style="font-weight:500;font-size:12px">' + esc(lv.note) + '</div>' : '') + (lv.by ? '<div style="font-weight:500;font-size:11px;opacity:.8">marked by ' + esc(lv.by) + '</div>' : '')
+      + (mk && !lv.auto ? ' <a href="#" data-lvdel="' + t.assignee_emp + '|' + d + '" style="font-size:11px;color:#b42318;font-weight:600">× remove</a>' : '') + '</div>';
     if (u && u.text) h += '<div class="fu-txt">' + esc(u.text) + '</div><div class="fu-by">' + esc(u.by || '') + '</div>' + aiLine(u);
+    else if (lv) { /* on leave: nothing is missing */ }
     else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d) && (offDay(d) || offDay(D.today))) h += '<div class="fu-sub" style="color:#0f766e;font-weight:700">🌴 Sunday holiday · optional' + (w ? ' — write only if you want' : '') + '</div>';
     else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : (d === D.days[1] ? 'yesterday' : new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long' }))) + '’s update' : 'No update yet') + '</div>';
     else if (w && d === t.due_day && t.status !== 'done') h += '<div class="fu-by">+ add a note</div>';
@@ -262,6 +284,7 @@ guardPage(); renderSidebar('followup');
     if (d === t.due_day && d >= t.created && t.status !== 'done' && h.indexOf('fu-miss') < 0 && !t.fields.some((f) => f.req) && false) h += '';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '+ Write the summary' : 'No summary yet') + '</div>';
     if (t.source === 'store_pantry_photos') h += '<div class="fu-ph" data-phday="' + d + '"></div>';
+    if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h += '<div><a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" style="font-size:11.5px;color:#8a5300;font-weight:600">🌴 Mark leave</a></div>';
     return h;
   }
 
@@ -279,7 +302,7 @@ guardPage(); renderSidebar('followup');
     if (JV && JD) { $('root').innerHTML = h + jView(); bind(); return; }
     if (ALL && s) { $('root').innerHTML = h + allView(); bind(); return; }
     if (!s) { $('root').innerHTML = h + '<div class="bd-empty"><b>Nothing here for you yet</b>' + (D.manager ? 'Make the first section with “＋ New section”.' : 'When a topic or a section is given to you, it shows here and on My Day.') + '</div>'; bind(); return; }
-    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today)).length, red = D.checks.filter((c) => c.level === 'red').length;
+    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day)).length, red = D.checks.filter((c) => c.level === 'red').length;
     h += '<div class="fu-card"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
@@ -348,7 +371,7 @@ guardPage(); renderSidebar('followup');
     let h = '<div style="display:flex;justify-content:flex-end;margin:0 0 8px"><select class="bd-in" id="daysAll" style="width:auto;padding:7px 10px;font-size:13px">' + [3, 7, 14].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + (DAYS !== 3 && DAYS !== 7 && DAYS !== 14 ? '<option selected value="' + DAYS + '">Last ' + DAYS + ' days</option>' : '') + '</select></div>';
     D.all.forEach((a) => {
       const sc = D.sections.find((x) => x.id === a.id); if (!sc) return; OWN_NOW = !!sc.own;
-      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today))).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
+      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day))).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
       const boss = bp ? '<span class="fu-bossline">Boss: <b>' + esc(bp.name) + '</b>' + (bp.title ? ' · ' + esc(bp.title) : '') + '</span>' + callBtns(sc.owner_emp)
         : (sc.owner_dept ? '<span class="fu-bossline">Given to: <b>' + esc(sc.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>');
       h += '<div class="fu-card fu-sec"><div class="fu-head"><div><h2><a href="#" data-jump="' + a.id + '||" style="color:inherit;text-decoration:none">' + esc(sc.name) + '</a></h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + boss + '</div></div><span class="sp"></span>'
@@ -397,9 +420,11 @@ guardPage(); renderSidebar('followup');
         : '<div class="hint" style="margin-top:-4px">After you save, ' + esc(flName()) + ' writes his update under it from his own login.</div>')
       + '<div class="acts fu-stk"><button class="bd-btn" id="jX">Cancel</button><button class="bd-btn go" id="jOk">Save</button></div>', { sticky: true });
     const q = (i) => m.querySelector(i); q('#jT').focus(); q('#jX').onclick = () => BD.close();
+    const jk = 'fup_jd_' + sid + '_' + day; try { const v = localStorage.getItem(jk); if (v && v.trim() && v.trim() !== q('#jT').value.trim()) { q('#jT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#jT').addEventListener('input', () => { try { if (q('#jT').value.trim()) localStorage.setItem(jk, q('#jT').value); else localStorage.removeItem(jk); } catch (e) { /* fine */ } });
     q('#jC').onclick = () => BD.close();
     if (q('#jRh')) q('#jRh').onclick = () => { BD.close(); replyForm(sid, day, name, cur); };
-    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); BD.close(); toast('Saved.'); await load(true); });
+    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); try { localStorage.removeItem('fup_jd_' + sid + '_' + day); } catch (e) { /* fine */ } BD.close(); toast('Saved.'); await load(true); });
   }
 
   // the follow-up person (Rahul): Jaimin's words on top, his own update under it
@@ -430,6 +455,8 @@ guardPage(); renderSidebar('followup');
     m.querySelectorAll('[data-etop]').forEach((b) => { b.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); const p = b.dataset.etop.split('|'); if (!(await leave())) return; BD.close(); OPEN_EDIT = Number(p[0]); SID = Number(p[1]); JV = false; ALL = false; try { localStorage.setItem('fup_all', '0'); } catch (x) { /* private mode */ } load(); }; });
     wire(); q('#rAdd').onclick = () => { q('#rN').insertAdjacentHTML('beforeend', ntRow()); wire(); };
     q('#rT').focus(); q('#rX').onclick = () => BD.close(); q('#rC').onclick = () => BD.close();
+    const rk = 'fup_rd_' + sid + '_' + day; try { const v = localStorage.getItem(rk); if (v && v.trim() && v.trim() !== q('#rT').value.trim()) { q('#rT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#rT').addEventListener('input', () => { try { if (q('#rT').value.trim()) localStorage.setItem(rk, q('#rT').value); else localStorage.removeItem(rk); } catch (e) { /* fine */ } });
     const err = (t, el) => { const e = q('#rE'); e.textContent = t; e.style.display = t ? 'block' : 'none'; if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); el.style.borderColor = '#d9423b'; } };
     q('#rOk').onclick = () => run(q('#rOk'), async () => {
       const nts = [...m.querySelectorAll('.fu-nt')].map((r) => ({ section_id: Number(r.querySelector('.nS').value), title: r.querySelector('.nT').value.trim(), assignee_emp: Number(r.querySelector('.nE').value) })).filter((r) => r.title);
@@ -437,6 +464,7 @@ guardPage(); renderSidebar('followup');
       if (nts.some((r) => !r.section_id)) { err('Choose the section of each new topic.', m.querySelector('.fu-nt .nS')); return; }
       if (!q('#rT').value.trim()) { err('Write the whole update at the top first (what was done on this decision), then Save.', q('#rT')); return; }
       try { await api.post('fup.jaimin_reply', { section_id: sid, day, text: q('#rT').value, new_topics: nts, check: [...m.querySelectorAll('.fu-ck2 input.cS:checked')].map((c) => Number(c.value)), strict: [...m.querySelectorAll('.fu-ck2 input.cT:checked')].map((c) => Number(c.value)) }); } catch (e) { err('Not saved: ' + (e.message || 'try again')); return; }
+      try { localStorage.removeItem('fup_rd_' + sid + '_' + day); } catch (e) { /* fine */ }
       BD.close(); toast(nts.length ? 'Update saved, ' + nts.length + ' topic' + (nts.length === 1 ? '' : 's') + ' added.' : 'Update saved.'); await load(true);
     });
   }
@@ -500,7 +528,15 @@ guardPage(); renderSidebar('followup');
   }
   // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
   let busyAt = 0;
-  const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) btn.disabled = false; };
+  // ✎ start no.: the members / reviews there were before the HRMS (Admin) — the running total starts from it
+  document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumbase]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    const v = prompt('How many are there IN TOTAL right now (today)?\nFor example: numbers saved in the phone = 375. The days before and after are worked out from it.', a.dataset.cumtot || ''); if (v === null || String(v).trim() === '') return;
+    try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, total_now: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
+  function savedBar(msg) {      // a big green "Saved" that cannot be missed (the small toast was easy to miss on phones)
+    let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
+    b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
+  }
+  const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); const bt = btn ? btn.textContent : ''; if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) { btn.disabled = false; btn.textContent = bt; } };
 
   /* ---------------- one day's update of one topic. id = 0: choose the topic too (the "＋ Add update / number" button). The date can be chosen:
      the Admin / HR any earlier date, everybody else today or yesterday. ---------------- */
@@ -577,9 +613,18 @@ guardPage(); renderSidebar('followup');
     // ✍ what is typed is kept on this phone / computer until it is saved (a closed box, a lost connection or a sign-out does not lose it)
     const dk = () => 'fup_draft_' + q('#uTop').value + '_' + q('#uD').value;
     q('#uT').addEventListener('input', () => { try { const v = q('#uT').value; if (v.trim()) localStorage.setItem(dk(), v); else localStorage.removeItem(dk()); } catch (e) { /* fine */ } });
-    const draftBack = () => { try { const v = localStorage.getItem(dk()); if (v && v.trim() && v.trim() !== q('#uT').value.trim() && v.length > q('#uT').value.length) { q('#uT').value = v; wcShow(); toast('Your unsaved text is back — press Save.'); } } catch (e) { /* fine */ } };
+    // ✍ 30 Nov: every OTHER box too (Order IDs, numbers, text fields, %): kept as it is typed, put back when the box opens again — nothing typed is lost before Save
+    const dk2 = () => 'fup_draft2_' + q('#uTop').value + '_' + q('#uD').value;
+    const boxes = () => [...m.querySelectorAll('#uF [id^="uf_"], #uV, #uP')].filter((x) => x.type !== 'file' && x.type !== 'checkbox');
+    const keep2 = () => { try { const o = {}; boxes().forEach((x) => { if (String(x.value).trim()) o[x.id] = x.value; }); if (Object.keys(o).length) localStorage.setItem(dk2(), JSON.stringify(o)); else localStorage.removeItem(dk2()); } catch (e) { /* fine */ } };
+    m.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); }); m.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); });
+    const draftBack2 = () => { let n = 0; try { const o = JSON.parse(localStorage.getItem(dk2()) || '{}'); Object.keys(o).forEach((id) => { const x = m.querySelector('#' + id); if (!x || String(x.value).trim() || !String(o[id]).trim()) return;
+        if (x.dataset.chips) { const w = x.nextElementSibling; const inp = w && w.querySelector('input'); if (inp) { inp.value = o[id]; inp.dispatchEvent(new Event('blur')); n++; } return; }
+        x.value = o[id]; x.dispatchEvent(new Event('input', { bubbles: true })); n++; }); } catch (e) { /* fine */ } return n; };
+    const draftBack = () => { let back = 0; try { const v = localStorage.getItem(dk()); if (v && v.trim() && v.trim() !== q('#uT').value.trim() && v.length > q('#uT').value.length) { q('#uT').value = v; wcShow(); back++; } } catch (e) { /* fine */ }
+      back += draftBack2(); if (back) toast('Your unsaved writing is back — press Save.'); };
     fill(); wcShow(); draftBack(); q('#uTop').onchange = () => { fill(); wcShow(); draftBack(); }; q('#uD').onchange = () => { fill(); wcShow(); draftBack(); };
-    q('#uX').onclick = () => BD.close();
+    q('#uX').onclick = () => { const any = q('#uT').value.trim() || boxes().some((x) => String(x.value).trim()); if (any && !window.confirm('Close without saving?\n\nWhat you wrote is kept on this phone/computer and comes back when you open this topic again. Press Save to send it.')) return; BD.close(); };
     q('#uF').addEventListener('click', async (e) => {      // ✕ on an attached file: take that one off, keep the others
       const b = e.target.closest('[data-fdel]'); if (!b) return; e.preventDefault(); const [k, i] = b.dataset.fdel.split('|'), f = t.fields.find((x) => x.k === k); if (!f) return;
       if (!confirm('Remove this file?')) return; b.disabled = true;
@@ -589,6 +634,22 @@ guardPage(); renderSidebar('followup');
     // ⚠ every message of this Save is shown IN the box, right above Save (the small black message at the bottom of the screen used to sit BEHIND the box on phones,
     // so a Save that was refused — a word in a number box, a required box empty — looked like "nothing happened, not saved")
     const uSay = (msg, bad) => { const e = q('#uErr'); if (e) { e.textContent = msg; e.style.display = msg ? '' : 'none'; try { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (x) { /* fine */ } } toast(msg, bad); };
+    // ✅ ONE press of Save saves (owner 30 Nov): a lost answer (weak internet, the server slow) is checked by reading the row back, and Save is tried once more by itself.
+    //    A real refusal (a box empty, a word in a number box) is shown at once, as before.
+    const saveSure = async (body) => {
+      const t0 = Math.floor(Date.now() / 1000), same = (row) => row && (body.text === '' || String(row.txt || '').trim() === body.text.trim());
+      const check = async () => { try { const x = await api.get('fup.update_one', { topic_id: body.topic_id, day: body.day }); if (x.row && x.row.ts >= Math.min(t0, x.now) - 5 && same(x.row)) return { ok: true, saved: { day: body.day, at: String(x.row.at).slice(11, 16) } }; } catch (e) { /* fine */ } return null; };
+      for (let i = 0; i < 2; i++) {
+        let r = null, er = null;
+        try { r = await api.post('fup.update_save', body); } catch (e) { er = e; }
+        if (r && r.ok && r.saved) return r;
+        if (er && er.data && er.data.error && !er.data.retry) { uSay(er.message, true); return null; }      // the server said no and why: tell it
+        q('#uOk').textContent = 'Checking…'; await new Promise((ok) => setTimeout(ok, 1200));
+        const c = await check(); if (c) return c;
+        q('#uOk').textContent = 'Saving again…';
+      }
+      uSay('Not saved — the internet or the server did not answer. Your writing is still here: press Save again.', true); return null;
+    };
     q('#uOk').onclick = () => run(q('#uOk'), async () => { q('#uErr').style.display = 'none'; try {
       const d = q('#uD').value, text = q('#uT').value.trim(), v = q('#uV').value.trim(), p = q('#uP').value.trim();
       if (!d) { uSay('Choose the date.'); return; }
@@ -603,10 +664,11 @@ guardPage(); renderSidebar('followup');
       if ((t.min_words || 0) > 0 && wc(text) < t.min_words) { uSay('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wc(text) + '.', true); q('#uT').focus(); return; }
       if (need.length) { uSay('Fill ' + need.map((f) => f.label).join(', ') + (need.some((f) => f.type === 'num') ? ' (write 0 if there is none)' : '') + ' — then Save.'); return; }
       const body = { topic_id: t.id, day: d, text: text, pct: p }; if (v !== '' || !t.source) body.value = v; if (t.fields.length) body.fields = fv;
-      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) r = await api.post('fup.update_save', body);
+      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) { r = await saveSure(body); if (!r) return; }
       let sent = 0; for (const [k, file] of files) { sent++; q('#uOk').textContent = 'Sending file ' + sent + ' of ' + files.length + '…'; const fd = new FormData(); fd.append('topic_id', t.id); fd.append('day', d); fd.append('key', k); fd.append('file', file); await api.upload('fup.file_put', fd); }
-      try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); } catch (e) { /* fine */ }
-      BD.close(); toast('Saved.'); await load(true);
+      try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); localStorage.removeItem('fup_draft2_' + t.id + '_' + d); } catch (e) { /* fine */ }
+      BD.close(); await load(true);
+      savedBar('✅ Saved · ' + t.title + ' · ' + dayName(d, D.today) + (r && r.saved ? ' · ' + r.saved.at : '') + ' — the owner sees it.');
       if (d !== D.today) toast('Saved for ' + dayName(d, D.today) + ' — today is still empty.');
       else if (D.days.indexOf(d) < 0) toast('Saved for ' + d + '. Choose more days at the top to see it.');
     } catch (er) { uSay(er.message || 'Could not save. Check the internet and press Save again.', true); }

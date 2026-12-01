@@ -43,6 +43,9 @@ if (!function_exists('wof_run')) {
     {
         $why = ''; $cols = $ch['cols']; $lvl = wof_level($pdo, (string)$c['phone'], $ch);
         [$qty, $size] = wof_want($in, $out);
+        if (!function_exists('wa_clr_deal') && is_file(__DIR__ . '/wa_style.php')) { try { require_once __DIR__ . '/wa_style.php'; } catch (Throwable $e) { } }
+        $__cd = function_exists('wa_clr_deal') ? wa_clr_deal(in_array($size, [20, 50, 100], true) ? $size : 50, $pdo) : null;   // 🚨 owner 30 Nov 2026 14:45: while the stock clearance is on, the offer IS its deal of his size (else 50 ml): Rs 1,999
+        if ($__cd) return ['kind' => 'clear', 'pct' => 0, 'qty' => $__cd['qty'], 'ml' => $__cd['ml'], 'price' => $__cd['price'], 'online' => ([20 => 499, 50 => 1199, 100 => 1810][$__cd['ml']] ?? 0) * $__cd['qty']];
         if ($lvl !== null && $lvl <= 6.0 + 0.001) {   // he has seen 6% or lower: the NEXT LOWER column (only for the one who asked; an offer that goes lower for nobody who asked is not made)
             /* owner 27 Nov 2026: EVERY customer who answers gets an offer. The one who did not ask for less, and the one who is at the last column already, get the price they saw ONCE MORE (kind 'again'); a lower price is still only for the one who asked */
             $same = -1; $sd0 = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - $lvl); if ($d < $sd0) { $sd0 = $d; $same = $i; } }
@@ -81,11 +84,13 @@ if (!function_exists('wof_run')) {
     }
     function wof_text(array $o): string
     {
+        try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_clr_max') && wa_clr_max()) return wa_clr_text((string)($o['name'] ?? '')); } catch (Throwable $e) { }   /* 🚨 the clearance day: the free offer is the clearance (owner 30 Nov 2026) */
         $n = function (int $v) { return '₹' . number_format($v); }; $total = $o['qty'] * $o['ml']; $pb = (int)round($o['price'] / max(1, $o['qty']));
         $dt = (int)date('md'); $season = ($dt >= 1115 || $dt <= 228) ? 'Shaadi season special 💍' : 'Special offer 🎁'; if ($dt >= 1205 || $dt <= 115) $season = 'New Year special 🎊';
         /* owner 27 Nov 2026 (night): "Black Friday is on everywhere and our offer does not say so" - in Black Friday week the offer's heading says Black Friday (the price stays the chart's price) */
         try { if (!function_exists('wa_bf_on') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_bf_on') && wa_bf_on()) $season = 'Black Friday special 🖤🔥'; } catch (Throwable $e) { }
         try { if (!function_exists('wocc_active') && is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php'; if (function_exists('wocc_active')) { $__oc = wocc_active(); if ($__oc) { $__o1 = reset($__oc); $season = $__o1['t'] . ' special ' . $__o1['e']; } } } catch (Throwable $e) { }   /* 📅 the occasion of these days names the offer */
+        if (($o['kind'] ?? '') === 'clear' || (function_exists('wa_clr_on') && wa_clr_on())) $season = '🚨 Final Stock Clearance — no restock';   // owner 30 Nov 2026 14:45: the clearance names the offer (in place of Black Friday)
         /* owner 25 Nov 2026: a proper "crazy pricing" message, shaped by his size (20 / 50 / 100 ml): spacing, emojis, the price per bottle, what he saves against the online price, and the lock-in; prices come from the chart only */
         $ml = (int)$o['ml']; $hook = $ml >= 100 ? '100 ml ki shaan 👑' : ($ml >= 50 ? '50 ml ki asli value 🔥' : '20 ml ki pocket-size khushboo 🌸');
         $save = $o['online'] > $o['price'] ? "\n💰 Online price " . $n($o['online']) . " — aapko seedha " . $n($o['online'] - $o['price']) . " ki bachat!" : '';
@@ -110,6 +115,7 @@ if (!function_exists('wof_run')) {
     {
         try {
             if ((string)setting_get($pdo, 'wo_tap', '1') === '0' || (string)setting_get($pdo, 'wo_mode', 'live') !== 'live') return;
+            if (function_exists('wag_fb_on') && wag_fb_on($pdo, $key)) return;   // 💬 feedback mode: a tap on our feedback message gets the feedback answer, never a price offer
             $t = trim(preg_replace('/\s+/u', ' ', $text)); if ($t === '') return;
             if (preg_match('/(not now|\bno\b|nope|stop|unsubscribe|don.?t|nahi|nahin|abhi nahi|baad me|नहीं|ના)/iu', $t)) return;
             if (preg_match('/(parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|cancel|order status|पार्सल|પાર્સલ|રિફંડ)/iu', $t) || !preg_match('/[\p{L}\p{N}]/u', $t)) return;   // a parcel / return question or only an emoji: the bot (or a person) answers at once, no offer

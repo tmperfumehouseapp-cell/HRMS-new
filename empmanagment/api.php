@@ -2237,8 +2237,27 @@ function order_codes_map(PDO $pdo): array
  *  Days before it stay as they were paid (website orders exempt). Setting cm_web_code_from = a date changes the start; 'off' switches it off. */
 function cm_web_code_on(PDO $pdo, $day): bool
 {
-    static $from = null; if ($from === null) { try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-12-01')); } catch (Throwable $e) { $from = '2026-12-01'; } }
-    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from;
+    static $from = null, $days = null;
+    if ($from === null) {
+        // owner (30 Nov 2026, last word): "all of them, the whole month must be counted the way it is counted today" — the rule runs from 1 Nov 2026 (it was 26-28 Nov and from 1 Dec)
+        try { $from = trim((string)setting_get($pdo, 'cm_web_code_from', '2026-11-01')); } catch (Throwable $e) { $from = '2026-11-01'; }
+        // owner (30 Nov 2026): "change 26, 27 and 28 Nov too: count the code commission again" — these three past days are counted by the rule; 29 and 30 Nov stay as they were paid
+        try { $raw = (string)setting_get($pdo, 'cm_web_code_days', '2026-11-26,2026-11-27,2026-11-28'); } catch (Throwable $e) { $raw = '2026-11-26,2026-11-27,2026-11-28'; }
+        $days = []; foreach (explode(',', $raw) as $d) { $d = trim($d); if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) $days[$d] = true; }
+    }
+    return isset($days[(string)$day]) || (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from);
+}
+/** The code limit of a day. Owner (30 Nov 2026): "the whole month by 65%" — from 1 Nov 2026 every day is counted with a 65% limit (setting cm_code_pct_from = the first such day, cm_web_code_pct = the %),
+ *  and so is every day the website rule runs. Days before it keep the limit set on the Commission page, so older months are not counted differently. */
+function cm_code_limit(PDO $pdo, $day, $default): float
+{
+    static $p = null, $from = null;
+    if ($p === null) {
+        try { $v = trim((string)setting_get($pdo, 'cm_web_code_pct', '65')); } catch (Throwable $e) { $v = '65'; } $p = is_numeric($v) ? max(0.0, min(100.0, (float)$v)) : 65.0;
+        try { $from = trim((string)setting_get($pdo, 'cm_code_pct_from', '2026-11-01')); } catch (Throwable $e) { $from = '2026-11-01'; }
+    }
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && (string)$day >= $from) return $p;
+    return cm_web_code_on($pdo, $day) ? $p : (float)$default;
 }
 function order_code_for(PDO $pdo, string $source, $orderId, string $tags = ''): string
 {
@@ -8338,7 +8357,7 @@ function coach_slab_pct(array $ch, $ml, float $price, bool $pre): ?float
         if ($b && $ml > $a['ml'] && $ml < $b['ml']) { $f = ($ml - $a['ml']) / ($b['ml'] - $a['ml']); $p = []; foreach ($a['p'] as $j => $v) $p[] = ((float)$v > 0 && (float)$b['p'][$j] > 0) ? (float)$v + ((float)$b['p'][$j] - (float)$v) * $f : 0.0; break; }
     }
     if ($p === null) return null;
-    if ($pre && (float)($ch['prepaid'] ?? 0) > 0) $price = $price / (1 - (float)$ch['prepaid'] / 100);
+    if ($pre && (float)($ch['prepaid'] ?? 0) > 0 && date('Y-m-d') < (string)setting_get($GLOBALS['pdo'], 'cm_offer_min_from', '2026-11-24')) $price = $price / (1 - (float)$ch['prepaid'] / 100);   // 💳 no prepaid add-back any more (owner, 1 Dec 2026)
     $cols = array_map('floatval', $ch['cols']);
     $pp = []; $cc = []; foreach ($p as $j => $v) if ((float)$v > 0 && isset($cols[$j])) { $pp[] = (float)$v; $cc[] = $cols[$j]; }      // a blank price column (for example the new 5% column nobody priced yet) is skipped
     if (!$pp) return (float)($ch['floor'] ?? 0);
@@ -8707,7 +8726,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
         $nocodeF = (float)($chart['nocode'] ?? 50) / 100;
         $bonusE = !empty($chart['on']) ? min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0)) : 0.0;
         // 70% code rule: enough of the day's orders carry a code → every order of the day pays full (the no-code cut is skipped).
-        $codePct = (float)($chart['codepct'] ?? 0);
+        $codePct = cm_code_limit($pdo, $day, (float)($chart['codepct'] ?? 0));
         $codeHave = 0; foreach ($list as $o) if ($o['code'] !== '') $codeHave++;
         // manual orders / quick entries / Myntra / Amazon / Flipkart orders cannot carry a code: they count in the sales, but NOT in "how many orders need a code" — the same as the commission engine (boss2.php cm_day) that pays (owner, 20 Nov)
         $webRule = cm_web_code_on($pdo, $day);      // from the start day a website order needs a code like every other order
@@ -13479,8 +13498,14 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
         $penTotal = round(array_sum(array_column($penItems, 'amount')), 2);
     } catch (Throwable $e) { $penItems = []; $penTotal = 0.0; }   // penalties can never take Salary down
     $netPay = max(0, round($earned - $penTotal, 2));
+    // ➕ extra pay added by hand this month (overtime, a holiday worked, an offer …): added on top, after penalties
+    $offItems = []; $offTotal = 0.0;
+    try { require_once __DIR__ . '/salary_extra.php'; $offItems = sx_items($pdo, (int)$empId, (string)$month); $offTotal = round(array_sum(array_column($offItems, 'amount')), 2); } catch (Throwable $e) { $offItems = []; $offTotal = 0.0; }
+    $netPay = round($netPay + $offTotal, 2);
 
     return [
+        'extras' => $offItems,
+        'extra_total' => $offTotal,
         'employee_id' => $empId,
         'full_name' => $emp['full_name'],
         'employee_code' => $emp['employee_code'],
@@ -19817,9 +19842,11 @@ if (strpos((string)$action, 'fi.') === 0) { require_once __DIR__ . '/finance_in.
 if (strpos((string)$action, 'fn.') === 0) { require_once __DIR__ . '/finance_new.php'; }       // Finance New: a separate, from-scratch Finance (actions "fn.*")
 if (strpos((string)$action, 'st_') === 0) { require __DIR__ . '/store_pos.php'; }      // Store inventory + billing (short per-bottle barcodes, total-ml price, commission like online)
 if (strpos((string)$action, 'cp.') === 0) { require __DIR__ . '/ct_people.php'; }
+if (strpos((string)$action, 'dw.') === 0 && is_file(__DIR__ . '/down_watch.php')) { require __DIR__ . '/down_watch.php'; }   // 🚦 Down watch: today against each person's own average (Sales → Live → Queries)
 if (strpos((string)$action, 'lr.') === 0) { require __DIR__ . '/leader_roas.php'; }
 if (strpos((string)$action, 'budget.cm_') === 0 && is_file(__DIR__ . '/budget_cm.php')) { require __DIR__ . '/budget_cm.php'; }   // 💰 the commission engine and its screens: Total Budgeting's own (was inside the Boss Engine)
 if (strpos((string)$action, 'budget.') === 0) { require __DIR__ . '/budget.php'; }
+if (strpos((string)$action, 'po.') === 0) { require_once __DIR__ . '/payout.php'; po_handle($pdo, (string)$action); }   // 💰 Budgeting → Payout: salaries + fixed expenses, bank details (public link), bank file, paid
 if (strpos((string)$action, 'person.') === 0) { require __DIR__ . '/person.php'; }   // the one person card (timing, penalties, Claude summary), shared by Total Budgeting and the Boss Engine   // Sales → Total Budgeting: target, lump sum, fixed expenses
 if (strpos((string)$action, 'ph.') === 0) { require __DIR__ . '/wa_photos.php'; }
 if (strpos((string)$action, 'lb.') === 0) { require_once __DIR__ . '/learn_backup.php'; }
@@ -25845,7 +25872,7 @@ switch ($action) {
         require_auth();
         $__co = []; try { if (!function_exists('cm_offers') && function_exists('cm_engine_load')) cm_engine_load($pdo); if (function_exists('cm_offers')) foreach (cm_offers($pdo) as $__o) $__co[] = ['ml' => (int)$__o['ml'], 'price' => (float)$__o['price'], 'pct' => (float)$__o['pct'], 'from' => (string)$__o['from_date'], 'to' => (string)($__o['to_date'] ?? ''), 'active' => !empty($__o['active']) ? 1 : 0, 'stopped' => substr((string)($__o['stopped_at'] ?? ''), 0, 10), 'addons' => (array)($__o['addons'] ?? [])]; } catch (Throwable $__e) { }
         $__ch = ml_slab_get($pdo); try { if (function_exists('cm_global_addons')) $__ch['addons'] = cm_global_addons($pdo, true); } catch (Throwable $__e) { }
-        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
+        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
         break;
     }
     case 'ml_slab.save': {
@@ -26559,6 +26586,10 @@ switch ($action) {
         }
         json_response(['month' => $month, 'rows' => $rows, 'rules' => $rules]);
         break;
+    }
+
+    case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': case 'salary_extra.punched': {      // ➕ Salary → extra pay by hand (Admin / HR)
+        require_once __DIR__ . '/salary_extra.php'; sx_handle($pdo, $action); break;
     }
 
     case 'salary.detail': {
@@ -29044,6 +29075,12 @@ switch ($action) {
                 $rows[$i]['same_name'] = $others;
             }
         }
+        try {      // ➕ extra pay added by hand on this day (Diwali holiday worked ₹500, overtime …)
+            require_once __DIR__ . '/salary_extra.php';
+            if (sx_tables($pdo)) { $xq = $pdo->prepare("SELECT id, employee_id, amount, reason FROM salary_extras WHERE on_date = ? ORDER BY id"); $xq->execute([$date]); $xm = [];
+                foreach ($xq->fetchAll() as $x) $xm[(int)$x['employee_id']][] = ['id' => (int)$x['id'], 'amount' => (float)$x['amount'], 'reason' => (string)$x['reason']];
+                foreach ($rows as &$rr) $rr['extras'] = $xm[(int)$rr['employee_id']] ?? []; unset($rr); }
+        } catch (Throwable $e) { error_log('attendance.list extras: ' . $e->getMessage()); }
         json_response(['date' => $date, 'rows' => $rows, 'day_start' => $defStart]);
         break;
     }
@@ -31882,14 +31919,22 @@ switch ($action) {
         try {
             foreach (['employee_id' => 'INT NOT NULL DEFAULT 0', 'order_type' => "VARCHAR(10) NOT NULL DEFAULT ''", 'house' => "VARCHAR(12) NOT NULL DEFAULT ''", 'batch' => "VARCHAR(16) NOT NULL DEFAULT ''", 'outstanding' => 'DECIMAL(12,2) NULL', 'channel' => "VARCHAR(12) NOT NULL DEFAULT ''", 'is_direct' => 'TINYINT NOT NULL DEFAULT 0'] as $c0 => $d0) { if (!$pdo->query("SHOW COLUMNS FROM manual_orders LIKE '$c0'")->fetch()) $pdo->exec("ALTER TABLE manual_orders ADD COLUMN $c0 $d0"); }
             $mq = $pdo->prepare("SELECT * FROM manual_orders WHERE order_date >= ? AND order_date <= ? AND batch <> '' ORDER BY order_date DESC LIMIT 1500"); $mq->execute(biz_window($pdo, $dateFrom, $dateTo)); $mmap = []; $mnames = employee_names_by_id($pdo); $hl0 = house_labels();
-            foreach ($mq->fetchAll() as $m) {
+            $mrows = $mq->fetchAll();
+            /* 👤 owner, 1 Dec 2026: "who allocated it must show - the salesperson's name, the admin's name, or automatic; why does it say pending when a salesperson allocated it?"
+               The row showed who CREATED the order (the robot puts every paid website order on this page as 'auto (pending)'). The last give / change on the Allocation page
+               or Website orders (manual_alloc_log) is shown instead: that login and that time. Before 29 Nov nothing was kept: such a row says it was given by hand. */
+            $mlast = []; try { $ids = array_map(function ($m) { return (int)$m['manual_order_id']; }, $mrows); foreach (array_chunk($ids, 500) as $ch) { $lq = $pdo->query("SELECT manual_order_id, what, by_user, at FROM manual_alloc_log WHERE manual_order_id IN (" . implode(',', array_map('intval', $ch)) . ") ORDER BY id"); foreach ($lq->fetchAll() as $l) $mlast[(string)$l['manual_order_id']] = $l; } } catch (Throwable $e) { $mlast = []; }
+            foreach ($mrows as $m) {
                 $mid = (string)$m['manual_order_id']; $ch = (string)($m['channel'] ?? ''); $eid = (int)($m['employee_id'] ?? 0); $hs = (string)($m['house'] ?? '');
                 $o = ['id' => $mid, 'order_name' => ($ch === 'TM Store' && (string)($m['mp_no'] ?? '') !== '' ? (string)$m['mp_no'] : '#' . $m['order_no']), 'created_at' => str_replace(' ', 'T', (string)$m['order_date']) . '+05:30', 'customer' => ($ch === 'TM Store' && trim((string)($m['customer_name'] ?? '')) !== '' ? (string)$m['customer_name'] : ($ch !== '' ? $ch : 'Quick entry')), 'phone' => ($ch === 'TM Store' ? (string)($m['phone'] ?? '') : ''), 'ml' => ($ch === 'TM Store' && (int)($m['ml'] ?? 0) > 0 ? (int)$m['ml'] : null), 'ml10' => 0, 'web' => ($ch === 'TM Store' ? 1 : 0), 'code' => ($ch === 'TM Store' ? order_code_for($pdo, 'manual', $mid) : ''),   /* 🛍 a website order shows its own number (TM10020), customer and mobile, not "#M0093 · TM Store" */ 'items' => (int)$m['items'], 'total' => $m['total'], 'currency' => 'INR',
                     'financial_status' => $m['payment_status'], 'fulfillment_status' => $m['fulfillment_status'], 'tags' => (string)($m['order_type'] ?? ''), 'store_key' => 'manual', 'source_label' => ($ch !== '' ? $ch : 'Quick entry'), 'store' => ($ch !== '' ? $ch : 'Quick entry'), 'house' => $hs,
                     'biz_date' => biz_day_of($pdo, strtotime((string)$m['order_date'])), 'salesman' => $eid ? (string)($mnames[$eid] ?? '') : '', 'employee_id' => $eid, 'employee_from' => $eid ? 'quick entry' : '', 'tag_type' => (string)($m['order_type'] ?? ''), 'custom_store' => 1,
                     'outstanding' => ($m['outstanding'] !== null ? (float)$m['outstanding'] : null), 'channel' => $ch];
                 $mdir = $eid <= 0 && (int)($m['is_direct'] ?? 0) === 1;   // a Direct order: a panel, no salesperson (owner, 24 Nov: it used to fall back to Pending)
-                if (($eid > 0 || $mdir) && $hs !== '') $mmap['manual|' . $mid] = ['house' => $hs, 'emp' => $eid, 'direct' => $mdir ? 1 : 0, 'by' => (string)($m['created_by'] ?? ''), 'at' => (string)$m['order_date'], 'type' => (string)($m['order_type'] ?? '')];
+                $mby = (string)($m['created_by'] ?? ''); $mat = (string)$m['order_date']; $ml0 = $mlast[$mid] ?? null;
+                if ($ml0 && (string)$ml0['what'] !== 'removed' && (string)$ml0['by_user'] !== '') { $mby = (string)$ml0['by_user']; $mat = (string)$ml0['at']; }
+                elseif ($mby === 'auto (pending)') $mby = 'by hand (who: not recorded)';   // a waiting website order that somebody gave before the log existed (29 Nov): it was NOT the robot
+                if (($eid > 0 || $mdir) && $hs !== '') $mmap['manual|' . $mid] = ['house' => $hs, 'emp' => $eid, 'direct' => $mdir ? 1 : 0, 'by' => $mby, 'at' => $mat, 'type' => (string)($m['order_type'] ?? '')];
                 apply_allocation($o, 'manual', $mmap); if ($o['allocated_emp']) $o['employee_id'] = $o['allocated_emp'];
                 $o['employee_code'] = $o['employee_id'] ? ($codes[$o['employee_id']] ?? '') : '';
                 $o['code'] = order_code_for($pdo, 'manual', $mid);   // owner (25 Nov 2026): "142 orders, only 2 with a code" — the codes of the HRMS / website orders are saved (source 'manual', 88 that day) but these orders are added to the list AFTER the codes were put on the Shopify ones, so they all counted as "no code"

@@ -864,6 +864,7 @@
       const nm = (c) => String(c.name || '').trim().toLowerCase(), t = (c) => String(c.last_at || '');
       if (F.sort === 'new') L = L.slice().sort((a, b) => t(b).localeCompare(t(a))); else if (F.sort === 'old') L = L.slice().sort((a, b) => t(a).localeCompare(t(b)));
       else if (F.sort === 'az' || F.sort === 'za') { const d = F.sort === 'az' ? 1 : -1; L = L.slice().sort((a, b) => (!nm(a)) - (!nm(b)) || d * nm(a).localeCompare(nm(b)) || d * String(a.phone).localeCompare(String(b.phone))); }
+      if (!has('cx')) L = L.filter((c) => !c.cx).concat(L.filter((c) => c.cx));   // 🎫 owner (1 Dec 2026): complaint chats at the very bottom under any filter / sort
       return L;
     }
     function openFilter() {
@@ -1623,7 +1624,7 @@
     let ordLd = null;
     function ordReady(cb) {
       if (window.WaOrd) return cb(); if (ordLd) { ordLd.push(cb); return; } ordLd = [cb];
-      const sc = document.createElement('script'); sc.src = 'assets/js/wa_ord_ui.js?v=13';
+      const sc = document.createElement('script'); sc.src = 'assets/js/wa_ord_ui.js?v=28';
       sc.onload = () => { const q = ordLd || []; ordLd = null; q.forEach((f) => f()); }; sc.onerror = () => { const q = ordLd || []; ordLd = null; q.forEach((f) => f()); }; document.head.appendChild(sc);
     }
     // the little "📦 3 orders · ₹4,200" pill under the phone number; tap = the customer's order card (copy of the Dispatch tracking data)

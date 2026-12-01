@@ -365,9 +365,11 @@ function sx_test_google(PDO $pdo, array &$sec, array &$extra) {
 }
 function sx_pull_google(PDO $pdo, array $c, array &$stats, $quiet) {
     $sec = sx_dec($c['secret']); $x = bd_unjson($c['extra'], []); $tok = sx_google_token($pdo, $sec); $map = ['ONE' => 1, 'TWO' => 2, 'THREE' => 3, 'FOUR' => 4, 'FIVE' => 5];
+    $gTot = 0; $gOk = false;
     foreach ((array)($x['locations'] ?? []) as $loc) {
         $r = sx_gcall($pdo, $tok, 'GET', sx_gcfg('SX_G_V4', 'https://mybusiness.googleapis.com/v4') . '/' . $loc['name'] . '/reviews?pageSize=50&orderBy=updateTime%20desc');
         if (!$r[0]) { $stats['notes'][] = $loc['title'] . ': ' . sx_short($r[2], 120); continue; }
+        if (isset($r[1]['totalReviewCount'])) { $gTot += (int)$r[1]['totalReviewCount']; $gOk = true; }      // Google's OWN total (all reviews ever), not only the 50 newest read here
         foreach ((array)($r[1]['reviews'] ?? []) as $rv) {
             $id = (string)($rv['reviewId'] ?? ''); if ($id === '') continue; $txt = trim((string)($rv['comment'] ?? '')); if ($txt === '') $txt = '(rating only)'; $msgs = [['r', 'in', $txt, sx_dt($rv['createTime'] ?? '')]];
             if (!empty($rv['reviewReply']['comment'])) $msgs[] = ['reply', 'out', (string)$rv['reviewReply']['comment'], sx_dt($rv['reviewReply']['updateTime'] ?? '')];
@@ -375,6 +377,8 @@ function sx_pull_google(PDO $pdo, array $c, array &$stats, $quiet) {
             $stats['items']++; if ($res['new']) $stats['new']++;
         }
     }
+    // 📈 the day's total of Google reviews, kept per day: the Store follow-up shows "200 till yesterday + 2 today" from it
+    if ($gOk && $gTot > 0) { try { setting_set($pdo, 'g_rev_total_' . date('Y-m-d'), (string)$gTot); setting_set($pdo, 'g_rev_total_last', date('Y-m-d') . '|' . $gTot); } catch (Throwable $e) { } }
 }
 function sx_send_google(PDO $pdo, array $c, array $r, $mode, $text) {
     $sec = sx_dec($c['secret']); $raw = bd_unjson($r['raw'], []); if (empty($raw['review_name'])) return [false, 'The review id is missing — sync again.'];
