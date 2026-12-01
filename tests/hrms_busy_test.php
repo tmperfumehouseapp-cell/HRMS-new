@@ -12,6 +12,8 @@ ok(hrms_busy(2.0, [9.0, 9.0, 9.0], 8) === false, 'a normal working load is not "
 ok(hrms_busy(2.0, [5.0, 1.0, 1.0], 1) === false && hrms_busy(2.0, [6.5, 1.0, 1.0], 1) === true, 'a small server: never under load 6');
 ok(hrms_busy(2.0, [50.0], 0) === true && hrms_busy(2.0, [3.0], 0) === false, 'cores not readable: counted as 1 (the line is 6)');
 ok(hrms_busy(2.0, [], 8) === false, 'no load figure: not busy (the count runs as before)');
+ok(hrms_busy(2.0, [12.0, 24.9, 26.0], 8) === true && hrms_busy(2.0, [12.0, 15.9, 26.0], 8) === false, 'a short dip of the 1-minute load does not count: the 5-minute load is looked at too (the 15-minute one is not)');
+ok(strpos(file_get_contents(__DIR__ . '/../empmanagment/wq_pace.php'), "strtotime((string)\$l) > time() - 3600") !== false, 'reply pace: a scan that ran out of time is tried again after an hour, not every 15 minutes');
 ok(hrms_busy(4.0, [20.0], 8) === false && hrms_busy(1.0, [20.0], 8) === true, 'the line can be set by the caller');
 ok(is_bool(hrms_busy()), 'with nothing given it reads the real server and answers yes / no');
 // the wiring: the heavy counts ask it, always with a stored copy in hand, and always behind function_exists (the files are also loaded without api.php in tests)

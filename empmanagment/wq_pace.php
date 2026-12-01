@@ -334,7 +334,7 @@ function wq_pace_get(PDO $pdo, int $days): array
     $lk = 'lock_' . $days; $have = wq_pace_tables($pdo);
     if ($have) {
         try { $q = $pdo->prepare("SELECT at FROM wq_pace_cache WHERE k = ?"); $q->execute([$lk]); $l = $q->fetchColumn();
-            if ($l && strtotime((string)$l) > time() - 900) {
+            if ($l && strtotime((string)$l) > time() - 3600) {   /* 15 min -> 1 h (2 Dec 00:40: scans that ran out of time never saved an answer and started again every 15 minutes; a finished scan frees the lock at once, as before) */
                 $q = $pdo->prepare("SELECT js FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $js = $q->fetchColumn(); $j = $js ? json_decode((string)$js, true) : null;
                 if (is_array($j)) return $j;
                 throw new RuntimeException('The reply pace is being prepared, try again in a minute.');
