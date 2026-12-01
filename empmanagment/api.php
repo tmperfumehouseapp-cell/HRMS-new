@@ -19778,6 +19778,7 @@ if (is_file(__DIR__ . '/play.php')) { require_once __DIR__ . '/play.php'; }   //
 if (strpos((string)$action, 'leader.') === 0) { require __DIR__ . '/leader_pay.php'; }
 if (strpos((string)$action, 'lh.') === 0) { require __DIR__ . '/leader_helper.php'; }   // 👥 Leaders Helper: fixed salary, daily checklist, daily payout
 if (strpos((string)$action, 'retail.bc_') === 0 && is_file(__DIR__ . '/retail_barcode.php')) { $bcAuth = require_auth(); require_role(['Admin', 'HR'], $bcAuth); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_barcode.php'; bc_dispatch($pdo, (string)$action, $bcAuth); exit; }   // 🏷 Shop wholesale → Barcodes: one 6-digit number per bottle
+if (strpos((string)$action, 'retail.salary_') === 0 && is_file(__DIR__ . '/retail_salary.php')) { $rsAuth = require_auth(); if (!in_array((string)($rsAuth['role'] ?? ''), ['Admin', 'HR'], true)) json_response(['error' => 'Only Admin / HR can see the salary.'], 403); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_salary.php'; rsal_dispatch($pdo, (string)$action, $rsAuth); exit; }   // 🧾 Shop wholesale → Salary: fixed + % of the city's collection (Admin / HR only)
 if (strpos((string)$action, 'retail.route_') === 0 && is_file(__DIR__ . '/retail_route.php')) { $rrAuth = require_auth(); require_role(['Admin', 'HR'], $rrAuth); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_route.php'; rr_dispatch($pdo, (string)$action, $rrAuth); exit; }   // 🛣 Shop wholesale → Routes: every shop on a 10-day route, area by area
 if (strpos((string)$action, 'fup.') === 0 && is_file(__DIR__ . '/followup.php')) { require __DIR__ . '/followup.php'; }   // 📌 Follow-up: sections → topics → one update a day, checked by Claude
        if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso)\.|^team\.(board|person)$/', (string)$action)) { require __DIR__ . '/wa.php'; }   // team.board / team.person live in team_board.php (loaded by wa.php); the other team.* actions (team.sheet = Orders → Employee sheet, team.check, team.me …) belong to api.php itself and must NOT go to wa.php (it answered them 'Unknown WhatsApp action')          // wq. = WhatsApp Sales (wq.php, loaded by wa.php → wa_more.php)
@@ -33725,6 +33726,7 @@ switch ($action) {
         if (!$plan) json_response(['error' => 'That visit is no longer in the plan.'], 404);
         if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0 || (int)($_FILES['photo']['size'] ?? 0) <= 0) json_response(['error' => 'Take a photo at the shop to complete the visit.'], 422);
         if (substr((string)$plan['plan_date'], 0, 10) === date('Y-m-d') && is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, (int)$plan['shop_id']); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_gps_check($pdo, (int)$plan['shop_id'], $_POST['lat'] ?? null, $_POST['lng'] ?? null, $_POST['accuracy_m'] ?? null); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'gps' => true], 422); }   // 🛡 a visit is saved only AT the shop
         $shopId = (int)$plan['shop_id'];
         $sq = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $sq->execute([$shopId]); $shop = $sq->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
@@ -35033,7 +35035,8 @@ switch ($action) {
             $pdo->prepare("UPDATE retail_shops SET lat = ?, lng = ?, accuracy_m = ?, pinned_by = ?, pinned_at = ?, updated_at = ? WHERE shop_id = ?")
                 ->execute([$lat, $lng, isset($_POST['accuracy_m']) ? (int)$_POST['accuracy_m'] : null, $auth['employee_id'] ?? null, $now, $now, $shopId]);
         }
-        json_response(['message' => 'Display photo saved.', 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist]);
+        $rrFar = null; if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrFar = rr_gps_check($pdo, $shopId, $lat, $lng, $_POST['accuracy_m'] ?? null); }   // 🛡 saved, but counted as a visit only when taken at the shop
+        json_response(['message' => 'Display photo saved.' . ($rrFar !== null ? ' It does NOT count as a visit: ' . $rrFar : ''), 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist, 'not_a_visit' => $rrFar !== null]);
         break;
     }
 

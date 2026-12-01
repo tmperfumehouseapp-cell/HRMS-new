@@ -1,0 +1,79 @@
+# READ-ONLY (owner, 1 Dec 2026: "Harsh shows 56 queries today but some chats came on 13 / 14 / 18 Nov — how is today's count made?"):
+# every query (wa_queries) one salesperson holds that OPENED inside one business day (10 AM -> 10 AM), with its type, the card it counts on, when the customer
+# first wrote, how long he was silent before this query opened, and how the chat reached the salesperson. Names and last 4 digits only. Changes nothing.
+name: Diag - one salesperson's queries of a day (read-only)
+
+
+on:
+  workflow_dispatch:
+    inputs:
+      who:
+        description: 'Part of the salesperson name'
+        required: true
+        default: 'Harsh Rathod'
+      day:
+        description: 'Business day YYYY-MM-DD (empty = today)'
+        required: false
+        default: ''
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: List (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WHO: ${{ github.event.inputs.who }}
+          DAY: ${{ github.event.inputs.day }}
+        run: |
+          W=$(printf '%s' "$WHO" | tr -cd 'A-Za-z .' | tr ' ' '_'); D=$(printf '%s' "$DAY" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$W" "$D" <<'REMOTE' || true
+          P="$1"; W="$2"; D="$3"
+          cat > /tmp/eqt.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $who = trim(str_replace('_', ' ', $argv[2])); $day = $argv[3] ?? '';
+          if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) $day = (int)date('G') >= 10 ? date('Y-m-d') : date('Y-m-d', time() - 86400);
+          $a = $day . ' 10:00:00'; $b = date('Y-m-d 10:00:00', strtotime($day . ' +1 day'));
+          $q = $pdo->prepare("SELECT employee_id, full_name FROM employees WHERE full_name LIKE ? AND status != 'ex'"); $q->execute(['%' . $who . '%']); $E = $q->fetchAll();
+          if (count($E) !== 1) { echo "people matching '$who': " . json_encode($E) . "\n"; exit; }
+          $emp = (int)$E[0]['employee_id']; echo "PERSON " . $E[0]['full_name'] . " (#$emp) · business day $a -> $b · now " . date('H:i') . "\n";
+          $q = $pdo->prepare("SELECT q.id, q.phone, q.opened_at, q.src, q.again, q.first_emp, COALESCE(t.type, 'unclear') ty, c.name, c.source, c.first_seen, c.assigned_emp
+                              FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wa_contacts c ON c.phone = q.phone WHERE q.emp_id = ? AND q.opened_at >= ? AND q.opened_at < ? ORDER BY q.opened_at");
+          $q->execute([$emp, $a, $b]); $R = $q->fetchAll();
+          $nm = []; foreach ($pdo->query("SELECT employee_id, full_name FROM employees") as $r) $nm[(int)$r['employee_id']] = $r['full_name'];
+          $prevQ = $pdo->prepare("SELECT MAX(opened_at) FROM wa_queries WHERE phone = ? AND opened_at < ?");
+          $prevIn = $pdo->prepare("SELECT MAX(ts) FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts < ?");
+          $firstIn = $pdo->prepare("SELECT MIN(ts) FROM wa_messages WHERE phone = ? AND dir = 'in'");
+          $how = $pdo->prepare("SELECT how, by_emp, from_emp, at FROM wa_assign_log WHERE phone = ? AND to_emp = ? AND at >= ? ORDER BY id LIMIT 1");
+          $how0 = $pdo->prepare("SELECT how, by_emp, from_emp, at FROM wa_assign_log WHERE phone = ? AND to_emp = ? ORDER BY id DESC LIMIT 1");
+          $S = ['type' => [], 'kind' => [], 'how' => [], 'card' => ['Query card (fresh)' => 0, 'Campaign card' => 0]];
+          echo "\nOPENED|CUSTOMER|TYPE|CARD|FIRST EVER MESSAGE|LAST MESSAGE BEFORE THIS QUERY|SILENT BEFORE|PREVIOUS QUERY|NEW OR BACK|HOW IT CAME TO HIM\n";
+          foreach ($R as $r) {
+            $firstIn->execute([$r['phone']]); $fi = (string)$firstIn->fetchColumn();
+            $prevIn->execute([$r['phone'], date('Y-m-d H:i:s', strtotime($r['opened_at']) - 180)]); $pi = (string)$prevIn->fetchColumn();
+            $prevQ->execute([$r['phone'], $r['opened_at']]); $pq = (string)$prevQ->fetchColumn();
+            $gap = $pi !== '' ? (strtotime($r['opened_at']) - strtotime($pi)) : null; $gapT = $gap === null ? 'first time' : ($gap >= 86400 ? round($gap / 86400, 1) . ' days' : round($gap / 3600, 1) . ' h');
+            $how->execute([$r['phone'], $emp, date('Y-m-d H:i:s', strtotime($r['opened_at']) - 86400)]); $h = $how->fetch(); if (!$h) { $how0->execute([$r['phone'], $emp]); $h = $how0->fetch(); }
+            $hw = $h ? ($h['how'] . ($h['by_emp'] && (int)$h['by_emp'] !== $emp ? ' by ' . ($nm[(int)$h['by_emp']] ?? '#' . $h['by_emp']) : ((int)$h['by_emp'] === $emp ? ' (himself)' : '')) . ($h['from_emp'] ? ' from ' . ($nm[(int)$h['from_emp']] ?? '#' . $h['from_emp']) : '') . ' ' . substr($h['at'], 5, 11)) : ((int)$r['first_emp'] === $emp ? 'his chat already' : '-');
+            $card = in_array($r['ty'], ['campaign', 'community'], true) ? 'Campaign card' : 'Query card (fresh)';
+            $kind = $fi === '' || substr($fi, 0, 16) >= substr($r['opened_at'], 0, 16) || $pi === '' ? 'NEW customer' : 'came BACK';
+            $S['type'][$r['ty']] = ($S['type'][$r['ty']] ?? 0) + 1; $S['card'][$card]++; $S['kind'][$card . ' · ' . $kind] = ($S['kind'][$card . ' · ' . $kind] ?? 0) + 1; $hk = $h ? $h['how'] : 'none'; $S['how'][$hk] = ($S['how'][$hk] ?? 0) + 1;
+            echo implode('|', [substr($r['opened_at'], 11, 5), mb_substr((string)$r['name'], 0, 22) . ' ..' . substr((string)$r['phone'], -4), $r['ty'] . ((int)$r['again'] ? ' (back again)' : ''), $card, $fi ? substr($fi, 0, 16) : '-', $pi ? substr($pi, 0, 16) : '-', $gapT, $pq ? substr($pq, 0, 16) : '-', $kind, $hw]) . "\n";
+          }
+          echo "\nTOTAL " . count($R) . "\n"; foreach ($S as $k => $m) { echo strtoupper($k) . ': '; foreach ($m as $x => $n) echo "$x = $n · "; echo "\n"; }
+          PHP
+          php /tmp/eqt.php "$P" "$W" "$D"; rm -f /tmp/eqt.php
+          REMOTE

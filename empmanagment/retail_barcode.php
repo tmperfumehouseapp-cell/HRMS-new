@@ -144,6 +144,17 @@ function bc_out(PDO $pdo, array $in, array $auth): array
         foreach (bc_all($pdo, "SELECT product_name, ml, qty FROM retail_order_items WHERE order_id = ?", [$oid]) as $it) { $k = bc_key((string)$it['product_name'], (string)$it['ml']); $room[$k] = ($room[$k] ?? 0) + (int)$it['qty']; }
         foreach (bc_all($pdo, "SELECT product_name, ml FROM retail_bc WHERE order_id = ? AND status = 'shop'", [$oid]) as $b) { $k = bc_key((string)$b['product_name'], (string)$b['ml']); $room[$k] = ($room[$k] ?? 0) - 1; }
     }
+    // 💰 PAY BEFORE NEW BOTTLES (owner, 2 Dec): a shop that owes more than the due limit of its city (₹2,100 = one normal bill, set in Routes) gets new
+    //    bottles only after it pays. The bill of THIS order is not counted. Only Admin can let it go anyway (allow_due), and that is written in the log.
+    if (function_exists('retail_ledger_balances')) {
+        $owe = (float)(retail_ledger_balances($pdo, [(int)$shop['shop_id']])[(int)$shop['shop_id']] ?? 0);
+        if ($order) { $ob = bc_all($pdo, "SELECT billed_total, paid_amount FROM retail_orders WHERE order_id = ?", [(int)$order['order_id']]); if ($ob) $owe -= max(0, (float)$ob[0]['billed_total'] - (float)$ob[0]['paid_amount']); }
+        $lim = 2100.0; if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; if (function_exists('rr_opts')) $lim = (float)rr_opts($pdo, (string)$shop['city'])['due_limit']; }
+        if ($lim > 0 && $owe > $lim + 0.5) {
+            if (empty($in['allow_due']) || (string)($auth['role'] ?? '') !== 'Admin') throw new RuntimeException('💰 ' . $shop['shop_name'] . ' owes ₹' . number_format($owe, 0) . ' (more than ₹' . number_format($lim, 0) . '). Take a payment first, then give new bottles.' . ((string)($auth['role'] ?? '') === 'Admin' ? ' (Admin: tick "Owner allows" to give anyway.)' : ''));
+            $in['note_due'] = 'given with ₹' . number_format($owe, 0) . ' due (Admin allowed)';
+        }
+    }
     $rows = bc_get($pdo, $codes); $bad = []; $ok = [];
     foreach ($codes as $c) {
         $r = $rows[$c] ?? null;
@@ -161,7 +172,7 @@ function bc_out(PDO $pdo, array $in, array $auth): array
         $u = $pdo->prepare("UPDATE retail_bc SET status = 'shop', shop_id = ?, order_id = ?, order_no = ?, moved_at = ? WHERE code = ?");
         foreach ($ok as $r) {
             $u->execute([(int)$shop['shop_id'], $order ? (int)$order['order_id'] : null, $order ? (string)$order['order_no'] : '', bc_now(), (string)$r['code']]);
-            bc_log($pdo, (string)$r['code'], 'out', (int)$shop['shop_id'], $order ? (string)$order['order_no'] : '', (string)$r['city'], $order ? '' : 'off stock by barcode', $who);
+            bc_log($pdo, (string)$r['code'], 'out', (int)$shop['shop_id'], $order ? (string)$order['order_no'] : '', (string)$r['city'], trim(($order ? '' : 'off stock by barcode') . (!empty($in['note_due']) ? ' · ' . $in['note_due'] : ''), ' ·'), $who);
             $k = bc_key((string)$r['product_name'], (string)$r['ml']); if (!isset($groups[$k])) $groups[$k] = ['name' => (string)$r['product_name'], 'ml' => (string)$r['ml'], 'city' => (string)$r['city'], 'n' => 0]; $groups[$k]['n']++;
         }
         if (!$order) foreach ($groups as $g) bc_stock($pdo, $g['name'], $g['ml'], -$g['n'], 'adjust', 'Barcode out → ' . $shop['shop_name'], $g['city'] ?: $shop['city'], $auth);

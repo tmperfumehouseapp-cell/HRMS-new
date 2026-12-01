@@ -475,6 +475,12 @@
   .rt-office{display:flex; align-items:center; gap:6px; background:#111827; color:#fff; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:700;} .rt-office small{opacity:.7; font-weight:600;}
   .rt-moved{background:#fff7ed; border:1px dashed #fdba74; color:#9a3412; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:600;}
   #rtMakeModal .rt-bl{display:block; margin-bottom:4px;} #rtMakeModal .rt-bl + input{display:block; width:100%; box-sizing:border-box;}
+  .rt-card .tg.tA{background:#7c2d12; color:#fff;} .rt-card .tg.tC{background:#e5e7eb; color:#374151;}
+  .rt-calls{background:#fff; border:1px dashed #cbd5e1; border-radius:10px; padding:6px 9px; font-size:12px;} .rt-calls summary{cursor:pointer; font-weight:700; color:#334155;} .rt-calls a{color:#1d4ed8; text-decoration:none; font-weight:700;} .rt-calls div{padding:3px 0; border-top:1px solid #f1f5f9;}
+  .rt-over{background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:6px 9px; font-size:12px; color:#991b1b;} .rt-over summary{cursor:pointer; font-weight:800;} .rt-over div{padding:3px 0; border-top:1px solid #fee2e2;}
+  .rt-coll{font-size:11.5px; font-weight:700; margin-top:3px;} .rt-coll b{color:#15803d;}
+  .rt-rem{display:inline-block; margin-top:5px; border:1px solid #bbf7d0; background:#f0fdf4; color:#166534; border-radius:8px; padding:3px 8px; font-size:11.5px; font-weight:700; cursor:pointer;}
+  .vp-miss{background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; border-radius:10px; padding:6px 9px; font-size:12.5px; margin-top:6px;}
   .rt-ch .mp{display:inline-block; margin-top:5px; font-size:11.5px; font-weight:700; color:#1d4ed8; text-decoration:none;}
   .rt-drop{height:4px; border-radius:4px; background:#2563eb; margin:-2px 0;}
   .rt-empty{text-align:center; background:#fff; border-radius:20px; padding:36px 20px; color:var(--muted); max-width:640px;} .rt-empty b{display:block; color:var(--ink); font-size:18px; margin-bottom:6px;}
@@ -582,6 +588,7 @@
         <button class="btn secondary" id="btnLedgerAll">📒 Ledger</button>
         <button class="btn secondary" id="btnCash">💰 Cash box</button>
         <button class="btn secondary" id="btnDisplay">🧴 Display</button>
+        <button class="btn secondary" id="btnSalary" style="display:none;">🧾 Salary</button>
         <button class="btn secondary" id="btnTotals">📊 Totals</button>
         <button class="btn secondary" id="btnBudgetPay">💵 Wholesale pay</button>
         <button class="btn secondary" id="btnMapView">📍 Map view</button>
@@ -790,6 +797,17 @@
       </div>
 
       <!-- ===== DISPLAY: perfume demo displays (date, display, amount; pending or paid) ===== -->
+      <!-- ===== 🧾 SALARY (Admin / HR only): fixed + % of the city's collection ===== -->
+      <div id="viewSalary" style="display:none;">
+        <div class="card">
+          <div class="card-head" style="flex-wrap:wrap; gap:10px;"><h2>🧾 Salary · wholesale salespeople</h2>
+            <span style="display:flex; gap:8px; align-items:center; margin-left:auto; flex-wrap:wrap;"><input type="month" id="slMonth" style="width:auto; min-height:0; padding:6px 10px;"><button class="btn secondary" id="slPeople" style="width:auto;">⚙ People</button><button class="btn secondary" id="slCsv" style="width:auto;">⬇ Excel</button></span></div>
+          <div class="sub" id="slRule" style="margin:-4px 0 10px;"></div>
+          <div class="stat-grid" id="slTot"></div>
+        </div>
+        <div id="slList"><div class="empty-state">Loading…</div></div>
+      </div>
+
       <div id="viewDisplay" style="display:none;">
         <div class="card-head" style="padding:0 0 12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
           <div><h2 style="margin:0;">Display</h2><div class="sub" id="dpSub">Perfume demo displays</div></div>
@@ -919,7 +937,8 @@
   <div class="modal" style="max-width:460px;">
     <h3 id="rtMakeTitle">Make the routes</h3>
     <div class="sub" style="margin-bottom:12px;">Every active shop of the city is put on one route. Each day is one side of the city seen from the office, area by area, walked as one loop: office → nearest shop → … → back to the office. After the last day it starts again with route 1.</div>
-    <label>How many days (routes)</label><input type="number" id="rtDays" min="1" max="31" value="10">
+    <label>How many days (routes)</label><input type="number" id="rtDays" min="1" max="31" value="12">
+    <div class="sub" style="margin:2px 0 4px;">💡 12 = exactly 2 weeks (Sunday is a holiday): every shop gets the same weekday every 2nd week, so it keeps the money ready. 🔥 shops come every week.</div>
     <label style="margin-top:10px;">First day</label><input type="date" id="rtStart">
     <label style="display:flex; gap:8px; align-items:center; margin-top:12px; text-transform:none; letter-spacing:0; font-weight:600;"><input type="checkbox" id="rtKeep" checked style="width:16px; height:16px; min-height:0;"> Keep ⭐ priority and display flags</label>
     <div style="border-top:1px solid var(--line); margin-top:14px; padding-top:12px;">
@@ -929,6 +948,13 @@
       <label class="rt-bl" style="margin-top:8px;">Office name</label><input type="text" id="rtOffName" placeholder="Office · Gaurav Path, Pal">
       <div style="display:flex; gap:10px; margin-top:8px;"><div style="flex:1"><label class="rt-bl">Red when due is above ₹</label><input type="number" id="rtDue" min="0" step="100" value="2100"></div><div style="flex:1"><label class="rt-bl">🔥 Must visit: orders in 90 days ≥</label><input type="number" id="rtMust" min="0" max="100" value="3"></div></div>
       <div class="sub" style="margin-top:6px;">Must visit 0 = off. A must-visit shop is visited twice a cycle (its day + half a cycle later).</div>
+      <div style="display:flex; gap:10px; margin-top:8px; flex-wrap:wrap;">
+        <div style="flex:1; min-width:140px;"><label class="rt-bl">🛡 Visit only within (m of the pin)</label><input type="number" id="rtGps" min="0" max="5000" step="50" value="200"></div>
+        <div style="flex:1; min-width:140px;"><label class="rt-bl">⏩ Carry at most (shops a day)</label><input type="number" id="rtCarry" min="0" max="100" value="6"></div>
+        <div style="flex:1; min-width:140px;"><label class="rt-bl">🅲 C shop: no order for (days)</label><input type="number" id="rtTierC" min="0" max="365" value="60"></div>
+        <div style="flex:1; min-width:140px;"><label class="rt-bl">💰 Day's collection target (% of dues)</label><input type="number" id="rtPct" min="0" max="100" value="30"></div>
+      </div>
+      <div class="sub" style="margin-top:6px;">GPS 0 = off. C shops are walked every 2nd cycle and called in between (0 = off). Carried shops above the limit go to the red OVERDUE list.</div>
       <button type="button" class="btn secondary" id="rtSetSave" style="width:auto; margin-top:8px;">Save these only (keep the routes)</button>
     </div>
     <div id="rtMakeWarn" class="sub" style="margin-top:10px; color:#b45309;"></div>
@@ -1602,6 +1628,8 @@
     document.getElementById('viewTotals').style.display = v === 'totals' ? '' : 'none';
     document.getElementById('viewCash').style.display = v === 'cash' ? '' : 'none';
     document.getElementById('viewDisplay').style.display = v === 'display' ? '' : 'none';
+    document.getElementById('viewSalary').style.display = v === 'salary' ? '' : 'none';
+    document.getElementById('btnSalary').textContent = v === 'salary' ? '☰ List view' : '🧾 Salary';
     document.getElementById('viewLedger').style.display = v === 'ledger' ? '' : 'none';
     document.getElementById('viewLedgerAll').style.display = v === 'ledgerAll' ? '' : 'none';
     document.getElementById('viewRegister').style.display = v === 'register' ? '' : 'none';
@@ -1632,6 +1660,69 @@
   })();
   document.getElementById('btnTotals').addEventListener('click', () => { if (view === 'totals') showView('list'); else { showView('totals'); loadTotals(); } });
   document.getElementById('btnCash').addEventListener('click', () => { if (view === 'cash') showView('list'); else { showView('cash'); cbLoad(); } });
+  // ---------- 🧾 Salary (Admin / HR only; the server checks it too) ----------
+  (function () {
+    const me = (typeof api !== 'undefined' && api.currentUser && api.currentUser()) || {};
+    if (me.role !== 'Admin' && me.role !== 'HR') return;
+    const el = (id) => document.getElementById(id); el('btnSalary').style.display = '';
+    let SL = null; el('slMonth').value = new Date().toISOString().slice(0, 7);
+    const monthName = (m) => new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    async function slLoad() { el('slList').innerHTML = '<div class="empty-state">Loading…</div>'; try { SL = await api.get('retail.salary_get', { month: el('slMonth').value }); slDraw(); } catch (e) { el('slList').innerHTML = `<div class="card"><div class="empty-state">${esc(e.message)}</div></div>`; } }
+    function slDraw() {
+      const d = SL; el('slRule').textContent = d.rule + ' · ' + monthName(d.month);
+      const t = d.totals; el('slTot').innerHTML = [['Fixed', inr(t.fixed)], ['Collection', inr(t.collection)], ['Commission', inr(t.commission)], ['Adjustments', inr(t.adj_total)], ['Total pay', inr(t.total)]].map(c => `<div class="stat-card"><div class="label">${c[0]}</div><div class="value">${c[1]}</div></div>`).join('');
+      el('slList').innerHTML = d.people.length ? d.people.map(p => `<div class="card" data-emp="${p.emp_id}">
+        <div class="card-head" style="flex-wrap:wrap;"><h2>${esc(p.name)} <span class="sub" style="font-weight:600;">· ${esc(p.city)}</span></h2><b style="margin-left:auto; font-size:22px;">${inr(p.total)}</b></div>
+        <table class="no-stack" style="width:100%; font-size:14px;"><tbody>
+          <tr><td>Fixed salary</td><td style="text-align:right;">${inr(p.fixed)}</td></tr>
+          <tr><td>Collection in ${esc(p.city)} (${p.shops_paid} shops paid)</td><td style="text-align:right;">${inr(p.collection)}</td></tr>
+          <tr><td><b>Commission ${p.pct}% of collection</b></td><td style="text-align:right;"><b>${inr(p.commission)}</b></td></tr>
+          ${p.adjustments.map(a => `<tr><td>${a.amount >= 0 ? '➕' : '➖'} ${esc(a.note)} <small class="sub">· ${esc(a.by)}</small> <button type="button" class="link" data-sl="rmadj" data-id="${a.id}" style="color:#b91c1c;">remove</button></td><td style="text-align:right;">${inr(a.amount)}</td></tr>`).join('')}
+          <tr style="border-top:2px solid var(--line);"><td><b>Total pay</b></td><td style="text-align:right;"><b>${inr(p.total)}</b></td></tr>
+        </tbody></table>
+        <div class="sub" style="margin-top:8px;">🗓 ${p.visits} visits on ${p.days_worked} days · ${p.shops_visited} shops · 🧾 ${p.new_orders} new orders (${inr(p.new_order_amt)}) in ${esc(p.city)}</div>
+        <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"><button type="button" class="btn secondary" data-sl="adj" style="width:auto;">+ Bonus / advance / fine</button></div>
+        ${p.top_shops.length ? `<details style="margin-top:10px;"><summary style="cursor:pointer; font-weight:700;">Where the collection came from</summary><table class="no-stack" style="width:100%; font-size:13px; margin-top:6px;">${p.top_shops.map(x => `<tr><td>${esc(x.shop)}</td><td>${x.n} payment${x.n === 1 ? '' : 's'}</td><td style="text-align:right;">${inr(x.amount)}</td></tr>`).join('')}</table></details>` : ''}
+        ${p.per_day.length ? `<details style="margin-top:6px;"><summary style="cursor:pointer; font-weight:700;">Day by day</summary><table class="no-stack" style="width:100%; font-size:13px; margin-top:6px;">${p.per_day.map(x => `<tr><td>${esc(fmtDS(x.day))}</td><td style="text-align:right;">${inr(x.amount)}</td></tr>`).join('')}</table></details>` : ''}
+      </div>`).join('') : '<div class="card"><div class="empty-state">Nobody on the salary list yet. Press ⚙ People and add Krish Patel (Surat) and Ravi (Vadodara).</div></div>';
+    }
+    async function slCall(action, body, msg) { try { SL = await api.post(action, Object.assign({ month: el('slMonth').value }, body)); slDraw(); showAlert(msg || SL.message); return true; } catch (e) { showAlert(e.message, 'error'); return false; } }
+    el('slList').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-sl]'); if (!b) return; const emp = Number(b.closest('[data-emp]').dataset.emp);
+      if (b.dataset.sl === 'rmadj') { if (confirm('Remove this line?')) await slCall('retail.salary_adj', { id: Number(b.dataset.id), remove: 1 }); return; }
+      const amt = prompt('Amount: + for a bonus, − for an advance / fine (e.g. -2000)'); if (amt === null) return;
+      const note = prompt('What is it for? (e.g. Advance on 10 Dec, Diwali bonus)'); if (note === null) return;
+      await slCall('retail.salary_adj', { emp_id: emp, amount: Number(amt), note });
+    });
+    el('slPeople').addEventListener('click', () => {
+      const d = SL || { people: [], employees: [], cities: ['Surat', 'Vadodara'] };
+      const ov = document.createElement('div'); ov.className = 'modal-overlay open';
+      const row = (p) => `<div style="display:grid; grid-template-columns:1.4fr 1fr .8fr .6fr auto; gap:6px; align-items:center; margin-top:6px;" data-row>
+        <select data-f="emp">${d.employees.map(e => `<option value="${e.emp_id}"${p && p.emp_id === e.emp_id ? ' selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+        <select data-f="city">${d.cities.map(c => `<option${p && p.city === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+        <input type="number" data-f="fixed" value="${p ? p.fixed : 13000}" title="Fixed ₹"><input type="number" data-f="pct" step="0.5" value="${p ? p.pct : 6}" title="% of collection">
+        <span>${p ? `<button type="button" class="link" data-x="rm" style="color:#b91c1c;">Remove</button>` : ''}</span></div>`;
+      ov.innerHTML = `<div class="modal" style="max-width:640px;"><h3>⚙ Salary people</h3><div class="sub">Employee · city whose collection counts · fixed ₹ · commission %</div><div id="slRows">${d.people.map(row).join('')}${row(null)}</div>
+        <div class="actions"><button type="button" class="btn secondary" data-x="close" style="width:auto;">Close</button><button type="button" class="btn" data-x="save" style="width:auto;">Save</button></div></div>`;
+      document.body.appendChild(ov);
+      ov.addEventListener('click', async (e) => {
+        if (e.target === ov || e.target.closest('[data-x="close"]')) { ov.remove(); return; }
+        const rm = e.target.closest('[data-x="rm"]'); if (rm) { const r = rm.closest('[data-row]'); if (confirm('Remove from the salary list?') && await slCall('retail.salary_person', { emp_id: Number(r.querySelector('[data-f="emp"]').value), remove: 1 })) ov.remove(); return; }
+        if (e.target.closest('[data-x="save"]')) {
+          const rows = [...ov.querySelectorAll('[data-row]')]; let ok = true;
+          for (const [i, r] of rows.entries()) { if (i === rows.length - 1 && !confirm('Also add the last line (' + r.querySelector('[data-f="emp"] option:checked').textContent + ')?')) continue; ok = await slCall('retail.salary_person', { emp_id: Number(r.querySelector('[data-f="emp"]').value), city: r.querySelector('[data-f="city"]').value, fixed: Number(r.querySelector('[data-f="fixed"]').value), pct: Number(r.querySelector('[data-f="pct"]').value) }, 'Saved.') && ok; }
+          if (ok) ov.remove();
+        }
+      });
+    });
+    el('slCsv').addEventListener('click', () => {
+      if (!SL || !SL.people.length) return; const rows = [['Month', 'Name', 'City', 'Fixed', 'Collection', 'Commission %', 'Commission', 'Adjustments', 'Total pay', 'Visits', 'Days', 'New orders', 'New order amount']];
+      SL.people.forEach(p => rows.push([SL.month, p.name, p.city, p.fixed, p.collection, p.pct, p.commission, p.adj_total, p.total, p.visits, p.days_worked, p.new_orders, p.new_order_amt]));
+      saveCsv(`wholesale-salary-${SL.month}.csv`, rows);
+    });
+    el('slMonth').addEventListener('change', slLoad);
+    el('btnSalary').addEventListener('click', () => { if (view === 'salary') showView('list'); else { showView('salary'); slLoad(); } });
+  })();
   document.getElementById('btnDisplay').addEventListener('click', () => { if (view === 'display') showView('list'); else { showView('display'); dpLoad(); } });
 
   // ---------- Cash box: collected from shops (ledger receipts) vs used (paid out) vs in hand, cash / upi ----------
@@ -2033,7 +2124,7 @@
     const nextRow = vp.data && vp.data.rows ? vp.data.rows.find((x) => x.route_next) : null, locked = !done && r.route_locked, skipped = r.route_skip;
     return `<div class="vp-shop${done ? (wait ? ' done wait' : ' done') : (rej ? ' rej' : '')}${r.route_next ? ' next' : ''}" data-pid="${r.plan_id}" data-sid="${r.shop_id}">
       <div class="vp-tl"><button type="button" class="vp-chk" data-vp="${done ? 'toggle' : 'done'}" aria-label="${done ? 'Mark pending' : 'Mark done'}">${done ? (wait ? '⏳' : '✓') : (rej ? '✕' : '')}</button>
-        <div class="vp-info"><div class="nm" data-vp="shop">${r.route_next ? '<span class="vp-next">➡ NEXT STOP</span>' : ''}${skipped ? `<span class="vp-next" style="background:#6b7280">⏭ Skipped · ${esc(skipped)}</span>` : ''}${r.route_pos ? `<span style="color:var(--muted); font-weight:600;">${r.route_pri ? '⭐' : ''}#${r.route_pos}</span> ` : ''}${esc(r.shop_name)}</div><div class="meta">${esc([r.area, r.owner_name].filter(Boolean).join(' · ') || '—')} · ${lv}</div>${stamp}${visitsHtml}</div>${done || rej ? thumb : dueB}</div>
+        <div class="vp-info"><div class="nm" data-vp="shop">${r.route_next ? '<span class="vp-next">➡ NEXT STOP</span>' : ''}${skipped ? `<span class="vp-next" style="background:#6b7280">⏭ Skipped · ${esc(skipped)}</span>` : ''}${r.route_pos ? `<span style="color:var(--muted); font-weight:600;">${r.route_pri ? '⭐' : ''}#${r.route_pos}</span> ` : ''}${esc(r.shop_name)}</div><div class="meta">${esc([r.area, r.owner_name].filter(Boolean).join(' · ') || '—')} · ${lv}</div>${stamp}${visitsHtml}${!done && (r.route_missing || []).length ? `<div class="vp-miss">🧴 Put on the display: <b>${esc(r.route_missing.join(', '))}</b></div>` : ''}</div>${done || rej ? thumb : dueB}</div>
       ${wait && canApr ? `<div class="vp-apr"><span>Approve this visit?</span><button type="button" class="vp-pill ok" data-vp="approve">✓ Approve</button><button type="button" class="vp-pill no" data-vp="reject">✕ Reject</button></div>` : ''}
       ${done ? `<div class="vp-after"><span>Add:</span><button type="button" class="vp-pill" data-vp="photo">📷 Photo</button><button type="button" class="vp-pill" data-vp="order">🧾 Order</button><button type="button" class="vp-pill" data-vp="pay">₹ Payment</button><button type="button" class="vp-pill undo" data-vp="toggle">Undo</button></div>`
         : `<div class="vp-acts">${r.mobile ? `<a class="vp-pill" href="tel:${esc(String(r.mobile).replace(/[^\d+]/g, ''))}">📞 Call</a>` : ''}${pin ? `<a class="vp-pill go" href="${dirUrl(r)}" target="_blank" rel="noopener">📍 Directions</a>` : ''}${r.route_pos && vpIsToday() ? '' : '<div class="vp-links"><button type="button" data-vp="tmr">Tomorrow</button><button type="button" data-vp="rm">Remove</button></div>'}</div>
@@ -2056,7 +2147,7 @@
     else if (act === 'toggle' && row) { if (row.status !== 'done') { openPhotoModal(row.shop_id, { planId: pid, shopName: row.shop_name }); return; } if (!confirm(row.shop_name + ' back to pending? (the photo stays in Display photos)')) return; await vpCall('retail.visit_plan_mark', { plan_id: pid, status: 'pending' }, row.shop_name + ' is pending again.'); }
     else if (act === 'approve' && row) await vpCall('retail.visit_plan_approve', { plan_id: pid, decision: 'approved' }, '✓ ' + row.shop_name + ' visit approved.');
     else if (act === 'reject' && row) { const why = prompt('Why is this visit rejected? (the salesman sees it)'); if (why === null) return; if (!why.trim()) { showAlert('Write why it is rejected.', 'error'); return; } await vpCall('retail.visit_plan_approve', { plan_id: pid, decision: 'rejected', note: why.trim() }, '✕ ' + row.shop_name + ' visit rejected — pending again.'); }
-    else if (act === 'skip' && row) { const why = prompt('Why skip ' + row.shop_name + '? (shop closed, owner not there …)'); if (why && why.trim().length >= 3) await vpCall('retail.route_skip', { shop_id: row.shop_id, reason: why.trim() }); else if (why !== null) showAlert('Write the reason (3+ letters).', 'error'); }   // 🚪 the next stop opens; this one is carried to the next working day
+    else if (act === 'skip' && row) { const why = prompt('Why skip ' + row.shop_name + '? (shop closed, owner not there …)\nNext: take a photo of the shop (closed shutter …) — it is checked like a visit.'); if (why && why.trim().length >= 3) openPhotoModal(row.shop_id, { planId: pid, shopName: row.shop_name, skip: why.trim() }); else if (why !== null) showAlert('Write the reason (3+ letters).', 'error'); }   // 🛡 a skip needs a photo AT the shop   // 🚪 the next stop opens; this one is carried to the next working day
     else if (act === 'unskip' && row) await vpCall('retail.route_skip', { shop_id: row.shop_id, undo: 1 });
     else if (act === 'tmr' && row) await vpCall('retail.visit_plan_move', { date: vp.date, plan_ids: [pid], to_date: vpAddDays(vp.date, 1) }, row.shop_name + ' moved to ' + fmtDS(vpAddDays(vp.date, 1)) + '.');
     else if (act === 'rm' && row) { if (confirm('Remove ' + row.shop_name + ' from this day’s plan?')) await vpCall('retail.visit_plan_remove', { plan_id: pid }); }
@@ -2210,7 +2301,7 @@
   function rtCard(x) {
     const vis = x.status === 'done' || x.status === 'disp', red = x.high_due && !vis, extra = x.kind !== 'route';
     const vt = x.visited_at ? `✓ ${esc(rtTime(x.visited_at))}${x.visited_by ? ' · ' + esc(x.visited_by) : ''}${x.early ? ' (on ' + esc(fmtDS(x.early)) + ')' : ''}` : (x.status === 'carry' ? `⏩ Was due ${esc(fmtDS(x.due_date))} (Day ${x.route_day}) · ${x.late_days} day${x.late_days === 1 ? '' : 's'} late` : (x.status === 'missed' ? (x.kind === 'second' ? '2nd visit not done' : '✕ Not visited') : (x.status === 'today' ? 'To visit today' : '')));
-    const tags = (x.next ? '<span class="tg nx">➡ NEXT STOP</span>' : '') + (x.skipped ? `<span class="tg sk" title="${esc(x.skipped)}">⏭ Skipped · ${esc(x.skipped)}</span>` : '') + (x.must ? `<span class="tg must" title="${x.must_orders} orders in the last 90 days">🔥 Must visit</span>` : '') + (x.kind === 'second' ? '<span class="tg sec">2nd visit</span>' : '') + (x.status === 'carry' ? '<span class="tg car">Carried</span>' : '') + (red ? `<span class="tg red">Due ${inr(x.balance)}</span>` : '');
+    const tags = (x.tier === 'C' ? '<span class="tg tC" title="No order for a long time: walked every 2nd cycle">🅲 C shop</span>' : '') + (x.next ? '<span class="tg nx">➡ NEXT STOP</span>' : '') + (x.skipped ? `<span class="tg sk" title="${esc(x.skipped)}">⏭ Skipped · ${esc(x.skipped)}</span>` : '') + (x.must ? `<span class="tg must" title="${x.must_orders} orders in the last 90 days">🔥 Must visit</span>` : '') + (x.kind === 'second' ? '<span class="tg sec">2nd visit</span>' : '') + (x.status === 'carry' ? '<span class="tg car">Carried</span>' : '') + (red ? `<span class="tg red">Due ${inr(x.balance)}</span>` : '');
     const oh = x.last_order ? `<div class="oh">🧾 Last order ${esc(fmtDS(x.last_order))} · ${inr(x.last_amt)} · ${x.orders_90} order${x.orders_90 === 1 ? '' : 's'} in 90 days${x.amt_90 > 0.5 ? ' (' + inr(x.amt_90) + ')' : ''}</div>` : '<div class="oh" style="color:var(--muted)">🧾 No order yet</div>';
     return `<div class="rt-card s-${x.status}${red ? ' red' : ''}${x.priority ? ' pri' : ''}${extra ? ' nodrag' : ''}${x.next ? ' next' : ''}${x.skipped ? ' skip' : ''}" draggable="${extra ? 'false' : 'true'}" data-sid="${x.shop_id}" data-kind="${x.kind || 'route'}">${extra ? '' : `<button type="button" class="star${x.priority ? ' on' : ''}" data-rt="star" title="Top priority">⭐</button>`}
       <div class="nm"><span class="n">${x.pos}.</span>${esc(x.name)}</div><div class="ar">${esc([x.area, x.owner].filter(Boolean).join(' · ') || '—')}</div>${tags ? `<div>${tags}</div>` : ''}${oh}${rtFacts(x)}${vt ? `<div class="vt">${vt}</div>` : ''}</div>`;
@@ -2230,7 +2321,7 @@
     rtEl('rtSub').textContent = `Cycle ${d.cycle} · ${d.days_n} days · started ${fmtDS(d.start_date)}${d.today_cycle ? ' · this cycle' : (d.cycle_from > d.today ? ' · coming' : ' · past')}`;
     const t = d.totals;
     rtEl('rtLegDue').textContent = inr(d.due_limit || 2100);
-    rtEl('rtKp').innerHTML = [['Shops', t.shops], ['Visited', t.visited + ' / ' + t.shops], ['⏩ Carried to today', t.carried || 0], ['🔴 Due above ' + inr(d.due_limit || 2100), t.red || 0], ['🔥 Must visit', t.must || 0], ['New orders', t.orders + ' · ' + inr(t.order_amt)], ['Outstanding', inr(t.balance)]]
+    rtEl('rtKp').innerHTML = [['Shops', t.shops], ['Visited', t.visited + ' / ' + t.shops], ['⏩ Carried to today', t.carried || 0], ['🔴 Due above ' + inr(d.due_limit || 2100), t.red || 0], ['🔥 Must visit', t.must || 0], ['🚨 Overdue (not on today)', t.overdue || 0], ['💰 Collected / target', inr(t.collected || 0) + ' / ' + inr(t.target || 0)], ['📞 C shops to call', t.calls || 0], ['New orders', t.orders + ' · ' + inr(t.order_amt)], ['Outstanding', inr(t.balance)]]
       .map(k => `<div><b>${k[1]}</b>${k[0]}</div>`).join('');
     const off = d.office;
     rtEl('rtBoard').innerHTML = (d.holiday ? '<div class="rt-hol">📅 Sunday — holiday. No route today; the route goes on tomorrow.</div>' : '') + (off && !off.exact ? `<div class="sub" style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:8px 10px;margin-bottom:8px;color:#92400e;">🏢 The office pin is approximate (Gaurav Path, Pal). Open <b>⚙ Make routes again</b> and paste the exact Google Maps link of the office for exact routes.</div>` : '') + `<div class="rt-board">${d.days.map(day => {
@@ -2238,8 +2329,10 @@
       return `<div class="rt-col${day.is_today ? ' today' : ''}" data-route="${day.route_no}"><div class="rt-ch"><div class="d">Day ${day.route_no}<small>${esc(rtDay(day.date))}${day.is_today ? ' · today' : ''}</small></div>
         <div class="s">${s.shops} shop${s.shops === 1 ? '' : 's'} · ${s.visited} visited${s.missed ? ` · <b style="color:#b91c1c">${s.missed} missed</b>` : ''}${s.disp ? ` · ${s.disp} display` : ''}${s.missing ? ` · <b style="color:#dc2626">${s.missing} missing</b>` : ''}</div>
         <div class="s">${s.orders ? `🧾 ${inr(s.order_amt)} · ` : ''}${s.balance > 0.5 ? `${inr(s.balance)} due` : 'no dues'}${s.carried ? ` · <b style="color:#c2410c">${s.carried} carried</b>` : ''}${s.must ? ` · <b style="color:#7c2d12">🔥 ${s.must} must visit</b>` : ''}${s.second ? ` (${s.second} 2nd)` : ''}${s.skipped ? ` · ⏭ ${s.skipped} skipped` : ''}</div>
+        ${day.target > 0 || day.collected > 0 ? `<div class="rt-coll">💰 Target ${inr(day.target)}${day.past || day.is_today ? ` · collected <b>${inr(day.collected)}</b>` : ''}</div>` : ''}
+        ${!day.past && !day.is_today && day.date === (d.days.find(x => !x.past && !x.is_today) || {}).date ? `<button type="button" class="rt-rem" data-rt="remind" data-route="${day.route_no}">📲 Remind these shops on WhatsApp</button>` : ''}
         ${day.km ? `<div class="s">🚗 about ${day.km} km loop${day.map_url ? `<br><a class="mp" href="${esc(day.map_url)}" target="_blank" rel="noopener">🗺 Open the day's route</a>` : ''}</div>` : ''}<div class="bar"><i style="width:${pct}%"></i></div></div>
-        <div class="rt-cards">${off ? `<div class="rt-office">🏢 Start · ${esc(off.name)}</div>` : ''}${(day.moved || []).length ? `<div class="rt-moved" title="${esc(day.moved.map(m => m.name).join(', '))}">⏩ ${day.moved.length} not visited → moved to today</div>` : ''}${day.cards.map(rtCard).join('') || '<div class="sub" style="text-align:center; padding:12px;">Drop shops here</div>'}${off && day.cards.length ? `<div class="rt-office">🏢 Back to the office</div>` : ''}</div></div>`;
+        <div class="rt-cards">${off ? `<div class="rt-office">🏢 Start · ${esc(off.name)}</div>` : ''}${(day.moved || []).length ? `<div class="rt-moved" title="${esc(day.moved.map(m => m.name).join(', '))}">⏩ ${day.moved.length} not visited → moved to today</div>` : ''}${(day.overdue || []).length ? `<details class="rt-over"><summary>🚨 ${day.overdue.length} more overdue — not on today's route</summary>${day.overdue.map(o => `<div>${esc(o.name)} · ${esc(o.area || '')} · was Day ${o.route_day}, ${o.late_days} day${o.late_days === 1 ? '' : 's'} late${o.mobile ? ` · <a href="tel:${esc(String(o.mobile).replace(/[^\d+]/g, ''))}">📞</a>` : ''}</div>`).join('')}<div style="color:#7f1d1d">Drag them into a day, or they come back on their own day.</div></details>` : ''}${day.cards.map(rtCard).join('') || '<div class="sub" style="text-align:center; padding:12px;">Drop shops here</div>'}${off && day.cards.length ? `<div class="rt-office">🏢 Back to the office</div>` : ''}${(day.calls || []).length ? `<details class="rt-calls"><summary>📞 ${day.calls.length} C shop${day.calls.length === 1 ? '' : 's'} — call only this time</summary>${day.calls.map(cl => `<div>${esc(cl.name)}${cl.balance > 0.5 ? ' · ' + inr(cl.balance) + ' due' : ''}${cl.last_order ? ' · last order ' + esc(fmtDS(cl.last_order)) : ' · no order yet'}${cl.mobile ? ` · <a href="tel:${esc(String(cl.mobile).replace(/[^\d+]/g, ''))}">📞 Call</a>` : ''}</div>`).join('')}</details>` : ''}</div></div>`;
     }).join('')}</div>`;
     if (rt.c === 0) { const col = rtEl('rtBoard').querySelector('.rt-col.today'); if (col && col.offsetLeft > 600) col.parentElement.scrollLeft = col.offsetLeft - 280; }   /* yesterday stays in sight (its red cards) */
   }
@@ -2271,10 +2364,21 @@
   });
   rtBoardEl.addEventListener('click', async (e) => {
     if (e.target.closest('[data-rt="make"]')) { rtOpenMake(); return; }
+    const rb = e.target.closest('[data-rt="remind"]'); if (rb) { rtRemind(Number(rb.dataset.route)); return; }
     const c = e.target.closest('.rt-card'); if (!c) return; const sid = Number(c.dataset.sid), col = c.closest('.rt-col'), f = rtFind(sid, col ? Number(col.dataset.route) : 0, c.dataset.kind); if (!f) return;
     if (e.target.closest('[data-rt="star"]')) { await rtCall('retail.route_flag', { shop_id: sid, priority: f.x.priority ? 0 : 1 }, f.x.priority ? f.x.name + ' is no longer on top.' : '⭐ ' + f.x.name + ' is visited first now.'); return; }
     rtOpenCard(f);
   });
+  // 📲 the day before: one tap per shop opens WhatsApp with the message ready (sent from the salesman's / office phone)
+  function rtRemind(route) {
+    const day = rt.data.days.find(x => x.route_no === route); if (!day) return;
+    const when = new Date(day.date + 'T00:00:00').toLocaleDateString('gu-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+    const list = day.cards.filter(x => x.mobile && (x.kind === 'route' || x.kind === 'second'));
+    const wa = (x) => { const ph = String(x.mobile).replace(/\D/g, '').slice(-10); const due = x.balance > 0.5 ? `\nતમારું ${inr(x.balance)} બાકી છે — કૃપા કરી તૈયાર રાખજો.` : ''; return `https://wa.me/91${ph}?text=${encodeURIComponent(`નમસ્તે ${x.owner || ''} 🙏\n${when} અમારો માણસ ${x.name} પર આવશે (TM Perfume House).${due}\nઆભાર!`)}`; };
+    const ov = document.createElement('div'); ov.className = 'modal-overlay open';
+    ov.innerHTML = `<div class="modal" style="max-width:520px;"><h3>📲 Remind ${list.length} shops of ${esc(rtDay(day.date))}</h3><div class="sub" style="margin-bottom:8px;">Tap each shop: WhatsApp opens with the message ready. Shops with dues get the amount too.</div><div style="max-height:55vh; overflow:auto;">${list.map(x => `<a href="${wa(x)}" target="_blank" rel="noopener" style="display:flex; justify-content:space-between; gap:8px; padding:9px 4px; border-bottom:1px solid #f1f5f9; text-decoration:none; color:inherit;" onclick="this.style.opacity=.45"><span><b>${esc(x.name)}</b><br><small style="color:var(--muted)">${esc(x.area || '')}</small></span><span style="color:${x.balance > 0.5 ? '#b91c1c' : '#16a34a'}; font-weight:700;">${x.balance > 0.5 ? inr(x.balance) + ' due' : 'no dues'} ›</span></a>`).join('') || '<div class="sub">No shop of this day has a mobile number.</div>'}</div><div class="actions"><button type="button" class="btn secondary" style="width:auto;">Close</button></div></div>`;
+    ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('.actions button')) ov.remove(); }); document.body.appendChild(ov);
+  }
   // one shop (phone: move it here, since dragging needs a mouse)
   function rtOpenCard(f) {
     rt.card = f; const x = f.x;
@@ -2297,7 +2401,8 @@
   // make the routes (again)
   function rtOpenMake() {
     const d = rt.data || {}; rtEl('rtMakeTitle').textContent = (d.has_route ? 'Make the routes again · ' : 'Make the routes · ') + (d.city || '');
-    rtEl('rtStart').value = d.tomorrow || todayStr(); rtEl('rtDays').value = d.days_n || 10; rtEl('rtClear').style.display = d.has_route ? '' : 'none';
+    rtEl('rtStart').value = d.tomorrow || todayStr(); rtEl('rtDays').value = d.days_n || 12;
+    rtEl('rtGps').value = d.gps_max != null ? d.gps_max : 200; rtEl('rtCarry').value = d.carry_max != null ? d.carry_max : 6; rtEl('rtTierC').value = d.tier_c_days != null ? d.tier_c_days : 60; rtEl('rtPct').value = d.collect_pct != null ? d.collect_pct : 30; rtEl('rtClear').style.display = d.has_route ? '' : 'none';
     const o = d.office; rtEl('rtOffNow').textContent = o ? `Now: ${o.name} (${Number(o.lat).toFixed(5)}, ${Number(o.lng).toFixed(5)})${o.exact ? '' : ' — approximate, paste the exact pin'}` : 'No office set for this city: days start at the edge of the city.';
     rtEl('rtOffLink').value = ''; rtEl('rtOffName').value = o && o.exact ? o.name : (o ? o.name.replace(/\s*\(approx\. pin\)\s*$/, '') : ''); rtEl('rtDue').value = d.due_limit != null ? d.due_limit : 2100; rtEl('rtMust').value = d.must_orders != null ? d.must_orders : 3;
     rtEl('rtMakeWarn').textContent = d.has_route ? 'The shops are shared out again from the start (moves you made by hand are lost). Visits already done stay.' : '';
@@ -2307,7 +2412,7 @@
   rtEl('rtMakeBtn').addEventListener('click', rtOpenMake);
   rtEl('rtMakeClose').addEventListener('click', rtCloseMake);
   rtEl('rtMakeModal').addEventListener('click', (e) => { if (e.target === rtEl('rtMakeModal')) rtCloseMake(); });
-  const rtSettings = () => { const b = { office_name: rtEl('rtOffName').value.trim(), due_limit: Number(rtEl('rtDue').value) || 0, must_orders: Number(rtEl('rtMust').value) || 0 }; const l = rtEl('rtOffLink').value.trim(); if (l) b.office_link = l; return b; };
+  const rtSettings = () => { const b = { office_name: rtEl('rtOffName').value.trim(), due_limit: Number(rtEl('rtDue').value) || 0, must_orders: Number(rtEl('rtMust').value) || 0, gps_max: Number(rtEl('rtGps').value) || 0, carry_max: Number(rtEl('rtCarry').value) || 0, tier_c_days: Number(rtEl('rtTierC').value) || 0, collect_pct: Number(rtEl('rtPct').value) || 0 }; const l = rtEl('rtOffLink').value.trim(); if (l) b.office_link = l; return b; };
   rtEl('rtSetSave').addEventListener('click', async () => { const d = await rtCall('retail.route_settings', rtSettings(), 'Saved: office, due limit and must visit.'); if (d) rtCloseMake(); });
   rtEl('rtMakeGo').addEventListener('click', async () => { const b = rtEl('rtMakeGo'); b.disabled = true; rt.c = 0; const st = await rtCall('retail.route_settings', rtSettings(), false); if (!st) { b.disabled = false; return; } const d = await rtCall('retail.route_make', { days: Number(rtEl('rtDays').value) || 10, start_date: rtEl('rtStart').value, keep_priority: rtEl('rtKeep').checked ? 1 : 0 }); b.disabled = false; if (d) rtCloseMake(); });
   rtEl('rtClear').addEventListener('click', async () => { if (!confirm('Remove all the routes of ' + ((rt.data || {}).city || 'this city') + '?')) return; rtCloseMake(); rt.c = 0; await rtCall('retail.route_clear', {}); });
@@ -3515,10 +3620,10 @@
     const s = (currentShop && currentShop.shop_id == shopId) ? currentShop : shops.find(x => x.shop_id == shopId);
     phVisit = visit && visit.planId ? visit : null;
     document.getElementById('photoAlert').innerHTML = ''; document.getElementById('phShop').value = shopId;
-    document.getElementById('photoTitle').textContent = phVisit ? 'Visit done — ' + (phVisit.shopName || (s ? s.shop_name : '')) : 'Display photo' + (s ? ' — ' + s.shop_name : '');
+    document.getElementById('photoTitle').textContent = phVisit && phVisit.skip ? 'Skip — ' + (phVisit.shopName || '') + ' (' + phVisit.skip + ')' : phVisit ? 'Visit done — ' + (phVisit.shopName || (s ? s.shop_name : '')) : 'Display photo' + (s ? ' — ' + s.shop_name : '');
     document.getElementById('photoSub').textContent = phVisit ? 'Take a photo at the shop now — the visit is saved with it and waits for approval' : 'Photo of our perfumes on display at this shop';
     document.getElementById('phGallery').style.display = phVisit ? 'none' : '';
-    document.getElementById('btnPhotoSave').textContent = phVisit ? 'Save visit' : 'Save photo';
+    document.getElementById('btnPhotoSave').textContent = phVisit ? (phVisit.skip ? 'Save skip' : 'Save visit') : 'Save photo';
     document.getElementById('phFile').value = ''; document.getElementById('phCap').value = ''; document.getElementById('phNote').value = ''; document.getElementById('phInfo').textContent = '';
     const pv = document.getElementById('phPreview'); pv.style.display = 'none'; pv.src = '';
     document.getElementById('phPick').style.display = 'none'; document.getElementById('btnPhotoSave').disabled = true;
@@ -3605,6 +3710,12 @@
       const fd = new FormData();
       fd.append('photo', phBlob, 'display.jpg'); fd.append('shop_id', document.getElementById('phShop').value); fd.append('note', document.getElementById('phNote').value.trim());
       if (phPos) { fd.append('lat', phPos.lat); fd.append('lng', phPos.lng); fd.append('accuracy_m', phPos.acc); }
+      if (phVisit && !phPos) { btn.textContent = 'Finding your location…'; for (let i = 0; i < 16 && !phPos; i++) await new Promise(r => setTimeout(r, 500)); if (phPos) { fd.append('lat', phPos.lat); fd.append('lng', phPos.lng); fd.append('accuracy_m', phPos.acc); } }   // 🛡 the server checks the phone is at the shop
+      if (phVisit && phVisit.skip) {   // 🚪 skip with its photo
+        fd.append('reason', phVisit.skip);
+        const d = await api.upload('retail.route_skip', fd);
+        closePhotoModal(); showAlert(d.message); if (d.date === vp.date) { vp.data = d; vpDraw(); } else await vpLoad(); return;
+      }
       if (phVisit) {
         // a planned visit: the photo completes it (server marks it done + waiting approval)
         fd.append('plan_id', phVisit.planId);
@@ -3619,7 +3730,7 @@
       const sid = Number(document.getElementById('phShop').value);
       await loadShops(); if (view === 'shop' && currentShop && currentShop.shop_id == sid) openShop(sid);
     } catch (err) { document.getElementById('photoAlert').innerHTML = `<div class="alert error">${esc(err.message)}</div>`; }
-    finally { btn.disabled = !phBlob; btn.textContent = phVisit ? 'Save visit' : 'Save photo'; }
+    finally { btn.disabled = !phBlob; btn.textContent = phVisit ? (phVisit.skip ? 'Save skip' : 'Save visit') : 'Save photo'; }
   });
 
   // ---------- delivery modal ----------
