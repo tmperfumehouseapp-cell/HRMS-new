@@ -33724,6 +33724,7 @@ switch ($action) {
         $st = $pdo->prepare("SELECT plan_id, plan_date, shop_id, status FROM retail_visit_plan WHERE plan_id = ?"); $st->execute([$pid]); $plan = $st->fetch();
         if (!$plan) json_response(['error' => 'That visit is no longer in the plan.'], 404);
         if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0 || (int)($_FILES['photo']['size'] ?? 0) <= 0) json_response(['error' => 'Take a photo at the shop to complete the visit.'], 422);
+        if (substr((string)$plan['plan_date'], 0, 10) === date('Y-m-d') && is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, (int)$plan['shop_id']); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
         $shopId = (int)$plan['shop_id'];
         $sq = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $sq->execute([$shopId]); $shop = $sq->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
@@ -35019,6 +35020,7 @@ switch ($action) {
         $st = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $st->execute([$shopId]); $shop = $st->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
         if (!isset($_FILES['photo'])) json_response(['error' => 'Take or choose a photo first.'], 422);
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, $shopId); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
         [$path, $err] = retail_save_photo($_FILES['photo'], $shopId);
         if ($path === null) json_response(['error' => $err], 422);
         $lat = isset($_POST['lat']) && $_POST['lat'] !== '' ? (float)$_POST['lat'] : null; $lng = isset($_POST['lng']) && $_POST['lng'] !== '' ? (float)$_POST['lng'] : null;
