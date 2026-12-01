@@ -138,6 +138,15 @@
     /* 🧭 the coach / ticket / call-back strips fold into ONE small bar (tap to open) so the chat list gets the screen */
   .wx>.wx-top{order:-30}.wx>#wxSlow{order:-40}.wx>#wxFold{order:-20}.wx>#wxMgr,.wx>#wxTkS,.wx>#wxGl,.wx>#wxNt{order:-10}
   .wx.wx-tips-off>#wxMgr,.wx.wx-tips-off>#wxTkS,.wx.wx-tips-off>#wxGl,.wx.wx-tips-off>#wxNt{display:none !important}
+  /* 🎯 owner (1 Dec 2026): "Today's tips & targets" (coach card, ticket size / add-on, call line) is gone — the ratio strip (#wxRt) is at the top instead */
+  .wx>#wxFold,.wx>#wxMgr,.wx>#wxTkS,.wx>#wxGl,.wx>#wxNt{display:none !important}
+  .wx>#wxRt{order:-20}
+  #wxRt{margin:6px 8px 4px;border-radius:14px;padding:8px 12px;border:1.5px solid;cursor:pointer;font-size:13px;line-height:1.35;color:var(--ink)}
+  #wxRt.g{background:rgba(22,163,74,.1);border-color:rgba(22,163,74,.45)}#wxRt.r{background:rgba(220,38,38,.08);border-color:rgba(220,38,38,.45)}#wxRt.y{background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.5)}
+  #wxRt .l1{display:flex;justify-content:space-between;align-items:center;gap:8px}#wxRt .l1>span:first-child{min-width:0}#wxRt .p{font-size:19px;font-weight:900}#wxRt.g .p{color:#15803d}#wxRt.r .p{color:#dc2626}#wxRt.y .p{color:#b45309}
+  #wxRt .tm{flex:none;font-size:11.5px;font-weight:800;border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--bg);white-space:nowrap}
+  #wxRt .l2{margin-top:3px;font-weight:800}#wxRt .l2 u{text-decoration:none;border-bottom:2px solid currentColor}
+  #wxRt table{border-collapse:collapse;width:100%;margin-top:6px;font-size:12.5px}#wxRt td{padding:2px 0}#wxRt td.v{text-align:right;font-weight:800;white-space:nowrap}
   #wxFold{display:flex;align-items:center;gap:8px;margin:3px 8px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-weight:700;font-size:12px;line-height:1.2;font-family:inherit;text-align:left;cursor:pointer;flex:none}
   #wxFold .fl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#wxFold b{background:#f97316;color:#fff;border-radius:9px;padding:1px 7px;font-size:11px}#wxFold i{font-style:normal;opacity:.6;transition:transform .15s}.wx:not(.wx-tips-off) #wxFold i{transform:rotate(180deg)}
   .wx .wx-top #wxPace{height:22px;min-width:0;width:auto;padding:0 7px;gap:3px;font-size:10px;font-weight:700;opacity:.92;align-self:center}.wx .wx-top #wxPace i{width:6px !important;height:6px !important}.wx .wx-top #wxPace .wx-tmt{display:none}.wx .wx-top #wxPaceT{gap:3px !important}
@@ -501,8 +510,9 @@
     R.innerHTML = `<div class="wx-top"><a class="wx-sp" href="my_app.html" title="My Sales" aria-label="Back to My Sales"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg></a><h1 id="wxT">Chats</h1><button type="button" class="wx-sp" id="wxCxN" aria-label="Raise a complaint" title="Raise a complaint — any customer, just the phone number (also customers on our old phone)">⚠</button><button type="button" class="wx-sp wx-pc" id="wxPace" aria-label="My reply pace" title="My reply pace">⚡<span id="wxPaceT" style="display:inline-flex;align-items:center;gap:5px"></span></button><button type="button" class="wx-sp wx-pc" id="wxTk" aria-label="My ticket" title="My ticket today" hidden>🎯<span id="wxTkT" style="display:inline-flex;align-items:center;gap:5px"></span></button><button type="button" class="wx-sp" id="wxOf" aria-label="Running offers" title="Running offers (view only)">🏷</button><button type="button" class="wx-sp" id="wxDk" aria-label="Dark mode" title="Dark / light">🌙</button><span class="wx-pill" id="wxS1"></span><span class="wx-pill" id="wxS2"></span></div><div class="wx-fb"><span class="ic" aria-hidden="true">🔍</span><input id="wxFb" type="search" inputmode="search" autocomplete="off" placeholder="Search any customer — number or name" aria-label="Search any customer by number or name"><button type="button" id="wxFbX" aria-label="Clear search" hidden>✕</button><button type="button" id="wxAdd" class="wx-addc" title="Add a customer and send a message">＋ Add customer</button></div><div class="wx-seg" id="wxSeg"></div><div class="wx-main" id="wxM"></div><div class="wx-main" id="wxFR" hidden></div>
       <div class="wx-tabs" id="wxTabs"><button data-t="chats"><i>💬</i>Chats</button><button data-t="queries"><i>📋</i>Queries</button><button data-t="history"><i>🕘</i>History</button><button data-t="me"><i>🏆</i>Me</button><button data-home="1" onclick="location.href='my_sales.html'"><i>📈</i>My Sales</button></div>`;
     { const dk = R.querySelector('#wxDk'); if (dk) dk.onclick = themeNext; themeApply(); }
+    const TIPS_OFF = true;   // 🎯 owner (1 Dec 2026): "Today's tips & targets — no need" (coach card, ticket size / add-on, manager line, call line); the ratio strip (#wxRt) replaces it
     { // 🧭 one small bar that opens / closes the coach strips
-      const top = R.querySelector('.wx-top'); if (top && !document.getElementById('wxFold')) {
+      const top = R.querySelector('.wx-top'); if (top && !document.getElementById('wxFold') && !TIPS_OFF) {
         const fb = document.createElement('button'); fb.type = 'button'; fb.id = 'wxFold'; fb.innerHTML = '<span class="fl">🧭 Today\u2019s tips &amp; targets</span><span id="wxFoldN"></span><i>▾</i>'; top.insertAdjacentElement('afterend', fb);
         const get = () => { try { return localStorage.getItem('wx_tips') === '1'; } catch (e) { return false; } };
         const apply = (open) => { R.classList.toggle('wx-tips-off', !open); try { localStorage.setItem('wx_tips', open ? '1' : '0'); } catch (e) { } };
@@ -512,12 +522,36 @@
       } }
     { const of = R.querySelector('#wxOf'); if (of) of.onclick = async () => { if (!window.OffersView) { toast('Refresh the page and try again'); return; } const sh = sheet('🏷 Running offers'); sh.body.innerHTML = '<div class="wx-empty" style="padding:20px;text-align:center">Loading…</div>'; sh.body.innerHTML = await OffersView.load(); OffersView.wire(sh.body); }; }
     { const pc = R.querySelector('#wxPace'); if (pc) pc.onclick = () => { const go = () => window.WaPace && window.WaPace.open(); if (window.WaPace) go(); else { const sc = document.createElement('script'); sc.src = 'assets/js/wq_pace_ui.js?v=8'; sc.onload = go; document.head.appendChild(sc); } }; }   // ⚡ my reply pace (own numbers only)
+    // 🎯 MY RATIO TODAY (owner, 1 Dec 2026): always at the top — today's orders ÷ queries against the team; above the team = how many more queries I can take,
+    // below = how many orders take me above. Tap = details (my last 5 days, the team, to my own line, to the team in ₹). Own numbers + the team average only (sp.ratio).
+    { let RTD = null, RTO = false;
+      const rtDraw = () => { const d = RTD; let el = document.getElementById('wxRt'); if (!d || !d.me) { if (el) el.remove(); return; }
+        const top = R.querySelector('.wx-top'); if (!top) return;
+        if (!el) { el = document.createElement('div'); el.id = 'wxRt'; el.setAttribute('role', 'button'); el.tabIndex = 0; top.insertAdjacentElement('afterend', el); el.onclick = () => { RTO = !RTO; rtDraw(); }; el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); RTO = !RTO; rtDraw(); } }; }
+        const m = d.me, t = d.team || {}, L = d.line, mq = d.minq || 10, one = (x, w) => x + ' ' + w + (x === 1 ? '' : 's'), qs = (x) => x + (x === 1 ? ' query' : ' queries'), pc = (v) => (v == null ? '–' : (Math.round(v * 10) / 10).toFixed(1) + '%');
+        const rs = (x) => '₹' + Math.round(Number(x) || 0).toLocaleString('en-IN'), cnt = (a, b) => ' (' + Number(a || 0).toLocaleString('en-IN') + '/' + Number(b || 0).toLocaleString('en-IN') + ')';
+        const early = m.q < mq, above = !early && t.pct != null && d.need_team === 0, cls = early || t.pct == null ? 'y' : above ? 'g' : 'r';
+        const l1 = '<div class="l1"><span>🎯 Today ' + (early ? '' : '<span class="p">' + pc(m.pct) + '</span> · ') + one(m.n, 'order') + ' / ' + qs(m.q) + '</span><span class="tm">Team ' + pc(t.pct) + '</span></div>';
+        const l2 = early ? '⏳ % shows after ' + mq + ' queries' : t.pct == null ? 'The team has no ratio yet' : above ? (d.can_take > 0 ? '✅ Above team — you can take <u>' + qs(d.can_take) + ' more</u>' : '✅ On the team line — your next order lets you take more queries') : '⚠️ <u>' + one(d.need_team, 'more order') + '</u> to go above team ' + (RTO ? '▴' : '▾');
+        let det = '';
+        if (RTO) det = '<table>'
+          + '<tr><td>Today</td><td class="v">' + pc(m.pct) + cnt(m.n, m.q) + '</td></tr>'
+          + (L ? '<tr><td>My last ' + (L.days || 5) + ' days</td><td class="v">' + pc(L.pct) + cnt(L.n, L.q) + '</td></tr>' : '')
+          + '<tr><td>Team today</td><td class="v">' + pc(t.pct) + cnt(t.n, t.q) + '</td></tr>'
+          + (L && d.need_line != null && !early ? '<tr><td>To my own line</td><td class="v">' + (d.need_line > 0 ? '+' + one(d.need_line, 'order') : '✓') + '</td></tr>' : '')
+          + (!early && t.pct != null ? '<tr><td>To the team</td><td class="v">' + (d.need_team > 0 ? '+' + one(d.need_team, 'order') + ' (≈ ' + rs(d.need_team * (d.ticket || 2400)) + ')' : '✓') + '</td></tr>' : '')
+          + (!early && t.pct != null && d.need_team > 0 && d.after_take > 0 ? '<tr><td>After that</td><td class="v">' + qs(d.after_take) + ' more</td></tr>' : '')
+          + (!early && above && d.can_take > 0 ? '<tr><td>Each new order</td><td class="v">≈ ' + qs(Math.max(1, Math.floor(100 / t.pct))) + ' more</td></tr>' : '')
+          + '</table>';
+        el.className = cls; el.innerHTML = l1 + '<div class="l2">' + l2 + '</div>' + det; el.title = 'Tap for details'; };
+      const paintRt = async () => { try { RTD = await api.get('sp.ratio'); } catch (e) { return; } rtDraw(); };
+      paintRt(); setInterval(() => { if (!document.hidden) paintRt(); }, 120000); }
     // 🧭 Team manager card: one line from Claude for ME (only when the admin has switched the manager to Apply): what to do now — clear complaints, take orders, raise the ticket, or "take more chats"
     { const paintMgr = async () => { try { const d = await api.get('wq.mgr_get'); let el = R.querySelector('#wxMgr'); const c = d && d.card;
         if (!c || !c.text) { if (el) el.remove(); return; }
         if (!el) { el = document.createElement('div'); el.id = 'wxMgr'; const top = R.querySelector('.wx-top'); if (!top) return; top.insertAdjacentElement('afterend', el); }
         el.className = 'wx-mgr wx-mgr-' + String(c.level || 'normal').replace(/[^a-z]/g, ''); el.textContent = '🧭 ' + c.text; } catch (e) { /* optional */ } };
-      paintMgr(); setInterval(() => { if (!document.hidden) paintMgr(); }, 300000); }
+      if (!TIPS_OFF) { paintMgr(); setInterval(() => { if (!document.hidden) paintMgr(); }, 300000); } }
     // ⚡ a small chip beside the title: my typical reply time against the team's (own numbers + the team median; today, or the last 7 days when today has too few replies)
     { const paint = async () => { try { let d = await api.get('wq.pace', { days: 1 }), mp = d.mine && (d.mine.pace || d.mine), tp = d.team && d.team.pace;
         if (!mp || mp.median == null || (mp.n || 0) < 3) { d = await api.get('wq.pace', { days: 7 }); mp = d.mine && (d.mine.pace || d.mine); tp = d.team && d.team.pace; }
@@ -622,7 +656,7 @@
       } catch (e) { }
     }
     // 🎯 my ticket today against the goal (one small chip, the same number as My Sales; refreshed every 5 minutes)
-    { const paintTk = async () => { try { const d = await api.get('wq.tk_me'), t = d && d.tk; window.__wxTk = t; const el = R.querySelector('#wxTkT'), b = R.querySelector('#wxTk'); slowBanner(d && d.slow); strip(t); growBox(); if (!el || !b) return; if (!t || !(+t.goal > 0)) { b.hidden = true; return; } b.hidden = false;
+    { const paintTk = async () => { try { const d = await api.get('wq.tk_me'), t = d && d.tk; window.__wxTk = t; const el = R.querySelector('#wxTkT'), b = R.querySelector('#wxTk'); slowBanner(d && d.slow); if (!TIPS_OFF) { strip(t); growBox(); } if (!el || !b) return; if (!t || !(+t.goal > 0)) { b.hidden = true; return; } b.hidden = false;
         const col = t.status === 'g' ? '#7cffb2' : t.status === 'a' ? '#ffd166' : '#ff8a80', f = (x) => '₹' + Number(x || 0).toLocaleString('en-IN');
         el.innerHTML = '<i style="width:8px;height:8px;border-radius:50%;background:' + col + ';display:inline-block;flex:none"></i>' + (t.orders ? f(t.ticket) + '<span class="wx-tmt"> / ' + f(t.goal) + '</span>' : '<span class="wx-tmt">goal </span>' + f(t.goal)); b.title = 'Ticket today ' + f(t.ticket) + ' · goal ' + f(t.goal) + (t.status === 'g' ? ' ✓' : ' · next order ' + f(t.need_next)); } catch (e) { } };
       paintTk(); setInterval(() => { if (!document.hidden) paintTk(); }, 90000); }
