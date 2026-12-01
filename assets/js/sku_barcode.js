@@ -45,7 +45,7 @@
       + '<details style="margin-top:10px" id="bcDes"><summary style="cursor:pointer;font-weight:700;font-size:13px">Label design</summary><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:13px">'
       + '<label>Sticker size <select id="bcSz">' + Object.keys(DIM).map((k) => '<option value="' + k + '"' + (O.size === k ? ' selected' : '') + '>' + DIM[k][2] + '</option>').join('') + '</select></label>'
       + [['bat', 'Batch code'], ['mfg', 'MFG date'], ['exp', 'EXP date']].map((x) => '<label><input type="checkbox" data-o="' + x[0] + '"' + (O[x[0]] ? ' checked' : '') + '> ' + x[1] + '</label>').join('') + '</div></details>'
-      + '<div style="margin-top:6px;font-size:11.5px;color:var(--muted)">The label shows your TM name, the product type and no price. EXP: perfume and attar 3 years after MFG · Shower Gel and Solid Perfume 2 years.</div>'
+      + '<div style="margin-top:6px;font-size:11.5px;color:var(--muted)">The label shows your TM name and the product type, no price (only a chain label shows its price and its full name). EXP: perfume and attar 3 years after MFG · Shower Gel and Solid Perfume 2 years.</div>'
       + '<div id="bcSheet" style="margin-top:10px"></div>';
     $('bcSz').onchange = (e) => { O.size = e.target.value; keep(); drawSheet(); };
     box.querySelectorAll('[data-o]').forEach((c) => { c.onchange = () => { O[c.dataset.o] = c.checked ? 1 : 0; keep(); drawSheet(); }; });
@@ -104,22 +104,38 @@
   /** one label as an element sized in mm (the same node is used on the screen and in the PDF) */
   // type sizes (pt) and the bar height (mm) of each sticker size, chosen so every line is readable when printed — a small sticker is NOT a shrunk big one
   const SPEC = { in24: { px: 3.5, py: 2, name: 20, l2: 16, bar: 17, num: 12, bot: 11, wide: 1, zoom: 1 }, cm24: { px: 1.5, py: 0.8, name: 7.6, l2: 6.6, bar: 6.4, num: 5.6, bot: 5.8, zoom: 2.3 }, st: { px: 1.4, py: 0.7, name: 6.6, l2: 6, bar: 7.6, num: 5.8, bot: 5.3, zoom: 2.5 } };
+  /** Chain labels (owner, 1 Dec): the FULL chain name is printed, never cut with "…". It is measured in the browser: one line at the big size, else two lines, else three lines at a smaller type.
+   *  Returns {pt, lines}. nameW = the width in mm, big = the type size (pt) of a one-line name on this sticker. */
+  function fitName(name, nameW, big) {
+    const m = document.createElement('div'); m.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;top:0;font-family:Arial,Helvetica,sans-serif;font-weight:800;line-height:1.1;overflow-wrap:break-word;width:' + nameW + 'mm'; m.textContent = name; document.body.appendChild(m);
+    let res = null;
+    for (const t of [[1, big, big * 0.82], [2, big * 0.87, big * 0.7], [3, big * 0.68, big * 0.6]]) {
+      for (let f = t[1]; f >= t[2] - 0.001; f -= 0.2) { m.style.fontSize = f + 'pt'; if (Math.round(m.scrollHeight / (f * 1.1 * 1.3333)) <= t[0]) { res = { pt: f, lines: t[0] }; break; } }
+      if (res) break;
+    }
+    m.remove(); return res || { pt: big * 0.6, lines: 3 };
+  }
   /** one label as an element sized in mm (the same node is used on the screen and in the PDF) */
   function labelNode(l) {
     const W = DIM[O.size][0], H = DIM[O.size][1], S = SPEC[O.size], d = document.createElement('div');
     d.style.cssText = 'width:' + W + 'mm;height:' + H + 'mm;box-sizing:border-box;padding:' + S.py + 'mm ' + S.px + 'mm;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden';
-    const nm = String(l.name || ''), fs = Math.max(S.name * 0.6, Math.min(S.name, (W - 2 * S.px) / (Math.max(1, nm.length) * 0.2)));      // the name is as big as fits on ONE line
+    const nm = String(l.name || ''), isCh = l.kind === 'chain', fn = isCh ? fitName(nm, W - 2 * S.px, S.name) : null;
+    const fs = isCh ? fn.pt : Math.max(S.name * 0.6, Math.min(S.name, (W - 2 * S.px) / (Math.max(1, nm.length) * 0.2)));      // bottles: the name is as big as fits on ONE line · chains: the full name on 1-3 lines (fitName)
+    const barH = !isCh || fn.lines === 1 ? S.bar : (fn.lines === 2 ? S.bar * 0.7 : S.bar * 0.58);      // a name on 2-3 lines takes a little height from the bars, so the bottom line is never cut
     const isMl = /^\d+\s*ml$/i.test(String(l.size || '')), sz = isMl ? String(l.size) : '', typ = isMl ? 'Perfume' : String(l.size || ''), bat = O.bat ? String(l.batch || '') : '';      // owner, 28 Nov: no price on the label; the product type (Perfume / Shower Gel / Solid Perfume / Attar / Chain) is printed
     const mfg = O.mfg ? (l.kind === 'chain' ? 'PKD ' : 'MFG ') + dShort(l.mfg) : '', exp = O.exp && l.kind !== 'chain' ? 'EXP ' + dShort(l.exp) : '';
     const row = (cells, pt) => '<div style="display:flex;justify-content:space-between;gap:1.5mm;font-weight:800;font-size:' + pt + 'pt;line-height:1.15;white-space:nowrap">' + cells.map((c) => '<span>' + E(c) + '</span>').join('') + '</div>';
     const top = document.createElement('div');
     // big sticker: size and MRP large under the name, then batch · MFG · EXP in one clear line at the bottom. Small stickers: the batch sits beside the size, the dates have the bottom line to themselves.
-    top.innerHTML = '<div style="font-weight:800;font-size:' + fs + 'pt;line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + E(nm) + '</div>' + (S.wide ? row(sz ? [sz, typ] : [typ, ''], S.l2) : row([[sz, typ].filter(Boolean).join(' · '), bat], S.l2));
+    const price = isCh && Number(l.mrp) > 0 ? '₹' + Number(l.mrp).toLocaleString('en-IN') : '';      // owner, 1 Dec: a chain label shows its price (the price of the chain report, saved with the label); bottles still have no price
+    const priceRow = '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:1.5mm;font-weight:800;font-size:' + S.l2 + 'pt;line-height:1.15;white-space:nowrap"><span>' + E(typ) + '</span><span style="font-size:' + (S.l2 * 1.27).toFixed(1) + 'pt">' + E(price) + '</span></div>';
+    const nameCss = isCh ? 'overflow-wrap:break-word' : 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+    top.innerHTML = '<div style="font-weight:800;font-size:' + fs + 'pt;line-height:1.1;' + nameCss + '">' + E(nm) + '</div>' + (price ? priceRow : (S.wide ? row(sz ? [sz, typ] : [typ, ''], S.l2) : row([[sz, typ].filter(Boolean).join(' · '), bat], S.l2)));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     try { JsBarcode(svg, String(l.code), { format: 'CODE128C', width: 3, height: 80, margin: 0, displayValue: false }); svg.setAttribute('viewBox', '0 0 ' + String(svg.getAttribute('width')).replace('px', '') + ' 80'); svg.removeAttribute('width'); svg.removeAttribute('height'); } catch (e) { }
-    svg.setAttribute('preserveAspectRatio', 'none'); svg.style.cssText = 'width:100%;height:' + S.bar + 'mm;display:block;flex:none';
+    svg.setAttribute('preserveAspectRatio', 'none'); svg.style.cssText = 'width:100%;height:' + barH + 'mm;display:block;flex:none';
     const num = document.createElement('div'); num.style.cssText = 'text-align:center;font:700 ' + S.num + 'pt monospace;letter-spacing:' + (S.wide ? 1 : 0.4) + 'mm;line-height:1.1'; num.textContent = l.code;
-    const bot = document.createElement('div'); const cells = (S.wide ? [bat ? 'BATCH ' + bat : '', mfg, exp] : [mfg, exp]).filter(Boolean);
+    const bot = document.createElement('div'); const cells = (S.wide ? [bat ? 'BATCH ' + bat : '', mfg, exp] : (price ? [bat, mfg, exp] : [mfg, exp])).filter(Boolean);      // small sticker with a price: the batch is not beside the type any more, it is on the bottom line
     bot.innerHTML = cells.length === 1 ? '<div style="text-align:center;font-weight:800;font-size:' + S.bot + 'pt;line-height:1.15">' + E(cells[0]) + '</div>' : row(cells, S.bot);
     d.append(top, svg, num, bot); return d;
   }
