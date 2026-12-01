@@ -17,7 +17,16 @@ if (!function_exists('wof_run')) {
     {
         $j = json_decode((string)setting_get($pdo, 'ml_slab_chart', ''), true); if (!is_array($j) || empty($j['cols']) || empty($j['rows'])) return null;
         $cols = array_values(array_map('floatval', (array)$j['cols'])); $rows = []; foreach ((array)$j['rows'] as $r) { $ml = (int)($r['ml'] ?? 0); $p = array_map('intval', array_values((array)($r['p'] ?? []))); if ($ml > 0 && $p && $p[0] > 0) $rows[$ml] = $p; }
-        return $rows ? ['cols' => $cols, 'rows' => $rows] : null;
+        if (!$rows) return null;
+        /* owner 2 Dec 2026: "6% -> 5.5% -> 5% -> ... down to 2.8%": between two chart columns the offer goes down in steps of 0.5%, and below the last column to the floor (2.8%). The price of a step in between is the straight line between the two chart prices (rounded to Rs 10), below the last column the same slope goes on; nothing outside the chart's own price range is made up above, and the last column's price is never undercut by more than the floor's step. Off: wo_half_steps = 0. */
+        try { if ((string)setting_get($pdo, 'wo_half_steps', '1') !== '0' && count($cols) >= 2) {
+            $n = count($cols); $ok = true; foreach ($cols as $i => $cv) if ($i > 0 && $cv >= $cols[$i - 1] - 0.001) $ok = false;   // columns must go from high to low
+            if ($ok) { $floor = (float)($j['floor'] ?? 0); $nc = []; $nr = []; foreach ($rows as $ml => $pp) if (count($pp) === $n) $nr[$ml] = []; $nc = [];
+                for ($i = 0; $i < $n; $i++) { $nc[] = $cols[$i]; foreach ($nr as $ml => $_) $nr[$ml][] = $rows[$ml][$i];
+                    if ($i + 1 < $n) for ($c = $cols[$i] - 0.5; $c > $cols[$i + 1] + 0.001; $c -= 0.5) { $nc[] = round($c, 2); foreach ($nr as $ml => $_) { $p1 = $rows[$ml][$i]; $p2 = $rows[$ml][$i + 1]; $nr[$ml][] = (int)(round(($p1 - ($p1 - $p2) * (($cols[$i] - $c) / ($cols[$i] - $cols[$i + 1]))) / 10) * 10); } } }
+                if ($floor > 0.01 && $floor < $cols[$n - 1] - 0.001) { $nc[] = $floor; foreach ($nr as $ml => $_) { $pl = $rows[$ml][$n - 1]; $pq = $rows[$ml][$n - 2]; $pf = (int)(round(($pl - ($pq - $pl) * (($cols[$n - 1] - $floor) / ($cols[$n - 2] - $cols[$n - 1]))) / 10) * 10); $nr[$ml][] = $pf > 0 && $pf < $pl ? $pf : $pl; } }
+                if ($nr) return ['cols' => $nc, 'rows' => $nr]; } } } catch (Throwable $e) { }
+        return ['cols' => $cols, 'rows' => $rows];
     }
     /** The deepest chart column (percent) whose price OUR side already wrote in this chat (30 days); null = nothing quoted. */
     function wof_level(PDO $pdo, string $phone, array $ch): ?float
