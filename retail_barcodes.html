@@ -88,12 +88,12 @@
           <div class="sub" id="mHint" style="margin-top:6px;"></div>
           <div class="field" style="margin-top:10px;"><label>Note (optional)</label><input id="mNote" placeholder="e.g. batch from production"></div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;"><button class="btn" id="mGo" style="width:auto;">Make numbers</button>
-            <span class="sub">Label size <input id="lw" type="number" style="width:60px; min-height:0; padding:4px 6px;"> × <input id="lh" type="number" style="width:60px; min-height:0; padding:4px 6px;"> mm</span></div>
+            <span class="sub">Sticker size <select id="lSz" style="width:auto; min-height:0; padding:4px 6px;"></select></span></div>
           <div class="bc-msg" id="mMsg"></div>
         </div>
         <div class="bc-card" id="labCard" style="display:none;">
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;"><h2 id="labTitle" style="margin:0;"></h2><button class="btn" id="btnPrint" style="width:auto; margin-left:auto;">🖨 Print labels</button></div>
-          <div class="sub" style="margin:4px 0 6px;">When printing: Scale 100%, margins None, paper = the label size.</div>
+          <div class="sub" style="margin:4px 0 6px;">The same label design as the Sales (SKU sheet) labels. A new tab opens: choose your label printer or Save as PDF, margins None, scale 100%, paper = the sticker size.</div>
           <div class="prev" id="labPrev"></div>
         </div>
       </div>
@@ -150,6 +150,7 @@
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/layout.js?v=33"></script>
 <script src="assets/js/jsbarcode.code128.min.js"></script>
+<script src="assets/js/bc_label.js?v=1"></script>
 <script>
   guardPage();
   renderSidebar('retail_barcodes');
@@ -163,9 +164,13 @@
   const ST = { stock: 'In stock', shop: 'At shop', void: 'Cancelled' };
   const ACT = { in: '⬆ Made + added to stock', label: '🏷 Label made (stock already counted)', out: '⬇ Out to shop', return: '↩ Back in stock', void: '✕ Cancelled' };
   let curCity = ''; try { curCity = localStorage.getItem('retail_city') || ''; } catch (e) {}
-  let label = { w: 31, h: 21 }; try { const l = JSON.parse(localStorage.getItem('rbc_label') || 'null'); if (l && l.w > 5 && l.h > 5) label = l; } catch (e) {}
-  $('lw').value = label.w; $('lh').value = label.h;
-  ['lw', 'lh'].forEach(id => $(id).addEventListener('change', () => { label = { w: Math.max(10, +$('lw').value || 31), h: Math.max(10, +$('lh').value || 21) }; try { localStorage.setItem('rbc_label', JSON.stringify(label)); } catch (e) {} if (lastBatch) drawLabels(lastBatch); }));
+  // 🏷 the label: ONE design for every label (assets/js/bc_label.js, the same as Sales → SKU sheet): name · size · Perfume · batch · bars + number · MFG · EXP
+  let lblSize = 'st'; try { const v = localStorage.getItem('rbc_label_size'); if (v && BCLabel.DIM[v]) lblSize = v; } catch (e) {}
+  $('lSz').innerHTML = Object.keys(BCLabel.DIM).map(k => `<option value="${k}"${k === lblSize ? ' selected' : ''}>${esc(BCLabel.DIM[k][2])}</option>`).join('');
+  $('lSz').addEventListener('change', () => { lblSize = $('lSz').value; try { localStorage.setItem('rbc_label_size', lblSize); } catch (e) {} if (lastBatch) drawLabels(lastBatch); });
+  const ymd = (d) => { const t = d ? new Date(String(d).replace(' ', 'T')) : new Date(); return isNaN(t) ? new Date().toISOString().slice(0, 10) : t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+  /** a wholesale bottle → the shared label: made date = MFG, + 3 years = EXP (perfume, like the Sales labels), batch TM + ddmmyy */
+  function lbl(x) { const m = ymd(x.made); const e = (parseInt(m.slice(0, 4), 10) + 3) + m.slice(4); return { code: x.code, kind: 'bottle', name: x.name, size: String(x.ml).replace(/\s*ml$/i, '') + ' ml', batch: 'TM' + m.slice(8, 10) + m.slice(5, 7) + m.slice(2, 4), mfg: m, exp: e }; }
 
   // tabs
   function tab(t) {
@@ -227,18 +232,7 @@
     } catch (e) { msg('mMsg', e.message, true); }
     b.disabled = false;
   });
-  function labelNode(x) {
-    const k = label.h / 21, d = document.createElement('div'); d.className = 'lbl'; d.style.width = label.w + 'mm'; d.style.height = label.h + 'mm'; d.style.padding = `${0.6 * k}mm ${1.6 * k}mm ${0.5 * k}mm`;
-    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = x.name; nm.style.fontSize = Math.max(4.4, Math.min(7.4, 130 / Math.max(1, x.name.length))) * k + 'pt';
-    const ml = document.createElement('div'); ml.className = 'nm'; ml.textContent = x.ml + ' ml'; ml.style.fontSize = 6 * k + 'pt';
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    JsBarcode(svg, x.code, { format: 'CODE128C', width: 3, height: 80, margin: 0, displayValue: false });   // 6 digits in Code 128-C = few, thick bars
-    svg.setAttribute('viewBox', '0 0 ' + String(svg.getAttribute('width')).replace('px', '') + ' 80'); svg.removeAttribute('width'); svg.removeAttribute('height');
-    svg.setAttribute('preserveAspectRatio', 'none'); svg.style.height = (label.h * 0.45) + 'mm';
-    const code = document.createElement('div'); code.className = 'code'; code.style.fontSize = Math.min(20, 6 * k) + 'pt'; code.textContent = x.code;
-    const mid = document.createElement('div'); mid.className = 'mid'; mid.append(svg, code);
-    d.append(nm, ml, mid); return d;
-  }
+  const labelNode = (x) => { const n = BCLabel.node(lbl(x), lblSize, {}); n.style.border = '1px dashed #94a3b8'; n.style.borderRadius = '4px'; n.style.zoom = BCLabel.SPEC[lblSize].zoom; return n; };
   let toPrint = [];
   function drawLabels(list) {
     toPrint = list; $('labCard').style.display = '';
@@ -246,9 +240,8 @@
     const p = $('labPrev'); p.innerHTML = ''; list.slice(0, 12).forEach(x => p.appendChild(labelNode(x)));
   }
   async function printList(list) {
-    if (!list.length) return; const pa = $('printArea'); pa.innerHTML = ''; list.forEach(x => pa.appendChild(labelNode(x)));
-    const st = document.createElement('style'); st.textContent = `@page{size:${label.w}mm ${label.h}mm; margin:0}`; pa.appendChild(st);
-    await new Promise(r => setTimeout(r, 100)); window.print();
+    if (!list.length) return;
+    if (!BCLabel.print(list.map(lbl), lblSize, {}, 'wholesale_barcodes')) showAlert('The browser blocked the new tab. Allow pop-ups for this page, then press again.', 'error');
   }
   $('btnPrint').addEventListener('click', () => printList(toPrint));
 
@@ -323,7 +316,7 @@
     if (!confirm('Cancel number ' + b.dataset.void + '? (a label printed by mistake or a broken bottle — stock is not changed)')) return;
     try { const d = await api.post('retail.bc_void', { code: b.dataset.void }); showAlert(d.message); aLoad(); } catch (er) { showAlert(er.message, 'error'); }
   });
-  $('aPrint').addEventListener('click', () => { const l = aRows.filter(r => r.status !== 'void').map(r => ({ code: r.code, name: r.product_name, ml: r.ml })); if (!l.length) return; if (l.length > 50 && !confirm('Print ' + l.length + ' labels?')) return; printList(l); });
+  $('aPrint').addEventListener('click', () => { const l = aRows.filter(r => r.status !== 'void').map(r => ({ code: r.code, name: r.product_name, ml: r.ml, made: r.created_at })); if (!l.length) return; if (l.length > 50 && !confirm('Print ' + l.length + ' labels?')) return; printList(l); });
 
   // opened from the Stock page (+ Add stock): Stock in with the perfume filled in
   const QS = new URLSearchParams(location.search);

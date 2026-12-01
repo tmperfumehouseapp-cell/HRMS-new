@@ -389,6 +389,15 @@ function dpx_web_rows(PDO $pdo, string $from, string $to): array
     return dpx_shop_rows($orders, []);
 }
 
+/** The title to look for in Shopify when the name on the order finds no product: without a leading number ("01. Lunelle Chain" → "Lunelle Chain") and without a " - size / colour" tail
+ *  ("Lunelle Chain - Silver / 20 inch" → "Lunelle Chain"). Returns the name as it is when there is nothing to take away. */
+function dpx_chain_lookup_title(string $name): string
+{
+    $t = trim($name); $t = trim((string)preg_replace('/^\s*\d{1,3}\s*[.)\-–]\s+/u', '', $t));
+    if (preg_match('/^(.+?)\s+[-–—]\s+.+$/u', $t, $m)) $t = trim($m[1]);
+    return $t;
+}
+
 /** GET api.php?action=dpx.chain_info&n[]=Lunelle%20Chain&n[]=… — the photo and the shop price of chain (jewellery) products, by the name written on the order. For the Dispatch page (owner, 26 Nov:
  *  "chain with price and photo", also for orders already in the dispatch database) — it asks here when an order is opened, so nothing is stored there and n8n does not change.
  *  No key: the answer is only what the shop's own website shows (a product photo and its price). Only jewellery names are looked up, at most 20 a call; each answer is kept 12 hours. */
@@ -405,7 +414,7 @@ function dpx_chain_info(PDO $pdo): void
         try {
             $info = sku_chain_info($pdo, $by);
             // "Lunelle Chain - Silver / 20 inch": when the whole name is not a product title, the part before " - " is tried
-            $again = []; foreach ($by as $k => $r) if (empty($info[$k]['img']) && empty($info[$k]['price']) && preg_match('/^(.+?)\s+[-–—]\s+.+$/u', $r['title'], $m)) $again[$k] = ['title' => trim($m[1]), 'pid' => '', 'store' => ''];
+            $again = []; foreach ($by as $k => $r) { if (!empty($info[$k]['img']) || !empty($info[$k]['price'])) continue; $t2 = dpx_chain_lookup_title((string)$r['title']); if ($t2 !== '' && $t2 !== trim((string)$r['title'])) $again[$k] = ['title' => $t2, 'pid' => '', 'store' => '']; }      // owner, 1 Dec: the website now writes "01. Lunelle Chain", the Shopify product is "Lunelle Chain": the "01. " is dropped for the second look
             if ($again) foreach (sku_chain_info($pdo, $again) as $k => $v) $info[$k] = $v;
             foreach ($info as $k => $v) if (!empty($v['img']) || !empty($v['price'])) $out[$orig[$k]] = ['img' => (string)($v['img'] ?? ''), 'price' => (float)($v['price'] ?? 0)];
         } catch (Throwable $e) { error_log('dpx chain info: ' . $e->getMessage()); }
