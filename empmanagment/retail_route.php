@@ -38,6 +38,7 @@ function rr_ensure(PDO $pdo): bool
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_stop (stop_id INT AUTO_INCREMENT PRIMARY KEY, city VARCHAR(60) NOT NULL DEFAULT '', route_no INT NOT NULL DEFAULT 1, shop_id INT NOT NULL, sort_no INT NOT NULL DEFAULT 0, priority TINYINT NOT NULL DEFAULT 0, disp_flag TINYINT NOT NULL DEFAULT 0, updated_at DATETIME NULL, UNIQUE KEY uq_rr_city_shop (city, shop_id))");
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_cfg (city VARCHAR(60) NOT NULL PRIMARY KEY, start_date DATE NOT NULL, days INT NOT NULL DEFAULT 10, learned TEXT NULL, made_by VARCHAR(100) NOT NULL DEFAULT '', made_at DATETIME NULL)");
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_synced (plan_id INT NOT NULL PRIMARY KEY, city VARCHAR(60) NOT NULL DEFAULT '', plan_date DATE NOT NULL)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_skip (day DATE NOT NULL, shop_id INT NOT NULL, reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(100) NOT NULL DEFAULT '', at DATETIME NULL, PRIMARY KEY (day, shop_id))");   // 🚪 a stop of today skipped (shop closed …): the next stop opens
         foreach (['office_lat' => 'DECIMAL(10,7) NULL', 'office_lng' => 'DECIMAL(10,7) NULL', 'office_name' => "VARCHAR(120) NOT NULL DEFAULT ''", 'due_limit' => 'DECIMAL(12,2) NULL', 'must_orders' => 'INT NULL'] as $col => $def) {
             try { if (!$pdo->query("SHOW COLUMNS FROM retail_route_cfg LIKE '$col'")->fetch()) $pdo->exec("ALTER TABLE retail_route_cfg ADD COLUMN $col $def"); } catch (PDOException $e) { error_log('retail_route cfg ' . $col . ': ' . $e->getMessage()); }
         }
@@ -49,6 +50,24 @@ function rr_ensure(PDO $pdo): bool
 function rr_today(): string { return function_exists('rr_today_override') ? rr_today_override() : date('Y-m-d'); }
 function rr_add(string $d, int $n): string { return date('Y-m-d', strtotime($d . ' 00:00:00') + $n * 86400 + 7200); }
 function rr_diff(string $a, string $b): int { return (int)round((strtotime($b . ' 12:00:00') - strtotime($a . ' 12:00:00')) / 86400); }
+/* 📅 SUNDAY HOLIDAY (owner, 1 Dec): no route on Sunday. Route days count working days only: Saturday = Day 6, Monday = Day 7, and a shop not
+   visited on Saturday is carried to Monday. */
+function rr_off(string $d): bool { return (int)date('w', strtotime($d . ' 12:00:00')) === 0; }
+function rr_work(string $d): string { while (rr_off($d)) $d = rr_add($d, 1); return $d; }            // this day, or the next working day
+/** working days from $a (counted) up to $b (not counted); negative when $b is before $a */
+function rr_wd_index(string $a, string $b): int
+{
+    if ($b < $a) return -rr_wd_index($b, $a);
+    $days = rr_diff($a, $b); $n = intdiv($days, 7) * 6; $d = rr_add($a, intdiv($days, 7) * 7);
+    while ($d < $b) { if (!rr_off($d)) $n++; $d = rr_add($d, 1); }
+    return $n;
+}
+/** the n-th working day after $d ($d itself made a working day first); n can be negative (back in time) */
+function rr_wd_add(string $d, int $n): string
+{
+    if ($n >= 0) { $d = rr_work($d); $d = rr_add($d, intdiv($n, 6) * 7); $k = $n % 6; while ($k > 0) { $d = rr_add($d, 1); if (!rr_off($d)) $k--; } return rr_work($d); }
+    $k = -$n; while ($k > 0) { $d = rr_add($d, -1); if (!rr_off($d)) $k--; } return $d;
+}
 function rr_all(PDO $pdo, string $sql, array $a = []): array { $st = $pdo->prepare($sql); $st->execute($a); return $st->fetchAll(PDO::FETCH_ASSOC); }
 function rr_akey($a): string { return mb_strtolower(trim((string)$a)); }
 
@@ -162,6 +181,60 @@ function rr_order_office(array $shops, array $office): array
     return $out;
 }
 
+/** 🧭 COMPACT DAYS (owner, 1 Dec): a day takes only areas that are NEAR EACH OTHER (3-4 neighbouring areas), never two far ends of the city.
+ *  Areas are the units (an area too big for one day is cut in two by its longer side); the units are grouped into $days groups of about the same
+ *  number of shops by capacity-limited k-means (start: a sweep around the office; then each unit goes to the nearest group centre that has room,
+ *  hardest units first), shops without a pin follow their area. The days are then numbered around the office, so Day 1 and Day 2 are neighbours. */
+function rr_cluster_days(array $shops, int $days, array $office): array
+{
+    $cos = cos(deg2rad($office['lat']));
+    $xy = function ($la, $ln) use ($office, $cos) { return [($ln - $office['lng']) * 111.32 * $cos, ($la - $office['lat']) * 110.57]; };   // km east / north of the office
+    $byArea = []; $nopin = [];
+    foreach ($shops as $s) { if ($s['lat'] === null || $s['lng'] === null) { $nopin[] = $s; continue; } $byArea[rr_akey($s['area'])][] = $s; }
+    $pinTotal = count($shops) - count($nopin); $routes = array_fill(0, $days, []);
+    if (!$pinTotal) { foreach ($nopin as $i => $s) $routes[$i % $days][] = $s; return $routes; }
+    $cap = (int)ceil($pinTotal / $days); $maxUnit = max(1, (int)floor($cap * 0.75));
+    $units = [];
+    $cut = function (array $list) use (&$cut, &$units, $maxUnit, $xy) {
+        if (count($list) <= $maxUnit) { $x = 0.0; $y = 0.0; foreach ($list as $s) { $p = $xy($s['lat'], $s['lng']); $x += $p[0]; $y += $p[1]; } $units[] = ['shops' => $list, 'x' => $x / count($list), 'y' => $y / count($list), 'n' => count($list)]; return; }
+        $xs = []; $ys = []; foreach ($list as $s) { $p = $xy($s['lat'], $s['lng']); $xs[] = $p[0]; $ys[] = $p[1]; }
+        $byX = (max($xs) - min($xs)) >= (max($ys) - min($ys));
+        usort($list, function ($a, $b) use ($byX, $xy) { $pa = $xy($a['lat'], $a['lng']); $pb = $xy($b['lat'], $b['lng']); return $byX ? $pa[0] <=> $pb[0] : $pa[1] <=> $pb[1]; });
+        $h = intdiv(count($list), 2); $cut(array_slice($list, 0, $h)); $cut(array_slice($list, $h));
+    };
+    foreach ($byArea as $list) $cut($list);
+    $U = count($units); $K = min($days, $U);
+    // start: units in a sweep around the office, cut into K runs of about the same size
+    foreach ($units as $i => $u) $units[$i]['ang'] = atan2($u['x'], $u['y']);
+    usort($units, function ($a, $b) { return $a['ang'] <=> $b['ang']; });
+    $asg = []; $acc = 0; foreach ($units as $i => $u) { $asg[$i] = min($K - 1, (int)floor($acc * $K / $pinTotal)); $acc += $u['n']; }
+    $room = (int)ceil($cap * 1.15);
+    for ($it = 0; $it < 30; $it++) {
+        $cx = array_fill(0, $K, 0.0); $cy = array_fill(0, $K, 0.0); $cn = array_fill(0, $K, 0);
+        foreach ($units as $i => $u) { $k = $asg[$i]; $cx[$k] += $u['x'] * $u['n']; $cy[$k] += $u['y'] * $u['n']; $cn[$k] += $u['n']; }
+        for ($k = 0; $k < $K; $k++) if ($cn[$k]) { $cx[$k] /= $cn[$k]; $cy[$k] /= $cn[$k]; }
+        $order = []; foreach ($units as $i => $u) { $d = []; for ($k = 0; $k < $K; $k++) $d[$k] = $cn[$k] ? hypot($u['x'] - $cx[$k], $u['y'] - $cy[$k]) : 1e9; asort($d); $v = array_values($d); $order[] = [$i, $d, (count($v) > 1 ? $v[1] - $v[0] : 0) * sqrt($u['n'])]; }
+        usort($order, function ($a, $b) { return $b[2] <=> $a[2]; });   // the unit that loses most by not getting its nearest group chooses first
+        $load = array_fill(0, $K, 0); $new = [];
+        foreach ($order as $o) { [$i, $d] = $o; $n = $units[$i]['n']; $pick = null; foreach ($d as $k => $dist) if ($load[$k] + $n <= $room) { $pick = $k; break; } if ($pick === null) { $pick = array_search(min($load), $load, true); } $new[$i] = $pick; $load[$pick] += $n; }
+        ksort($new); if ($new === $asg) break; $asg = $new;
+    }
+    // number the groups around the office (Day 1 next to Day 2 …), starting after the widest empty direction
+    $g = []; foreach ($units as $i => $u) { $k = $asg[$i]; if (!isset($g[$k])) $g[$k] = ['x' => 0.0, 'y' => 0.0, 'n' => 0, 'shops' => []]; $g[$k]['x'] += $u['x'] * $u['n']; $g[$k]['y'] += $u['y'] * $u['n']; $g[$k]['n'] += $u['n']; foreach ($u['shops'] as $s) $g[$k]['shops'][] = $s; }
+    foreach ($g as $k => $x) $g[$k]['ang'] = atan2($x['x'] / $x['n'], $x['y'] / $x['n']);
+    $g = array_values($g); usort($g, function ($a, $b) { return $a['ang'] <=> $b['ang']; }); $n = count($g);
+    if ($n > 1) { $gi = 0; $gw = -1.0; for ($i = 0; $i < $n; $i++) { $nx = $g[($i + 1) % $n]['ang'] + ($i + 1 === $n ? 2 * M_PI : 0); if ($nx - $g[$i]['ang'] > $gw) { $gw = $nx - $g[$i]['ang']; $gi = $i; } } $g = array_merge(array_slice($g, $gi + 1), array_slice($g, 0, $gi + 1)); }
+    foreach ($g as $i => $x) $routes[$i] = $x['shops'];
+    // shops without a pin: the day that has most of their area, else the smallest day
+    foreach ($nopin as $s) {
+        $k = rr_akey($s['area']); $best = -1; $bn = 0;
+        foreach ($routes as $i => $l) { $c = 0; foreach ($l as $x) if (rr_akey($x['area']) === $k && $k !== '') $c++; if ($c > $bn) { $bn = $c; $best = $i; } }
+        if ($best < 0) { $sz = array_map('count', $routes); $best = array_search(min($sz), $sz, true); }
+        $routes[$best][] = $s;
+    }
+    return $routes;
+}
+
 /** one day as a loop office → … → office: nearest-next, then 2-opt; shops without a pin go last (area by area). $fixed = ids that must stay first (⭐) */
 function rr_loop(array $list, ?array $office, array $fixed = []): array
 {
@@ -236,7 +309,7 @@ function rr_make(PDO $pdo, string $city, int $days, string $start, bool $keep, s
     $days = max(1, min(31, $days));
     $old = []; if ($keep) foreach (rr_all($pdo, "SELECT shop_id, priority, disp_flag FROM retail_route_stop WHERE city = ?", [$city]) as $r) $old[(int)$r['shop_id']] = $r;
     $opt = rr_opts($pdo, $city); $off = $opt['office']; $shops = rr_shops($pdo, $city);
-    $routes = rr_split($off ? rr_order_office($shops, $off) : rr_order($shops), $days); $now = date('Y-m-d H:i:s'); $n = 0;
+    $routes = $off ? rr_cluster_days($shops, $days, $off) : rr_split(rr_order($shops), $days); $now = date('Y-m-d H:i:s'); $n = 0;   // 🧭 with an office: compact groups of neighbouring areas
     if ($off) foreach ($routes as $ri => $list) $routes[$ri] = rr_loop($list, $off, array_values(array_filter(array_map(function ($s) use ($old) { return !empty($old[$s['shop_id']]['priority']) ? $s['shop_id'] : 0; }, $list))));
     $pdo->beginTransaction();
     try {
@@ -296,7 +369,8 @@ function rr_refresh(PDO $pdo, string $city, array $cfg): array
 /** which route is walked on a date (0 = before the routes start) */
 function rr_route_for(array $cfg, string $date): int
 {
-    $d = rr_diff($cfg['start_date'], $date);
+    if (rr_off($date)) return 0;   // 📅 Sunday: holiday
+    $d = rr_wd_index(rr_work($cfg['start_date']), $date);
     return $d < 0 ? 0 : ($d % (int)$cfg['days']) + 1;
 }
 
@@ -383,7 +457,7 @@ function rr_plan_days(PDO $pdo, string $city, array $cfg, array $dates, array &$
         $t = $tr - 1;
         foreach ($route as $sid => $r) {
             $i = $r - 1; if ($i === $t) continue;
-            $due = rr_add($today, $i < $t ? -($t - $i) : -($t - $i + $D));
+            $due = rr_wd_add($today, -($i < $t ? $t - $i : $t - $i + $D));   // working days back (Sunday skipped)
             if ($due < $cfg['start_date']) continue;
             if (!rr_seen($vis[$sid] ?? [], $due, $today)) $carry[$sid] = $due;
         }
@@ -401,6 +475,39 @@ function rr_plan_days(PDO $pdo, string $city, array $cfg, array $dates, array &$
         $out[$date] = $list;
     }
     return $out;
+}
+
+/** 🚶 TODAY IN ORDER (owner, 1 Dec): today's stops of a city with, for each, whether it is cleared (visited, or skipped with a reason).
+ *  The first stop that is not cleared is the NEXT stop: no later stop can be marked visited before it. */
+function rr_line(PDO $pdo, string $city, array $cfg): array
+{
+    $today = rr_today(); if (rr_off($today) || !rr_route_for($cfg, $today)) return [];
+    $ctx = null; $list = rr_plan_days($pdo, $city, $cfg, [$today], $ctx)[$today] ?? []; if (!$list) return [];
+    $D = (int)$cfg['days']; $st0 = rr_work($cfg['start_date']); $cs = rr_wd_add($st0, intdiv(max(0, rr_wd_index($st0, $today)), $D) * $D);
+    $skip = []; try { foreach (rr_all($pdo, "SELECT shop_id, reason FROM retail_route_skip WHERE day = ?", [$today]) as $r) $skip[(int)$r['shop_id']] = (string)$r['reason']; } catch (PDOException $e) {}
+    $out = []; $next = false;
+    foreach ($list as $i => $x) {
+        $sid = $x['shop_id']; $v = $ctx['visits'][$sid] ?? [];
+        $seen = rr_seen($v, $today, $today) ?: ($x['kind'] === 'route' ? rr_seen($v, $cs, $today) : null);
+        $cleared = (bool)$seen || isset($skip[$sid]);
+        $row = ['shop_id' => $sid, 'pos' => $i + 1, 'name' => (string)$x['shop_name'], 'kind' => $x['kind'], 'priority' => (int)$x['priority'], 'visited' => (bool)$seen, 'skipped' => $skip[$sid] ?? null, 'cleared' => $cleared, 'next' => false];
+        if (!$cleared && !$next) { $row['next'] = true; $next = true; }
+        $out[] = $row;
+    }
+    return $out;
+}
+/** null = the shop may be visited now; otherwise the message that names the stop to visit first */
+function rr_order_check(PDO $pdo, int $shopId): ?string
+{
+    if (!rr_ensure($pdo)) return null;
+    $c = rr_all($pdo, "SELECT city FROM retail_route_stop WHERE shop_id = ? LIMIT 1", [$shopId]); if (!$c) return null;
+    $cfg = rr_cfg($pdo, (string)$c[0]['city']); if (!$cfg) return null;
+    $line = rr_line($pdo, (string)$c[0]['city'], $cfg); $at = null;
+    foreach ($line as $i => $x) if ($x['shop_id'] === $shopId) { $at = $i; break; }
+    if ($at === null) return null;   // not on today's route: no order to keep
+    for ($i = 0; $i < $at; $i++) if (!$line[$i]['cleared'])
+        return 'Go in route order: stop ' . $line[$i]['pos'] . ' · ' . $line[$i]['name'] . ' comes first (this shop is stop ' . $line[$at]['pos'] . '). Visit it, or if it is closed press "Skip" on it with the reason.';
+    return null;
 }
 
 /** copy the route of a date into the Visits plan of that date (today or later): missing shops are added as Pending,
@@ -444,6 +551,10 @@ function rr_annotate(PDO $pdo, array $day): array
         $r = rr_route_for($c, $date); if (!$r) continue;
         foreach (rr_plan_days($pdo, (string)$c['city'], $c, [$date])[$date] ?? [] as $i => $x) $pos[$x['shop_id']] = ['route' => $r, 'pos' => $i + 1, 'pri' => $x['priority'], 'kind' => $x['kind']];   // with the carried-forward shops and 🔥 2nd visits in their place
     }
+    $line = [];
+    if ($date === rr_today()) foreach (rr_cfg_all($pdo) as $c) foreach (rr_line($pdo, (string)$c['city'], $c) as $x) $line[$x['shop_id']] = $x;   // 🚶 the next stop and the skipped ones
+    foreach ($day['rows'] as &$row) { $lx = $line[(int)$row['shop_id']] ?? null; $row['route_next'] = $lx ? $lx['next'] : false; $row['route_skip'] = $lx ? $lx['skipped'] : null; $row['route_locked'] = $lx ? (!$lx['cleared'] && !$lx['next']) : false; }
+    unset($row);
     foreach ($day['rows'] as &$row) { $p = $pos[(int)$row['shop_id']] ?? null; $row['route_no'] = $p ? $p['route'] : 0; $row['route_pos'] = $p ? $p['pos'] : 0; $row['route_pri'] = $p ? $p['pri'] : 0; $row['route_kind'] = $p ? $p['kind'] : ''; }
     unset($row);
     return $day;
@@ -453,7 +564,10 @@ function rr_annotate(PDO $pdo, array $day): array
 function rr_shop_facts(PDO $pdo, array $ids, string $from, string $to): array
 {
     $out = []; if (!$ids) return $out; $in = implode(',', array_map('intval', $ids));
-    foreach ($ids as $id) $out[(int)$id] = ['orders' => 0, 'order_amt' => 0.0, 'order_qty' => 0, 'paid' => 0.0, 'balance' => 0.0, 'disp_pcs' => 0, 'disp_todo' => 0, 'missing' => [], 'list_n' => 0];
+    foreach ($ids as $id) $out[(int)$id] = ['orders' => 0, 'order_amt' => 0.0, 'order_qty' => 0, 'paid' => 0.0, 'balance' => 0.0, 'disp_pcs' => 0, 'disp_todo' => 0, 'missing' => [], 'list_n' => 0, 'last_order' => null, 'last_amt' => 0.0, 'orders_90' => 0, 'amt_90' => 0.0];
+    $t90 = rr_add(rr_today(), -90);   // 🧾 order history on the card: the last order and the last 90 days
+    foreach (rr_all($pdo, "SELECT shop_id, COUNT(*) AS n, SUM(billed_total) AS t FROM retail_orders WHERE shop_id IN ($in) AND order_type IN ('sale','display') AND order_date >= ? GROUP BY shop_id", [$t90]) as $r) { $out[(int)$r['shop_id']]['orders_90'] = (int)$r['n']; $out[(int)$r['shop_id']]['amt_90'] = round((float)$r['t'], 2); }
+    foreach (rr_all($pdo, "SELECT o.shop_id, o.order_date, o.billed_total FROM retail_orders o JOIN (SELECT shop_id, MAX(order_id) AS mid FROM retail_orders WHERE shop_id IN ($in) AND order_type IN ('sale','display') GROUP BY shop_id) m ON m.mid = o.order_id") as $r) { $out[(int)$r['shop_id']]['last_order'] = substr((string)$r['order_date'], 0, 10); $out[(int)$r['shop_id']]['last_amt'] = round((float)$r['billed_total'], 2); }
     foreach (rr_all($pdo, "SELECT shop_id, COUNT(*) AS n, SUM(qty) AS q, SUM(billed_total) AS t FROM retail_orders WHERE shop_id IN ($in) AND order_type IN ('sale','display') AND order_date >= ? AND order_date <= ? GROUP BY shop_id", [$from, $to]) as $r) { $s = (int)$r['shop_id']; $out[$s]['orders'] = (int)$r['n']; $out[$s]['order_qty'] = (int)$r['q']; $out[$s]['order_amt'] = round((float)$r['t'], 2); }
     try { foreach (rr_all($pdo, "SELECT shop_id, SUM(amount) AS a FROM retail_payments WHERE shop_id IN ($in) AND pay_date >= ? AND pay_date <= ? GROUP BY shop_id", [$from, $to]) as $r) $out[(int)$r['shop_id']]['paid'] = round((float)$r['a'], 2); } catch (PDOException $e) {}
     foreach (rr_all($pdo, "SELECT shop_id, SUM(qty - delivered_qty) AS q FROM retail_orders WHERE shop_id IN ($in) AND order_type = 'display' AND qty > delivered_qty AND status <> 'returned' GROUP BY shop_id") as $r) $out[(int)$r['shop_id']]['disp_todo'] = max(0, (int)$r['q']);
@@ -472,22 +586,23 @@ function rr_shop_facts(PDO $pdo, array $ids, string $from, string $to): array
 function rr_board(PDO $pdo, string $city, int $c): array
 {
     $cfg = rr_cfg($pdo, $city); $today = rr_today();
-    $base = ['city' => $city, 'today' => $today, 'tomorrow' => rr_add($today, 1), 'has_route' => (bool)$cfg, 'active_shops' => count(rr_shops($pdo, $city))] + rr_opts($pdo, $city, $cfg ?: null);
+    $base = ['city' => $city, 'today' => $today, 'holiday' => rr_off($today), 'tomorrow' => rr_work(rr_add($today, 1)), 'has_route' => (bool)$cfg, 'active_shops' => count(rr_shops($pdo, $city))] + rr_opts($pdo, $city, $cfg ?: null);
     if (!$cfg || !rr_all($pdo, "SELECT 1 FROM retail_route_stop WHERE city = ? LIMIT 1", [$city])) return array_merge($base, ['has_route' => false, 'days' => []]);   // settings saved, routes not made yet
     $ch = rr_refresh($pdo, $city, $cfg); $learned = rr_learn($pdo, $city, $cfg);
     try { rr_sync_day($pdo, $city, $today); } catch (Throwable $e) { error_log('rr_sync_day: ' . $e->getMessage()); }
-    $D = (int)$cfg['days']; $now = rr_diff($cfg['start_date'], $today); $ci = $now < 0 ? 0 : intdiv($now, $D);
-    $cyc = max(0, $ci + $c); $cs = rr_add($cfg['start_date'], $cyc * $D); $ce = rr_add($cs, $D - 1); $off = $cfg['office']; $dueLim = (float)$cfg['due_limit'];
-    $dates = []; for ($r = 1; $r <= $D; $r++) $dates[] = rr_add($cs, $r - 1);
+    $D = (int)$cfg['days']; $st0 = rr_work($cfg['start_date']); $now = rr_wd_index($st0, rr_work($today)); $ci = $now < 0 ? 0 : intdiv($now, $D);
+    $cyc = max(0, $ci + $c); $cs = rr_wd_add($st0, $cyc * $D); $ce = rr_wd_add($cs, $D - 1); $off = $cfg['office']; $dueLim = (float)$cfg['due_limit'];
+    $dates = []; for ($r = 1; $r <= $D; $r++) $dates[] = rr_wd_add($cs, $r - 1);   // 📅 working days only (Sundays left out)
     $thisCycle = $today >= $cs && $today <= $ce;
     $ctx = null; $plan = rr_plan_days($pdo, $city, $cfg, $dates, $ctx);
     $ids = array_keys($ctx['route_of']); $vis = $ctx['visits'];
     if ($cs < rr_add($today, -$D - 1)) $vis = rr_visit_list($pdo, $ids, $cs, min($ce, $today));   // an older cycle: its own visits
     $facts = rr_shop_facts($pdo, $ids, $cs, $ce); $carry = $thisCycle ? $ctx['carry'] : [];
     $days = []; $tot = ['shops' => 0, 'visited' => 0, 'missed' => 0, 'carried' => 0, 'orders' => 0, 'order_amt' => 0.0, 'paid' => 0.0, 'balance' => 0.0, 'red' => 0, 'must' => 0, 'km' => 0.0];
+    $line = []; if ($thisCycle) foreach (rr_line($pdo, $city, $cfg) as $lx) $line[$lx['shop_id']] = $lx;   // 🚶 today's next stop + skipped ones
     foreach ($dates as $di => $date) {
         $r = $di + 1; $cards = []; $walk = []; $moved = [];
-        $sum = ['shops' => 0, 'visited' => 0, 'missed' => 0, 'moved' => 0, 'carried' => 0, 'second' => 0, 'disp' => 0, 'missing' => 0, 'red' => 0, 'orders' => 0, 'order_amt' => 0.0, 'paid' => 0.0, 'balance' => 0.0];
+        $sum = ['shops' => 0, 'visited' => 0, 'missed' => 0, 'moved' => 0, 'carried' => 0, 'second' => 0, 'must' => 0, 'skipped' => 0, 'disp' => 0, 'missing' => 0, 'red' => 0, 'orders' => 0, 'order_amt' => 0.0, 'paid' => 0.0, 'balance' => 0.0];
         foreach ($plan[$date] ?? [] as $x) {
             $sid = $x['shop_id']; $f = $facts[$sid] ?? ['orders' => 0, 'order_amt' => 0.0, 'order_qty' => 0, 'paid' => 0.0, 'balance' => 0.0, 'disp_pcs' => 0, 'disp_todo' => 0, 'missing' => [], 'list_n' => 0];
             $kind = $x['kind']; $dispPend = $x['disp_flag'] || $f['disp_todo'] > 0;
@@ -497,11 +612,12 @@ function rr_board(PDO $pdo, string $city, int $c): array
             $high = $f['balance'] > $dueLim + 0.5;
             $cards[] = ['shop_id' => $sid, 'pos' => count($cards) + 1, 'name' => (string)$x['shop_name'], 'owner' => (string)$x['owner_name'], 'mobile' => (string)$x['mobile'], 'area' => (string)$x['area'],
                 'lat' => $x['lat'], 'lng' => $x['lng'], 'priority' => (int)$x['priority'], 'disp_flag' => (int)$x['disp_flag'], 'status' => $st, 'kind' => $kind, 'due_date' => $kind === 'carry' ? $x['from'] : null,
-                'late_days' => $kind === 'carry' ? rr_diff($x['from'], $today) : 0, 'route_day' => $ctx['route_of'][$sid] ?? $r, 'high_due' => $high, 'must' => isset($ctx['must'][$sid]), 'must_orders' => $ctx['must'][$sid] ?? 0,
+                'late_days' => $kind === 'carry' ? max(1, rr_wd_index($x['from'], $today)) : 0, 'route_day' => $ctx['route_of'][$sid] ?? $r, 'high_due' => $high, 'must' => isset($ctx['must'][$sid]), 'must_orders' => $ctx['must'][$sid] ?? 0,
+                'next' => $date === $today && !empty($line[$sid]['next']), 'skipped' => $date === $today ? ($line[$sid]['skipped'] ?? null) : null,
                 'visited_at' => $v ? $v['at'] : null, 'visited_by' => $v ? $v['by'] : '', 'early' => $v && substr($v['at'], 0, 10) !== $date ? substr($v['at'], 0, 10) : null] + $f;
             $walk[] = $x;
-            $sum['shops']++; if ($v) $sum['visited']++; if ($st === 'missed' && $kind === 'route') $sum['missed']++; if ($kind === 'carry') $sum['carried']++; if ($kind === 'second') $sum['second']++;
-            if ($dispPend) $sum['disp']++; if ($f['missing']) $sum['missing']++; if ($high) $sum['red']++;
+            $sum['shops']++; if ($v) $sum['visited']++; if ($date === $today && !empty($line[$sid]['skipped'])) $sum['skipped']++; if ($st === 'missed' && $kind === 'route') $sum['missed']++; if ($kind === 'carry') $sum['carried']++; if ($kind === 'second') $sum['second']++;
+            if ($dispPend) $sum['disp']++; if ($f['missing']) $sum['missing']++; if ($high) $sum['red']++; if (isset($ctx['must'][$sid])) $sum['must']++;
             if ($kind === 'route') { $sum['orders'] += $f['orders']; $sum['order_amt'] += $f['order_amt']; $sum['paid'] += $f['paid']; $sum['balance'] += max(0, $f['balance']); }
         }
         $km = rr_loop_km($walk, $off);
@@ -548,6 +664,7 @@ function rr_dispatch(PDO $pdo, string $action, array $auth): void
             case 'retail.route_make':
                 $days = (int)($in['days'] ?? 10); if ($days < 1 || $days > 31) $err('Days must be 1 to 31.');
                 $start = (string)($in['start_date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start)) $start = rr_add(rr_today(), 1);
+                $start = rr_work($start);   // 📅 a route never starts on a Sunday
                 if (!rr_shops($pdo, $city)) $err('No active shop in ' . ($city ?: 'this city') . ' yet.');
                 $who = (string)($auth['username'] ?? '');
                 $r = rr_make($pdo, $city, $days, $start, !array_key_exists('keep_priority', $in) || !empty($in['keep_priority']), $who);
@@ -578,6 +695,21 @@ function rr_dispatch(PDO $pdo, string $action, array $auth): void
                 if (array_key_exists('must_orders', $in)) { $v = (int)$in['must_orders']; if ($v < 0 || $v > 100) $err('Must visit: 0 (off) to 100 orders.'); $set[] = 'must_orders = ?'; $a[] = $v; }
                 if ($set) { $a[] = $city; $pdo->prepare("UPDATE retail_route_cfg SET " . implode(', ', $set) . " WHERE city = ?")->execute($a); }
                 json_response(['message' => 'Saved.'] + rr_board($pdo, $city, (int)($in['c'] ?? 0)));
+                break;
+            case 'retail.route_skip':   // 🚪 {shop_id, reason} or {shop_id, undo: 1}: today's stop is skipped (shop closed …), the next stop opens; it is carried to the next working day
+                $sid = (int)($in['shop_id'] ?? 0); $today = rr_today();
+                $c = rr_all($pdo, "SELECT city FROM retail_route_stop WHERE shop_id = ? LIMIT 1", [$sid]); $cfg = $c ? rr_cfg($pdo, (string)$c[0]['city']) : null;
+                $on = false; if ($cfg) foreach (rr_line($pdo, (string)$c[0]['city'], $cfg) as $x) if ($x['shop_id'] === $sid) $on = true;
+                if (!$on) $err('This shop is not on today\'s route.');
+                if (!empty($in['undo'])) { $pdo->prepare("DELETE FROM retail_route_skip WHERE day = ? AND shop_id = ?")->execute([$today, $sid]); $msg = 'Skip taken back.'; }
+                else {
+                    $why = mb_substr(trim((string)($in['reason'] ?? '')), 0, 160); if (mb_strlen($why) < 3) $err('Write why you skip it (shop closed, owner not there …).');
+                    $pdo->prepare("DELETE FROM retail_route_skip WHERE day = ? AND shop_id = ?")->execute([$today, $sid]);
+                    $pdo->prepare("INSERT INTO retail_route_skip (day, shop_id, reason, by_name, at) VALUES (?, ?, ?, ?, ?)")->execute([$today, $sid, $why, mb_substr((string)($auth['username'] ?? ''), 0, 100), date('Y-m-d H:i:s')]);
+                    $msg = 'Skipped. Go to the next stop.';
+                }
+                if (function_exists('retail_visit_day')) { $d = rr_annotate($pdo, retail_visit_day($pdo, $today)); json_response(['message' => $msg] + $d); }
+                json_response(['message' => $msg]);
                 break;
             case 'retail.route_clear':
                 $pdo->prepare("DELETE FROM retail_route_stop WHERE city = ?")->execute([$city]);
