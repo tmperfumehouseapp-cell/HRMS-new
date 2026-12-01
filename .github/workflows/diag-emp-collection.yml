@@ -88,6 +88,8 @@ jobs:
                 if ((int)$r['ords'] > 0) { $x['wc']++; $x['wrev'] += (float)$r['rev']; if ($r['foa']) { $h = max(0, (strtotime((string)$r['foa']) - strtotime((string)$r['o'])) / 3600); $x['q2o'][] = $h; if ($bday((string)$r['foa']) === $dd) $x['sameday']++; } }
                 unset($x); }
               echo "WhatsApp Sales queries read: $nq (without a summary row: $nos)\n";
+              $tq = $d->prepare("SELECT COALESCE(t.type, 'unclear') ty, SUM(q.emp_id > 0) held, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? GROUP BY ty ORDER BY n DESC"); $tq->execute([$a, $winTo]);
+              foreach ($tq->fetchAll() as $r) echo "TYPE " . $r['ty'] . ": " . $r['n'] . " (held by a person: " . $r['held'] . ")\n";
             } catch (Throwable $e) { echo "queries: " . $e->getMessage() . "\n"; }
           }
           // ---------------- orders (allocated, not Direct, not cancelled)
