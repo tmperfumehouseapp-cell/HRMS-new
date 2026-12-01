@@ -1,5 +1,6 @@
 // 🚦 Down watch (Sales → Live → Blocks under the tiles, and Sales → Live → Queries under the Query → order board): one small chip per salesperson.
 // Big number = TODAY's conversion (all orders ÷ all queries, %). Small number = his OWN last 5 working days. At or above his own line = green, below = red, far below = dark red.
+// Stripes on a chip = today is below the TEAM line (the team's last 5 days), whatever the colour — green with stripes = better than before but still behind the team.
 // Third line = how many more orders (and about how much collection, at his own ₹ per order) turn him green with the queries he has now.
 // The lowest 20 of the last 30 days sit first (the watch list). 10 chips in a line on a computer, 6 on a phone.
 // Today's numbers come from the page (ct.tower, every 2 minutes); his own line comes from dw.board (empmanagment/down_watch.php). Read-only.
@@ -33,6 +34,7 @@
       + '.dw-c.on{outline:3px solid #2563eb;outline-offset:1px}.dw-c:focus-visible{outline:3px solid #2563eb;outline-offset:1px}'
       + '.dw-r2{background:#7f1d1d;color:#fff}.dw-r1{background:#dc2626;color:#fff}.dw-y{background:#fbbf24;color:#3b2a00}.dw-g1{background:#4ade80;color:#052e16}.dw-g2{background:#15803d;color:#fff}'
       + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
+      + '.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.2) 0 3px,transparent 3px 8px)}.dw-y.dw-bt,.dw-g1.dw-bt,.dw-n.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.16) 0 3px,transparent 3px 8px)}'      // stripes = below the team line
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
@@ -40,11 +42,11 @@
     document.head.appendChild(s);
   }
 
-  // One person today against his own line. ratio = today's conversion ÷ his own line, in % (null = cannot be judged).
+  // One person today against the own line (colour) and against the team line (stripes). ratio = today's conversion ÷ own line, in % (null = cannot be judged).
   function judge(e) {
     const a = A && A.people ? A.people[e.id] : null, n = Number(e.orders) || 0, q = (Number(e.queries) || 0) + (Number(e.cq) || 0);
     const base = a ? (a.c5 != null ? a.c5 : a.c30) : null;
-    const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0 };
+    const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0, team: null, needT: 0, needTRs: 0, belowT: false };
     if (e.working === false) { o.why = 'off'; return o; }
     if (q < MINQ) { o.why = 'early'; return o; }
     if (base == null || !(base > 0)) { o.why = 'new'; return o; }
@@ -53,15 +55,17 @@
     o.needRs = o.need * ((a && a.ticket) || 2400);      // the collection those orders bring, at his own ₹ per order
     for (let i = LV.length - 1; i >= 0; i--) if (o.ratio >= LV[i][1]) { o.lv = LV[i][0]; break; }
     if (o.need > 0 && (o.lv === 'g1' || o.lv === 'g2')) o.lv = 'y';      // rounding must never show green while an order is still missing
+    const tl = A && A.team && A.team.c5 != null ? Number(A.team.c5) : null;      // the team line = the whole team's last 5 days
+    if (tl != null && tl > 0) { o.team = tl; o.needT = Math.max(0, Math.ceil(tl * q / 100 - 1e-9) - n); o.needTRs = o.needT * ((a && a.ticket) || 2400); o.belowT = o.needT > 0; }
     return o;
   }
 
   function chip(o) {
     const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
-    const say = o.ratio != null ? 'today ' + p1(o.today) + '%, his own line ' + p1(o.base) + '%' : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no line of his own yet');
-    return '<button type="button" class="dw-c dw-' + o.lv + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
+    const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
+    return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + esc(nick(o.e.name)) + '</b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
-      + '<u>' + (o.need > 0 ? '+' + o.need + ' · ' + kk(o.needRs) : (o.ratio != null ? '✓' : '&nbsp;')) + '</u></button>';      // third line: the orders and the collection still missing to turn green
+      + '<u>' + (o.need > 0 ? '+' + o.need + ' · ' + kk(o.needRs) : (o.ratio == null ? '&nbsp;' : (o.belowT ? 'T+' + o.needT + ' · ' + kk(o.needTRs) : '✓'))) + '</u></button>';      // third line: what is still missing — to the own line first, then (T) to the team line; ✓ = above both
   }
 
   function detail(o) {
@@ -69,11 +73,12 @@
     let h = '<b>' + esc(e.name) + '</b>' + (a && a.watch ? ' · watch list #' + a.watch : '');
     if (o.why === 'off') return h + ' · not working today';
     h += '<div><b>Today ' + (o.today != null ? p1(o.today) + '%' : '–') + '</b> (' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + ')'
-      + (o.base != null ? ' · <b>his line ' + p1(o.base) + '%</b> (' + (o.from5 ? 'last ' + a.d5 + ' working days' : 'last 30 days') + ')' : ' · no line of his own yet')
+      + (o.base != null ? ' · <b>own line ' + p1(o.base) + '%</b> (' + (o.from5 ? 'last ' + a.d5 + ' working days' : 'last 30 days') + ')' : ' · no own line yet')
       + (a && a.c30 != null && o.from5 ? ' · 30 days ' + p1(a.c30) + '%' : '') + '</div>';
     if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
-    else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries he has now turns him green. More queries without an order raise this number.' : 'He is on or above his own line.') + '</div>';
-    h += '<div style="opacity:.75">Sales today ' + inr(e.sales) + (a ? ' · his average day ' + inr(a.sales) + ', ' + a.orders + ' orders' : '') + (e.arrive ? ' · came in ' + esc(e.arrive) : '') + '</div>';
+    else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
+      + (o.team != null ? '<div>Team line ' + p1(o.team) + '%: ' + (o.belowT ? 'still below it — <b>' + o.needT + ' more order' + (o.needT === 1 ? '' : 's') + ' (about ' + inr(o.needTRs) + ')</b> reach the team line.' : 'on or above it.') + '</div>' : '');
+    h += '<div style="opacity:.75">Sales today ' + inr(e.sales) + (a ? ' · average day ' + inr(a.sales) + ', ' + a.orders + ' orders' : '') + (e.arrive ? ' · came in ' + esc(e.arrive) : '') + '</div>';
     return h;
   }
 
@@ -88,22 +93,23 @@
     const isW = (o) => o.a && o.a.watch > 0;
     const watch = list.filter(isW).sort(sortFn), rest = list.filter((o) => !isW(o)).sort(sortFn);
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
-    let tn = 0, tq = 0, needN = 0, needRs = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; });
+    let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
+      + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
       + (offs.length ? '<button type="button" class="dw-t" data-dwo="1">' + offs.length + ' off ' + (OFFS ? '▴' : '▾') + '</button>' : '')
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
-      + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · last 5 days <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · all green needs <b>+' + needN + ' orders ≈ ' + kk(needRs) + '</b>' : '') + '</span>'
+      + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· lowest 20 of the last 30 days</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')
         + (rest.length ? '<div class="dw-g">Everyone else</div><div class="dw-grid">' + rest.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
-        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, in %. <b>Small</b> = his own last 5 working days. Green = at or above his own line, red = below it, dark red = under half of it. <b>+3 · ₹7.5k</b> = orders and collection still missing to turn green. Worst first. Tap a name.</div>')
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>+3 · ₹7.5k</b> = to reach the own line, <b>T+3</b> = to reach the team line, ✓ = above both. Tap a name.</div>')
       + '</div>');
   }
 
