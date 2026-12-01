@@ -1,0 +1,60 @@
+# READ-ONLY (owner, 1 Dec 2026): what the opinion / no resolver (wag_fb_resolve) did in the last N minutes — how many chats it resolved (at once / after the offer),
+# the newest of them (the customer's words only, no phone), offers sent, and the Requests pool. Changes nothing.
+name: Diag - opinion / no resolver check (read-only)
+
+
+on:
+  workflow_dispatch:
+    inputs:
+      mins:
+        description: 'Minutes back'
+        required: true
+        default: '60'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          MINS: ${{ github.event.inputs.mins }}
+        run: |
+          M=$(printf '%s' "$MINS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$M" <<'REMOTE' || true
+          P="$1"; M="$2"
+          cat > /tmp/fbr.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $since = date('Y-m-d H:i:s', time() - 60 * max(1, (int)$argv[2]));
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(not set)' : $v; };
+          echo "now " . date('H:i:s') . " · since $since · wag_fbclean1=" . $g('wag_fbclean1') . " · wag_fb_resolve=" . $g('wag_fb_resolve') . "\n";
+          $q = $pdo->prepare("SELECT SUM(body LIKE '%did not answer the offer within a minute%') after_offer, SUM(body NOT LIKE '%did not answer the offer%') at_once, COUNT(*) n FROM wa_messages WHERE dir = 'sys' AND ts >= ? AND body LIKE '✅ Resolved automatically: the customer only gave an opinion%'"); $q->execute([$since]); echo "resolved by the new rule: " . json_encode($q->fetch()) . "\n";
+          $q = $pdo->prepare("SELECT LEFT(body, 140) b, ts FROM wa_messages WHERE dir = 'sys' AND ts >= ? AND body LIKE '✅ Resolved automatically: the customer only gave an opinion%' ORDER BY id DESC LIMIT 15"); $q->execute([$since]); foreach ($q->fetchAll() as $r) echo "  " . substr($r['ts'], 11, 5) . " " . $r['b'] . "\n";
+          $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE at >= ? AND ok = 1 AND mode = 'live'"); $q->execute([$since]); echo "offers sent in the window: " . $q->fetchColumn() . "\n";
+          $q = $pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE status = 'open' AND assigned_emp = 0 AND last_in_at >= '" . date('Y-m-d H:i:s', time() - 86400) . "'"); echo "open, nobody holds, wrote in 24 h (Requests pool): " . $q->fetchColumn() . "\n";
+          // every chat of the Requests pool: the customer's last message, what we wrote just before it, and whether a person wrote after it
+          echo "\nREQUESTS POOL (newest first): wrote|..last4|type|his last message|our message before it (who)|person after?|cx|tag\n";
+          $q = $pdo->query("SELECT phone, last_in_at, cx_id, tag, source FROM wa_contacts WHERE status = 'open' AND assigned_emp = 0 AND last_in_at >= '" . date('Y-m-d H:i:s', time() - 86400) . "' ORDER BY last_in_at DESC LIMIT 80");
+          $li = $pdo->prepare("SELECT id, mtype, body FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1");
+          $po = $pdo->prepare("SELECT who, emp_id, mtype, body FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1");
+          $la = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND id > ? AND dir = 'out' AND (who IN ('emp', 'phone') OR emp_id > 0)");
+          foreach ($q->fetchAll() as $c) { $li->execute([$c['phone']]); $m = $li->fetch() ?: ['id' => 0, 'mtype' => '', 'body' => ''];
+            $po->execute([$c['phone'], (int)$m['id']]); $p = $po->fetch() ?: ['who' => '-', 'emp_id' => 0, 'mtype' => '', 'body' => ''];
+            $la->execute([$c['phone'], (int)$m['id']]); $cl = function ($t, $n) { return str_replace(['|', "\n", "\r"], ['/', ' ', ' '], mb_substr(trim((string)$t), 0, $n)); };
+            echo substr($c['last_in_at'], 11, 5) . '|..' . substr($c['phone'], -4) . '|' . $m['mtype'] . '|' . $cl($m['body'], 60) . '|' . $cl($p['body'], 50) . ' (' . $p['who'] . ($p['emp_id'] > 0 ? ' emp' : '') . ', ' . $p['mtype'] . ')|' . ((int)$la->fetchColumn() ? 'yes' : 'no') . '|' . (int)$c['cx_id'] . '|' . $c['tag'] . "\n"; }
+          PHP
+          php /tmp/fbr.php "$P" "$M"; rm -f /tmp/fbr.php
+          REMOTE

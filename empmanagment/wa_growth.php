@@ -1837,6 +1837,90 @@ function wag_cx_btn_close(PDO $pdo): int
     } catch (Throwable $e) { error_log('wag_cx_btn_close: ' . $e->getMessage()); }
     return $n;
 }
+/**
+ * 🌟 owner (1 Dec 2026, night): "Sab badhiya", "Sorry not interested", "Could be better" → "Not interested", "Bahut badhiya", "Share feedback" … sat in Requests.
+ * A short answer of the customer to one of OUR automatic messages that only gives an opinion / a rating / a no:
+ *   1) ONE funnel price offer goes first (the same offer as the funnel, wof_run — also after a no, owner's wish; never after stop / unsubscribe, never twice in 24 h);
+ *   2) when he does not answer within 1 MINUTE (after the offer, or after his message when no offer can go), the chat is RESOLVED (History) and the query it opened
+ *      is not counted. The moment he writes again the chat opens again (Requests when nobody holds it), like every chat.
+ * Not touched: a reply to a PERSON of ours, a question, a parcel / refund / complaint text, a chat a person wrote in after his message, a complaint chat,
+ * a bad rating in feedback mode (a person looks at it). Setting wag_fb_resolve = 0 stops it.
+ */
+function wag_fb_closer(string $body, string $mtype, string $prevOut): bool
+{
+    $b = trim(preg_replace('/\s+/u', ' ', $body)); $t = mb_strtolower($b);
+    if (preg_match('/^(thank you for contacting|thanks for contacting|thank you for your message|we will get back to you|this is an automated)/iu', $t)) return true;   // another business's auto-reply (any length)
+    if ($b === '' || mb_strlen($b) > 40) return false;
+    if (preg_match('/(stop|unsubscribe|band kar|mat bhej|parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|cancel|order status|kab aa|nahi mila|nahi aaya|not received|wrong|पार्सल|डिलीवरी|પાર્સલ|રિફંડ)/iu', $t)) return false;
+    if (preg_match('/[?？]/u', $b)) return false;   // a question needs an answer
+    if (preg_match('/^(sorry\W*)?((i am|i\'?m|im)\s+)?(not|no|nahi|nahin|nai)\W*(interested|intrested|intersted|interest|chahiye|chaiye|need|needed|thanks?|thank you|now|abhi)?\W*(sorry)?\W*$/iu', $t)) return true;   // not interested / no thanks / nahi chahiye / not now
+    if (preg_match('/^(sorry\W*)?(abhi nahi|abhi nhi|baad me|baad mein|later|maybe later|no thanks?|no thank you|not now|no need|not required|(mujhe |muje |hame |hume )?(nahi|nhi|nahin|nai) (lena|chahiye|chaiye|leni|lene)( hai| he| h)?)\W*$/iu', $t)) return true;   // + "mujhe nahi lena", "nhi chahiye"
+    if (preg_match('/^(thank you for contacting|thanks for contacting|thank you for your message|we will get back to you|this is an automated|hello! thank you for contacting)/iu', $t)) return true;   // another business's auto-reply
+    if (wag_cx_short_opinion($b)) return true;   // good / theek thaak / sab badhiya / 5 star / ⭐⭐⭐⭐⭐ …
+    if (in_array($mtype, ['button', 'interactive'], true)) {
+        if (preg_match('/^(not now|no,? thanks?|no thank you|not interested|could be better|very good|good|great|excellent|average|okay|ok|bad|poor|maybe later|later|bahut badhiya|theek thaak|sab badhiya he|abhi nahi|share feedback|⭐+|[1-5] ?(star|stars|⭐))[.! ]*$/u', $t)) return true;
+        if (preg_match(wag_fb_question_rx(), $prevOut)) return true;   // any button under one of our rating / feedback questions
+    }
+    return false;
+}
+function wag_fb_resolve(PDO $pdo): array
+{
+    $o = ['offer' => 0, 'closed' => 0, 'cleaned' => 0];
+    if ((string)setting_get($pdo, 'wag_fb_resolve', '1') === '0') return $o;
+    try {
+        $once = (string)setting_get($pdo, 'wag_fbclean2', '') !== '1';   // v2 (+ "mujhe nahi lena", other businesses' auto-replies): the last 2 days once more   // once: what sits open now (last 2 days) is resolved at once (owner: "they are in Requests now — resolve them quickly"); done when a round got through all of them
+        $q = $pdo->prepare("SELECT m.id, m.phone, m.ts, m.body, m.mtype FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone AND c.status = 'open' AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint')
+            WHERE m.dir = 'in' AND m.ts >= ? AND m.id > ? AND (m.mtype IN ('button', 'interactive') OR (m.mtype = 'text' AND (CHAR_LENGTH(m.body) <= 40 OR m.body LIKE 'Thank%for contacting%' OR m.body LIKE 'Thank you for your message%' OR m.body LIKE 'We will get back%'))) AND m.id = (SELECT MAX(x.id) FROM wa_messages x WHERE x.phone = m.phone AND x.dir = 'in') ORDER BY m.id LIMIT 3000");
+        // the one-time clean-up goes on from where the last round stopped (it started from the beginning every minute and never reached the evening's chats)
+        $cur = $once ? (int)setting_get($pdo, 'wag_fbclean_id2', '0') : 0;
+        $q->execute([date('Y-m-d H:i:s', time() - ($once ? 2 * 86400 : 900)), $cur]); $rows = $q->fetchAll(PDO::FETCH_ASSOC); if (!$rows && $once) setting_set($pdo, 'wag_fbclean2', '1'); $all = true;   // (no early return: the after-offer pass below runs every time)
+        $prev = $pdo->prepare("SELECT who, emp_id, body FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1");
+        $later = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND id > ? AND dir = 'out' AND (who IN ('emp', 'phone') OR emp_id > 0) LIMIT 1");
+        $offQ = $pdo->prepare("SELECT MAX(at) FROM wa_offer WHERE phone = ? AND ok = 1 AND mode = 'live' AND at >= ?");
+        $cl = $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ? AND status = 'open'");
+        $neg = '/(bad|worst|poor|kharab|ghatiya|bekar|bekaar|bakwas|not good|could be better)/iu'; $t0 = microtime(true);
+        foreach ($rows as $m) {
+            if (microtime(true) - $t0 > ($once ? 12 : 20)) { $all = false; break; } if ($once) $cur = (int)$m['id']; $k = (string)$m['phone']; $body = (string)$m['body'];
+            $prev->execute([$k, (int)$m['id']]); $pv = $prev->fetch(PDO::FETCH_ASSOC); if (!$pv) continue;   // he wrote first: not an answer to us
+            if (in_array((string)$pv['who'], ['emp', 'phone'], true) || (int)$pv['emp_id'] > 0) continue;   // he answers a PERSON of ours: a live talk
+            $stop = (bool)preg_match('/^\W*(stop|unsubscribe|band karo|band kar do|mat bhejo|message mat karo|stop sending)\W*$/iu', trim($body));   // 🛑 owner (1 Dec 2026): a Stop is resolved at once (no offer)
+            if (!$stop && !wag_fb_closer($body, (string)$m['mtype'], (string)$pv['body'])) continue;
+            $later->execute([$k, (int)$m['id']]); if ($later->fetchColumn()) continue;   // a person wrote to him after it
+            if (preg_match($neg, $body) && wag_fb_on($pdo, $k)) continue;   // a bad rating in feedback mode: a person looks at it
+            if (!$once && !$stop) {
+                $offQ->execute([$k, (string)$m['ts']]); $off = (string)$offQ->fetchColumn();
+                if ($off === '') {
+                    $mk = 'fbofr:' . substr(preg_replace('/\D+/', '', $k), -10); $tried = false;
+                    try { $g = $pdo->prepare("SELECT v FROM wq_meta WHERE k = ?"); $g->execute([$mk]); $tried = (string)$g->fetchColumn() === (string)$m['id']; } catch (Throwable $e) { }
+                    if (!$tried) {
+                        try { $pdo->prepare("INSERT INTO wq_meta (k, v) VALUES (?, ?) ON DUPLICATE KEY UPDATE v = VALUES(v)")->execute([$mk, (string)$m['id']]); } catch (Throwable $e) { }
+                        if (!function_exists('wof_run') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php';
+                        $sent = 0; if (function_exists('wof_run')) { $GLOBALS['wo_only'] = $k; $GLOBALS['wo_only_text'] = $body; $GLOBALS['wo_force'] = 1; try { $r = wof_run($pdo, 1); $sent = (int)($r[2] ?? 0); } catch (Throwable $e) { } finally { unset($GLOBALS['wo_only'], $GLOBALS['wo_only_text'], $GLOBALS['wo_force']); } }
+                        if ($sent > 0) { $o['offer']++; continue; }   // the offer went: he gets a minute to answer it
+                    }
+                    if (time() - (int)strtotime((string)$m['ts']) < 60) continue;   // no offer could go: a minute after his message
+                } elseif (time() - (int)strtotime($off) < 60) continue;   // a minute after the offer
+            }
+            $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; wag_fb_q_drop($pdo, $k, (string)$m['ts']); $o[$once ? 'cleaned' : 'closed']++;
+            if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the customer only gave an opinion / a no (“' . mb_substr($body, 0, 30) . '”)' . ($once ? '' : ' and did not answer the offer within a minute') . '. It opens again when he writes.'); } catch (Throwable $e) { } }
+        }
+        if ($once) { setting_set($pdo, 'wag_fbclean_id2', (string)$cur); if ($all && count($rows) < 3000) setting_set($pdo, 'wag_fbclean2', '1'); }
+        // 🎯 owner (1 Dec 2026, night): "in Requests — the offer went to them; when no message of theirs comes after it, resolve them all". An open chat that nobody holds, whose
+        // customer got the funnel price offer AFTER his last message and wrote nothing since (a minute passed), and no person of ours wrote after him → resolved. He writes → opens again.
+        $o['after_offer'] = 0;
+        $q2 = $pdo->prepare("SELECT c.phone, c.last_in_at FROM wa_contacts c WHERE c.status = 'open' AND c.assigned_emp = 0 AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') AND c.last_in_at >= ?
+            AND EXISTS (SELECT 1 FROM wa_offer f WHERE f.phone = c.phone AND f.ok = 1 AND f.mode = 'live' AND f.at > c.last_in_at AND f.at <= ?) ORDER BY c.last_in_at DESC LIMIT 500");
+        $q2->execute([date('Y-m-d H:i:s', time() - 3 * 86400), date('Y-m-d H:i:s', time() - 60)]);
+        $per = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts > ? AND (who IN ('emp', 'phone') OR emp_id > 0) LIMIT 1");
+        foreach ($q2->fetchAll(PDO::FETCH_ASSOC) as $c) {
+            if (microtime(true) - $t0 > 25) break; $k = (string)$c['phone'];
+            $per->execute([$k, (string)$c['last_in_at']]); if ($per->fetchColumn()) continue;   // a person of ours is talking to him
+            $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; wag_fb_q_drop($pdo, $k, (string)$c['last_in_at']); $o['after_offer']++;
+            if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the price offer went and the customer wrote nothing after it. It opens again when he writes.'); } catch (Throwable $e) { } }
+        }
+    } catch (Throwable $e) { error_log('wag_fb_resolve: ' . $e->getMessage()); }
+    return $o;
+}
 /** The 24/7 bot: answers a waiting customer by itself — only from the taught guidebook, only text chats inside the 24-hour window, never a HOT chat. */
 function wag_bot_scan(PDO $pdo, int $max = 4): array
 {
