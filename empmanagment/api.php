@@ -8357,7 +8357,7 @@ function coach_slab_pct(array $ch, $ml, float $price, bool $pre): ?float
         if ($b && $ml > $a['ml'] && $ml < $b['ml']) { $f = ($ml - $a['ml']) / ($b['ml'] - $a['ml']); $p = []; foreach ($a['p'] as $j => $v) $p[] = ((float)$v > 0 && (float)$b['p'][$j] > 0) ? (float)$v + ((float)$b['p'][$j] - (float)$v) * $f : 0.0; break; }
     }
     if ($p === null) return null;
-    if ($pre && (float)($ch['prepaid'] ?? 0) > 0) $price = $price / (1 - (float)$ch['prepaid'] / 100);
+    if ($pre && (float)($ch['prepaid'] ?? 0) > 0 && date('Y-m-d') < (string)setting_get($GLOBALS['pdo'], 'cm_offer_min_from', '2026-11-24')) $price = $price / (1 - (float)$ch['prepaid'] / 100);   // 💳 no prepaid add-back any more (owner, 1 Dec 2026)
     $cols = array_map('floatval', $ch['cols']);
     $pp = []; $cc = []; foreach ($p as $j => $v) if ((float)$v > 0 && isset($cols[$j])) { $pp[] = (float)$v; $cc[] = $cols[$j]; }      // a blank price column (for example the new 5% column nobody priced yet) is skipped
     if (!$pp) return (float)($ch['floor'] ?? 0);
@@ -25870,7 +25870,7 @@ switch ($action) {
         require_auth();
         $__co = []; try { if (!function_exists('cm_offers') && function_exists('cm_engine_load')) cm_engine_load($pdo); if (function_exists('cm_offers')) foreach (cm_offers($pdo) as $__o) $__co[] = ['ml' => (int)$__o['ml'], 'price' => (float)$__o['price'], 'pct' => (float)$__o['pct'], 'from' => (string)$__o['from_date'], 'to' => (string)($__o['to_date'] ?? ''), 'active' => !empty($__o['active']) ? 1 : 0, 'stopped' => substr((string)($__o['stopped_at'] ?? ''), 0, 10), 'addons' => (array)($__o['addons'] ?? [])]; } catch (Throwable $__e) { }
         $__ch = ml_slab_get($pdo); try { if (function_exists('cm_global_addons')) $__ch['addons'] = cm_global_addons($pdo, true); } catch (Throwable $__e) { }
-        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
+        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
         break;
     }
     case 'ml_slab.save': {

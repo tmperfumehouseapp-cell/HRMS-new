@@ -18,6 +18,11 @@ window.CXR = (function () {
 .cxr-x{border:0;background:#f0f2f5;width:34px;height:34px;border-radius:50%;font-size:16px;color:#54656f;cursor:pointer}
 .cxr-l{font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#667781;margin:12px 0 6px}
 .cxr-chips{display:flex;flex-wrap:wrap;gap:8px}
+.cxr-rv{display:flex;flex-direction:column;gap:6px;margin:6px 8px}.cxr-rvr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fdecec;border:1px solid #f5c2c0;color:#7a1c17;border-radius:12px;padding:8px 10px}.cxr-rvr.ok{background:#e3f6ec;border-color:#b7e4c7;color:#12794a;font-weight:700}
+.cxr-rvt{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:2px}.cxr-rvt b{font-size:13px}.cxr-rvt small{font-size:12px;color:#8a3a35}
+.cxr-rvb{border:0;background:#12794a;color:#fff;font-weight:800;border-radius:10px;padding:8px 12px;cursor:pointer;font:inherit;font-size:13px;font-weight:800;min-height:38px}
+.cxr-rlist{display:flex;flex-direction:column;gap:6px}.cxr-ropt{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer;padding:6px 8px;border:1px solid #e9edef;border-radius:10px}
+.cxr-btn1{border:0;background:#12794a;color:#fff;font-weight:800;border-radius:10px;padding:10px 16px;cursor:pointer;font:inherit;font-weight:800}.cxr-btn1:disabled{opacity:.5;cursor:not-allowed}.cxr-btn2{border:1px solid #d1d7db;background:#fff;border-radius:10px;padding:10px 16px;cursor:pointer;font:inherit}
 .cxr-c{border:1.5px solid #e9edef;background:#fff;border-radius:999px;padding:9px 14px;font:inherit;font-size:14px;font-weight:700;color:#111b21;cursor:pointer}
 .cxr-c.on{border-color:#00a884;background:#e7fbf3;color:#007a62}
 .cxr-u{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cxr-u .cxr-c{text-align:center;border-radius:14px}.cxr-u .cxr-c.on.urgent{border-color:#fb923c;background:#fff3e8;color:#c2410c}.cxr-u .cxr-c.on.high{border-color:#f59e0b;background:#fff1d6;color:#9a6200}
@@ -39,7 +44,43 @@ textarea.cxr-in{min-height:72px;resize:vertical}
   function toast(t) { css(); const e = document.createElement('div'); e.className = 'cxr-toast'; e.textContent = t; document.body.appendChild(e); setTimeout(() => e.remove(), 3200); }
   async function state(phone) { try { return await api.get('bd.cx_chat_state', { phone }); } catch (e) { return null; } }
   /** a red strip for a chat that is with the Complaint team: "⚠ Complaint C-0012 · with Neha". */
+  /* ✅ owner, 1 Dec 2026: Admin / Sales Head resolve the complaint right from the chat (how = required, the customer's "resolved" message ticked); the chat then goes back to its salesperson. */
+  const RES_GU = { exchange: 'Replacement / exchange મોકલ્યું', resend: 'Parcel ફરી મોકલ્યું', refund: 'Refund થઈ ગયું', credit: 'Store credit આપ્યું', explained: 'Chat માં ઉકેલાઈ ગઈ, ગ્રાહક સંતુષ્ટ છે', other: 'બીજું (નીચે લખો)' };
+  function resolverHtml(st) {
+    return '<div class="cxr-rv">' + st.open_cases.map((c) => '<div class="cxr-rvr"><div class="cxr-rvt"><b>🎫 COMPLAINT OPEN · ' + esc(c.code) + ' · ' + esc(c.problem_label) + '</b><small>Customer Care: ' + esc(c.owner_name || '—') + ' · ' + esc(c.open_for) + ' થી ખુલ્લી' + (st.holder ? ' · chat પાછી જશે: ' + esc(st.holder) : '') + '</small></div><button type="button" class="cxr-rvb" data-cxres="' + c.id + '" data-code="' + esc(c.code) + '" data-prob="' + esc(c.problem_label) + '" data-holder="' + esc(st.holder || '') + '" data-res="' + esc(JSON.stringify(st.resolutions || {})) + '">✅ Complaint Resolve કરો</button></div>').join('') + '</div>';
+  }
+  function openResolve(b) {
+    css(); document.querySelectorAll('.cxr-ov').forEach((n) => n.remove());
+    let R = {}; try { R = JSON.parse(b.dataset.res || '{}'); } catch (e) { R = {}; }
+    const id = +b.dataset.cxres, holder = b.dataset.holder || '';
+    const ov = document.createElement('div'); ov.className = 'cxr-ov';
+    ov.innerHTML = '<div class="cxr-sh"><div class="cxr-h"><b>✅ Complaint ' + esc(b.dataset.code) + ' resolve કરો</b><button class="cxr-x" type="button">✕</button></div>'
+      + '<div style="color:#667781;font-size:13px;margin-top:-4px">' + esc(b.dataset.prob) + '</div>'
+      + '<div class="cxr-l">શું થયું? (ફરજિયાત)</div><div class="cxr-rlist">' + Object.keys(R).map((k) => '<label class="cxr-ropt"><input type="radio" name="cxrRes" value="' + esc(k) + '"> ' + esc(RES_GU[k] || R[k]) + '</label>').join('') + '</div>'
+      + '<textarea id="cxrNote" rows="2" maxlength="300" placeholder="નોંધ (બીજું પસંદ કરો તો ફરજિયાત)" style="width:100%;box-sizing:border-box;margin-top:8px;border:1px solid #d1d7db;border-radius:10px;padding:8px;font:inherit"></textarea>'
+      + '<label class="cxr-ropt" style="margin-top:8px"><input type="checkbox" id="cxrMsg" checked> ગ્રાહકને "તમારી complaint ઉકેલાઈ ગઈ" મેસેજ મોકલો</label>'
+      + (holder ? '<div style="margin:10px 0 0;font-size:13.5px">Chat પાછી જશે: <b>👤 ' + esc(holder) + '</b></div>' : '<div style="margin:10px 0 0;font-size:13px;color:#667781">આ chat અત્યારે કોઈ salesperson પાસે નથી.</div>')
+      + '<div id="cxrErr" style="color:#b42318;font-size:13px;min-height:18px;margin-top:6px"></div>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button type="button" class="cxr-btn2" id="cxrCancel">Cancel</button><button type="button" class="cxr-btn1" id="cxrGo" disabled>✅ Resolve કરો</button></div></div>';
+    document.body.appendChild(ov);
+    const close = () => ov.remove(), go = ov.querySelector('#cxrGo'), err = ov.querySelector('#cxrErr'), note = ov.querySelector('#cxrNote');
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); }); ov.querySelector('.cxr-x').onclick = close; ov.querySelector('#cxrCancel').onclick = close;
+    const pick = () => { const r = ov.querySelector('input[name=cxrRes]:checked'); go.disabled = !r || (r.value === 'other' && !note.value.trim()); };
+    ov.querySelectorAll('input[name=cxrRes]').forEach((x) => { x.onchange = pick; }); note.oninput = pick;
+    go.onclick = async () => {
+      const r = ov.querySelector('input[name=cxrRes]:checked'); if (!r) { err.textContent = 'શું થયું તે પસંદ કરો.'; return; }
+      go.disabled = true; go.textContent = 'Saving…'; err.textContent = '';
+      try {
+        const d = await api.post('bd.cx_chat_resolve', { id, resolution: r.value, note: note.value.trim(), send_msg: ov.querySelector('#cxrMsg').checked ? 1 : 0 });
+        close(); toast(d.message || 'Resolved.');
+        const row = b.closest('.cxr-rvr'); if (row) row.outerHTML = '<div class="cxr-rvr ok">✅ Complaint ' + esc(b.dataset.code) + ' resolved' + (d.holder ? ' · chat પાછી ' + esc(d.holder) + ' પાસે ગઈ' : '') + '</div>';
+        try { document.dispatchEvent(new CustomEvent('cxr:resolved', { detail: { id, code: d.code } })); } catch (e) { }
+      } catch (e) { go.disabled = false; go.textContent = '✅ Resolve કરો'; err.textContent = (e && e.message) || 'Could not resolve.'; }
+    };
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-cxres]'); if (b) { e.preventDefault(); openResolve(b); } });
   function bannerHtml(st) {
+    if (st && st.can_resolve && (st.open_cases || []).length) { css(); return resolverHtml(st); }
     const c = st && st.case; if (!c) return '';
     return '<div class="cxr-ban"><span>🎫 Complaint ' + esc(c.code) + ' · ' + esc(c.problem_label) + ' · complaint team: ' + esc(c.owner_name || c.desk_label) + (c.late ? ' · late' : '') + ' · the chat stays with you' + '</span></div>';
   }

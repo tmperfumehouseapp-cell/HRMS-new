@@ -208,6 +208,28 @@ function fup_tm4u_numbers_update(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_tm4u_numbers_update: ' . $e->getMessage()); }
 }
 /** Once: a NEW TM4U topic with the rest of the owner's Uploadings sheet (order IDs, prepaid, COD, buying, courier charges, total profit, Asti 15%); orders and collection are in Today's numbers. Hand-written. */
+/** Marketplaces (Flipkart, Myntra, Amazon, Meesho …) are NOT connected to the HRMS: their numbers are written by hand.
+ *  The "online" numbers (on_*) are the own website only — they must never sit on a marketplace topic (owner 1 Dec: Flipkart showed the website's sales and orders). */
+function fup_is_market(string $t): bool { return (bool)preg_match('/flip\s*kart|myntra|amazon|meesho|ajio|nykaa|jiomart|marketplace/i', $t); }
+function fup_market_manual(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_market_manual_v1', '') === '1') return;
+        $rows = $pdo->query("SELECT t.id, t.title, t.source, t.metrics, s.name AS sec FROM fu_topics t LEFT JOIN fu_sections s ON s.id = t.section_id")->fetchAll();
+        $u = $pdo->prepare("UPDATE fu_topics SET source = ?, metrics = ? WHERE id = ?");
+        foreach ($rows as $r) {
+            if (!fup_is_market((string)$r['title'] . ' ' . (string)$r['sec'])) continue;
+            $src = (string)$r['source']; $mx = array_values(array_filter(array_map('trim', explode(',', (string)$r['metrics'])), fn($k) => $k !== '' && strpos($k, 'on_') !== 0));
+            $src2 = strpos($src, 'on_') === 0 ? '' : $src; if ($src2 === $src && implode(',', $mx) === (string)$r['metrics']) continue;
+            $u->execute([$src2, implode(',', $mx), (int)$r['id']]);
+            if ($src2 === '' && strpos($src, 'on_') === 0) {      // the website's numbers the HRMS put on its days go; what people wrote stays
+                $pdo->prepare("DELETE FROM fu_updates WHERE topic_id = ? AND auto = 1 AND TRIM(COALESCE(txt, '')) = '' AND (fvals IS NULL OR fvals = '')")->execute([(int)$r['id']]);
+                $pdo->prepare("UPDATE fu_updates SET val = NULL, vals = NULL, auto = 0 WHERE topic_id = ? AND auto = 1")->execute([(int)$r['id']]);
+            } else { $pdo->prepare("UPDATE fu_updates SET vals = NULL WHERE topic_id = ?")->execute([(int)$r['id']]); }
+        }
+        setting_set($pdo, 'fup_market_manual_v1', '1');
+    } catch (Throwable $e) { error_log('fup_market_manual: ' . $e->getMessage()); }
+}
 /** Once: a box called "Order ID(s)" that was made as a NUMBER box takes words (several IDs like "56, 57, 58" are not one number: the Save was refused). */
 function fup_orderid_boxes_text(PDO $pdo): void
 {
@@ -1581,7 +1603,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_review_drive($pdo);
     fup_seed_tm4u_topics($pdo);
     fup_tm4u_numbers_update($pdo);
-    fup_tm4u_upload_topic($pdo); fup_orderid_boxes_text($pdo);
+    fup_tm4u_upload_topic($pdo); fup_orderid_boxes_text($pdo); fup_market_manual($pdo);
     fup_seed_third_party_topics($pdo);
     fup_seed_website_topics($pdo);
     fup_seed_website_topics2($pdo);
@@ -1926,6 +1948,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $sys = "You help the owner of a perfume company (online sales, a wholesale channel to shops, one store, a dispatch team, a complaints team, social media) set up ONE daily follow-up topic in his HRMS. "
                 . "A topic has: (a) NUMBERS the HRMS reads by itself every day (choose only from the catalogue given; never invent a key), (b) FIELDS the person fills by hand, each of type num (a number), text (a few words), yesno, link (a URL), choice (one of a short list: give opts) or file (a photo, PDF or sheet), "
                 . "(c) whether the person must ALSO write a summary in words, (d) whether the topic is about the day BEFORE (filled the next day, like yesterday's sale or yesterday's complaints). "
+                . "The catalogue's Online numbers are the company's OWN WEBSITE only: never use them for Flipkart, Myntra, Amazon, Meesho or any marketplace — those are not connected, make hand fields for them. "
                 . "Rules: prefer a number from the catalogue over a hand field whenever the catalogue has it. Make a hand field only for something the HRMS cannot know (a post link, review counts on Instagram / Google, 'website changed: yes/no', a reason, a screenshot). "
                 . "Keep it small: at most 8 fields, short plain-English labels (max 5 words). Mark req true only for the fields without which the day's update is useless. "
                 . "Answer with JSON: {\"metrics\": [catalogue keys], \"fields\": [{\"label\": \"...\", \"type\": \"...\", \"opts\": [\"...\"], \"req\": true|false}], \"need_text\": true|false, \"lag\": true|false, \"brief\": \"2-3 short sentences for the checker: what a good daily update of this topic must say\", \"why\": \"one short line for the owner on what you set up\"}.";
@@ -1933,7 +1956,9 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             try { $j = brain_ai_json('internal', 'followup', $sys, "SECTION: " . (string)($in['section'] ?? '') . "\nTOPIC: " . $title . "\nTHE OWNER'S OWN WORDS ABOUT IT: " . ($note !== '' ? $note : '(nothing written)') . "\n\nCATALOGUE OF NUMBERS THE HRMS CAN READ BY ITSELF:\n" . implode("\n", $cat), 1200, ['ctx' => false, 'rules' => false, 'timeout' => 45]); } catch (Throwable $e) { $j = null; }
             if (function_exists('ai_feat')) ai_feat((string)$old);
             if (!is_array($j)) json_response(['error' => function_exists('brain_last_error') && brain_last_error() !== '' ? brain_last_error() : 'Claude gave no answer. Try again in a minute.'], 502);
-            $mx = fup_topic_metrics(['source' => '', 'metrics' => implode(',', array_map('strval', (array)($j['metrics'] ?? [])))]);
+            $jm = array_map('strval', (array)($j['metrics'] ?? []));
+            if (fup_is_market($title . ' ' . (string)($in['section'] ?? '') . ' ' . $note)) $jm = array_values(array_filter($jm, fn($k) => strpos($k, 'on_') !== 0));      // a marketplace is written by hand: never the website's numbers
+            $mx = fup_topic_metrics(['source' => '', 'metrics' => implode(',', $jm)]);
             json_response(['ok' => true, 'metrics' => $mx, 'fields' => fup_fields_clean((array)($j['fields'] ?? [])), 'need_text' => !empty($j['need_text']), 'lag' => !empty($j['lag']), 'brief' => trim(mb_substr((string)($j['brief'] ?? ''), 0, 1000)), 'why' => trim(mb_substr((string)($j['why'] ?? ''), 0, 300))]);
         }
         case 'fup.claude': {
