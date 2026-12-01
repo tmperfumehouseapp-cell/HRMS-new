@@ -1877,7 +1877,7 @@ function wag_fb_resolve(PDO $pdo): array
         $cl = $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ? AND status = 'open'");
         $neg = '/(bad|worst|poor|kharab|ghatiya|bekar|bekaar|bakwas|not good|could be better)/iu'; $t0 = microtime(true);
         foreach ($rows as $m) {
-            if (microtime(true) - $t0 > 20) { $all = false; break; } if ($once) $cur = (int)$m['id']; $k = (string)$m['phone']; $body = (string)$m['body'];
+            if (microtime(true) - $t0 > ($once ? 12 : 20)) { $all = false; break; } if ($once) $cur = (int)$m['id']; $k = (string)$m['phone']; $body = (string)$m['body'];
             $prev->execute([$k, (int)$m['id']]); $pv = $prev->fetch(PDO::FETCH_ASSOC); if (!$pv) continue;   // he wrote first: not an answer to us
             if (in_array((string)$pv['who'], ['emp', 'phone'], true) || (int)$pv['emp_id'] > 0) continue;   // he answers a PERSON of ours: a live talk
             if (!wag_fb_closer($body, (string)$m['mtype'], (string)$pv['body'])) continue;
