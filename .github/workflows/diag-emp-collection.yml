@@ -45,6 +45,9 @@ jobs:
           echo "LOAD db connections " . count($rows) . " · running " . count($busy) . "\n";
           $sh = []; foreach ($busy as $r) { $k = preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'|\b\d+\b/', '?', substr((string)$r['Info'], 0, 160))); $sh[$k] = ($sh[$k] ?? 0) + 1; } arsort($sh);
           echo "LOAD running queries by shape (values hidden):\n"; $i = 0; foreach ($sh as $k => $n) { echo "LOAD   x" . $n . " " . $k . "\n"; if (++$i >= 12) break; }
+          try { foreach ($d->query("SELECT k, at, LENGTH(js) n FROM wq_pace_cache ORDER BY k")->fetchAll() as $r) echo "LOAD pace store: " . $r['k'] . " · saved " . $r['at'] . " · " . $r['n'] . " bytes\n"; } catch (Throwable $e) { echo "LOAD pace store: " . substr($e->getMessage(), 0, 80) . "\n"; }
+          foreach ($busy as $r) if (strpos((string)$r['Info'], 'LIMIT 900000') !== false && preg_match("/ts >= '([0-9: -]+)'/", (string)$r['Info'], $mm)) echo "LOAD pace scan running " . $r['Time'] . "s reads messages from " . $mm[1] . "\n";
+          $l = function_exists('sys_getloadavg') ? sys_getloadavg() : null; $c = @file_get_contents('/proc/cpuinfo'); echo "LOAD php sees load " . json_encode($l) . " · cores " . ($c !== false ? preg_match_all('/^processor\s*:/m', (string)$c) : 'not readable') . "\n";
           echo "LOAD longest running:\n"; foreach (array_slice($busy, 0, 8) as $r) echo "LOAD   " . $r['Time'] . "s " . $r['State'] . " | " . preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'/', '?', substr((string)$r['Info'], 0, 260))) . "\n";
           PHP
           php /tmp/ld_state.php "$P"; rm -f /tmp/ld_state.php
