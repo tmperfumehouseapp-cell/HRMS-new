@@ -101,5 +101,5 @@ $eq('lane pick → cart: our new pick (no ⏳), the AI\'s own pick with 5 catalo
 // the daily quota changes once a day: wsimp_lane_grow marks the day in real code, not inside a comment (a comment once swallowed the call and the quota fell by 5 on every pass)
 $__rf = new ReflectionFunction('wsimp_lane_grow'); $__src = implode('', array_slice(file($__rf->getFileName()), $__rf->getStartLine() - 1, $__rf->getEndLine() - $__rf->getStartLine() + 1)); $__code = '';
 foreach (token_get_all('<?php ' . $__src) as $__tk) { if (is_array($__tk) && in_array($__tk[0], [T_COMMENT, T_DOC_COMMENT, T_WHITESPACE], true)) continue; $__code .= is_array($__tk) ? $__tk[1] : $__tk; }
-$eq('lane quota: the once-a-day mark is real code, set right after the early return', (bool)preg_match("/===date\\('Y-m-d'\\)\\)return;setting_set\\(\\\$pdo,'wsimp_lane_grow_day',date\\('Y-m-d'\\)\\);/", $__code), true);
+$eq('lane quota: the once-a-day mark is real code (not inside a comment); growing never lowers the quota; no decision on a near-empty team day', [strpos($__code, 'setting_set($pdo,\'wsimp_lane_grow_day\',date(\'Y-m-d\'));') !== false, strpos($__code, '$new=max($old,min(60,$old+5));') !== false, strpos($__code, '(int)$tm[\'q\']<30)return;setting_set($pdo,\'wsimp_lane_grow_day\'') !== false], [true, true, true]);
 echo $bad ? "wsimp: $bad FAILED\n" : "wsimp: ok\n"; exit($bad ? 1 : 0);

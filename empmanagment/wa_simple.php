@@ -444,13 +444,17 @@ function wsimp_team(PDO $pdo): array
  *  20+ settled and the ratio below half the team's → -5 (min 5). Every change goes to the log and the page. */
 function wsimp_lane_grow(PDO $pdo): void
 {
-    try { $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || !function_exists('waa_view') || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return;   // (no team numbers in this request: the next pass decides)
-        setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));   // once a day: this pass decides today's quota (the comment above once swallowed this call, so the quota fell by 5 on every pass)
-        $n = wsimp_lane_counts($pdo, date('Y-m-d 00:00:00', time() - 3 * 86400)); $tm = wsimp_team($pdo); $old = $cfg['lane_day']; $new = $old; $why = '';
+    try {
+        if ((string)setting_get($pdo, 'wsimp_lane_fix_1201', '') !== '1') { setting_set($pdo, 'wsimp_lane_fix_1201', '1');   // once (1 Dec): the owner's quota is 500; the bugs fixed below had lowered it to 60
+            if ((int)setting_get($pdo, 'wsimp_lane_day', '0') < 500) { setting_set($pdo, 'wsimp_lane_day', '500'); if (function_exists('wa_log')) wa_log($pdo, 'bot', true, 'Sales lane: daily quota back to 500, the owner\'s choice (on 1 Dec a bug had lowered it to 60)'); } }
+        $cfg = wsimp_cfg($pdo); if (!$cfg['lane_on'] || !function_exists('waa_view') || (int)date('G') < 10 || (string)setting_get($pdo, 'wsimp_lane_grow_day', '') === date('Y-m-d')) return;   // (no team numbers in this request: the next pass decides)
+        $tm = wsimp_team($pdo); if ($tm['ratio'] === null || (int)$tm['q'] < 30) return;   // too few team queries yet today (early morning the team's ratio reads 0 %): a later pass decides
+        setting_set($pdo, 'wsimp_lane_grow_day', date('Y-m-d'));   // once a day: this pass decides today's quota (a comment once swallowed this call, so the quota fell by 5 on every pass)
+        $n = wsimp_lane_counts($pdo, date('Y-m-d 00:00:00', time() - 3 * 86400)); $old = $cfg['lane_day']; $new = $old; $why = '';
         $br = $n['settled'] > 0 ? 100 * $n['orders'] / $n['settled'] : 0; $bt = $n['orders'] > 0 ? $n['revenue'] / $n['orders'] : 0;
         if ($tm['ratio'] !== null && $n['settled'] >= 10) {
             $tkOk = $n['orders'] > 0 && $bt >= min($cfg['floor'], (int)($tm['ticket'] ?? $cfg['floor']) * 0.9);
-            if ($br >= 0.9 * (float)$tm['ratio'] && $tkOk) { $new = min(60, $old + 5); $why = 'the bot sells like the team'; }
+            if ($br >= 0.9 * (float)$tm['ratio'] && $tkOk) { $new = max($old, min(60, $old + 5)); $why = 'the bot sells like the team'; }   // growing never lowers the quota (min(60, ...) alone once cut the owner's 335 to 60)
             elseif ($n['settled'] >= 20 && $br < 0.5 * (float)$tm['ratio']) { $new = max(5, $old - 5); $why = 'the bot sells less than half as well as the team'; } }
         $rec = ['day' => date('Y-m-d'), 'bot_ratio' => round($br, 1), 'bot_ticket' => (int)round($bt), 'settled' => $n['settled'], 'orders' => $n['orders'], 'team_ratio' => $tm['ratio'], 'team_ticket' => $tm['ticket'], 'quota_before' => $old, 'quota' => $new, 'why' => $why];
         setting_set($pdo, 'wsimp_lane_last', json_encode($rec));
