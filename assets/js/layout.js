@@ -3,7 +3,7 @@
  * Call renderSidebar('dashboard' | 'departments' | 'employees' | 'documents'
  *                     | 'history' | 'approvals' | 'users' | 'ex_employees') after guardPage().
  */
-const LAYOUT_BUILD = '261102.2';   // shown under your name in the sidebar
+const LAYOUT_BUILD = '261201.1';   // shown under your name in the sidebar
 
 // Opening splash (TM·PH comet chain + name). Loaded on every page; assets/js/splash.js decides whether to
 // play (new tab / app launch, or back after 10+ min away). Add ?splash=1 to any page address to force it.
