@@ -2,7 +2,8 @@
 // Big number = TODAY's conversion (all orders ÷ all queries, %). Small number = his OWN last 5 working days. At or above his own line = green, below = red, far below = dark red.
 // Stripes on a chip = today is below the TEAM line (the team's last 5 days), whatever the colour — green with stripes = better than before but still behind the team.
 // Third line = how many more orders (and about how much collection, at his own ₹ per order) turn him green with the queries he has now.
-// The lowest 20 of the last 30 days sit first (the watch list). 10 chips in a line on a computer, 6 on a phone.
+// A small number in the corner of a chip = today's rank by ratio among everybody with at least 10 queries (1 = best; ties share a number): more queries go to the low numbers.
+// All chips in ONE line in today's rank order (owner, 1 Dec 2026): 1 first, then 2, 3 … ; people without a rank yet after them. 👀 on a chip = on the watch list (lowest 20 of the last 30 days). 10 chips in a line on a computer, 5 on a phone.
 // Today's numbers come from the page (ct.tower, every 2 minutes); his own line comes from dw.board (empmanagment/down_watch.php). Read-only.
 (function () {
   'use strict';
@@ -28,8 +29,9 @@
       + '.dw-dot{width:9px;height:9px;border-radius:3px;flex:none}'
       + '.dw-g{font-size:11px;font-weight:800;margin:6px 0 3px}.dw-g small{font-weight:600;opacity:.7}'
       + '.dw-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}'
-      + '.dw-c{font:inherit;border:0;border-radius:6px;padding:3px 2px 4px;text-align:center;cursor:pointer;min-width:0;min-height:0;height:auto;width:auto;line-height:1.1;display:block;margin:0}'
-      + '.dw-c b{display:block;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+      + '.dw-w{flex:none;font-size:9px;line-height:1;margin-right:1px}'
+      + '.dw-c{font:inherit;border:0;border-radius:6px;padding:3px 2px 4px;text-align:center;cursor:pointer;min-width:0;min-height:0;height:auto;width:auto;line-height:1.1;display:block;margin:0}.dw-rk{flex:none;min-width:14px;height:14px;padding:0 2px;box-sizing:border-box;border-radius:999px;background:#fff;color:#111;border:1px solid rgba(0,0,0,.35);font-style:normal;font-size:9px;font-weight:800;line-height:12px;text-align:center;font-variant-numeric:tabular-nums}.dw-rk1{background:#facc15;border-color:#a16207}.dw-rk2{background:#d4d4d8;border-color:#52525b}.dw-rk3{background:#f59e0b;border-color:#92400e}'
+      + '.dw-c b{display:flex;justify-content:center;align-items:center;gap:2px;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden}.dw-c b s{text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis}'
       + '.dw-c span{display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}.dw-c u{display:block;text-decoration:none;font-size:9.5px;font-weight:700;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;opacity:.95}.dw-c i{font-style:normal;font-size:14px;font-weight:800;display:inline}.dw-c small{font-size:10px;opacity:.85;margin-left:3px}'
       + '.dw-c.on{outline:3px solid #2563eb;outline-offset:1px}.dw-c:focus-visible{outline:3px solid #2563eb;outline-offset:1px}'
       + '.dw-r2{background:#7f1d1d;color:#fff}.dw-r1{background:#dc2626;color:#fff}.dw-y{background:#fbbf24;color:#3b2a00}.dw-g1{background:#4ade80;color:#052e16}.dw-g2{background:#15803d;color:#fff}'
@@ -39,7 +41,7 @@
       + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}.dw-2{display:flex;flex-wrap:wrap;gap:4px 34px;align-items:flex-start}.dw-2>div{min-width:0;max-width:100%;overflow-x:auto}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
-      + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-tb{gap:1px 9px;font-size:12px}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
+      + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(5,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-rk{min-width:13px;height:13px;font-size:8.5px;line-height:11px;padding:0 2px}.dw-tb{gap:1px 9px;font-size:12px}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
     document.head.appendChild(s);
   }
 
@@ -68,13 +70,13 @@
     const gA = (NOW.team != null && NOW.team > 0 && o.q >= MINQ && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
     const third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : [o.ratio != null ? (o.need > 0 ? '+' + o.need : '✓') : '', gA == null ? '' : 'A' + (gA > 0 ? '+' + gA : '✓')].filter(Boolean).join(' · ') || '&nbsp;';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
-      + '<b>' + esc(nick(o.e.name)) + '</b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
+      + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + (o.a && o.a.watch > 0 ? '<span class="dw-w" title="On the watch list (lowest 20 of the last 30 days)">👀</span>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
       + '<u>' + third + '</u></button>';
   }
 
   function detail(o) {
     const e = o.e, a = o.a;
-    let h = '<b>' + esc(e.name) + '</b>' + (a && a.watch ? ' · watch list #' + a.watch : '');
+    let h = '<b>' + esc(e.name) + '</b>' + (o.rank ? ' · 🏅 today #' + o.rank + ' of ' + o.rankOf : '') + (a && a.watch ? ' · watch list #' + a.watch : '');
     if (o.why === 'off') return h + ' · not working today';
     const pc = (v) => (v == null ? '–' : p1(v) + '%'), tm = A.team || {}, bs = A.best || {}, nm = (id) => (id && NOW.names[id] ? nick(NOW.names[id]) : '');
     const own20 = a ? (a.c20 != null ? a.c20 : a.c30) : null;
@@ -118,8 +120,12 @@
     const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0);      // sales executives only (a head or a helper has no selling line)
     const offs = all.filter((o) => o.why === 'off'), list = all.filter((o) => o.why !== 'off');
     const sortFn = (x, y) => (order[x.lv] - order[y.lv]) || ((x.ratio == null ? 1e9 : x.ratio) - (y.ratio == null ? 1e9 : y.ratio)) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name));
-    const isW = (o) => o.a && o.a.watch > 0;
-    const watch = list.filter(isW).sort(sortFn), rest = list.filter((o) => !isW(o)).sort(sortFn);
+    // 🏅 today's rank by ratio, for everybody who has at least MINQ queries: 1 = the best today; the same ratio (to one decimal) shares a number
+    const rk = list.filter((o) => o.q >= MINQ && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)); let rN = 0, rLast = null;
+    rk.forEach((o) => { const v = p1(o.today); if (v !== rLast) { rN++; rLast = v; } o.rank = rN; }); const rTot = rN;
+    all.forEach((o) => { o.rankOf = rTot; });
+    // 🏅 owner (1 Dec 2026): ONE line in rank order — 1 first, then 2, 3 … (the same rank: more queries first); people without a rank yet (under MINQ queries) after them. 👀 on a chip = on the watch list.
+    const ranked = list.slice().sort((x, y) => (x.rank && y.rank) ? ((x.rank - y.rank) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name))) : (x.rank ? -1 : y.rank ? 1 : sortFn(x, y)));
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
@@ -139,12 +145,11 @@
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
       + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
-      + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· lowest 20 of the last 30 days</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')
-        + (rest.length ? '<div class="dw-g">Everyone else</div><div class="dw-grid">' + rest.map(chip).join('') + '</div>' : '')
+      + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
-        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>')
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>')
       + '</div>');
   }
 
