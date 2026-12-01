@@ -50,4 +50,8 @@ jobs:
           PHP
           php /tmp/ld_state.php "$P"; rm -f /tmp/ld_state.php
           echo "LOAD php error log, last lines (kinds only):"; for f in "$P/empmanagment/error_log" "$P/error_log" /var/log/php*-fpm.log; do [ -r "$f" ] && { echo "LOAD   file $f · changed $(date -r "$f" '+%F %T')"; tail -400 "$f" | sed -E 's/^\[[^]]*\] *//' | cut -c1-110 | sort | uniq -c | sort -rn | head -8 | sed 's/^/LOAD     /'; }; done
+          echo "LOAD which pages ask the server most (last 4000 requests, action names only):"
+          for f in $(ls -t "$HOME"/logs/nginx/access.log "$HOME"/logs/access.log /var/log/nginx/*access*.log 2>/dev/null | head -3); do [ -r "$f" ] || continue; echo "LOAD   log $f · $(tail -1 "$f" | awk '{print $4}' | tr -d '[')"; echo "LOAD   fields in a line: $(tail -1 "$f" | awk '{print NF}') · last 3 fields look like: $(tail -1 "$f" | awk '{print $(NF-2), $(NF-1), $NF}' | cut -c1-60)"
+            tail -4000 "$f" | grep -o 'api.php?action=[a-zA-Z0-9_.]*' | sed 's/api.php?action=//' | sort | uniq -c | sort -rn | head -25 | sed 's/^/LOAD     /'; echo "LOAD   time span of these 4000: $(tail -4000 "$f" | head -1 | awk '{print $4}' | tr -d '[') → $(tail -1 "$f" | awk '{print $4}' | tr -d '[')"; echo "LOAD   answers by status: $(tail -4000 "$f" | awk '{print $9}' | sort | uniq -c | sort -rn | head -5 | tr '\n' ' ')"; break; done
+          echo "LOAD php-fpm slow / pool notes:"; for f in /var/log/php8.3-fpm.log "$HOME"/logs/php/error.log "$HOME"/logs/php/*.log; do [ -r "$f" ] && { echo "LOAD   $f"; tail -200 "$f" | grep -i "max_children\|slow\|terminat\|timed out" | sed -E 's/^\[[^]]*\] *//' | cut -c1-120 | sort | uniq -c | sort -rn | head -6 | sed 's/^/LOAD     /'; }; done
           REMOTE
