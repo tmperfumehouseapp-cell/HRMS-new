@@ -309,6 +309,9 @@ function wsimp_sweep(PDO $pdo, bool $force = false): void
     static $last = 0; if (!$force && time() - $last < 30) return; $last = time();
     if (!$force) { try { if ((int)setting_get($pdo, 'wsimp_sweep_at', '0') > time() - 20) return; setting_set($pdo, 'wsimp_sweep_at', (string)time()); } catch (Throwable $e) { } }   // once per 20 s for the whole server (the Requests / chat lists of every salesperson call it too)
     try { if (!wsimp_table($pdo)) return; $now = time();
+        if ((string)setting_get($pdo, 'wsimp_stop_1202', '') !== '1') { setting_set($pdo, 'wsimp_stop_1202', '1');   // once (owner, 2 Dec 00:20): "close the whole bot concept, take all its queries out, let every chat go to orange"
+            setting_set($pdo, 'wsimp_on', '0'); setting_set($pdo, 'wsimp_lane_on', '0'); setting_set($pdo, 'wsimp_release_before', (string)$now);   // no new chat is kept; every chat it holds goes back below (Auto assign, else the orange market)
+            if (function_exists('wa_log')) wa_log($pdo, 'bot', true, 'Sales lane and Simple orders pilot switched off by the owner (2 Dec): no new chats are kept, every chat the bot held goes back to the salespeople / orange'); }
         $relBefore = (int)setting_get($pdo, 'wsimp_release_before', '0');
         $hoMin = max(0, (int)setting_get($pdo, 'wsimp_lane_handover_min', '420'));
         $lkMin = max(0, (int)setting_get($pdo, 'wsimp_lane_link_handover_min', '45'));
