@@ -86,6 +86,21 @@ function cm_pct(array $ch, $ml, $gross) {
         if ($gross >= $pairs[$k + 1][0]) return $gross >= ($pairs[$k][0] + $pairs[$k + 1][0]) / 2 ? $pairs[$k][1] : $pairs[$k + 1][1];
     return (float)($ch['floor'] ?? 0);
 }
+/** 💳 owner, 1 Dec 2026: "we give NO prepaid discount any more - stop adding the 2% back and stop the ±₹110 offer window; a salesperson who sells ₹50-100 ABOVE the offer
+ *  keeps the offer %". From this business day (setting cm_offer_min_from, default 24 Nov 2026 (owner: the new website, no prepaid discount), first seen on TM12110) a prepaid order is priced at its amount,
+ *  and an order is in an offer when it has the offer's ML and is sold at the offer price OR MORE (the highest offer price it reached); below it = the chart. Earlier days keep the old rules. */
+function cm_offer_min_from(PDO $pdo): string { $d = (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'); return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : '2026-11-24'; }
+function cm_offer_match_min(array $offers, $ml, $gross, $day) {
+    $ml = (int)round((float)$ml); if ($ml <= 0) return null; $best = null; $bp = -1.0;
+    foreach ($offers as $o) {
+        if (empty($o['active'])) { $sa = substr((string)($o['stopped_at'] ?? ''), 0, 10); if ($sa === '' || $day > $sa) continue; }
+        if ($o['from_date'] && $day < $o['from_date']) continue; if ($o['to_date'] && $day > $o['to_date']) continue;
+        $fp = (float)$o['price'];
+        if ((int)$o['ml'] === $ml && (float)$gross >= $fp - 1e-9 && $fp > $bp) { $best = $o; $bp = $fp; }
+        foreach (cm_offer_addons_all($o) as $a) { $tp = $fp + (float)$a['amount']; if ((int)$o['ml'] + (int)$a['ml'] === $ml && (float)$gross >= $tp - 1e-9 && $tp > $bp) { $best = $o; $best['addon'] = (float)$a['amount']; $best['addon_ml'] = (int)$a['ml']; $bp = $tp; } }
+    }
+    return $best;
+}
 /** the offer an order falls in: same ML, price within +-window of the offer price, on a day the offer runs (a stopped offer: up to the day it was stopped). null = none. */
 function cm_offer_match(array $offers, $ml, $gross, $day, $window = 20) {
     $ml = (int)round((float)$ml); if ($ml <= 0) return null;
@@ -309,7 +324,7 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
     // the profile target; Absent / Leave / not working = 0). It used to come from a simpler rule that does not know the automatic target, so a person with an automatic
     // ₹25,000 on the Orders page had ₹0 here and got no target bonus. A person the Orders page has no row for keeps the simpler rule.
     $ordT = []; if (function_exists('ct_day_targets')) { try { $ordT = ct_day_targets($pdo, (string)$day); } catch (Throwable $e) { $ordT = []; } }
-    $pre = (float)$ch['prepaid']; $rows = []; $bdc = cm_bday_cfg($pdo);
+    $pre = (float)$ch['prepaid']; $rows = []; $bdc = cm_bday_cfg($pdo); $__nrDay = (string)$day >= cm_offer_min_from($pdo);
     foreach ($emps as $id => $e) {
         $isB = $bdc['on'] && $bdc['pct'] > 0 && cm_is_bday($e['date_of_birth'] ?? '', $day);      // 🎂 this person's birthday: one flat % on every order of the day
         $list = $sale[$day . '|' . $id] ?? []; $target = isset($ordT[(int)$id]) ? (float)$ordT[(int)$id] : (float)$targetOf($id, $day);
@@ -323,7 +338,7 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
         foreach ($list as $o) {
             $ok = preg_replace('/\|/', ':', (string)($o['key'] ?? ''), 1);      // the same order key the pages use: store:id
             $amt = (float)$o['amt']; $sales += $amt;
-            $gross = (!empty($o['pre']) && $pre > 0) ? $amt / (1 - $pre / 100) : $amt;           // the prepaid discount is the company's cost
+            $gross = (!empty($o['pre']) && $pre > 0 && !$__nrDay) ? $amt / (1 - $pre / 100) : $amt;           // the prepaid discount is the company's cost (💳 not from cm_offer_min_from: no prepaid discount any more)
             $f = ($o['code'] !== '' || $codeOk || (!empty($o['web']) && !$webRule)) ? 1.0 : $nocodeF; $ml = $o['ml'] ?? null;   // 🛍 before the start day a website order was exempt from the no-code half
             // shower gel / attar / others / combos are priced on their own price charts (Learn & Setup → Pricing, shared): a combo prices the WHOLE order (its price already includes the perfume),
             // otherwise that part is paid on top of the perfume commission. The code rule applies to it like to every order.
@@ -332,9 +347,10 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
             if (!empty($o['xall'])) { $lines[] = ['order' => $o['name'], 'ml' => (int)($ml ?: 0), 'price' => round($gross), 'rule' => 'combo', 'pct' => 0, 'code' => $o['code'] !== '', 'com' => round($xc, 2), 'key' => $ok, 'note' => (string)($o['xnote'] ?? '')]; continue; }
             if (!empty($o['mp'])) {   // 🛍 Myntra / Amazon / Flipkart order of a sales person: a flat % (mp_flat_pct, 6) on the whole amount, no code needed — the code rule does not apply to it
                 $v = (float)$o['amt'] * mp_flat_pct($pdo) / 100; $offerCom += $v; $lines[] = ['order' => $o['name'], 'ml' => 0, 'price' => round((float)$o['amt']), 'rule' => 'offer marketplace ' . (string)$o['mp'], 'pct' => mp_flat_pct($pdo), 'code' => true, 'com' => round($v, 2), 'key' => $ok, 'x' => round($xc, 2)]; continue; }
-            $of = $ml ? cm_offer_match($offers, $ml, $gross, $day, (float)$ch['window']) : null;
+            $of = $ml ? ($__nrDay ? cm_offer_match_min($offers, $ml, $gross, $day) : cm_offer_match($offers, $ml, $gross, $day, (float)$ch['window'])) : null;
             // an order with the free 10 ml add-on bottle(s) counts ml_total = perfume + 10 x ml10 (120 ml offer + 10 ml = 130): if the whole size has no offer, try the size without the 10 ml bottles
-            if (!$of && $ml && (int)($o['ml10'] ?? 0) > 0 && $ml - 10 * (int)$o['ml10'] > 0) $of = cm_offer_match($offers, $ml - 10 * (int)$o['ml10'], $gross, $day, (float)$ch['window']);
+            if (!$of && $ml && (int)($o['ml10'] ?? 0) > 0 && $ml - 10 * (int)$o['ml10'] > 0) $of = $__nrDay ? cm_offer_match_min($offers, $ml - 10 * (int)$o['ml10'], $gross, $day) : cm_offer_match($offers, $ml - 10 * (int)$o['ml10'], $gross, $day, (float)$ch['window']);
+            if ($of && $__nrDay) { $__pcC = cm_pct($ch, $ml, $gross); if ($__pcC !== null && $__pcC > (float)$of['pct']) $of = null; }   // 💳 the chart pays more at this price: the chart (the higher one)
             if ($of) { $v = $gross * (float)$of['pct'] / 100 * $f; $offerCom += $v; $lines[] = ['order' => $o['name'], 'ml' => (int)$ml, 'price' => round($gross), 'rule' => 'offer #' . $of['id'], 'pct' => (float)$of['pct'], 'code' => $o['code'] !== '', 'com' => round($v, 2), 'key' => $ok, 'x' => round($xc, 2)]; continue; }
             if (!$ml) { if ($xc <= 0) $noMl++; $lines[] = ['order' => $o['name'], 'ml' => 0, 'price' => round($gross), 'rule' => $xc > 0 ? 'gel / attar / others' : 'no ML', 'pct' => 0, 'code' => $o['code'] !== '', 'com' => round($xc, 2), 'key' => $ok, 'note' => (string)($o['xnote'] ?? '') !== '' ? (string)$o['xnote'] : ($xc > 0 ? '' : 'No perfume ML and no shower gel / attar / other product was read from this order (its products could not be read from Shopify, or it has none).')]; continue; }
             $adc = cm_addon_chart($ch, $ml, $gross, (float)$ch['window']);   // 🧴 underpriced as it is, a normal chart price without the add-on: the base size's % on the whole amount
@@ -389,7 +405,7 @@ function cm_paid_day(PDO $pdo, $day) {
         foreach (["SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(enabled), 0) FROM commission_bonus_rules", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM cm_boosts", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0), COALESCE(SUM(CRC32(COALESCE(addons, ''))), 0) FROM cm_offers", "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM daily_targets WHERE target_date >= '" . date('Y-m-d', strtotime('-62 days')) . "'"] as $q) {
             try { $p[] = implode(',', (array)$pdo->query($q)->fetch(PDO::FETCH_NUM)); } catch (Throwable $e) { $p[] = '-'; }
         }
-        $ver = substr(md5('v3w62|' . implode('|', $p)), 0, 12);
+        $ver = substr(md5('v3w63|omf:' . cm_offer_min_from($pdo) . '|' . implode('|', $p)), 0, 12);   // v3w63: no prepaid add-back / offer price or more from cm_offer_min_from
     }
     $ttl = $day >= date('Y-m-d', strtotime($today . ' -1 day')) ? 120 : 1800;
     try {

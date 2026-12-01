@@ -980,11 +980,10 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 <script src="assets/js/layout.js?v=36"></script>
 <script src="assets/js/must3.js?v=8"></script>
 <script src="assets/js/side_chat.js?v=2"></script>
-<script src="assets/js/ml_slab.js?v=261120c"></script>
+<script src="assets/js/ml_slab.js?v=0112b"></script>
 <script src="assets/js/addon_view.js?v=2"></script>
 <script src="assets/js/wmo_edit.js?v=1"></script>
 <script src="assets/js/order_source.js?v=4" defer></script>
-<script src="assets/js/clr_report.js?v=1" defer></script>
 <script>function wmUpdate(no) { if (window.WmoEdit) WmoEdit.open(no, { onSaved: function () { location.reload(); } }); }</script>
 <style>.wm-upd{display:inline-block;margin-left:6px;border:1px solid #16a34a;background:#f0fdf4;color:#166534;border-radius:99px;padding:3px 9px;font:inherit;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;vertical-align:1px}.wm-upd:hover{background:#dcfce7}</style>
 <script src="assets/js/convo.js?v=261024a"></script>
@@ -1513,6 +1512,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
       if (!q) return true;
       const qDigits = q.replace(/\D/g, '');
       return (o.order_name || '').toLowerCase().includes(q)
+        || (o.mp_no || '').toLowerCase().includes(q)   // the shop's own number (TM12138) of a website order
         || (o.customer || '').toLowerCase().includes(q)
         || (o.store || '').toLowerCase().includes(q)
         || (o.salesman || '').toLowerCase().includes(q)
@@ -3030,14 +3030,14 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   // The chart for this order's day and salesman (📅 special days from Commission Rules applied).
   const mlDay = (o) => ML_CHART && MLSLAB.forDay ? MLSLAB.forDay(ML_CHART, o.biz_date || '', o.employee_id) : ML_CHART;
   let CM_OFFERS = [], CM_WIN = 110;
-  api.get('ml_slab.get').then((d) => { ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (allOrders.length) try { renderPage(); summaryRefresh(); } catch (e) {} }).catch(() => {});
+  api.get('ml_slab.get').then((d) => { if (d && d.offer_min_from && window.MLSLAB && MLSLAB.setMinFrom) MLSLAB.setMinFrom(d.offer_min_from); ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (allOrders.length) try { renderPage(); summaryRefresh(); } catch (e) {} }).catch(() => {});
   function mlInfo(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
     const key = (o.store_key || o.source || '') + ':' + o.id;
     const ex = commValid() && COMM.res.ord ? COMM.res.ord[key] : null;      // [₹, note, rule kind] from the Commission page
     const pre = MLSLAB.isPre(o.financial_status);
     const r = m && m.total && ML_CHART ? (MLSLAB.offerCom(CM_OFFERS, CM_WIN, ML_CHART, { ml: m.total, extra: m.extra, day: o.biz_date || '', amt: Number(o.total || 0), pre, code: o.code || '' }) || MLSLAB.orderCom(MLSLAB.preview(ML_CHART), { ml: m.total, day: o.biz_date || '', emp: o.employee_id, amt: Number(o.total || 0), pre, code: o.code || '' }, null)) : null;   // daily target not known here: no bonus / cut (the Commission page has it)
-    let x = m && m.total && ML_CHART ? MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre) : null;   // extra ML by price
+    let x = m && m.total && ML_CHART ? MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre, o.biz_date || '') : null;   // extra ML by price
     // Campaign orders (Type = Campaign on Order Allocation): the campaign price is the set price → no extra ML counted.
     if (x && orderTagType(o.tags) === 'campaign') x = Object.assign({}, x, { extra: 0, value: 0, campaign: true });
     return { m, r, ex, x };
@@ -3087,7 +3087,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const o = allOrders[i]; if (!o) return;
     const ML_CHART = mlDay(o);      // this order's day + salesman (📅 special days)
     const { m, r, ex, x } = mlInfo(o);
-    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status);
+    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status) && !(MLSLAB.minFrom && String(o.biz_date || '').slice(0, 10) >= MLSLAB.minFrom());   // 💳 no prepaid add-back from the offer_min_from day (24 Nov 2026)
     const line = (n, t) => `<div style="display:flex; gap:10px; padding:7px 0; border-bottom:1px solid #f1f3f6; font-size:13.5px; line-height:1.5;"><b style="flex:none; width:22px; height:22px; border-radius:50%; background:#6d28d9; color:#fff; font-size:11.5px; display:flex; align-items:center; justify-content:center; margin-top:1px;">${n}</b><div>${t}</div></div>`;
     let h = `<div style="font-size:13px; color:var(--muted); margin-bottom:8px;">${esEsc(o.order_name)} · ${esEsc(o.salesman || '—')} · ${fmtMoney(amt, 'INR')} · ${esEsc(o.financial_status || '—')}${o.code ? ' · code ' + esEsc(o.code) : ' · <b style="color:#b91c1c;">no code</b>'}</div>`;
     let n = 1;
@@ -3177,7 +3177,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 
     const rowHtml = (o) => `
         <tr>
-          <td style="font-weight:600;"><a href="#" onclick="openDetail(${o._i}); return false;">${o.order_name}</a>${/^#?WM-\d+/i.test(String(o.order_name || '')) ? ` <button type="button" class="wm-upd" onclick="wmUpdate('${String(o.order_name).replace(/^#/, '').replace(/[^A-Za-z0-9-]/g, '')}')" title="Remove or add perfumes in this manual order (until a tracking ID is given)">✏️ Update</button>` : ''}${o.manual_order_id ? ` <button class="danger-link" title="Delete this manual order" aria-label="Delete order" style="background:none;border:1px solid #f3c9c9;border-radius:6px;cursor:pointer;color:var(--bad-fg);font-size:12px;padding:4px 8px;margin-left:6px;line-height:1;" onclick="deleteManual(${o.manual_order_id}, '${o.batch || ''}')">✕</button>` : ''}</td>
+          <td style="font-weight:600;"><a href="#" onclick="openDetail(${o._i}); return false;"${o.channel === 'TM Store' && o.mp_no ? ` title="Website order ${esEsc(o.mp_no)} · the same order is ${esEsc(o.order_name)} in the HRMS"` : ''}>${o.channel === 'TM Store' && o.mp_no ? esEsc(o.mp_no) : o.order_name}</a>${o.channel === 'TM Store' && o.mp_no ? `<div style="font-size:11px; font-weight:500; color:var(--muted);">${esEsc(o.order_name)}</div>` : ''}${/^#?WM-\d+/i.test(String(o.order_name || '')) ? ` <button type="button" class="wm-upd" onclick="wmUpdate('${String(o.order_name).replace(/^#/, '').replace(/[^A-Za-z0-9-]/g, '')}')" title="Remove or add perfumes in this manual order (until a tracking ID is given)">✏️ Update</button>` : ''}${o.manual_order_id ? ` <button class="danger-link" title="Delete this manual order" aria-label="Delete order" style="background:none;border:1px solid #f3c9c9;border-radius:6px;cursor:pointer;color:var(--bad-fg);font-size:12px;padding:4px 8px;margin-left:6px;line-height:1;" onclick="deleteManual(${o.manual_order_id}, '${o.batch || ''}')">✕</button>` : ''}</td>
           <td><span style="color:var(--muted);">${o.store}</span></td>
           <td>${o.salesman || '—'}${(o.house_tags || []).length > 1 ? '<div style="font-size:11px; color:#c81e1e;" title="This order has more than one house tag, so it is counted under its store\'s house">⚠ 2 house tags</div>' : ''}</td>
           <td>${ocCell(o)}</td>
@@ -4442,7 +4442,17 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const cur = esRows().find(x => x.id === id && x.b === b);
     try {
       // The typed amount belongs to that panel only (TM Perfume House, TM4U …); the person's other panels keep their own targets.
-      await api.post('targets.save_daily', { date: teamData.from, employee_id: id, group_key: PANEL_GK[b], amount });
+      // 🌐 owner, 1 Dec 2026: "Failed to fetch" when a target was set by hand - the target WAS saved, only the answer was lost on the way (a busy server dropped the connection).
+      // Saving the same target twice is harmless, so a lost answer is tried again once; if it is lost again the sheet is read again and shows what the server has.
+      const body = { date: teamData.from, employee_id: id, group_key: PANEL_GK[b], amount };
+      const lost = (x) => x instanceof TypeError || /failed to fetch|networkerror|load failed|network request failed/i.test(String((x && x.message) || ''));
+      try { await api.post('targets.save_daily', body); }
+      catch (e1) {
+        if (!lost(e1)) throw e1;
+        await new Promise((r) => setTimeout(r, 1200));
+        try { await api.post('targets.save_daily', body); }
+        catch (e2) { if (!lost(e2)) throw e2; esEditTg = ''; esReload(); alert('The connection dropped while saving (the server is busy). The sheet is read again now: check that the target shows ' + (amount === null ? 'automatic' : '₹' + Number(amount).toLocaleString('en-IN')) + '.'); return; }
+      }
       esEditTg = '';
       if (amount !== null) rw.panels[b] = Object.assign({}, rw.panels[b] || {}, { target: amount, src: 'manual', how: 'Set by hand for this day', shared: false });
       esReload();      // the automatic value (when "back to automatic") comes with the fresh data

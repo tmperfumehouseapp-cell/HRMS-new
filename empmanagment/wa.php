@@ -637,11 +637,22 @@ function wa_is_manager(PDO $pdo, array $auth): bool { return wa_can_takeover($pd
 function wa_can_chat(PDO $pdo, array $auth, array $contact): bool
 {
     if (wa_is_admin($pdo, $auth)) return true;
-    $e = (int)($auth['employee_id'] ?? 0); if ($e > 0 && (int)$contact['assigned_emp'] === $e) return true;
+    $e = (int)($auth['employee_id'] ?? 0); if ($e > 0 && (int)$contact['assigned_emp'] === $e) { if (wa_cx_hidden($pdo, $contact)) return wa_cx_owner($pdo, $auth, $contact); return true; }   // 🎫 an open complaint: the salesperson who holds the chat cannot open or write it until Customer Care solves it
     if (wa_fb_writer($pdo, $auth, $contact)) return true;   // 💬 the Feedback team writes to a customer inside the feedback flow (the chat stays with its holder)
     return wa_cx_owner($pdo, $auth, $contact);   // 🎫 the complaint team member who owns this customer's open ticket uses the same chat box (voice notes, photos, "/", pre-made messages)
 }
 /** May READ this chat (the 👥 Team list): its holder, an admin, or anyone allowed to take over. Sending still needs wa_can_chat. */
+/** 🎫 owner, 1 Dec 2026: "a complaint chat must not be in the salesperson's chats - only the admin panel / Customer Care; when Customer Care solves it, it comes back to the
+ *  salesperson by itself". While the chat has an open ticket (cx_id) it is hidden from its holder's lists and the holder cannot open or write it; the chat stays HIS
+ *  (assigned_emp is not touched), so when the ticket is solved (cx_unlink_chat sets cx_id = 0) it is back in his list at once. Switch: wa_cx_hide_sales = 0. */
+function wa_cx_hidden(PDO $pdo, array $c): bool { return (int)($c['cx_id'] ?? 0) > 0 && (string)setting_get($pdo, 'wa_cx_hide_sales', '1') !== '0'; }
+/** The SQL condition that leaves complaint chats out of a salesperson's list (his own tickets as Customer Care stay in). '' = nothing to add. */
+function wa_cx_hide_sql(PDO $pdo, int $emp, string $alias = 'c'): string
+{
+    if ((string)setting_get($pdo, 'wa_cx_hide_sales', '1') === '0') return '';
+    $own = []; if ($emp > 0) { try { $q = $pdo->prepare("SELECT id FROM cx_cases WHERE owner_emp = ? AND status IN ('open', 'reopened')"); $q->execute([$emp]); $own = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { } }
+    return '(' . $alias . '.cx_id IS NULL OR ' . $alias . '.cx_id = 0' . ($own ? ' OR ' . $alias . '.cx_id IN (' . implode(',', $own) . ')' : '') . ')';
+}
 function wa_can_watch(PDO $pdo, array $auth, array $contact): bool { return wa_can_chat($pdo, $auth, $contact) || wa_can_takeover($pdo, $auth) || wa_can_assign($pdo, $auth); }
 /** 🙋 A chat in the Requests list may be OPENED (read only) by any salesperson before taking it: 'req' = nobody has it yet, 'grab' = its person has not
  *  answered the customer for the late-reply minutes. '' = not a Requests chat. Sending still needs the chat (Take over). */
@@ -960,6 +971,16 @@ function wa_notice_add(PDO $pdo, int $to, int $by, string $phone, string $cname,
     try { $pdo->prepare("INSERT INTO wa_notices (to_emp, by_emp, phone, cname, kind, at, seen) VALUES (?, ?, ?, ?, ?, ?, 0)")->execute([$to, $by, $phone, mb_substr($cname, 0, 120), $kind, date('Y-m-d H:i:s')]); } catch (Throwable $e) { }
 }
 /** 🏪 OPEN MARKET track record (owner, 21 Nov): who was offered a chat, who took it and after how long, who dropped it. kind: offered | taken | dropped | released. */
+/** 🟠 owner, 1 Dec 2026: "a query that is in OPEN (its holder did not answer, a hot customer waits, the bot handed it back) may be picked up by a salesperson even in Auto assign mode".
+ *  true = the chat was put in OPEN in the last 24 hours (wa_mkt 'offered' for nobody, or the orange / red open-market mark) and nobody has taken it since. */
+function wa_is_open_chat(PDO $pdo, string $phone): bool
+{
+    try {
+        $q = $pdo->prepare("SELECT MAX(at) FROM wa_mkt WHERE phone = ? AND kind = 'offered' AND at >= ?"); $q->execute([$phone, date('Y-m-d H:i:s', time() - 86400)]); $off = (string)$q->fetchColumn();
+        if ($off === '') { $t = $pdo->prepare("SELECT 1 FROM wa_ctags WHERE phone = ? AND tag IN ('orange', 'red') LIMIT 1"); $t->execute([$phone]); return (bool)$t->fetchColumn(); }
+        $k = $pdo->prepare("SELECT 1 FROM wa_mkt WHERE phone = ? AND kind = 'taken' AND at > ? LIMIT 1"); $k->execute([$phone, $off]); return !$k->fetchColumn();
+    } catch (Throwable $e) { return false; }
+}
 function wa_mkt_note(PDO $pdo, string $phone, int $emp, string $kind, int $waitS = -1, string $note = ''): void
 {
     static $ok = null; if ($ok === null) { $ok = true; try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_mkt (id INT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(12) NOT NULL, emp_id INT NOT NULL DEFAULT 0, kind VARCHAR(10) NOT NULL, at DATETIME NOT NULL, wait_s INT NOT NULL DEFAULT -1, note VARCHAR(80) NOT NULL DEFAULT '', KEY k_emp (emp_id, at), KEY k_ph (phone, id), KEY k_kind (kind, at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) { $ok = false; } }
@@ -1335,6 +1356,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             elseif ($scope === 'history') { $w[] = "c.status = 'closed'"; $w[] = "(c.last_in_at < ? OR c.optout = 1 OR EXISTS (SELECT 1 FROM wa_ctags gd WHERE gd.phone = c.phone AND gd.tag = 'declined'))"; $p[] = date('Y-m-d H:i:s', time() - 86400); }   // 🕘 History: closed + the customer's last message is over 24 hours old (only a template can go now)
             elseif ($scope === 'emp') { $ee = (int)($_GET['emp'] ?? 0); if (!empty($_GET['tag'])) { $w[] = '(c.assigned_emp = ? OR c.phone IN (SELECT l.phone FROM wa_assign_log l WHERE l.to_emp = ?))'; $p[] = $ee; $p[] = $ee; } else { $w[] = 'c.assigned_emp = ?'; $p[] = $ee; $w[] = "c.status = 'open'"; } }   // 🏷 tag=1: every chat this person ever had, wherever it is now
             else $w[] = "c.status = 'open'";
+            if (!$adm && ($__cxh = wa_cx_hide_sql($pdo, $emp)) !== '') $w[] = $__cxh;   // 🎫 a chat with an open complaint is not in the salesperson's list (only admin / Customer Care); solved = back
             if ($adm && $scope !== 'mine') $w[] = 'c.last_in_at IS NOT NULL';   // people a campaign reached but who never wrote are in Contacts, not in Chats
             if (!$numFeed && $rescueFeed === null && $scope !== 'closed' && $scope !== 'history' && trim((string)($_GET['q'] ?? '')) === '') { $w[] = 'COALESCE(c.last_in_at, c.last_out_at) >= ?'; $p[] = date('Y-m-d H:i:s', time() - 90 * 86400); }   // the list sorts only the last 90 days (it sorted every open contact ever); search still finds anyone
             $src = (string)($_GET['src'] ?? '');   // Stage B: feed filter — query | community | campaign | assigned
@@ -1650,6 +1672,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 $me = (int)($auth['employee_id'] ?? 0);
                 if ($me <= 0 || $emp !== $me) json_response(['error' => 'Only an admin can assign a chat to someone else. Use Transfer for your own chats.'], 403);
                 if ((int)$c0['assigned_emp'] > 0) json_response(['error' => 'This chat is already with ' . (employee_names_by_id($pdo)[(int)$c0['assigned_emp']] ?? 'someone') . '.'], 409);
+                if (wa_query_mode($pdo) === 'aa' && (string)setting_get($pdo, 'wq_aa_req_take', '0') !== '1' && !wa_is_open_chat($pdo, $key)) json_response(['error' => '🔒 Auto assign is on: the system gives the queries one by one. Taking a chat yourself (Take it) is closed for salespeople (owner\'s rule). Wait for your next query.'], 409);   // owner, 1 Dec 2026: the same rule as Requests
                 if (function_exists('wag_bot_block_msg') && ($__bm = wag_bot_block_msg($pdo, $c0)) !== '') json_response(['error' => $__bm, 'bot_lock' => 1], 423);
                 if (function_exists('wag_mkt_gate_msg') && ($__gm = wag_mkt_gate_msg($pdo, $me, $c0)) !== '') json_response(['error' => $__gm, 'gate' => 1], 423);
                 wa_assign_to($pdo, $key, $me, $me, 'take'); json_response(['ok' => true]);
