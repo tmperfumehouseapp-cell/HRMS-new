@@ -17,7 +17,7 @@
   function css() {
     if (document.getElementById('dwCss')) return;
     const s = document.createElement('style'); s.id = 'dwCss';
-    s.textContent = '.dw{margin-bottom:14px}.dw-h{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}.dw-h h2{margin:0}'
+    s.textContent = '.dw{margin-bottom:14px}.dw-sub{font-size:12px;opacity:.75;margin-top:2px;line-height:1.4}.dw-h{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;justify-content:space-between}.dw-h h2{margin:0}'
       + '.dw-sum{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;font-weight:700}.dw-sum span{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:rgba(127,127,127,.12)}'
       + '.dw-dot{width:10px;height:10px;border-radius:3px;flex:none}'
       + '.dw-g{font-size:12px;font-weight:800;margin:10px 0 5px}.dw-g small{font-weight:600;opacity:.7}'
@@ -29,7 +29,7 @@
       + '.dw-c.on{outline:3px solid #2563eb;outline-offset:1px}.dw-c:focus-visible{outline:3px solid #2563eb;outline-offset:1px}'
       + '.dw-r2{background:#7f1d1d;color:#fff}.dw-r1{background:#dc2626;color:#fff}.dw-y{background:#fbbf24;color:#3b2a00}.dw-g1{background:#4ade80;color:#052e16}.dw-g2{background:#15803d;color:#fff}'
       + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
-      + '.dw-d{margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(127,127,127,.1);font-size:13px;line-height:1.5}.dw-d b{font-weight:800}.dw-d table{border-collapse:collapse;margin-top:4px}.dw-d td{padding:1px 14px 1px 0;font-variant-numeric:tabular-nums}'
+      + '.dw-d{margin-top:8px;padding:9px 11px;border-radius:10px;background:rgba(127,127,127,.1);font-size:13px;line-height:1.5}.dw-d b{font-weight:800}.dw-tb{display:grid;grid-template-columns:auto auto 1fr;gap:2px 14px;margin:5px 0;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0}.dw-th{font-weight:800}'
       + '.dw-t{font:inherit;font-size:12px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:3px 10px;cursor:pointer}';
     document.head.appendChild(s);
   }
@@ -50,7 +50,7 @@
 
   function chip(o) {
     const main = o.ratio != null ? o.ratio + '%' : (o.why === 'off' ? 'off' : o.why === 'new' ? 'new' : '–');
-    const sub = o.why === 'off' ? '' : short(o.sales) + (o.expNow > 0 ? ' / ' + short(o.expNow) : '');
+    const sub = o.why === 'off' ? '' : short(o.sales) + (o.expNow > 0 ? '/' + short(o.expNow).slice(1) : '');      // today's ₹ / the ₹ he normally has by now
     const say = o.ratio != null ? o.ratio + '% of his average for this time' : (o.why === 'off' ? 'not working today' : o.why === 'new' ? 'no average yet' : 'too early to judge');
     return '<button type="button" class="dw-c dw-' + o.lv + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + esc(nick(o.e.name)) + '</b><i>' + main + '</i><small>' + (sub || '&nbsp;') + '</small></button>';
@@ -62,19 +62,20 @@
     if (o.why === 'off') return head + '<div>Not working today.</div>';
     if (!a || o.why === 'new') return head + '<div>No average yet (fewer than 5 worked days in the last 30). Today: ' + inr(o.sales) + ' · ' + (Number(e.orders) || 0) + ' orders.</div>';
     const cv = e.conv != null ? e.conv + '%' : '—', verdict = o.ratio != null ? '<b>' + o.ratio + '%</b> of his own average for this time of the day' : 'Too early to judge (he normally has under one order by now)';
-    return head + '<div>' + verdict + '</div><table>'
-      + '<tr><td></td><td><b>Today</b></td><td><b>His average</b></td></tr>'
-      + '<tr><td>Sales by now</td><td>' + inr(o.sales) + '</td><td>' + inr(o.expNow) + ' <span style="opacity:.7">(full day ' + inr(a.sales) + ')</span></td></tr>'
-      + '<tr><td>Orders</td><td>' + (Number(e.orders) || 0) + '</td><td>' + a.orders + ' a day</td></tr>'
-      + '<tr><td>Query orders ÷ queries</td><td>' + (Number(e.qo) || 0) + ' / ' + (Number(e.queries) || 0) + ' = ' + cv + '</td><td>' + (a.conv != null ? a.conv + '%' : '—') + '</td></tr>'
-      + '<tr><td>₹ per order</td><td>' + (Number(e.orders) > 0 ? inr(o.sales / Number(e.orders)) : '—') + '</td><td>' + (a.ticket ? inr(a.ticket) : '—') + '</td></tr></table>'
+    const row = (l, x, y, hd) => '<div' + (hd ? ' class="dw-th"' : '') + '>' + l + '</div><div' + (hd ? ' class="dw-th"' : '') + '>' + x + '</div><div' + (hd ? ' class="dw-th"' : '') + '>' + y + '</div>';
+    return head + '<div>' + verdict + '</div><div class="dw-tb">'
+      + row('', 'Today', 'His average', true)
+      + row('Sales by now', inr(o.sales), inr(o.expNow) + ' <span style="opacity:.7">(day ' + inr(a.sales) + ')</span>')
+      + row('Orders', (Number(e.orders) || 0), a.orders + ' a day')
+      + row('Query orders ÷ queries', (Number(e.qo) || 0) + ' / ' + (Number(e.queries) || 0) + ' = ' + cv, a.conv != null ? a.conv + '%' : '—')
+      + row('₹ per order', Number(e.orders) > 0 ? inr(o.sales / Number(e.orders)) : '—', a.ticket ? inr(a.ticket) : '—') + '</div>'
       + '<div style="opacity:.7">Average = his ' + a.days + ' worked days between ' + esc(A.window[0]) + ' and ' + esc(A.window[1]) + '.' + (e.arrive ? ' Came in at ' + esc(e.arrive) + ', so the pace is counted from then.' : '') + '</div>';
   }
 
   function draw() {
     const box = document.getElementById(BOX); if (!box || !T) return;
     css();
-    if (!A) { box.innerHTML = '<div class="card dw"><div class="card-head"><div><h2>🚦 Today vs own average</h2><div class="sub">Loading the averages…</div></div></div></div>'; return; }
+    if (!A) { box.innerHTML = '<div class="card dw"><div class="card-head"><div><h2>🚦 Today vs own average</h2><div class="dw-sub">Loading the averages…</div></div></div></div>'; return; }
     const exp = Number(A.exp) || 0, order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
     const list = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map((e) => judge(e, exp)).filter((o) => o.a || o.sales > 0);      // sales executives only (a head or a helper has no selling average)
     const sortFn = (x, y) => (order[x.lv] - order[y.lv]) || ((x.ratio == null ? 1e9 : x.ratio) - (y.ratio == null ? 1e9 : y.ratio)) || String(x.e.name).localeCompare(String(y.e.name));
@@ -84,7 +85,7 @@
     const open = OPEN ? list.find((o) => Number(o.e.id) === OPEN) : null;
     const isToday = T.day === T.today;
     box.innerHTML = '<div class="card dw"><div class="card-head dw-h"><div><h2>🚦 Today vs own average</h2>'
-      + '<div class="sub">' + (isToday ? 'Sales so far ÷ what each person normally has by this time (' + exp + '% of a day is normally done by now).' : 'The whole day of ' + esc(T.day) + ' ÷ each person\'s average day.') + ' Average = the last 30 sales days. Tap a name for the numbers.</div></div>'
+      + '<div class="dw-sub">' + (isToday ? 'Sales so far ÷ what each person normally has by this time (' + exp + '% of a day is normally done by now).' : 'The whole day of ' + esc(T.day) + ' ÷ each person\'s average day.') + ' Average = the last 30 sales days. Tap a name for the numbers.</div></div>'
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button></div>'
       + '<div class="dw-sum">' + sum + '</div>'
       + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· the lowest ' + watch.length + ' of the last 30 days · worst today first</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')

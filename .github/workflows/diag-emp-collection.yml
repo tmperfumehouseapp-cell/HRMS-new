@@ -46,7 +46,7 @@ jobs:
           $cp = json_decode((string)setting_get($pdo, 'waa_cp', ''), true); $rows = (is_array($cp) && ($cp['day'] ?? '') === $today) ? (array)$cp['rows'] : [];
           $exp = null; $f = sys_get_temp_dir() . '/hrms_coach_curve_' . $today . '.json'; $c = @json_decode((string)@file_get_contents($f), true);
           if (is_array($c) && count($c) === 97) { $min = (time() - strtotime($today . ' ' . $st . ':00')) / 60; $i = (int)floor($min / 15); $fr = ($min - $i * 15) / 15; $exp = $min <= 0 ? 0 : ($min >= 1440 ? 100 : round(($c[$i] + (($c[$i + 1] ?? 1) - $c[$i]) * $fr) * 100, 1)); }
-          echo "DWJSON " . json_encode(['today' => $today, 'start' => $st, 'now' => date('Y-m-d H:i'), 'exp' => $exp, 'window' => [$from, $to], 'days' => $read, 'people' => $people, 'names' => $names, 'live_at' => is_array($cp) ? date('H:i', (int)($cp['at'] ?? 0)) : null, 'live' => $rows], JSON_UNESCAPED_UNICODE) . "\n";
+          echo "DWJSON " . json_encode(['today' => $today, 'start' => $st, 'now' => date('Y-m-d H:i'), 'exp' => $exp, 'window' => [$from, $to], 'days' => $read, 'people' => $people, 'names' => $names, 'curve' => (is_array($c) && count($c) === 97) ? $c : null, 'live_at' => is_array($cp) ? date('H:i', (int)($cp['at'] ?? 0)) : null, 'live' => $rows], JSON_UNESCAPED_UNICODE) . "\n";
           PHP
           php /tmp/dw_run_preview.php "$P"; rm -f /tmp/dw_run_preview.php /tmp/dw_lib_preview.php
           REMOTE
