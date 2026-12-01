@@ -1,0 +1,52 @@
+<?php
+// 🚦 Down watch (empmanagment/down_watch.php): each person's average worked day from the saved Live day rows, the lowest-N watch list, who may open it. Small stand-ins for api.php.
+class JrOut extends Exception { public $data; public $http; function __construct($d, $c) { parent::__construct('jr'); $this->data = $d; $this->http = $c; } }
+function json_response($d, int $c = 200): void { throw new JrOut($d, $c); }
+function require_auth(): array { return $GLOBALS['AUTH']; }
+function setting_get($pdo, $k, $d = null) { return $GLOBALS['SET'][$k] ?? $d; }
+function setting_set($pdo, $k, $v): void { $GLOBALS['SET'][$k] = $v; $GLOBALS['SAVED'][] = $k; }
+function biz_today($pdo): string { return '2026-12-01'; }
+function qb_ok($pdo, array $auth): bool { return ($auth['role'] ?? '') === 'Admin'; }
+function coach_expected($pdo, string $day, int $now): float { return 0.4; }
+function rating_emps($pdo): array { return [1 => 1, 2 => 1, 3 => 1, 4 => 1, 5 => 1, 7 => 1]; }      // 6 has left the team
+function cp_day_rows($pdo, $day) { $GLOBALS['BUILT'][] = $day; return [9 => ['off' => 0, 'n' => 10, 's' => 30000, 'q' => 40, 'qo' => 10]]; }      // 9 is not in the sales team
+$pdo = new PDO("sqlite::memory:"); $n = 0; $bad = 0; function ok($c, $m) { global $n, $bad; $n++; if (!$c) { $bad++; echo "FAIL: $m\n"; } }
+function call($act, $auth, $get = []) { global $pdo; $GLOBALS['AUTH'] = $auth; $_GET = $get; $action = $act;
+    try { require __DIR__ . '/../empmanagment/down_watch.php'; } catch (JrOut $o) { return [$o->http, json_decode(json_encode($o->data), true)]; } return [0, null]; }
+$ADMIN = ['role' => 'Admin'];
+// 12 saved closed days (19–30 Nov). 1 = strong, 2 = weak, 3 = middle, 4 = off on half the days, 5 = a new joiner (3 days), 6 = left, 7 = a head with almost no orders
+$SET = [];
+for ($i = 19; $i <= 30; $i++) {
+    $rows = [1 => ['off' => 0, 'n' => 20, 's' => 52000, 'q' => 60, 'qo' => 18], 2 => ['off' => 0, 'n' => 4, 's' => 8000, 'q' => 40, 'qo' => 4], 3 => ['off' => 0, 'n' => 8, 's' => 19200, 'q' => 40, 'qo' => 8],
+        4 => ['off' => $i % 2, 'n' => $i % 2 ? 0 : 6, 's' => $i % 2 ? 0 : 15000, 'q' => $i % 2 ? 0 : 30, 'qo' => $i % 2 ? 0 : 6], 6 => ['off' => 0, 'n' => 1, 's' => 2000, 'q' => 20, 'qo' => 1], 7 => ['off' => 0, 'n' => 0, 's' => 0, 'q' => 2, 'qo' => 0]];
+    if ($i >= 28) $rows[5] = ['off' => 0, 'n' => 5, 's' => 12000, 'q' => 25, 'qo' => 5];
+    $SET['cp_d_2026-11-' . $i] = json_encode(['at' => time() - 100, 'rows' => $rows]);
+}
+$GLOBALS['SET'] = $SET; $GLOBALS['BUILT'] = []; $GLOBALS['SAVED'] = [];
+
+[$c] = call('dw.board', ['role' => 'Employee']); ok($c === 403, 'a salesperson cannot open it');
+[$c, $b] = call('dw.board', $ADMIN);
+ok($c === 200 && $b['day'] === '2026-12-01' && $b['exp'] == 40.0, 'today: the pace of the day comes back in %');
+ok($b['window'] === ['2026-11-01', '2026-11-30'], 'the average looks at the 30 days before the day');
+$P = $b['people'];
+ok($P['1']['days'] === 12 && $P['1']['sales'] === 52000 && $P['1']['orders'] == 20 && $P['1']['conv'] == 30.0 && $P['1']['ticket'] === 2600, 'average worked day of the strong person');
+ok($P['4']['days'] === 6 && $P['4']['sales'] === 15000, 'days off are not counted in the average');
+ok(!isset($P['6']), 'a person who left is not shown');
+ok($P['5']['days'] === 3 && $P['5']['watch'] === 0, 'a new joiner (under 10 worked days) is not on the watch list');
+ok($P['7']['watch'] === 0, 'a head with no orders is not on the watch list');
+ok($P['2']['watch'] === 1 && $P['3']['watch'] === 2 && $P['1']['watch'] === 3, 'the lowest person is number 1 on the watch list');
+ok(count($GLOBALS['BUILT']) === 3 && $b['days'] === 15, 'at most 3 missing days are worked out in one call; the saved ones are simply read');
+ok(count(array_filter($GLOBALS['SAVED'], function ($k) { return strpos($k, 'cp_d_') === 0; })) === 3, 'a worked-out day is saved like the Team board saves it');
+ok(!in_array('2026-12-01', $GLOBALS['BUILT'], true), 'today is never part of the average');
+
+// the list keeps only the lowest N
+$pp = []; for ($e = 1; $e <= 30; $e++) $pp[$e] = ['days' => 20, 'sales' => 10000 + $e * 1000, 'orders' => 4 + $e / 10, 'conv' => 15 + $e / 2, 'ticket' => 2300 + $e, 'watch' => 0];
+$w = dw_watch($pp); $on = array_filter($w, function ($p) { return $p['watch'] > 0; });
+ok(count($on) === 20 && $w[1]['watch'] === 1 && $w[20]['watch'] === 20 && $w[21]['watch'] === 0, '20 people on the list, ordered from the lowest');
+
+// a closed day: everything is compared with the whole day
+$GLOBALS['SET'] = $SET;
+[$c, $b] = call('dw.board', $ADMIN, ['date' => '2026-11-30']); ok($c === 200 && $b['exp'] == 100.0 && $b['window'][1] === '2026-11-29' && $b['people']['1']['days'] === 11, 'a past day: exp 100 and its own 30 days before');
+[$c, $b] = call('dw.board', $ADMIN, ['date' => '2027-01-01']); ok($b['day'] === '2026-12-01', 'a future date falls back to today');
+[$c] = call('dw.nothing', $ADMIN); ok($c === 404, 'unknown action');
+echo ($bad ? "$bad of $n FAILED\n" : "all $n passed\n"); exit($bad ? 1 : 0);
