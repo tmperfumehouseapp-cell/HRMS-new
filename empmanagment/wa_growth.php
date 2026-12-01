@@ -1867,15 +1867,17 @@ function wag_fb_resolve(PDO $pdo): array
     try {
         $once = (string)setting_get($pdo, 'wag_fbclean1', '') !== '1';   // once: what sits open now (last 2 days) is resolved at once (owner: "they are in Requests now — resolve them quickly"); done when a round got through all of them
         $q = $pdo->prepare("SELECT m.id, m.phone, m.ts, m.body, m.mtype FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone AND c.status = 'open' AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint')
-            WHERE m.dir = 'in' AND m.ts >= ? AND (m.mtype IN ('button', 'interactive') OR (m.mtype = 'text' AND CHAR_LENGTH(m.body) <= 40)) AND m.id = (SELECT MAX(x.id) FROM wa_messages x WHERE x.phone = m.phone AND x.dir = 'in') ORDER BY m.id LIMIT 3000");
-        $q->execute([date('Y-m-d H:i:s', time() - ($once ? 2 * 86400 : 900))]); $rows = $q->fetchAll(PDO::FETCH_ASSOC); if (!$rows) { if ($once) setting_set($pdo, 'wag_fbclean1', '1'); return $o; } $all = true;
+            WHERE m.dir = 'in' AND m.ts >= ? AND m.id > ? AND (m.mtype IN ('button', 'interactive') OR (m.mtype = 'text' AND CHAR_LENGTH(m.body) <= 40)) AND m.id = (SELECT MAX(x.id) FROM wa_messages x WHERE x.phone = m.phone AND x.dir = 'in') ORDER BY m.id LIMIT 3000");
+        // the one-time clean-up goes on from where the last round stopped (it started from the beginning every minute and never reached the evening's chats)
+        $cur = $once ? (int)setting_get($pdo, 'wag_fbclean_id', '0') : 0;
+        $q->execute([date('Y-m-d H:i:s', time() - ($once ? 2 * 86400 : 900)), $cur]); $rows = $q->fetchAll(PDO::FETCH_ASSOC); if (!$rows) { if ($once) setting_set($pdo, 'wag_fbclean1', '1'); return $o; } $all = true;
         $prev = $pdo->prepare("SELECT who, emp_id, body FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1");
         $later = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND id > ? AND dir = 'out' AND (who IN ('emp', 'phone') OR emp_id > 0) LIMIT 1");
         $offQ = $pdo->prepare("SELECT MAX(at) FROM wa_offer WHERE phone = ? AND ok = 1 AND mode = 'live' AND at >= ?");
         $cl = $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ? AND status = 'open'");
         $neg = '/(bad|worst|poor|kharab|ghatiya|bekar|bekaar|bakwas|not good|could be better)/iu'; $t0 = microtime(true);
         foreach ($rows as $m) {
-            if (microtime(true) - $t0 > 20) { $all = false; break; } $k = (string)$m['phone']; $body = (string)$m['body'];
+            if (microtime(true) - $t0 > 20) { $all = false; break; } if ($once) $cur = (int)$m['id']; $k = (string)$m['phone']; $body = (string)$m['body'];
             $prev->execute([$k, (int)$m['id']]); $pv = $prev->fetch(PDO::FETCH_ASSOC); if (!$pv) continue;   // he wrote first: not an answer to us
             if (in_array((string)$pv['who'], ['emp', 'phone'], true) || (int)$pv['emp_id'] > 0) continue;   // he answers a PERSON of ours: a live talk
             if (!wag_fb_closer($body, (string)$m['mtype'], (string)$pv['body'])) continue;
@@ -1898,7 +1900,7 @@ function wag_fb_resolve(PDO $pdo): array
             $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; wag_fb_q_drop($pdo, $k, (string)$m['ts']); $o[$once ? 'cleaned' : 'closed']++;
             if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the customer only gave an opinion / a no (“' . mb_substr($body, 0, 30) . '”)' . ($once ? '' : ' and did not answer the offer within a minute') . '. It opens again when he writes.'); } catch (Throwable $e) { } }
         }
-        if ($once && $all && count($rows) < 3000) setting_set($pdo, 'wag_fbclean1', '1');
+        if ($once) { setting_set($pdo, 'wag_fbclean_id', (string)$cur); if ($all && count($rows) < 3000) setting_set($pdo, 'wag_fbclean1', '1'); }
     } catch (Throwable $e) { error_log('wag_fb_resolve: ' . $e->getMessage()); }
     return $o;
 }
