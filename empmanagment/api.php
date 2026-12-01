@@ -23478,7 +23478,7 @@ switch ($action) {
             if (function_exists('wab_live_spend')) {
                 if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
                 [$__sa, $__sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
-                $S['team']['wa_spend'] = hrms_memo('wab_live2_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $__sa, $__sb) { return wab_live_spend($pdo, $__sa, $__sb); }); } }
+                $S['team']['wa_spend'] = hrms_memo('wab_live3_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $__sa, $__sb) { return wab_live_spend($pdo, $__sa, $__sb); }); } }
         catch (Throwable $e) { error_log('ct.tower spend: ' . $e->getMessage()); }
         json_response(['day' => $day, 'today' => $today, 'now' => $S['now'], 'team' => $S['team'], 'emps' => $emps, 'alerts' => $alerts, 'cfg' => $S['cfg'], 'theme' => ct_theme($pdo),
             'leaders' => ct_leaders($pdo, $S, $day), 'can_settings' => convo_is_admin($auth), 'names' => array_map(fn($e) => ['id' => $e['id'], 'name' => $e['name']], $emps)]);

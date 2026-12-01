@@ -152,36 +152,58 @@ function wab_meta_window(PDO $pdo, string $a, string $b): ?array
     return $o;
 }
 /**
- * 💸 Live page (owner, 1 Dec 2026): what WhatsApp cost in a sales-day window [$a, $b).
- *   camp = Module A (campaign messages + their rescue utility) from our own records: delivered / read and not marked free (Meta bills a template when it is DELIVERED);
- *          wait = sent, not delivered yet (paid only if it is delivered later); fail = failed (not paid).
- *   meta = Meta's own cost of ALL messages of every account in the same window (exact, may lag up to an hour).
- *   The campaign rupees use Meta's own price of that window when Meta gives one, else the HRMS rates. The page adds 18% GST.
+ * 💸 Live page (owner, 1–2 Dec 2026): what WhatsApp cost in a sales-day window [$a, $b), EVERY module apart:
+ *   A = campaigns · Chats = templates salespeople send (mostly Chats → Select chats bulk) · B = re-send utility · C · After-Order · 30-Day Lineup · Cold funnel · Follow-ups · Recover (other) · Order updates · Other.
+ *   paid = delivered / read and not marked free (Meta bills a template when it is DELIVERED) · wait = not delivered yet (paid only if delivered later) · fail = failed (not paid).
+ *   The module of a message = the module log that holds its message id (B, C, After-Order, Lineup, Cold), else its sender (campaign → A, emp → Chats, …).
+ *   Category = Meta's own (from the status webhook) when it is there, else the template's category; ₹ at Meta's own price of the window when Meta gives one, else the HRMS rates.
+ *   meta = Meta's own bill of ALL messages of every account in the same window (exact, lags up to an hour). The page adds 18% GST.
  */
 function wab_live_spend(PDO $pdo, string $a, string $b): array
 {
-    $R = wab_rates($pdo); $hasCols = wab_cols($pdo); $meta = null;
+    @set_time_limit(120); $R = wab_rates($pdo); $hasCols = wab_cols($pdo); $meta = null;
     try { $meta = wab_meta_window($pdo, $a, $b); } catch (Throwable $e) { error_log('wab_meta_window: ' . $e->getMessage()); }
     $rm = $meta && $meta['m_v'] > 0 ? $meta['m_c'] / $meta['m_v'] : (float)$R['marketing']; $ru = $meta && $meta['u_v'] > 0 ? $meta['u_c'] / $meta['u_v'] : (float)$R['utility'];
-    $sel = $hasCols ? 'm.bill_cat, m.billable' : "'' AS bill_cat, NULL AS billable"; $rows = [];
-    $recent = strtotime($a) > time() - 3 * 86400; $lim = $recent ? ' AND i.id > (SELECT MAX(id) - 500000 FROM wa_camp_items)' : '';      // today's items are among the newest half million (the same window the Campaigns page reads)
-    try { $q = $pdo->prepare("SELECT m.status, $sel, i.variant AS variant, COUNT(*) AS n FROM wa_camp_items i JOIN wa_messages m ON m.wamid = i.wamid WHERE i.sent_at >= ? AND i.sent_at < ? AND i.wamid <> ''$lim GROUP BY m.status, bill_cat, billable, variant"); $q->execute([$a, $b]); $rows = $q->fetchAll(); }
-    catch (Throwable $e) { error_log('wab_live_spend camp: ' . $e->getMessage()); }
-    try {      // Module A's rescue utility (wa_arsc): a few hundred a day — read by id, so the message table's own index is used
-        $q = $pdo->prepare("SELECT wamid FROM wa_arsc WHERE at >= ? AND at < ? AND ok = 1 AND wamid <> ''"); $q->execute([$a, $b]); $ids = array_values(array_unique(array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN))));
-        foreach (array_chunk($ids, 500) as $ch) { $q = $pdo->prepare("SELECT m.status, $sel, 'U' AS variant, COUNT(*) AS n FROM wa_messages m WHERE m.wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ") GROUP BY m.status, bill_cat, billable"); $q->execute($ch); foreach ($q->fetchAll() as $r) $rows[] = $r; }
-    } catch (Throwable $e) { }
-    $c = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
-    foreach ($rows as $r) {
-        $n = (int)$r['n']; $st = (string)$r['status'];
-        if ($st === 'failed') { $c['fail'] += $n; continue; }
-        if ($r['billable'] !== null && (int)$r['billable'] === 0) continue;
-        $cat = strtolower(trim((string)$r['bill_cat'])); if ($cat === '') $cat = (string)$r['variant'] === 'U' ? 'utility' : 'marketing';
-        $u = in_array($cat, ['utility', 'authentication'], true);
-        if (in_array($st, ['delivered', 'read'], true)) $c[$u ? 'u' : 'm'] += $n; else $c['wait'] += $n;
+    $cat = []; try { foreach ($pdo->query("SELECT id, category FROM wa_templates")->fetchAll(PDO::FETCH_NUM) as $r) $cat[(int)$r[0]] = in_array(strtolower((string)$r[1]), ['utility', 'authentication'], true) ? 'u' : 'm'; } catch (Throwable $e) { }
+    $from = date('Y-m-d H:i:s', strtotime($a) - 1800); $K = [];      // message id → module letter + category letter (only what the sender alone cannot tell)
+    $newest = function (string $tb, int $back) use ($pdo) { try { return max(0, (int)$pdo->query("SELECT MAX(id) FROM $tb")->fetchColumn() - $back); } catch (Throwable $e) { return 0; } };
+    $logs = [['C', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind = 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
+             ['B', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind <> 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
+             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_aft_plan', 600000],
+             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_line_plan', 800000],
+             ['K', "SELECT wamid, tpl_id FROM wa_cold_log WHERE id > ? AND at >= ? AND at < ? AND wamid <> ''", 'wa_cold_log', 400000],
+             ['a', "SELECT wamid, 0 FROM wa_arsc WHERE 0 < ? AND at >= ? AND at < ? AND ok = 1 AND wamid <> ''", '', 0],      // Module A's rescue utility
+             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE id > ? AND sent_at >= ? AND sent_at < ? AND variant = 'U' AND wamid <> ''", 'wa_camp_items', 500000],      // Module A's utility twins
+             ['H', "SELECT wamid, tpl_id FROM wa_bulk_log WHERE 0 < ? AND at >= ? AND at < ? AND wamid <> ''", '', 0]];      // Chats → Select chats (only the utility ones need remembering)
+    $recent = strtotime($a) > time() - 3 * 86400;
+    foreach ($logs as $L) {
+        try { $q = $pdo->prepare($L[1]); $q->execute([$L[2] !== '' && $recent ? $newest($L[2], $L[3]) : 1, $from, $b]);
+            while ($r = $q->fetch(PDO::FETCH_NUM)) { $w = (string)$r[0]; if (isset($K[$w])) continue; $c = in_array($L[0], ['a', 'A'], true) ? 'u' : ($cat[(int)$r[1]] ?? '');
+                if ($L[0] === 'H') { if ($c === 'u') $K[$w] = 'Hu'; continue; } if ($L[0] === 'A' || $L[0] === 'a') { $K[$w] = 'Au'; continue; } $K[$w] = $L[0] . $c; } }
+        catch (Throwable $e) { error_log('wab_live_spend ' . $L[0] . ': ' . $e->getMessage()); }
     }
-    $c['rs'] = round($c['m'] * $rm + $c['u'] * $ru, 2);
-    return ['from' => $a, 'to' => $b, 'camp' => $c, 'rate' => ['m' => round($rm, 4), 'u' => round($ru, 4), 'meta' => $meta !== null], 'meta' => $meta, 'gst' => 18, 'at' => date('H:i')];
+    $byWho = ['campaign' => 'A', 'emp' => 'H', 'bulk' => 'H', 'recover' => 'R', 'followup' => 'U', 'order' => 'O', 'flow' => 'W'];
+    $mods = []; foreach (['A', 'H', 'B', 'C', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
+    $sel = $hasCols ? 'bill_cat, billable' : "'' AS bill_cat, NULL AS billable";
+    // one pass over the day's templates, read row by row (about 150,000 a day: never all held in memory)
+    $buf = null; try { $buf = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY); $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false); } catch (Throwable $e) { $buf = null; }
+    try { $q = $pdo->prepare("SELECT wamid, who, status, $sel FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? AND ts < ?"); $q->execute([$a, $b]);
+        while ($r = $q->fetch(PDO::FETCH_NUM)) {
+            $k = $K[(string)$r[0]] ?? ''; $md = $k !== '' && $k[0] !== 'H' ? ($k[0] === 'a' ? 'A' : $k[0]) : ($byWho[(string)$r[1]] ?? 'X'); if ($k !== '' && $k[0] === 'H') $md = 'H';
+            $st = (string)$r[2]; if ($st === 'failed') { $mods[$md]['fail']++; continue; }
+            if ($r[4] !== null && (int)$r[4] === 0) continue;      // Meta marked it free
+            $c = strtolower(trim((string)$r[3])); $u = $c !== '' ? in_array($c, ['utility', 'authentication'], true) : (strlen($k) > 1 ? $k[1] === 'u' : $md === 'O');
+            if (in_array($st, ['delivered', 'read'], true)) $mods[$md][$u ? 'u' : 'm']++; else $mods[$md]['wait']++;
+        }
+        $q->closeCursor();
+    } catch (Throwable $e) { error_log('wab_live_spend pass: ' . $e->getMessage()); }
+    if ($buf !== null) { try { $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buf); } catch (Throwable $e) { } }
+    $names = ['A' => 'A · Campaign', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '30-Day Lineup', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
+    $out = []; $all = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0, 'rs' => 0.0];
+    foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
+    $all['rs'] = round($all['rs'], 2);
+    return ['from' => $a, 'to' => $b, 'camp' => $mods['A'] + ['rs' => round($mods['A']['m'] * $rm + $mods['A']['u'] * $ru, 2)], 'mods' => $out, 'all' => $all,
+        'rate' => ['m' => round($rm, 4), 'u' => round($ru, 4), 'meta' => $meta !== null], 'meta' => $meta, 'gst' => 18, 'at' => date('H:i')];
 }
 }
 
