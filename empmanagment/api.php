@@ -33725,6 +33725,7 @@ switch ($action) {
         if (!$plan) json_response(['error' => 'That visit is no longer in the plan.'], 404);
         if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0 || (int)($_FILES['photo']['size'] ?? 0) <= 0) json_response(['error' => 'Take a photo at the shop to complete the visit.'], 422);
         if (substr((string)$plan['plan_date'], 0, 10) === date('Y-m-d') && is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, (int)$plan['shop_id']); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_gps_check($pdo, (int)$plan['shop_id'], $_POST['lat'] ?? null, $_POST['lng'] ?? null, $_POST['accuracy_m'] ?? null); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'gps' => true], 422); }   // 🛡 a visit is saved only AT the shop
         $shopId = (int)$plan['shop_id'];
         $sq = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $sq->execute([$shopId]); $shop = $sq->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
@@ -35033,7 +35034,8 @@ switch ($action) {
             $pdo->prepare("UPDATE retail_shops SET lat = ?, lng = ?, accuracy_m = ?, pinned_by = ?, pinned_at = ?, updated_at = ? WHERE shop_id = ?")
                 ->execute([$lat, $lng, isset($_POST['accuracy_m']) ? (int)$_POST['accuracy_m'] : null, $auth['employee_id'] ?? null, $now, $now, $shopId]);
         }
-        json_response(['message' => 'Display photo saved.', 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist]);
+        $rrFar = null; if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrFar = rr_gps_check($pdo, $shopId, $lat, $lng, $_POST['accuracy_m'] ?? null); }   // 🛡 saved, but counted as a visit only when taken at the shop
+        json_response(['message' => 'Display photo saved.' . ($rrFar !== null ? ' It does NOT count as a visit: ' . $rrFar : ''), 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist, 'not_a_visit' => $rrFar !== null]);
         break;
     }
 
