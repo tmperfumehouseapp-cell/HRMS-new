@@ -1,8 +1,15 @@
-# READ-ONLY: why is the HRMS slow right now — server load, busy PHP workers, running database queries. Changes nothing.
+# READ-ONLY: every salesperson's collection (orders + rupees) per sales day, for setting targets (avg + 10%).
+# Same rules as the Commission page / tower (coach_sales_load): allocated Shopify / WhatsApp-manual orders + manual / website / quick-entry orders with a salesperson,
+# cancelled and Direct orders left out, the day from the Day timing start (weekday table + date overrides). Prints a tab-separated table. Changes nothing.
 name: Salesperson collection per day (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Sales days, comma separated (YYYY-MM-DD)"
+        required: true
+        default: "2026-11-24,2026-11-25,2026-11-26"
 
 jobs:
   check:
@@ -18,41 +25,42 @@ jobs:
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
 
-      - name: Server load (read-only)
+      - name: Collection per person and day
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
         run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
-          echo "LOAD now $(date '+%F %T') · $(uptime)"
-          echo "LOAD cpus $(nproc) · $(free -m | awk 'NR==2{print "mem used " $3 " MB of " $2 " MB, free+cache " $7 " MB"}') · $(free -m | awk 'NR==3{print "swap used " $3 " MB"}')"
-          echo "LOAD fix on server: summary guard $(grep -c "__busy && wa_cust_age" "$P/empmanagment/wa_scale.php") · 5-minute load $(grep -c "load\[1\] ?? 0" "$P/empmanagment/api.php")"
-          echo "LOAD disk $(df -h "$P" | awk 'NR==2{print $5 " used, " $4 " free"}')"
-          echo "LOAD top processes by cpu:"; ps -eo pcpu,pmem,etimes,user,comm --sort=-pcpu | head -12 | sed 's/^/LOAD   /'
-          echo "LOAD php workers: $(ps -eo comm | grep -c 'php-fpm') · busy (cpu > 1%): $(ps -eo pcpu,comm | awk '$2 ~ /php-fpm/ && $1 > 1' | wc -l) · php cli jobs: $(ps -eo comm | grep -cx 'php')"
-          echo "LOAD long php cli jobs:"; ps -eo etimes,pcpu,args | awk '$3 ~ /php/ && $3 !~ /fpm/' | sort -rn | head -8 | cut -c1-200 | sed 's/^/LOAD   /'
-          cat > /tmp/ld_state.php <<'PHP'
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9,-' | cut -c1-200)
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/ec_check.php <<'PHP'
           <?php
           require $argv[1] . "empmanagment/config.php";
-          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          $t0 = microtime(true); $d->query("SELECT 1")->fetch(); echo "LOAD db answers in " . round((microtime(true) - $t0) * 1000) . " ms\n";
-          foreach (['Threads_connected', 'Threads_running', 'Max_used_connections', 'Slow_queries', 'Innodb_row_lock_current_waits'] as $k) { $r = $d->query("SHOW GLOBAL STATUS LIKE '" . $k . "'")->fetch(); echo "LOAD db " . $k . " = " . ($r['Value'] ?? '-') . "\n"; }
-          $r = $d->query("SHOW VARIABLES LIKE 'max_connections'")->fetch(); echo "LOAD db max_connections = " . ($r['Value'] ?? '-') . "\n";
-          $rows = $d->query("SHOW FULL PROCESSLIST")->fetchAll(); $busy = array_values(array_filter($rows, function ($r) { return (string)$r['Command'] !== 'Sleep' && stripos((string)$r['Info'], 'PROCESSLIST') === false; }));
-          usort($busy, function ($a, $b) { return (int)$b['Time'] <=> (int)$a['Time']; });
-          echo "LOAD db connections " . count($rows) . " · running " . count($busy) . "\n";
-          $sh = []; foreach ($busy as $r) { $k = preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'|\b\d+\b/', '?', substr((string)$r['Info'], 0, 160))); $sh[$k] = ($sh[$k] ?? 0) + 1; } arsort($sh);
-          echo "LOAD running queries by shape (values hidden):\n"; $i = 0; foreach ($sh as $k => $n) { echo "LOAD   x" . $n . " " . $k . "\n"; if (++$i >= 12) break; }
-          try { foreach ($d->query("SELECT k, at, LENGTH(js) n FROM wq_pace_cache ORDER BY k")->fetchAll() as $r) echo "LOAD pace store: " . $r['k'] . " · saved " . $r['at'] . " · " . $r['n'] . " bytes\n"; } catch (Throwable $e) { }
-          $l = function_exists('sys_getloadavg') ? sys_getloadavg() : null; echo "LOAD php sees load " . json_encode($l) . "\n";
-          try { $r = $d->query("SELECT @@GLOBAL.binlog_format b, @@GLOBAL.transaction_isolation g, @@SESSION.transaction_isolation s, @@GLOBAL.innodb_lock_wait_timeout w")->fetch(); echo "LOAD db binlog " . $r['b'] . " · isolation global " . $r['g'] . " session " . $r['s'] . " · lock wait limit " . $r['w'] . " s\n"; } catch (Throwable $e) { echo "LOAD db settings: " . substr($e->getMessage(), 0, 90) . "\n"; }
-          try { foreach ($d->query("SELECT w.wait_age_secs s, LEFT(w.waiting_query, 60) wq, LEFT(w.blocking_query, 90) bq, w.locked_table t FROM sys.innodb_lock_waits w ORDER BY w.wait_age_secs DESC LIMIT 6")->fetchAll() as $r) echo "LOAD lock wait " . $r['s'] . "s on " . $r['t'] . " · waiting: " . preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'/', '?', (string)$r['wq'])) . " · held by: " . preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'/', '?', (string)$r['bq'])) . "\n"; } catch (Throwable $e) { echo "LOAD lock waits not readable: " . substr($e->getMessage(), 0, 100) . "\n"; }
-          try { foreach (['wa_cust_at', 'wa_cust_full_at', 'wa_cust_mark'] as $k) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = (string)$q->fetchColumn(); echo "LOAD summary " . $k . " = " . (ctype_digit($v) && (int)$v > 100000 ? date('Y-m-d H:i:s', (int)$v) : $v) . "\n"; } } catch (Throwable $e) { }
-          try { foreach ($d->query("SELECT at, ok, LEFT(info, 110) i FROM wa_log WHERE kind = 'engine' AND info LIKE 'Customer summar%' ORDER BY id DESC LIMIT 8")->fetchAll() as $r) echo "LOAD summary log " . $r['at'] . " " . ($r['ok'] ? 'ok' : 'FAIL') . " · " . $r['i'] . "\n"; } catch (Throwable $e) { echo "LOAD summary log: " . substr($e->getMessage(), 0, 80) . "\n"; }
-          echo "LOAD longest running:\n"; foreach (array_slice($busy, 0, 14) as $r) echo "LOAD   " . $r['Time'] . "s " . $r['State'] . " | " . preg_replace('/\s+/', ' ', (string)preg_replace('/\'[^\']*\'/', '?', substr((string)$r['Info'], 0, 260))) . "\n";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          date_default_timezone_set("Asia/Kolkata");
+          $days = array_values(array_filter(explode(",", (string)$argv[2]), fn($x) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $x))); sort($days); if (!$days) { echo "no days\n"; exit; }
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; for ($t = strtotime('2026-11-08'); $t <= strtotime('2026-11-15'); $t += 86400) $ov[date('Y-m-d', $t)] = '12:00';
+          try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $q->execute(); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) { $ov = []; foreach ($j as $k => $v) if (preg_match('/^\d{2}:\d{2}$/', (string)$v)) $ov[(string)$k] = (string)$v; } } catch (Throwable $e) { }
+          $ov['2026-11-21'] = '12:25';
+          $start = fn(string $dt) => $ov[$dt] ?? $wd[(int)date('w', strtotime($dt))];
+          $bday = function (string $ts) use ($start) { $t = strtotime($ts); $dt = date('Y-m-d', $t); if (date('H:i', $t) < $start($dt)) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          foreach ($days as $x) echo "day $x starts " . $start($x) . "\n";
+          $from = $days[0] . ' 00:00:00'; $to = date('Y-m-d', strtotime(end($days) . ' +2 day')) . ' 00:00:00';
+          $alloc = []; foreach ($d->query("SELECT source, order_id, employee_id, is_direct FROM order_allocations")->fetchAll() as $r) $alloc[$r['source'] . '|' . $r['order_id']] = [(int)$r['employee_id'], (int)$r['is_direct']];
+          $canc = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels")->fetchAll() as $r) $canc[$r['source'] . '|' . $r['order_id']] = 1; } catch (Throwable $e) { }
+          $S = []; $add = function ($emp, $day, $amt) use (&$S, $days) { if ($emp <= 0 || !in_array($day, $days, true)) return; $S[$emp][$day]['n'] = ($S[$emp][$day]['n'] ?? 0) + 1; $S[$emp][$day]['a'] = ($S[$emp][$day]['a'] ?? 0) + $amt; };
+          $q = $d->prepare("SELECT store_key, shopify_id, created_at, total, tags FROM shop_orders WHERE created_at >= ? AND created_at < ? AND total > 0"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $o) { $k = $o['store_key'] . '|' . $o['shopify_id']; if (isset($canc[$k]) || stripos((string)$o['tags'], 'cancel') !== false) continue; $a = $alloc[$k] ?? null; if (!$a || $a[1] || $a[0] <= 0) continue; $add($a[0], $bday((string)$o['created_at']), (float)$o['total']); }
+          $q = $d->prepare("SELECT manual_order_id, order_date, total, employee_id, COALESCE(is_direct, 0) is_direct FROM manual_orders WHERE order_date >= ? AND order_date < ?"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $m) { $k = 'manual|' . $m['manual_order_id']; if (isset($canc[$k])) continue; $a = $alloc[$k] ?? null; if (($a && $a[1]) || (int)$m['is_direct'] === 1) continue; $who = ($a && $a[0] > 0) ? $a[0] : (int)$m['employee_id']; $add($who, $bday((string)$m['order_date']), (float)$m['total']); }
+          $emp = []; foreach ($d->query("SELECT employee_id, full_name, status FROM employees")->fetchAll() as $r) $emp[(int)$r['employee_id']] = [(string)$r['full_name'], (string)$r['status']];
+          echo "\nTABLE\nid\tname\tstatus"; foreach ($days as $x) echo "\t" . $x . " orders\t" . $x . " Rs"; echo "\n";
+          $tot = []; uksort($S, fn($a, $b) => strcmp($emp[$a][0] ?? '', $emp[$b][0] ?? ''));
+          foreach ($S as $e => $byDay) { echo $e . "\t" . ($emp[$e][0] ?? '#' . $e) . "\t" . ($emp[$e][1] ?? ''); foreach ($days as $x) { $n = $byDay[$x]['n'] ?? 0; $a = round($byDay[$x]['a'] ?? 0); $tot[$x] = ($tot[$x] ?? 0) + $a; echo "\t$n\t$a"; } echo "\n"; }
+          echo "TOTAL"; foreach ($days as $x) echo "\t" . $x . "=" . $tot[$x]; echo "\nEND\n";
           PHP
-          php /tmp/ld_state.php "$P"; rm -f /tmp/ld_state.php
-          echo "LOAD php error log, last lines (kinds only):"; for f in "$P/empmanagment/error_log" "$P/error_log" /var/log/php*-fpm.log; do [ -r "$f" ] && { echo "LOAD   file $f · changed $(date -r "$f" '+%F %T')"; tail -400 "$f" | sed -E 's/^\[[^]]*\] *//' | cut -c1-110 | sort | uniq -c | sort -rn | head -8 | sed 's/^/LOAD     /'; }; done
+          php /tmp/ec_check.php "$P" "$D"; rm -f /tmp/ec_check.php
           REMOTE
