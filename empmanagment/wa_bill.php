@@ -169,11 +169,13 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
     $newest = function (string $tb, int $back) use ($pdo) { try { return max(0, (int)$pdo->query("SELECT MAX(id) FROM $tb")->fetchColumn() - $back); } catch (Throwable $e) { return 0; } };
     $logs = [['C', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind = 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
              ['B', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind <> 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
-             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_aft_plan', 600000],
-             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE id > ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", 'wa_line_plan', 800000],
+             // After-Order and Lineup rows are written days BEFORE they are sent (a plan), so they are not looked up by their newest ids: After-Order by its send time,
+             // the big Lineup plan through its (status, due_at) index — a row is sent at or after its due time, so due in the 3 days before is enough
+             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE 0 < ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],
+             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE 0 < ? AND status = 'sent' AND due_at >= DATE_SUB(?, INTERVAL 3 DAY) AND due_at < ? AND wamid <> ''", '', 0],
              ['K', "SELECT wamid, tpl_id FROM wa_cold_log WHERE id > ? AND at >= ? AND at < ? AND wamid <> ''", 'wa_cold_log', 400000],
              ['a', "SELECT wamid, 0 FROM wa_arsc WHERE 0 < ? AND at >= ? AND at < ? AND ok = 1 AND wamid <> ''", '', 0],      // Module A's rescue utility
-             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE id > ? AND sent_at >= ? AND sent_at < ? AND variant = 'U' AND wamid <> ''", 'wa_camp_items', 500000],      // Module A's utility twins
+             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE 0 < ? AND variant = 'U' AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],      // (its variant index)      // Module A's utility twins
              ['H', "SELECT wamid, tpl_id FROM wa_bulk_log WHERE 0 < ? AND at >= ? AND at < ? AND wamid <> ''", '', 0]];      // Chats → Select chats (only the utility ones need remembering)
     $recent = strtotime($a) > time() - 3 * 86400;
     foreach ($logs as $L) {
