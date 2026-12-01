@@ -19842,9 +19842,11 @@ if (strpos((string)$action, 'fi.') === 0) { require_once __DIR__ . '/finance_in.
 if (strpos((string)$action, 'fn.') === 0) { require_once __DIR__ . '/finance_new.php'; }       // Finance New: a separate, from-scratch Finance (actions "fn.*")
 if (strpos((string)$action, 'st_') === 0) { require __DIR__ . '/store_pos.php'; }      // Store inventory + billing (short per-bottle barcodes, total-ml price, commission like online)
 if (strpos((string)$action, 'cp.') === 0) { require __DIR__ . '/ct_people.php'; }
+if (strpos((string)$action, 'dw.') === 0 && is_file(__DIR__ . '/down_watch.php')) { require __DIR__ . '/down_watch.php'; }   // 🚦 Down watch: today against each person's own average (Sales → Live → Queries)
 if (strpos((string)$action, 'lr.') === 0) { require __DIR__ . '/leader_roas.php'; }
 if (strpos((string)$action, 'budget.cm_') === 0 && is_file(__DIR__ . '/budget_cm.php')) { require __DIR__ . '/budget_cm.php'; }   // 💰 the commission engine and its screens: Total Budgeting's own (was inside the Boss Engine)
 if (strpos((string)$action, 'budget.') === 0) { require __DIR__ . '/budget.php'; }
+if (strpos((string)$action, 'po.') === 0) { require_once __DIR__ . '/payout.php'; po_handle($pdo, (string)$action); }   // 💰 Budgeting → Payout: salaries + fixed expenses, bank details (public link), bank file, paid
 if (strpos((string)$action, 'person.') === 0) { require __DIR__ . '/person.php'; }   // the one person card (timing, penalties, Claude summary), shared by Total Budgeting and the Boss Engine   // Sales → Total Budgeting: target, lump sum, fixed expenses
 if (strpos((string)$action, 'ph.') === 0) { require __DIR__ . '/wa_photos.php'; }
 if (strpos((string)$action, 'lb.') === 0) { require_once __DIR__ . '/learn_backup.php'; }

@@ -28,9 +28,10 @@
       .sort((a, b) => String(b.from || '').localeCompare(String(a.from || '')) || Number(a.ml) - Number(b.ml));
     if (!list.length) return '<div class="ofv-e">No offer is running right now.</div>';
     const rows = list.map((o) => { const p = Number(o.price), isNew = o.from && String(o.from).slice(0, 10) >= newFrom;
-      return '<div class="ofv-r" data-ml="' + Math.round(Number(o.ml)) + '"><div class="ofv-ml">' + Math.round(Number(o.ml)) + ' ml</div><div class="ofv-m"><div class="ofv-p">' + rs(p) + (isNew ? '<span class="ofv-nw">NEW</span>' : '') + '</div><div class="ofv-g">' + rs(p - W) + ' – ' + rs(p + W) + (o.from ? ' · since ' + dl(o.from) : '') + (o.to ? ' · till ' + dl(o.to) : '') + '</div></div><div class="ofv-pc">' + pc(o.pct) + '%<small>with code</small>' + (nc < 100 ? '<small>' + pc(Number(o.pct) * nc / 100) + '% no code</small>' : '') + '</div></div>'; }).join('');
+      return '<div class="ofv-r" data-ml="' + Math.round(Number(o.ml)) + '"><div class="ofv-ml">' + Math.round(Number(o.ml)) + ' ml</div><div class="ofv-m"><div class="ofv-p">' + rs(p) + (isNew ? '<span class="ofv-nw">NEW</span>' : '') + '</div></div><div class="ofv-pc">' + pc(o.pct) + '%<small>with code</small>' + (nc < 100 ? '<small>' + pc(Number(o.pct) * nc / 100) + '% no code</small>' : '') + '</div></div>'; }).join('');
     const bands = [['', 'All'], ['a', '≤ 100 ml'], ['b', '101–200'], ['c', '201–300'], ['d', '301+']];
-    return '<div class="ofv-n">Sell inside the price range to get the offer %.' + (pre > 0 ? ' For a prepaid order the price BEFORE the ' + pc(pre) + '% prepaid discount counts.' : '') + '</div>'
+    // owner (1 Dec 2026): only the ML and the price on each offer (no price range / dates) — the offer % is paid at the offer price or more (no ±window, no prepaid add-back since 24 Nov)
+    return '<div class="ofv-n">Sell at the offer price or more to get the offer %.</div>'
       + '<div class="ofv-ch">' + bands.map((b, i) => '<button type="button" data-b="' + b[0] + '"' + (i === 0 ? ' class="on"' : '') + '>' + b[1] + '</button>').join('') + '</div><div class="ofv-l">' + rows + '</div>';
   }
   function wire(root) {
