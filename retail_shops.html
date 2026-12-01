@@ -469,6 +469,7 @@
   .rt-card.nodrag{cursor:pointer;}
   .rt-office{display:flex; align-items:center; gap:6px; background:#111827; color:#fff; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:700;} .rt-office small{opacity:.7; font-weight:600;}
   .rt-moved{background:#fff7ed; border:1px dashed #fdba74; color:#9a3412; border-radius:10px; padding:6px 9px; font-size:11.5px; font-weight:600;}
+  #rtMakeModal .rt-bl{display:block; margin-bottom:4px;} #rtMakeModal .rt-bl + input{display:block; width:100%; box-sizing:border-box;}
   .rt-ch .mp{display:inline-block; margin-top:5px; font-size:11.5px; font-weight:700; color:#1d4ed8; text-decoration:none;}
   .rt-drop{height:4px; border-radius:4px; background:#2563eb; margin:-2px 0;}
   .rt-empty{text-align:center; background:#fff; border-radius:20px; padding:36px 20px; color:var(--muted); max-width:640px;} .rt-empty b{display:block; color:var(--ink); font-size:18px; margin-bottom:6px;}
@@ -919,9 +920,9 @@
     <div style="border-top:1px solid var(--line); margin-top:14px; padding-top:12px;">
       <b style="font-size:13.5px;">🏢 Office (every day starts and ends here)</b>
       <div class="sub" id="rtOffNow" style="margin:2px 0 6px;"></div>
-      <label>Office pin: Google Maps link or "lat, lng"</label><input type="text" id="rtOffLink" placeholder="Paste the Google Maps link of the office">
-      <label style="margin-top:8px;">Office name</label><input type="text" id="rtOffName" placeholder="Office · Gaurav Path, Pal">
-      <div style="display:flex; gap:10px; margin-top:8px;"><div style="flex:1"><label>Red when due is above ₹</label><input type="number" id="rtDue" min="0" step="100" value="2100"></div><div style="flex:1"><label>🔥 Must visit: orders in 90 days ≥</label><input type="number" id="rtMust" min="0" max="100" value="3"></div></div>
+      <label class="rt-bl">Office pin: Google Maps link or "lat, lng"</label><input type="text" id="rtOffLink" placeholder="Paste the Google Maps link of the office">
+      <label class="rt-bl" style="margin-top:8px;">Office name</label><input type="text" id="rtOffName" placeholder="Office · Gaurav Path, Pal">
+      <div style="display:flex; gap:10px; margin-top:8px;"><div style="flex:1"><label class="rt-bl">Red when due is above ₹</label><input type="number" id="rtDue" min="0" step="100" value="2100"></div><div style="flex:1"><label class="rt-bl">🔥 Must visit: orders in 90 days ≥</label><input type="number" id="rtMust" min="0" max="100" value="3"></div></div>
       <div class="sub" style="margin-top:6px;">Must visit 0 = off. A must-visit shop is visited twice a cycle (its day + half a cycle later).</div>
       <button type="button" class="btn secondary" id="rtSetSave" style="width:auto; margin-top:8px;">Save these only (keep the routes)</button>
     </div>
