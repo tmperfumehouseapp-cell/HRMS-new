@@ -51,6 +51,7 @@
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
       + '.dw-seg{display:inline-flex;border:1.5px solid rgba(127,127,127,.45);border-radius:999px;overflow:hidden}.dw-seg button{font:inherit;font-size:11.5px;font-weight:800;border:0;background:transparent;color:inherit;padding:2px 10px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.5;margin:0;border-radius:0}.dw-seg button.on{background:#0f172a;color:#fff}.dw-seg button.on[data-dwm="q"]{background:#2563eb}.dw-seg button.on[data-dwm="c"]{background:#ea580c}'
       + '.dw-ml{display:inline-block;font-size:10.5px;font-weight:800;padding:0 7px;border-radius:999px;margin-right:5px}.dw-ml.q{background:#dbeafe;color:#1d4ed8}.dw-ml.c{background:#ffedd5;color:#c2410c}'
+      + '.dw-oq{font-size:.86em;font-weight:600;opacity:.7;margin-left:3px}'
       + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}.dw-2{display:flex;flex-wrap:wrap;gap:4px 34px;align-items:flex-start}.dw-2>div{min-width:0;max-width:100%;overflow-x:auto}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
@@ -99,7 +100,10 @@
     // (+2) beside a figure = the orders still needed TODAY, from the queries held now, to stand on that figure; (✓) = already there
     const gap = (v) => (v == null || !(v > 0) || o.q < mq() ? 0 : Math.max(0, Math.ceil(v * o.q / 100 - 1e-9) - o.n));
     const nd = (v) => (v == null || !(v > 0) || o.q < mq() ? '' : ' <span class="dw-nd">(' + (gap(v) > 0 ? '+' + gap(v) : '✓') + ')</span>');
-    const cell = (v) => pc(v) + nd(v), tk = (a && a.ticket) || 2400, gT = gap(NOW.team);
+    // 🧮 owner (1 Dec 2026): beside each % the orders ÷ queries it comes from ("13/20"), so it reads clear-cut
+    const oq = (n, q) => (n == null || !(Number(q) > 0) ? '' : ' <span class="dw-oq">' + Number(n).toLocaleString('en-IN') + '/' + Number(q).toLocaleString('en-IN') + '</span>');
+    const cell = (v, n, q) => pc(v) + oq(n, q) + nd(v), tk = (a && a.ticket) || 2400, gT = gap(NOW.team);
+    const o20 = a ? (a.c20 != null ? [a.o20, a.q20] : [a.o30, a.q30]) : [null, null];
     // 💰 the same table for collection (₹ a day): today's rupees against the own, the team's and the best 3's day; (+7.8k) = rupees still to collect today to reach that figure
     const k1 = (n) => { n = Number(n) || 0; return n >= 100000 ? (n / 100000).toFixed(1) + 'L' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n)); };
     const sToday = Number(o.s) || 0, gS = (v) => (v == null || !(v > 0) ? 0 : Math.max(0, Math.round(v - sToday)));
@@ -110,10 +114,10 @@
       + row('🥇 Top 3 avg', cS(NOW.bestS), cS(bs.s5), cS(bs.s7), cS(bs.s20), '')
       + row('👥 Team avg', cS(NOW.teamS), cS(tm.s5), cS(tm.s7), cS(tm.s20), '') + '</div>';
     h += '<div class="dw-2"><div><div class="dw-tb">' + row('🎯 ' + (MODE === 'a' ? 'Ratio' : D.lab + ' ratio') + ' %', 'Today', 'Last 5 days', 'Last 7 days', 'Last 20 days', 'dw-th')
-      + row(esc(nick(e.name)), pc(o.today), cell(a ? a.c5 : null), cell(a ? a.c7 : null), cell(own20), 'dw-me')
-      + row('🥇 Top 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c7), cell(bs.c20), '')
-      + row('👥 Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c7), cell(tm.c20), '') + '</div></div><div>' + tbS + '</div></div>'
-      + '<div style="opacity:.75">' + (o.q >= mq() ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
+      + row(esc(nick(e.name)), pc(o.today) + oq(o.n, o.q), cell(a ? a.c5 : null, a && a.o5, a && a.q5), cell(a ? a.c7 : null, a && a.o7, a && a.q7), cell(own20, o20[0], o20[1]), 'dw-me')
+      + row('🥇 Top 3', cell(NOW.best, NOW.bestN, NOW.bestQ), cell(bs.c5, bs.bn5, bs.bq5), cell(bs.c7, bs.bn7, bs.bq7), cell(bs.c20, bs.bn20, bs.bq20), '')
+      + row('👥 Team', cell(NOW.team, NOW.tn, NOW.tq), cell(tm.c5, tm.n5, tm.q5), cell(tm.c7, tm.n7, tm.q7), cell(tm.c20, tm.n20, tm.q20), '') + '</div></div><div>' + tbS + '</div></div>'
+      + '<div style="opacity:.75">13/20 = ' + D.on + 's ÷ ' + D.qn + 'ies in that time, the % comes from them (Top 3 and Team = all their ' + D.on + 's ÷ all their ' + D.qn + 'ies) · ' + (o.q >= mq() ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
       + '<div style="opacity:.75">Today: ' + o.n + ' ' + D.on + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' ' + D.qn + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
       + ((b3t || b35 || b37 || b320) ? '<div style="opacity:.75">Top 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b37 ? ' · 7 days (' + esc(b37) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '')
@@ -140,9 +144,9 @@
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = TM(), tToday = tq > 0 ? tn / tq * 100 : null, D = MD[MODE], noM = MODE !== 'a' && !A.team_m;
-    NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
+    NOW = { team: tToday, tn: tn, tq: tq, best: null, bestN: null, bestQ: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 2 * mq() && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
-    if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
+    if (top3.length) { NOW.bestN = top3.reduce((x, o) => x + o.n, 0); NOW.bestQ = top3.reduce((x, o) => x + o.q, 0); NOW.best = NOW.bestQ > 0 ? NOW.bestN / NOW.bestQ * 100 : null; NOW.bestNames = top3.map((o) => nick(o.e.name)); }      // the three together: their orders ÷ their queries
     // 💰 collection today: the team's average per working person, and the best 3 so far
     const sl = (o) => Number(o.s) || 0; let sSum = 0; list.forEach((o) => { sSum += sl(o); }); NOW.teamS = list.length ? sSum / list.length : null;
     const topS = list.filter((o) => sl(o) > 0).sort((x, y) => sl(y) - sl(x)).slice(0, 3); NOW.bestS = null; NOW.bestSNames = [];

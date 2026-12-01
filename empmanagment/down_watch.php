@@ -85,6 +85,7 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
     $mk = function (array $z, int $days, $conv, int $min = 30) use ($pc) {
         return ['days' => $days, 'sales' => $z['SD'] > 0 ? (int)round($z['S'] / $z['SD']) : null, 'orders' => round($z['N'] / max(1, $days), 1), 'conv' => $conv, 'ticket' => $z['SN'] > 0 ? (int)round($z['S'] / $z['SN']) : null, 'watch' => 0,
             'c5' => $pc($z['n5'], $z['a5'], $min), 'q5' => $z['a5'], 'd5' => $z['d5'], 'c7' => $pc($z['n7'], $z['a7'], $min), 'q7' => $z['a7'], 'd7' => $z['d7'],
+            'o5' => $z['n5'], 'o7' => $z['n7'], 'o20' => $z['n20'], 'o30' => $z['n30'], 'q30' => $z['a30'],      // 🧮 the orders and queries behind each % (owner, 1 Dec 2026: "show total orders ÷ total queries")
             'c30' => $pc($z['n30'], $z['a30'], $min), 'd30' => $z['d30'], 'c20' => $pc($z['n20'], $z['a20'], $min), 'q20' => $z['a20'], 'd20' => $z['d20'],
             's5' => $z['sd5'] > 0 ? (int)round($z['sv5'] / $z['sd5']) : null, 'sd5' => $z['sd5'], 's7' => $z['sd7'] > 0 ? (int)round($z['sv7'] / $z['sd7']) : null, 'sd7' => $z['sd7'],
             's20' => $z['sd20'] > 0 ? (int)round($z['sv20'] / $z['sd20']) : null, 'sd20' => $z['sd20'],
@@ -103,6 +104,7 @@ function dw_team_calc(array $t): array
 {
     return ['c5' => $t[1] > 0 ? round($t[0] / $t[1] * 100, 1) : null, 'c30' => $t[3] > 0 ? round($t[2] / $t[3] * 100, 1) : null, 'c20' => $t[5] > 0 ? round($t[4] / $t[5] * 100, 1) : null,
         'c7' => $t[11] > 0 ? round($t[10] / $t[11] * 100, 1) : null,
+        'n5' => $t[0], 'q5' => $t[1], 'n7' => $t[10], 'q7' => $t[11], 'n20' => $t[4], 'q20' => $t[5],      // 🧮 the team's orders and queries behind each %
         's5' => $t[7] > 0 ? (int)round($t[6] / $t[7]) : null, 's20' => $t[9] > 0 ? (int)round($t[8] / $t[9]) : null, 's7' => $t[13] > 0 ? (int)round($t[12] / $t[13]) : null];      // 💰 the team's collection per person per worked day
 }
 /** The team's own conversions, from the people who are shown (so a helper holding thousands of campaign queries does not pull the team line down). Takes 'raw' off. */
@@ -127,14 +129,17 @@ function dw_team_m(array &$people): array
 function dw_best(array $people): array
 {
     $o = ['c20' => null, 'ids20' => [], 'id20' => 0, 'c7' => null, 'ids7' => [], 'id7' => 0, 'c5' => null, 'ids5' => [], 'id5' => 0];
-    foreach ([['c20', 'q20', 'ids20', 'id20'], ['c7', 'q7', 'ids7', 'id7'], ['c5', 'q5', 'ids5', 'id5']] as $k) {
+    foreach ([['c20', 'q20', 'ids20', 'id20', 'o20', '20'], ['c7', 'q7', 'ids7', 'id7', 'o7', '7'], ['c5', 'q5', 'ids5', 'id5', 'o5', '5']] as $k) {
         $sum = 0; $cnt = 0; foreach ($people as $p) if ((int)($p[$k[1]] ?? 0) > 0) { $sum += (int)$p[$k[1]]; $cnt++; }
         if (!$cnt) continue; $min = max(30, $sum / $cnt / 2); $ok = [];
         foreach ($people as $e => $p) if (($p[$k[0]] ?? null) !== null && (int)$p[$k[1]] >= $min) $ok[(int)$e] = (float)$p[$k[0]];
         if (!$ok) continue;
         uksort($ok, function ($a, $b) use ($ok) { return ($ok[$b] <=> $ok[$a]) ?: ($a <=> $b); });      // highest first; the same % keeps the lower id first
         $top = array_slice($ok, 0, 3, true);
-        $o[$k[0]] = round(array_sum($top) / count($top), 1); $o[$k[2]] = array_keys($top); $o[$k[3]] = (int)array_keys($top)[0];
+        // 🧮 owner (1 Dec 2026): the three together — their orders ÷ their queries (bn / bq), not the average of three percentages
+        $so = 0; $sq = 0; foreach (array_keys($top) as $id) { $so += (int)($people[$id][$k[4]] ?? 0); $sq += (int)($people[$id][$k[1]] ?? 0); }
+        $o[$k[0]] = $sq > 0 && isset($people[array_key_first($top)][$k[4]]) ? round($so / $sq * 100, 1) : round(array_sum($top) / count($top), 1);
+        $o['bn' . $k[5]] = $so; $o['bq' . $k[5]] = $sq; $o[$k[2]] = array_keys($top); $o[$k[3]] = (int)array_keys($top)[0];
     }
     return $o;
 }
@@ -206,7 +211,7 @@ if ($__dw === 'dw.board') {
         return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'team_m' => $teamM, 'best' => $best, 'best_m' => $bestM, 'people' => $people, 'watch_n' => $wn, 'partial' => !empty($GLOBALS['dw_partial'])];
     };
     // the days saved before the Query ₹ / Campaign ₹ split are counted again a few at a time: until they are all done the answer is kept only 2½ minutes
-    $mk = 'dw_avg8_' . $day; $full = (string)setting_get($pdo, 'dw_split_full', '') === $day;
+    $mk = 'dw_avg9_' . $day; $full = (string)setting_get($pdo, 'dw_split_full', '') === $day;
     $a = function_exists('hrms_memo') ? hrms_memo($mk, $full ? 1800 : 150, $build) : $build();
     if (!$full && empty($a['partial']) && empty($GLOBALS['dw_partial'])) { try { setting_set($pdo, 'dw_split_full', $day); } catch (Throwable $e) { } }
     json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'team_m' => $a['team_m'] ?? null, 'best' => $a['best'] ?? null, 'best_m' => $a['best_m'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'], 'partial' => !empty($a['partial'])]);
