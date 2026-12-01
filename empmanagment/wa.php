@@ -637,11 +637,22 @@ function wa_is_manager(PDO $pdo, array $auth): bool { return wa_can_takeover($pd
 function wa_can_chat(PDO $pdo, array $auth, array $contact): bool
 {
     if (wa_is_admin($pdo, $auth)) return true;
-    $e = (int)($auth['employee_id'] ?? 0); if ($e > 0 && (int)$contact['assigned_emp'] === $e) return true;
+    $e = (int)($auth['employee_id'] ?? 0); if ($e > 0 && (int)$contact['assigned_emp'] === $e) { if (wa_cx_hidden($pdo, $contact)) return wa_cx_owner($pdo, $auth, $contact); return true; }   // 🎫 an open complaint: the salesperson who holds the chat cannot open or write it until Customer Care solves it
     if (wa_fb_writer($pdo, $auth, $contact)) return true;   // 💬 the Feedback team writes to a customer inside the feedback flow (the chat stays with its holder)
     return wa_cx_owner($pdo, $auth, $contact);   // 🎫 the complaint team member who owns this customer's open ticket uses the same chat box (voice notes, photos, "/", pre-made messages)
 }
 /** May READ this chat (the 👥 Team list): its holder, an admin, or anyone allowed to take over. Sending still needs wa_can_chat. */
+/** 🎫 owner, 1 Dec 2026: "a complaint chat must not be in the salesperson's chats - only the admin panel / Customer Care; when Customer Care solves it, it comes back to the
+ *  salesperson by itself". While the chat has an open ticket (cx_id) it is hidden from its holder's lists and the holder cannot open or write it; the chat stays HIS
+ *  (assigned_emp is not touched), so when the ticket is solved (cx_unlink_chat sets cx_id = 0) it is back in his list at once. Switch: wa_cx_hide_sales = 0. */
+function wa_cx_hidden(PDO $pdo, array $c): bool { return (int)($c['cx_id'] ?? 0) > 0 && (string)setting_get($pdo, 'wa_cx_hide_sales', '1') !== '0'; }
+/** The SQL condition that leaves complaint chats out of a salesperson's list (his own tickets as Customer Care stay in). '' = nothing to add. */
+function wa_cx_hide_sql(PDO $pdo, int $emp, string $alias = 'c'): string
+{
+    if ((string)setting_get($pdo, 'wa_cx_hide_sales', '1') === '0') return '';
+    $own = []; if ($emp > 0) { try { $q = $pdo->prepare("SELECT id FROM cx_cases WHERE owner_emp = ? AND status IN ('open', 'reopened')"); $q->execute([$emp]); $own = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { } }
+    return '(' . $alias . '.cx_id IS NULL OR ' . $alias . '.cx_id = 0' . ($own ? ' OR ' . $alias . '.cx_id IN (' . implode(',', $own) . ')' : '') . ')';
+}
 function wa_can_watch(PDO $pdo, array $auth, array $contact): bool { return wa_can_chat($pdo, $auth, $contact) || wa_can_takeover($pdo, $auth) || wa_can_assign($pdo, $auth); }
 /** 🙋 A chat in the Requests list may be OPENED (read only) by any salesperson before taking it: 'req' = nobody has it yet, 'grab' = its person has not
  *  answered the customer for the late-reply minutes. '' = not a Requests chat. Sending still needs the chat (Take over). */
@@ -1335,6 +1346,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             elseif ($scope === 'history') { $w[] = "c.status = 'closed'"; $w[] = "(c.last_in_at < ? OR c.optout = 1 OR EXISTS (SELECT 1 FROM wa_ctags gd WHERE gd.phone = c.phone AND gd.tag = 'declined'))"; $p[] = date('Y-m-d H:i:s', time() - 86400); }   // 🕘 History: closed + the customer's last message is over 24 hours old (only a template can go now)
             elseif ($scope === 'emp') { $ee = (int)($_GET['emp'] ?? 0); if (!empty($_GET['tag'])) { $w[] = '(c.assigned_emp = ? OR c.phone IN (SELECT l.phone FROM wa_assign_log l WHERE l.to_emp = ?))'; $p[] = $ee; $p[] = $ee; } else { $w[] = 'c.assigned_emp = ?'; $p[] = $ee; $w[] = "c.status = 'open'"; } }   // 🏷 tag=1: every chat this person ever had, wherever it is now
             else $w[] = "c.status = 'open'";
+            if (!$adm && ($__cxh = wa_cx_hide_sql($pdo, $emp)) !== '') $w[] = $__cxh;   // 🎫 a chat with an open complaint is not in the salesperson's list (only admin / Customer Care); solved = back
             if ($adm && $scope !== 'mine') $w[] = 'c.last_in_at IS NOT NULL';   // people a campaign reached but who never wrote are in Contacts, not in Chats
             if (!$numFeed && $rescueFeed === null && $scope !== 'closed' && $scope !== 'history' && trim((string)($_GET['q'] ?? '')) === '') { $w[] = 'COALESCE(c.last_in_at, c.last_out_at) >= ?'; $p[] = date('Y-m-d H:i:s', time() - 90 * 86400); }   // the list sorts only the last 90 days (it sorted every open contact ever); search still finds anyone
             $src = (string)($_GET['src'] ?? '');   // Stage B: feed filter — query | community | campaign | assigned
