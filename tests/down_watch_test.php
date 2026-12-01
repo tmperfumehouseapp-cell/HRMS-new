@@ -37,6 +37,11 @@ ok($P['1']['d30'] === 10 && $P['1']['c30'] == 11.3, 'the 30-day figure uses only
 ok($P['4']['d5'] === 5 && $P['4']['c5'] == 20.0, 'days off are skipped: the last 5 WORKING days (30 ÷ 150)');
 ok($P['5']['d5'] === 3 && $P['5']['c5'] == 20.0, 'a new joiner with 3 days and 75 queries already has a line');
 ok(!isset($P['1']['raw']), 'working fields are not sent');
+ok($P['1']['d20'] === 10 && $P['1']['q20'] === 1600 && $P['1']['c20'] == 11.3, 'the 20-day figure: the last 20 closed days, from the cut-over (180 ÷ 1600)');
+ok($b['team']['c20'] !== null, 'the team has a 20-day line too');
+ok($b['best']['id20'] === 3 && $b['best']['c20'] == 20.0, 'best of 20 days = the highest conversion among people with a real load: 3 (20% on 400 queries); 4, 5 and 8 also have 20% but hold under half the average load (234)');
+ok($b['best']['id5'] === 3 && $b['best']['c5'] == 20.0, 'best of the last 5 working days, same rule (5 has 20% on only 75 queries: not counted)');
+$solo = dw_best([7 => ['c20' => null, 'q20' => 0, 'c5' => null, 'q5' => 0]]); ok($solo['id20'] === 0 && $solo['c20'] === null, 'nobody qualifies: no best');
 ok($b['team']['c5'] !== null && $b['team']['c5'] < 20 && $b['team']['c30'] !== null, 'the team line is there');
 ok($P['4']['days'] === 6 && $P['4']['sales'] === 15000, 'days off are not counted in the average');
 ok(!isset($P['6']), 'a person who left is not shown');
