@@ -2465,6 +2465,9 @@ function wag_q_touch(PDO $pdo, string $key, bool $adRef): void
     if (wag_after_sales_text((string)($c['last_body'] ?? ''))) { $q0 = $pdo->prepare("SELECT last_in_at FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q0->execute([$key]); $l0 = $q0->fetchColumn(); if (!$l0 || strtotime((string)$l0) < time() - 86400) return; }   // order status / tracking / refund / return… of a customer is after-sales: it does not open a new query (an episode already open stays)
     $q = $pdo->prepare("SELECT id, last_in_at FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $r = $q->fetch();
     if ($r && $r['last_in_at'] && strtotime((string)$r['last_in_at']) >= time() - 86400) { $pdo->prepare("UPDATE wa_queries SET last_in_at = ? WHERE id = ?")->execute([$now, $r['id']]); return; }
+    // 🔁 a came-back campaign / community customer (not a query, owner 1 Dec 2026 — wq_back_move) who keeps writing inside 24 h continues that moved row: no new query
+    try { $qb = $pdo->prepare("SELECT id, last_in_at FROM wa_queries_back WHERE phone = ? ORDER BY id DESC LIMIT 1"); $qb->execute([$key]); $b = $qb->fetch();
+        if ($b && $b['last_in_at'] && strtotime((string)$b['last_in_at']) >= time() - 86400 && (!$r || (int)$b['id'] > (int)$r['id'])) { $pdo->prepare("UPDATE wa_queries_back SET last_in_at = ? WHERE id = ?")->execute([$now, $b['id']]); return; } } catch (Throwable $e) { }
     $src = $adRef || $c['source'] === 'query' ? 'query' : (in_array($c['source'], ['campaign', 'community'], true) ? $c['source'] : '');
     $again = $r ? 1 : 0; if (!$again) { try { $om = wa_order_map($pdo)[$key] ?? null; if ($om && (int)$om['n'] > 0) $again = 1; } catch (Throwable $e) { } }
     $pdo->prepare("INSERT INTO wa_queries (phone, opened_at, last_in_at, src, again, emp_id, first_emp) VALUES (?, ?, ?, ?, ?, ?, ?)")->execute([$key, $now, $now, $src, $again, (int)$c['assigned_emp'], (int)$c['assigned_emp']]);
@@ -2473,7 +2476,11 @@ function wag_q_touch(PDO $pdo, string $key, bool $adRef): void
 function wag_q_moved(PDO $pdo, string $key, int $from, int $to): void
 {
     try {
-        wag_tables($pdo); $q = $pdo->prepare("SELECT id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $id = (int)$q->fetchColumn(); if ($id <= 0) return;
+        wag_tables($pdo); $q = $pdo->prepare("SELECT id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $id = (int)$q->fetchColumn();
+        // 🔁 the chat's current talk is a came-back campaign / community reply (not a query): only that moved row follows the chat — an older real query keeps its person and its day
+        try { $qb = $pdo->prepare("SELECT id, last_in_at FROM wa_queries_back WHERE phone = ? ORDER BY id DESC LIMIT 1"); $qb->execute([$key]); $b = $qb->fetch();
+            if ($b && (int)$b['id'] > $id && $b['last_in_at'] && strtotime((string)$b['last_in_at']) >= time() - 86400) { $pdo->prepare("UPDATE wa_queries_back SET emp_id = ? WHERE id = ?")->execute([$to, $b['id']]); return; } } catch (Throwable $e) { }
+        if ($id <= 0) return;
         $pdo->prepare("UPDATE wa_queries SET emp_id = ? WHERE id = ?")->execute([$to, $id]);
         if ($from > 0 && $to !== $from) {
             $c = wa_contact($pdo, $key); $cfg = wag_cfg($pdo); $late = 0;
