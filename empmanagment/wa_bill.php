@@ -225,3 +225,14 @@ if ($__wab === 'wa.bill') {
     if (!empty($_GET['meta'])) { $m = wab_meta($pdo, $from, $to); $r['meta'] = ['error' => $m['error'], 'total' => round(array_sum($m['days']), 2), 'days' => $m['days']]; }
     json_response($r);
 }
+// 💸 Live page (owner, 2 Dec 2026): the spend of a sales day, every module apart — asked by the page on its own (it takes up to half a minute to count), kept 5 minutes for everybody
+if ($__wab === 'wa.live_spend') {
+    $auth = require_auth();
+    $ok = function_exists('ct_admin_ok') ? ct_admin_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true);
+    if (!$ok) json_response(['error' => 'Not allowed.'], 403);
+    $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
+    if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+    [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
+    $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
+    json_response(['ok' => true, 'day' => $day] + (array)$r);
+}
