@@ -561,6 +561,29 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         $st = []; if ($ids) { $in = implode(',', array_map('intval', $ids)); foreach ($pdo->query("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id IN ($in) GROUP BY UPPER(status)")->fetchAll(PDO::FETCH_ASSOC) as $r) $st[$r['s']] = (int)$r['c']; }
         echo "ASK CLRVAR made " . count($ids) . " · skipped " . (count($d) - count($ids)) . " · cap " . (string)setting_get($pdo, 'wa_clrvar_max', '40') . " · on " . (string)setting_get($pdo, 'wa_clrvar_on', '1') . " · clearance window now " . (function_exists('wa_clr_on') ? (wa_clr_on($pdo) ? 'ON' : 'off') : '?') . " · status per account " . json_encode($st) . "\n";
     } catch (Throwable $e) { echo "ASK CLRVAR ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: "A to Z every template: photo, season, clearance words, emoji, excitement, the two buttons; utility: its own changes" - one count over the WHOLE approved library, per category, with what each is still missing */
+    try { if (!function_exists('wa_btn_texts') && is_file(__DIR__ . '/wa_ordpack.php')) require_once __DIR__ . '/wa_ordpack.php'; $two = function_exists('wa_btn_texts') ? wa_btn_texts() : []; $S = [];
+        $rowsT = $pdo->query("SELECT t.id, t.name, UPPER(t.category) c, t.body, t.header_format hf, t.buttons, t.used FROM wa_templates t WHERE EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) = 'APPROVED') LIMIT 30000")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rowsT as $x) { $c = (string)$x['c'] === 'UTILITY' ? 'UTILITY' : 'MARKETING'; $b = (string)$x['body']; $miss = [];
+            if (!preg_match('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}]/u', $b)) $miss[] = 'emoji';
+            if (strpos($b, "\n\n") === false) $miss[] = 'spacing';
+            $bt = json_decode((string)$x['buttons'], true); $bt = is_array($bt) ? array_map(function ($z) { return (string)($z['text'] ?? ''); }, $bt) : [];
+            $onlyQr = true; foreach ((array)json_decode((string)$x['buttons'], true) as $z) if (strtoupper((string)($z['type'] ?? '')) !== 'QUICK_REPLY') $onlyQr = false;
+            if ($c === 'MARKETING') {
+                if (!preg_match('/(!|🔥|🚨|💥|😍|😳|👀)/u', $b)) $miss[] = 'excitement';
+                if (!preg_match('/(naya|nayi|naye|nai |khaas|special|combo|offer|deal|sirf|flat|aaj hi|abhi order|jaldi|surprise|₹|rs\.? ?\d)/iu', $b) || !preg_match('/\?\s*[^\w]*$/u', trim($b))) $miss[] = 'order-hook';
+                if (!preg_match('/(winter|shaadi|wedding|black friday|christmas|new year|gift|season|festival|diwali|weekend)/iu', $b)) $miss[] = 'season';
+                if (!preg_match('/(clearance|clear-out|clear out|stock must go|last few pieces|limited stock)/iu', $b)) $miss[] = 'clearance';
+                if ($onlyQr && $bt !== $two) $miss[] = 'two-buttons';
+                if ((string)$x['hf'] !== 'IMAGE') $miss[] = 'photo';
+            } else { if ($bt && $onlyQr && $bt !== $two) $miss[] = 'buttons-differ'; if (preg_match('/(offer|discount|sale|clearance|₹|price|festival|diwali)/iu', $b)) $miss[] = 'promo-word-in-utility'; }
+            $S[$c]['all'] = ($S[$c]['all'] ?? 0) + 1; if ((int)$x['used'] > 0) $S[$c]['used'] = ($S[$c]['used'] ?? 0) + 1;
+            if (!$miss) $S[$c]['complete'] = ($S[$c]['complete'] ?? 0) + 1;
+            $nophoto = array_values(array_diff($miss, ['photo'])); if (!$nophoto) $S[$c]['complete_but_photo'] = ($S[$c]['complete_but_photo'] ?? 0) + 1;
+            foreach ($miss as $m) $S[$c]['missing:' . $m] = ($S[$c]['missing:' . $m] ?? 0) + 1;
+            if ((int)$x['used'] > 0) foreach ($miss as $m) $S[$c]['used_missing:' . $m] = ($S[$c]['used_missing:' . $m] ?? 0) + 1; }
+        echo "ASK ATOZ " . json_encode($S) . "\n";
+    } catch (Throwable $e) { echo "ASK ATOZ ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
