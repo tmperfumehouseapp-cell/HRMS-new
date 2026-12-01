@@ -367,6 +367,15 @@ if ($__bg === 'budget.helpers') {
     } catch (Throwable $e) { error_log('budget.helpers: ' . $e->getMessage()); }
     json_response(['helpers' => array_values($out)]);
 }
+if ($__bg === 'budget.tm4u_share') {
+    // 💍 TM4U 15%: Krishna Asti gets 15% of the day's TM4U total profit when the day's collection is MORE than ₹2,500 (from Follow-up → TM4U). Per day, for Total Budgeting.
+    $auth = require_auth();
+    if (!user_can($auth, 'commission')) json_response(['error' => 'You do not have permission to do this.'], 403);
+    $month = trim((string)($_GET['month'] ?? date('Y-m'))); if (!preg_match('/^\d{4}-\d{2}$/', $month)) json_response(['error' => 'month must be YYYY-MM.'], 422);
+    require_once __DIR__ . '/tm4u_share.php'; $c = t4s_cfg($pdo); $days = t4s_days($pdo, $month . '-01', date('Y-m-t', strtotime($month . '-01')));
+    $per = []; foreach ($days as $d => $x) if ($x['pay'] > 0) $per[$d] = $x['pay'];
+    json_response(['employee_id' => $c['emp'], 'min' => $c['min'], 'pct' => $c['pct'], 'perday' => (object)$per, 'days' => (object)$days, 'total' => round(array_sum($per), 2)]);
+}
 if ($__bg === 'budget.salary_days') {
     // What the Salary page actually pays for each day (attendance, leave, absent days), for everybody with a fixed salary: lets Total Budgeting use the SAME day amounts instead of a flat salary ÷ 30.
     $auth = require_auth();

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#111827">
+<title>Payout — HRMS</title>
+<link rel="stylesheet" href="assets/css/style.css?v=1">
+<style>
+  .po-wrap{display:flex; flex-direction:column; gap:14px;}
+  .po-hero{display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px;}
+  .po-k{background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px; display:flex; gap:12px; align-items:center; cursor:pointer; text-align:left; width:auto; min-height:0; color:var(--text); font:inherit; transition:border-color .15s, box-shadow .15s;}
+  .po-k:hover{border-color:#94a3b8;} .po-k.on{border-color:#111827; box-shadow:0 0 0 2px #111827 inset;} .po-k .go{margin-left:auto; font-size:12px; color:var(--muted); font-weight:700;}
+  .po-k .ic{width:42px; height:42px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;}
+  .po-k small{display:block; color:var(--muted); font-size:12px; font-weight:600;} .po-k b{font-size:21px; letter-spacing:-.3px;} .po-k em{display:block; font-style:normal; font-size:11.5px; color:var(--muted);}
+  .ic.t{background:#eef2ff;} .ic.g{background:#e7f7ee;} .ic.o{background:#fff4e0;} .ic.r{background:#fdecec;} .ic.b{background:#f1f5f9;}
+  .po-prog{background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px;}
+  .po-prog .bar{height:12px; border-radius:8px; background:#eef0f3; overflow:hidden; margin-top:8px; display:flex;} .po-prog .bar i{display:block; height:100%;}
+  .po-prog .lg{display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px;} .po-prog .lg span::before{content:''; display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:5px; background:var(--c);}
+  .po-deps{display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;}
+  .po-dep{border:1px solid var(--line); background:#fff; border-radius:12px; padding:7px 11px; font-size:12.5px; cursor:pointer; min-height:0; width:auto; text-align:left; color:var(--text);}
+  .po-dep b{display:block; font-size:13.5px;} .po-dep.on{border-color:#111827; background:#111827; color:#fff;} .po-dep.on small{color:#cbd5e1;} .po-dep small{color:var(--muted);}
+  .po-bar2{display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#fff; border:1px solid var(--line); border-radius:16px; padding:12px 14px;}
+  .po-bar2 input[type=search]{flex:1 1 220px; min-width:180px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:14px; min-height:0;}
+  .po-pill{border:1px solid var(--line); background:#fff; border-radius:20px; padding:6px 12px; font-size:12.5px; font-weight:600; cursor:pointer; width:auto; min-height:0; color:var(--text);}
+  .po-pill.on{background:#111827; border-color:#111827; color:#fff;}
+  .po-admin{display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:16px; padding:12px 14px;}
+  .po-admin button{width:auto; min-height:0; padding:9px 14px;} .po-amt{width:110px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; min-height:0;}
+  .po-list{background:#fff; border:1px solid var(--line); border-radius:16px; overflow:hidden;}
+  .po-row{display:grid; grid-template-columns:34px 1fr 150px 190px 170px; gap:10px; align-items:center; padding:11px 14px; border-top:1px solid #f0f1f4;}
+  .po-row:first-child{border-top:0;} .po-row.hd{background:#f8fafc; font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.4px;}
+  .po-row.paid{background:#f1fbf5;} .po-row.inb{background:#fffbf0;}
+  .po-who{display:flex; gap:10px; align-items:center; min-width:0;} .po-av{width:36px; height:36px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:13px; flex-shrink:0; background:#eef2ff; color:#3730a3;}
+  .po-row.paid .po-av{background:#16945a; color:#fff;} .po-who b{display:block; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;} .po-who small{display:block; font-size:11.5px; color:var(--muted);}
+  .po-row.paid .po-who b{color:#0f7a41;}
+  .po-st{display:inline-block; font-size:12px; font-weight:700; padding:4px 10px; border-radius:20px;} .po-st.paid{background:#dcf5e6; color:#0f7a41;} .po-st.inb{background:#fff1cc; color:#8a5300;} .po-st.pend{background:#f1f5f9; color:#475569;}
+  .po-bk{font-size:13px;} .po-bk small{display:block; color:var(--muted); font-size:11px;} .po-miss{font-size:12px; color:#b45309; font-weight:700;}
+  .po-out summary{cursor:pointer; font-size:13px; color:var(--muted); padding:8px 2px;}
+  @media (max-width:860px){ .po-row{grid-template-columns:30px 1fr 110px;} .po-row .c4,.po-row .c5{grid-column:2 / -1;} .po-row.hd{display:none;} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div id="sidebar"></div>
+  <main class="main">
+    <div class="topbar">
+      <h1 id="pageTitle">💰 Payout</h1>
+      <input type="month" id="monthPick" style="padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-size:13px;">
+    </div>
+    <div class="content po-wrap">
+      <div id="alertBox"></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="po-pill on" data-kind="salary">👥 Salary</button><button class="po-pill" data-kind="expense">🏢 Fixed expenses</button></div>
+      <div class="po-hero" id="cards"></div>
+      <div class="po-prog"><div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;"><b id="progT"></b><span id="progP" style="font-weight:800;"></span></div>
+        <div class="bar"><i id="bP" style="background:#16945a;width:0"></i><i id="bB" style="background:#f2b544;width:0"></i></div>
+        <div class="lg"><span style="--c:#16945a">Paid</span><span style="--c:#f2b544">In the bank file</span><span style="--c:#e2e8f0">Left</span></div>
+        <div class="po-deps" id="deps"></div></div>
+      <div class="po-admin" id="adminBar" style="display:none;">
+        <span style="font-weight:700;">Today's budget ₹</span><input type="number" id="bud" class="po-amt" min="0" step="1000"><button class="btn secondary" id="budSave">Set</button>
+        <span id="selTxt" style="font-weight:700; flex:1;"></span>
+        <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
+        <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
+        <button class="po-pill" id="cmpBtn">⬆ Compare with my sheet</button>
+        <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
+      </div>
+      <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
+      <div class="po-bar2">
+        <input type="search" id="q" placeholder="🔍 Search a name, department, bank…" autocomplete="off">
+        <button class="po-pill on" data-f="all">All</button><button class="po-pill" data-f="left">Left to pay</button><button class="po-pill" data-f="pending">Pending</button><button class="po-pill" data-f="in_bank">⏳ In bank</button><button class="po-pill" data-f="paid">✓ Paid</button><button class="po-pill" data-f="nobank">✗ No bank</button>
+      </div>
+      <div class="po-list" id="list"><div class="po-row"><span></span><span>Loading…</span></div></div>
+      <details class="po-out" id="outBox" style="display:none;"><summary id="outSum"></summary><div class="po-list" id="outList"></div></details>
+      <div id="batches" style="font-size:13px; color:var(--muted);"></div>
+    </div>
+  </main>
+</div>
+<script src="assets/js/config.js?v=1"></script>
+<script src="assets/js/api.js?v=14"></script>
+<script src="assets/js/layout.js?v=44"></script>
+<script>
+  guardPage();
+  renderSidebar('commission');
+  const $ = (i) => document.getElementById(i), inr = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const say = (m, type = 'success') => { $('alertBox').innerHTML = '<div class="alert ' + type + '">' + esc(m) + '</div>'; setTimeout(() => { $('alertBox').innerHTML = ''; }, 6000); };
+  const ini = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  let K = 'salary', D = null, F = 'all', G = ''; const sel = new Set(), amt = {};
+  const n0 = new Date(), m0 = new Date(n0.getFullYear(), n0.getMonth() - (n0.getDate() <= 15 ? 1 : 0), 1);
+  $('monthPick').value = m0.getFullYear() + '-' + String(m0.getMonth() + 1).padStart(2, '0');
+
+  async function load() {
+    try { D = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
+    sel.clear(); Object.keys(amt).forEach((k) => delete amt[k]); G = ''; draw();
+  }
+  const val = (r) => amt[r.pkey] != null ? amt[r.pkey] : r.pay_amount;
+  const selTotal = () => D.rows.filter((r) => sel.has(r.pkey)).reduce((a, r) => a + val(r), 0);
+  function draw() {
+    const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), w = K === 'salary' ? 'salary' : 'fixed expenses', left = Math.max(0, D.budget - D.budget_used);
+    const kc = (f, ic, inner) => '<button type="button" class="po-k' + (F === f ? ' on' : '') + '" data-f="' + f + '" title="Click to see who"><div class="ic ' + ic + '">' + inner + '</button>';
+    const nLeft = D.rows.filter((r) => r.status === 'pending' || r.status === 'in_bank').length;
+    $('cards').innerHTML = kc('all', 't', '🧾</div><div><small>Total ' + w + ' · ' + esc(mName) + '</small><b>' + inr(D.total) + '</b><em>' + D.n + (K === 'salary' ? ' people on salary' : ' payments') + '</em></div><span class="go">See all ›</span>')
+      + kc('paid', 'g', '✅</div><div><small>Paid</small><b style="color:#0f7a41">' + inr(D.paid) + '</b><em>' + D.n_paid + ' of ' + D.n + ' done</em></div><span class="go">Who ›</span>')
+      + kc('left', 'o', '⏳</div><div><small>Left to pay</small><b style="color:#b45309">' + inr(D.left) + '</b><em>' + nLeft + ' people' + (D.in_bank ? ' · ' + inr(D.in_bank) + ' in the bank' : '') + '</em></div><span class="go">Who ›</span>')
+      + kc('nobank', 'r', '🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div><span class="go">Who ›</span>')
+      + (D.admin ? '<div class="po-k"><div class="ic b">💼</div><div><small>Today\'s budget left</small><b>' + inr(left) + '</b><em>of ' + inr(D.budget) + ' set for today</em></div></div>' : '');
+    const pp = D.total > 0 ? D.paid * 100 / D.total : 0, pb = D.total > 0 ? D.in_bank * 100 / D.total : 0;
+    $('progT').textContent = mName + ' ' + w; $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
+    $('deps').innerHTML = Object.entries(D.groups || {}).map(([g, x]) => '<button class="po-dep' + (G === g ? ' on' : '') + '" data-g="' + esc(g) + '"><b>' + esc(g) + '</b><small>' + x.n + ' · ' + inr(x.amount) + (x.paid ? ' · ✓ ' + inr(x.paid) : '') + '</small></button>').join('');
+    $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
+    document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
+    document.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('on', b.dataset.f === F));
+    rows(); selDraw();
+    const outs = D.rows.filter((r) => r.status === 'out');
+    $('outBox').style.display = outs.length ? '' : 'none'; $('outSum').textContent = 'Not counted here (' + outs.length + ' · ' + inr(outs.reduce((a, r) => a + r.pay_amount, 0)) + '): leaders, Leaders Helper and “no pay” people — Total Budgeting pays them another way';
+    $('outList').innerHTML = outs.map((r) => '<div class="po-row"><span></span><div class="po-who"><div class="po-av">' + esc(ini(r.name)) + '</div><div><b>' + esc(r.name) + '</b><small>' + esc(r.group) + '</small></div></div><div>' + inr(r.pay_amount) + '</div><div class="c4" style="font-size:12px;color:var(--muted)">' + esc(r.out) + '</div><div class="c5"></div></div>').join('');
+    $('batches').innerHTML = (D.batches || []).length ? '<b>Bank files this month:</b> ' + D.batches.map((b) => '#' + b.id + ' · ' + b.n + ' people · ' + inr(b.total) + ' · ' + esc(b.day) + (D.admin ? ' <a href="#" data-csv="' + b.id + '">download</a>' : '')).join(' &nbsp;|&nbsp; ') : '';
+  }
+  function rows() {
+    const q = $('q').value.trim().toLowerCase();
+    const list = D.rows.filter((r) => r.status !== 'out' && (!G || (r.group || 'Other') === G)
+      && (F === 'all' || (F === 'nobank' ? !r.bank : F === 'left' ? (r.status === 'pending' || r.status === 'in_bank') : r.status === F))
+      && (!q || (r.name + ' ' + r.group + ' ' + (r.bank ? r.bank.bank + ' ' + r.bank.ifsc : '')).toLowerCase().includes(q)));
+    const lab = { all: 'Everyone', paid: '✅ Paid', left: '⏳ Left to pay', pending: 'Pending', in_bank: '⏳ In the bank file', nobank: '🏦 Bank details missing' }[F] || '';
+    const head = '<div class="po-row" style="background:#111827;color:#fff;font-weight:700;font-size:13px"><span></span><span>' + lab + ' · ' + list.length + ' people · ' + inr(list.reduce((a, r) => a + r.pay_amount, 0)) + (G ? ' · ' + esc(G) : '') + '</span><span></span><span></span><span>' + (F !== 'all' || G ? '<a href="#" data-f="all" style="color:#cbd5e1;font-size:12px">show everyone</a>' : '') + '</span></div>'
+      + '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
+    $('list').innerHTML = head + (list.map((r) => {
+      const st = r.status, can = D.admin && st === 'pending' && r.bank, tick = D.admin && (can || st === 'in_bank');
+      const det = K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
+      const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
+        : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
+      const stt = st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>'
+        : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' : '<span class="po-st pend">Pending</span>';
+      return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
+        + '<div class="po-who"><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
+        + '<div>' + (can ? '<input type="number" class="po-amt" data-amt="' + r.pkey + '" value="' + Math.round(val(r)) + '" min="0" step="1">' : '<b>' + inr(r.pay_amount) + '</b>') + '</div>'
+        + '<div class="c4">' + bank + '</div><div class="c5">' + stt + (D.admin && st !== 'pending' ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</div></div>';
+    }).join('') || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
+  }
+  function selDraw() { if (!D || !D.admin) return; const t = selTotal(), left = Math.max(0, D.budget - D.budget_used); $('selTxt').innerHTML = sel.size ? sel.size + ' ticked · ' + inr(t) + (t > left ? ' <span style="color:#b42318">— more than today\'s budget left (' + inr(left) + ')</span>' : '') : '<span style="color:var(--muted);font-weight:500">Tick people below to pay them</span>'; }
+  function download(name, csv) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+  $('q').addEventListener('input', rows);
+  document.addEventListener('change', (e) => { const s = e.target.closest('[data-sel]'); if (s) { s.checked ? sel.add(s.dataset.sel) : sel.delete(s.dataset.sel); selDraw(); } });
+  document.addEventListener('input', (e) => { const a = e.target.closest('[data-amt]'); if (a) { amt[a.dataset.amt] = Number(a.value) || 0; selDraw(); } });
+  document.addEventListener('click', async (e) => {
+    const k = e.target.closest('[data-kind]'); if (k) { K = k.dataset.kind; load(); return; }
+    const f = e.target.closest('[data-f]'); if (f) { if (f.tagName === 'A') { e.preventDefault(); G = ''; $('q').value = ''; } F = f.dataset.f; draw(); if (f.classList.contains('po-k')) $('list').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const g = e.target.closest('[data-g]'); if (g) { G = G === g.dataset.g ? '' : g.dataset.g; draw(); return; }
+    const a = e.target.closest('[data-ask]'); if (a) { e.preventDefault(); const r = D.rows.find((x) => x.pkey === a.dataset.ask);
+      try { const x = await api.post('po.link', { pkey: r.pkey, name: r.name }); const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'bank_details.html?t=' + x.token;
+        const msg = 'Hi ' + r.name.split(' ')[0] + ', please fill your bank details for your salary here (takes 1 minute): ' + url + ' — TM Perfume House';
+        const ph = String(r.phone || '').replace(/\D/g, '').slice(-10);
+        if (ph.length === 10) window.open('https://wa.me/91' + ph + '?text=' + encodeURIComponent(msg), '_blank'); else { try { await navigator.clipboard.writeText(msg); } catch (z) {} prompt('No mobile number saved. Copy this message and send it:', msg); }
+        load(); } catch (x) { say(x.message, 'error'); } return; }
+    const c = e.target.closest('[data-csv]'); if (c) { e.preventDefault(); try { const x = await api.get('po.batch_csv', { id: c.dataset.csv }); download(x.name, x.csv); } catch (x) { say(x.message, 'error'); } return; }
+    const u = e.target.closest('[data-undo]'); if (u) { e.preventDefault(); if (!confirm('Put this back to Pending? (Only if the bank did not pay.)')) return;
+      try { await api.post('po.mark', { month: D.month, kind: K, pkeys: [u.dataset.undo], status: 'pending' }); load(); } catch (x) { say(x.message, 'error'); } return; }
+  });
+  $('budSave').onclick = async () => { try { const r = await api.post('po.budget', { amount: Number($('bud').value) || 0 }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } };
+  $('makeFile').onclick = async () => {
+    const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
+    if (!items.length) { say('Tick the people (Pending, with bank details) to pay.', 'error'); return; }
+    if (!confirm('Make the bank file for ' + items.length + ' people · ' + inr(items.reduce((a, b) => a + b.amount, 0)) + '?')) return;
+    try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); download(r.name, r.csv); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
+  };
+  $('markPaid').onclick = async () => {
+    const ids = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'in_bank').map((r) => r.pkey);
+    if (!ids.length) { say('Tick the people that are “In the bank file” and that the bank has paid.', 'error'); return; }
+    const utr = prompt('The bank paid ' + ids.length + ' people. UTR / reference (optional):', ''); if (utr === null) return;
+    try { const r = await api.post('po.mark', { month: D.month, kind: K, pkeys: ids, status: 'paid', utr }); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
+  };
+  // ---------- ⬇ Export / ⬆ compare with the office's own salary sheet (read only in this browser, never sent to the server) ----------
+  const loadXLSX = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('Could not load the Excel reader. Check the internet.')); document.head.appendChild(sc); });
+  const mLabel = () => new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  $('exBtn').onclick = async () => {
+    try { await loadXLSX(); } catch (x) { say(x.message, 'error'); return; }
+    const head = K === 'salary' ? ['Name', 'Code', 'Department', 'Monthly salary', 'Paid days', 'Penalty', 'Extra pay', 'Amount to pay', 'Bank', 'IFSC', 'Status', 'Paid on', 'UTR', 'Note'] : ['Name', 'Group', 'Amount to pay', 'Bank', 'IFSC', 'Status', 'Paid on', 'UTR'];
+    const body = D.rows.map((r) => K === 'salary'
+      ? [r.name, r.code || '', r.group, r.monthly || 0, r.pay_days || 0, r.penalty || 0, r.extra || 0, Math.round(r.pay_amount), r.bank ? (r.bank.bank + ' ' + r.bank.end).trim() : 'missing', r.bank ? r.bank.ifsc : '', r.status === 'out' ? 'not counted' : r.status, r.paid_on || '', r.utr || '', r.out || '']
+      : [r.name, r.group, Math.round(r.pay_amount), r.bank ? (r.bank.bank + ' ' + r.bank.end).trim() : 'missing', r.bank ? r.bank.ifsc : '', r.status, r.paid_on || '', r.utr || '']);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head].concat(body)), K === 'salary' ? 'Salary' : 'Expenses');
+    XLSX.writeFile(wb, (K === 'salary' ? 'salary_' : 'expenses_') + $('monthPick').value + '.xlsx');
+  };
+  $('cmpBtn').onclick = () => $('cmpFile').click();
+  const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0aff ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const numOf = (v) => { const s2 = String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''); return s2 === '' || isNaN(Number(s2)) ? null : Number(s2); };
+  let SH = null;      // the sheet read: {head, rows}
+  $('cmpFile').onchange = async () => {
+    const f = $('cmpFile').files[0]; $('cmpFile').value = ''; if (!f) return;
+    try { await loadXLSX(); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }); const ws = wb.Sheets[wb.SheetNames[0]]; const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      let hi = aoa.findIndex((r) => r.filter((c) => String(c).trim() !== '').length >= 2); if (hi < 0) throw new Error('The sheet looks empty.');
+      SH = { file: f.name, head: aoa[hi].map((h, i) => String(h).trim() || ('Column ' + (i + 1))), rows: aoa.slice(hi + 1).filter((r) => r.some((c) => String(c).trim() !== '')) };
+      const find = (rx) => SH.head.findIndex((h) => rx.test(h));
+      SH.cName = Math.max(0, find(/name|naam|નામ|employee/i)); SH.cCode = find(/code|emp\s*id|id/i);
+      let ca = find(/net|final|payable|to pay|amount|total/i); if (ca < 0) ca = find(/salary|pagar|પગાર/i); SH.cAmt = ca < 0 ? SH.head.length - 1 : ca;
+      cmpDraw();
+    } catch (x) { say(x.message || 'Could not read the sheet.', 'error'); }
+  };
+  function cmpDraw() {
+    if (!SH) return; const opt = (sel) => SH.head.map((h, i) => '<option value="' + i + '"' + (i === sel ? ' selected' : '') + '>' + esc(h) + '</option>').join('');
+    const hr = D.rows.filter((r) => r.status !== 'out'), used = new Set(), out = [];
+    const byCode = {}, byName = {}; hr.forEach((r) => { if (r.code) byCode[nk(r.code)] = r; byName[nk(r.name)] = r; });
+    SH.rows.forEach((row) => {
+      const nm = String(row[SH.cName] || '').trim(), amt = numOf(row[SH.cAmt]); if (!nm) return;
+      let r = SH.cCode >= 0 && row[SH.cCode] !== '' ? byCode[nk(row[SH.cCode])] : null;
+      if (!r) r = byName[nk(nm)];
+      if (!r) { const t = nk(nm).split(' '); const c = hr.filter((h) => !used.has(h.pkey) && t.every((w) => nk(h.name).split(' ').some((y) => y.startsWith(w)))); if (c.length === 1) r = c[0]; }
+      if (r && used.has(r.pkey)) r = null;
+      if (r) { used.add(r.pkey); out.push({ name: r.name, sheetName: nm, h: Math.round(r.pay_amount), m: amt }); } else out.push({ name: nm, sheetName: nm, h: null, m: amt });
+    });
+    hr.forEach((r) => { if (!used.has(r.pkey)) out.push({ name: r.name, h: Math.round(r.pay_amount), m: null }); });
+    out.forEach((o) => { o.t = o.h != null && o.m != null ? (Math.abs(o.h - o.m) < 1 ? 'same' : 'diff') : o.h != null ? 'hrms' : 'mine'; o.d = (o.h || 0) - (o.m || 0); });
+    const ord = { diff: 0, mine: 1, hrms: 2, same: 3 }; out.sort((a, b) => ord[a.t] - ord[b.t] || Math.abs(b.d) - Math.abs(a.d));
+    const cnt = (t) => out.filter((o) => o.t === t).length, sum = (k) => out.reduce((a, o) => a + (o[k] || 0), 0);
+    const lab = { same: ['✓ Same', '#0f7a41', '#e7f7ee'], diff: ['≠ Different', '#b42318', '#fdecec'], hrms: ['Only in HRMS', '#8a5300', '#fff4e0'], mine: ['Only in my sheet', '#8a5300', '#fff4e0'] };
+    $('cmpBox').style.display = '';
+    $('cmpBox').innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><b>⬆ ' + esc(SH.file) + ' vs HRMS · ' + esc(mLabel()) + '</b><span><button class="po-pill" id="cmpDl">⬇ Download this comparison</button> <button class="po-pill" id="cmpX">Close</button></span></div>'
+      + '<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12.5px;margin:10px 0">Name column <select id="cN">' + opt(SH.cName) + '</select> Amount column <select id="cA">' + opt(SH.cAmt) + '</select> Code column <select id="cC"><option value="-1">— none —</option>' + opt(SH.cCode) + '</select></div>'
+      + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">' + ['same', 'diff', 'hrms', 'mine'].map((t) => '<div style="background:' + lab[t][2] + ';color:' + lab[t][1] + ';border-radius:10px;padding:8px 10px;font-weight:700">' + lab[t][0] + ' <span style="font-size:18px">' + cnt(t) + '</span></div>').join('') + '</div>'
+      + '<div style="font-size:12.5px;color:var(--muted);margin:8px 0">Total · HRMS <b>' + inr(sum('h')) + '</b> · My sheet <b>' + inr(sum('m')) + '</b> · Difference <b>' + inr(sum('h') - sum('m')) + '</b></div>'
+      + '<div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>HRMS</th><th>My sheet</th><th>Difference</th><th>Result</th></tr></thead><tbody>' + out.map((o) => '<tr><td>' + esc(o.name) + (o.sheetName && nk(o.sheetName) !== nk(o.name) ? '<div style="font-size:11px;color:var(--muted)">sheet: ' + esc(o.sheetName) + '</div>' : '') + '</td><td>' + (o.h == null ? '—' : inr(o.h)) + '</td><td>' + (o.m == null ? '—' : inr(o.m)) + '</td><td style="font-weight:700">' + (o.t === 'diff' ? (o.d > 0 ? '+' : '−') + inr(Math.abs(o.d)) : '—') + '</td><td style="color:' + lab[o.t][1] + ';font-weight:700">' + lab[o.t][0] + '</td></tr>').join('') + '</tbody></table></div>';
+    $('cN').onchange = () => { SH.cName = +$('cN').value; cmpDraw(); }; $('cA').onchange = () => { SH.cAmt = +$('cA').value; cmpDraw(); }; $('cC').onchange = () => { SH.cCode = +$('cC').value; cmpDraw(); };
+    $('cmpX').onclick = () => { $('cmpBox').style.display = 'none'; SH = null; };
+    $('cmpDl').onclick = () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Name', 'HRMS', 'My sheet', 'Difference', 'Result']].concat(out.map((o) => [o.name, o.h == null ? '' : o.h, o.m == null ? '' : o.m, o.t === 'diff' ? o.d : '', lab[o.t][0]]))), 'Comparison'); XLSX.writeFile(wb, 'salary_comparison_' + $('monthPick').value + '.xlsx'); };
+    $('cmpBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  $('monthPick').addEventListener('change', () => { load(); $('cmpBox').style.display = 'none'; SH = null; });
+  load();
+</script>
+</body>
+</html>

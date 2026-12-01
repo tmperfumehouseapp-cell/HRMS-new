@@ -1,0 +1,99 @@
+# READ-ONLY (owner, 1 Dec 2026): orders of a date range SOLD AT OR ABOVE an offer price (same ML, or offer ML + add-on ML) that were paid the CHART % (old rule: only
+# offer price +-window counted as the offer) although the offer % is higher. How many, per salesperson / per offer / order by order, and how much more the offer % pays.
+# Uses the engine's own functions (budget_cm.php). Cross-checked with what the Commission page cached (cm_paid_cache). Before the code rule / bonus. Changes nothing.
+name: Commission - sold above the offer but paid chart (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'First business day YYYY-MM-DD'
+        required: true
+        default: '2026-11-01'
+      to:
+        description: 'Last business day YYYY-MM-DD'
+        required: true
+        default: '2026-11-30'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Above offer (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          FROM: ${{ github.event.inputs.from }}
+          TO: ${{ github.event.inputs.to }}
+        run: |
+          F=$(printf '%s' "$FROM" | tr -cd '0-9-'); T=$(printf '%s' "$TO" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$F" "$T" <<'REMOTE' || true
+          P="$1"; F="$2"; T="$3"
+          cat > /tmp/cmao.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $GLOBALS["pdo"] = $pdo; $GLOBALS["cm_funcs_only"] = 1;
+          function setting_get($pdo, $k, $d = "") { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : $v; }
+          function setting_set($pdo, $k, $v) { }
+          function json_response($a = null, $c = 200) { echo json_encode($a) . "\n"; exit; }
+          require $argv[1] . "empmanagment/budget_cm.php";
+          $from = $argv[2]; $to = $argv[3]; $a = $from . " 10:00:00"; $b = date("Y-m-d 09:59:59", strtotime($to . " +1 day"));
+          $ch = cm_chart($pdo); $offers = cm_offers($pdo); $W = (float)($ch["window"] ?? 110); $pre = (float)($ch["prepaid"] ?? 0); $nrFrom = cm_offer_min_from($pdo);
+          echo "chart window Rs $W · prepaid add-back $pre% · new rule from $nrFrom\n";
+          echo "OFFERS: "; foreach ($offers as $o) echo "#" . $o["id"] . " " . $o["ml"] . "ml Rs" . round($o["price"]) . " " . $o["pct"] . "% (" . ($o["from_date"] ?: "-") . ".." . ($o["to_date"] ?: "-") . ($o["active"] ? "" : " stopped " . substr((string)$o["stopped_at"], 0, 10)) . ") · "; echo "\n";
+          $nm = []; foreach ($pdo->query("SELECT employee_id, full_name FROM employees") as $r) $nm[(int)$r["employee_id"]] = trim($r["full_name"]);
+          $canc = []; try { foreach ($pdo->query("SELECT source, order_id FROM order_cancels") as $r) $canc[$r["source"] . "|" . $r["order_id"]] = 1; } catch (Throwable $e) { }
+          $fix = cm_fixes($pdo);
+          // what the Commission page itself showed for each order (cache of the live engine), day by day
+          $paid = []; try { $q = $pdo->prepare("SELECT day, data FROM cm_paid_cache WHERE day BETWEEN ? AND ?"); $q->execute([$from, $to]); foreach ($q->fetchAll() as $r) { $d = json_decode((string)$r["data"], true); foreach ((array)($d["ord"] ?? []) as $k => $v) $paid[$k] = $v; } } catch (Throwable $e) { }
+          echo "cached order lines of the Commission page: " . count($paid) . "\n";
+          $rows = [];
+          $q = $pdo->prepare("SELECT manual_order_id id, order_date at, total, payment_status ps, ml, employee_id e, channel, COALESCE(NULLIF(mp_no, ''), CONCAT('M', manual_order_id)) nm FROM manual_orders WHERE order_date BETWEEN ? AND ? AND total > 0 AND employee_id > 0"); $q->execute([$a, $b]);
+          foreach ($q->fetchAll() as $r) { if (isset($canc["manual|" . $r["id"]]) || in_array((string)$r["channel"], ["Myntra", "Amazon", "Flipkart"], true)) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], 0, (int)$r["e"], "manual:" . $r["id"], (string)$r["nm"]]; }
+          $q = $pdo->prepare("SELECT o.created_at at, o.total, o.financial_status ps, o.ml_total ml, o.ml10, a.employee_id e, o.store_key, o.shopify_id, o.order_name nm FROM shop_orders o JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at BETWEEN ? AND ? AND o.total > 0 AND a.employee_id > 0");
+          try { $q->execute([$a, $b]); foreach ($q->fetchAll() as $r) { if (isset($canc[$r["store_key"] . "|" . $r["shopify_id"]])) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], (int)$r["ml10"], (int)$r["e"], $r["store_key"] . ":" . $r["shopify_id"], (string)$r["nm"]]; } } catch (Throwable $e) { echo "shop n/a\n"; }
+          $L = []; $E = []; $O = []; $S = ["orders" => 0, "atoroverOffer" => 0, "gotOffer" => 0, "chartHigher" => 0, "hit" => 0, "extra" => 0, "paidNow" => 0, "fixed" => 0, "cacheChart" => 0, "cacheOther" => 0, "cacheNone" => 0, "oldDays" => 0, "newDays" => 0, "extraOld" => 0, "extraNew" => 0];
+          foreach ($rows as [$at, $amt, $ps, $ml, $ml10, $e, $key, $name]) {
+            if ($ml <= 0) continue; $ts = strtotime($at); $day = date("G", $ts) >= 10 ? date("Y-m-d", $ts) : date("Y-m-d", $ts - 86400); $nr = $day >= $nrFrom; $S["orders"]++;
+            $isPre = (bool)preg_match("/^(paid|partially_paid|partially paid)/i", $ps); $gross = (!$nr && $isPre && $pre > 0) ? $amt / (1 - $pre / 100) : $amt;
+            // is it at or above an offer price? (the customer's real amount, same ML or offer ML + add-on ML; the size without the free 10 ml bottles too)
+            $hi = cm_offer_match_min($offers, $ml, $amt, $day); $mlUse = $ml; if (!$hi && $ml10 > 0 && $ml - 10 * $ml10 > 0) { $hi = cm_offer_match_min($offers, $ml - 10 * $ml10, $amt, $day); $mlUse = $ml - 10 * $ml10; }
+            if (!$hi) continue; $S["atoroverOffer"]++;
+            // what the engine paid that day
+            $of = $nr ? cm_offer_match_min($offers, $ml, $gross, $day) : cm_offer_match($offers, $ml, $gross, $day, $W); if (!$of && $ml10 > 0 && $ml - 10 * $ml10 > 0) $of = $nr ? cm_offer_match_min($offers, $ml - 10 * $ml10, $gross, $day) : cm_offer_match($offers, $ml - 10 * $ml10, $gross, $day, $W);
+            $pcC = cm_pct($ch, $ml, $gross); if ($of && $nr && $pcC !== null && $pcC > (float)$of["pct"]) $of = null;
+            if ($of) { $S["gotOffer"]++; continue; }
+            if ($pcC === null) continue; $op = (float)$hi["pct"]; if ($pcC >= $op) { $S["chartHigher"]++; continue; }
+            if (isset($fix[$key])) { $S["fixed"]++; continue; }   // commission typed by hand: left as it is
+            $c = $paid[$key] ?? null; if ($c === null) $S["cacheNone"]++; elseif (stripos((string)$c[1], "chart") === 0) $S["cacheChart"]++; else { $S["cacheOther"]++; continue; }   // the page paid it some other way: not counted
+            $now = $gross * $pcC / 100; $would = $gross * $op / 100; $x = $would - $now;
+            $S["hit"]++; $S["extra"] += $x; $S["paidNow"] += $now; if ($nr) { $S["newDays"]++; $S["extraNew"] += $x; } else { $S["oldDays"]++; $S["extraOld"] += $x; }
+            $E[$e]["n"] = ($E[$e]["n"] ?? 0) + 1; $E[$e]["x"] = ($E[$e]["x"] ?? 0) + $x; $E[$e]["s"] = ($E[$e]["s"] ?? 0) + $amt; $E[$e]["now"] = ($E[$e]["now"] ?? 0) + $now;
+            $ok = $hi["ml"] . "ml Rs" . round($hi["price"]) . (isset($hi["addon"]) ? "+" . round($hi["addon"]) . " (" . ((int)$hi["ml"] + (int)$hi["addon_ml"]) . "ml)" : "") . " @" . $op . "%";
+            $O[$ok]["n"] = ($O[$ok]["n"] ?? 0) + 1; $O[$ok]["x"] = ($O[$ok]["x"] ?? 0) + $x; $O[$ok]["over"] = ($O[$ok]["over"] ?? 0) + ($amt - (float)$hi["price"] - (float)($hi["addon"] ?? 0));
+            $L[] = [$day, $nm[$e] ?? "#$e", $name, $ml, round($amt), $isPre ? "prepaid" : "COD", round((float)$hi["price"] + (float)($hi["addon"] ?? 0)), $pcC, $op, round($now), round($would), round($x), $c ? (string)$c[1] : "-"];
+          }
+          printf("\nORDERS %s..%s with an ML: %d · sold AT OR ABOVE an offer price: %d · of these paid the offer: %d · chart pays more anyway: %d · commission typed by hand (left out): %d\n", $from, $to, $S["orders"], $S["atoroverOffer"], $S["gotOffer"], $S["chartHigher"], $S["fixed"]);
+          printf("ABOVE THE OFFER BUT PAID CHART: %d orders · paid on chart Rs %d · at the offer %% it would be Rs %d · MORE Rs %d\n", $S["hit"], round($S["paidNow"]), round($S["paidNow"] + $S["extra"]), round($S["extra"]));
+          printf("  before %s (old rule): %d orders, more Rs %d · from %s (new rule): %d orders, more Rs %d\n", $nrFrom, $S["oldDays"], round($S["extraOld"]), $nrFrom, $S["newDays"], round($S["extraNew"]));
+          printf("  Commission page agreed it was chart: %d · page has no cached line: %d · page paid another way (left out): %d\n", $S["cacheChart"], $S["cacheNone"], $S["cacheOther"]);
+          uasort($E, function ($p, $q) { return $q["x"] <=> $p["x"]; });
+          echo "\nPERSON|ORDERS|SALES OF THEM|PAID ON CHART|MORE AT OFFER %\n"; foreach ($E as $k => $x) printf("%s|%d|%d|%d|%d\n", $nm[$k] ?? "#$k", $x["n"], round($x["s"]), round($x["now"]), round($x["x"]));
+          uasort($O, function ($p, $q) { return $q["x"] <=> $p["x"]; });
+          echo "\nOFFER|ORDERS|AVG SOLD ABOVE THE OFFER PRICE|MORE AT OFFER %\n"; foreach ($O as $k => $x) printf("%s|%d|%d|%d\n", $k, $x["n"], round($x["over"] / max(1, $x["n"])), round($x["x"]));
+          usort($L, function ($p, $q) { return strcmp($p[0] . $p[1], $q[0] . $q[1]); });
+          echo "\nDAY|PERSON|ORDER|ML|AMOUNT|PAY|OFFER PRICE|CHART%|OFFER%|PAID|AT OFFER|MORE|PAGE SAID\n"; foreach ($L as $l) echo implode("|", $l) . "\n";
+          PHP
+          php /tmp/cmao.php "$P" "$F" "$T"; rm -f /tmp/cmao.php
+          REMOTE
