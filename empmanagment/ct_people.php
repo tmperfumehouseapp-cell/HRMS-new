@@ -24,7 +24,7 @@ if (!function_exists('cp_day_rows')) {
                 'p' => ($e['pct'] ?? null) !== null ? (float)$e['pct'] : null, 'qo' => (int)($e['qo'] ?? 0), 'co' => (int)($e['co'] ?? 0), 'q' => $q, 'cq' => (int)($e['cq'] ?? 0),
                 'qc' => ($e['conv'] ?? null) !== null ? (float)$e['conv'] : null, 'tk' => (int)round((float)($e['ticket'] ?? 0)), 'ctk' => (int)round((float)($e['clean_ticket'] ?? 0)),
                 'cr' => ($e['code_rate'] ?? null) !== null ? (int)$e['code_rate'] : null, 'mx' => ($mix['pct'] ?? null) !== null ? (float)$mix['pct'] : null, 'pcs' => (int)($mix['pieces'] ?? 0),
-                'pn' => (int)($pre['n'] ?? 0), 'pa' => (int)($pre['amt'] ?? 0),
+                'pn' => (int)($pre['n'] ?? 0), 'pa' => (int)($pre['amt'] ?? 0), 'qs' => (int)round((float)($e['qsales'] ?? 0)), 'cs' => (int)round((float)($e['csales'] ?? 0)),   // 🆕 Query ₹ / 📣 Campaign ₹ (Today vs own line, 1 Dec 2026)
                 's7' => (int)$sq[0] + (int)$sc[0], 's6' => (int)$sq[1] + (int)$sc[1], 's28' => (int)$sq[2] + (int)$sc[2], 'so' => (int)$sq[3] + (int)$sc[3],
                 'ar' => $e['arrive'] ?? null, 'lt' => ($e['late_min'] ?? null) !== null ? (int)$e['late_min'] : null,
             ];
