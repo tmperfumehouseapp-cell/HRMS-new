@@ -95,10 +95,7 @@ function dw_best(array $people): array
         if (!$ok) continue;
         uksort($ok, function ($a, $b) use ($ok) { return ($ok[$b] <=> $ok[$a]) ?: ($a <=> $b); });      // highest first; the same % keeps the lower id first
         $top = array_slice($ok, 0, 3, true);
-        // 🧮 owner (1 Dec 2026): the three together — their orders ÷ their queries (bn / bq), not the average of three percentages
-        $so = 0; $sq = 0; foreach (array_keys($top) as $id) { $so += (int)($people[$id][$k[4]] ?? 0); $sq += (int)($people[$id][$k[1]] ?? 0); }
-        $o[$k[0]] = $sq > 0 && isset($people[array_key_first($top)][$k[4]]) ? round($so / $sq * 100, 1) : round(array_sum($top) / count($top), 1);
-        $o['bn' . $k[5]] = $so; $o['bq' . $k[5]] = $sq; $o[$k[2]] = array_keys($top); $o[$k[3]] = (int)array_keys($top)[0];
+        $o[$k[0]] = round(array_sum($top) / count($top), 1); $o[$k[2]] = array_keys($top); $o[$k[3]] = (int)array_keys($top)[0];
     }
     return $o;
 }
