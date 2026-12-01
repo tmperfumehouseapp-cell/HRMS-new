@@ -69,6 +69,10 @@
 
       <div class="card">
         <div class="card-head"><h2 id="ovTitle">Employees</h2><span style="font-size:12px; color:var(--muted);">Only employees with a Monthly Salary set are shown. Click a row for the day-wise view and to mark WFH / Leave / Holiday.</span></div>
+        <div style="padding:12px 20px 4px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <input type="search" id="ovSearch" placeholder="🔍 Search employee — name or code…" autocomplete="off" style="flex:1; min-width:200px; max-width:380px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; font-size:14px;">
+          <span id="ovCount" style="font-size:12.5px; color:var(--muted);"></span>
+        </div>
         <table>
           <thead>
             <tr><th>Employee</th><th>Monthly Salary</th><th>Present</th><th>WFH</th><th>Leave</th><th>Absent</th><th>Payable (so far)</th><th>Penalties</th><th>Final pay</th></tr>
@@ -231,12 +235,31 @@
     const tbody = document.getElementById('ovBody');
     try {
       const data = await api.get('salary.overview', { month: m });
-      const rows = data.rows || [];
-      if (!rows.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No employees have a Monthly Salary set. Add it in the employee\'s Edit form.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = rows.map(r => `<tr style="cursor:pointer;" onclick="openDetail(${r.employee_id})" title="Click for day-wise view">
+      OV_ROWS = data.rows || [];
+      drawOverview();
+    } catch (err) {
+      OV_ROWS = []; document.getElementById('ovCount').textContent = '';
+      tbody.innerHTML = `<tr><td colspan="9"><div class="alert error">${err.message}</div></td></tr>`;
+    }
+  }
+  // 🔍 Search box above the table: type a name or an employee code, the list shows only the people who match. The typed text stays when the month changes.
+  let OV_ROWS = [];
+  function drawOverview() {
+    const tbody = document.getElementById('ovBody'), cnt = document.getElementById('ovCount');
+    const q = document.getElementById('ovSearch').value.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!OV_ROWS.length) {
+      cnt.textContent = '';
+      tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No employees have a Monthly Salary set. Add it in the employee\'s Edit form.</td></tr>';
+      return;
+    }
+    const words = q ? q.split(' ') : [];
+    const rows = words.length ? OV_ROWS.filter(r => { const t = (String(r.full_name || '') + ' ' + String(r.employee_code || '')).toLowerCase(); return words.every(w => t.includes(w)); }) : OV_ROWS;
+    cnt.textContent = words.length ? rows.length + ' of ' + OV_ROWS.length + ' employees' : OV_ROWS.length + ' employees';
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No employee matches "' + escH(q) + '". Check the spelling or clear the search.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(r => `<tr style="cursor:pointer;" onclick="openDetail(${r.employee_id})" title="Click for day-wise view">
         <td><b>${r.full_name}</b><div style="font-size:11.5px; color:var(--muted);">${r.employee_code} · ${inr(r.daily_rate)}/day</div></td>
         <td>${inr(r.monthly_salary)}</td>
         <td>${r.counts.present}</td>
@@ -247,10 +270,8 @@
         <td style="color:${r.penalty_total > 0 ? '#c81e1e' : 'var(--muted)'};">${r.penalty_total > 0 ? '− ' + inr(r.penalty_total) : '—'}</td>
         <td style="font-weight:700;">${inr(r.net_pay)}${r.extra_total > 0 ? `<div style="font-size:11px; color:#0f7a41; font-weight:600;">incl. ➕ ${inr(r.extra_total)}</div>` : ''}</td>
       </tr>`).join('');
-    } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="9"><div class="alert error">${err.message}</div></td></tr>`;
-    }
   }
+  document.getElementById('ovSearch').addEventListener('input', drawOverview);
 
   // ---------- Day-wise detail + marking ----------
   const detailModal = document.getElementById('detailModal');

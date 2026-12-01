@@ -505,6 +505,7 @@ function wag_inbox(PDO $pdo, int $emp, bool $all, array $cfg, bool $tag = false,
         $cnt['all']++; if ($waiting) $cnt['waiting']++; if ($overdue) $cnt['overdue']++; if ((int)$r['hot'] === 1 && (int)($r['cx_id'] ?? 0) === 0 && (string)$r['tag'] !== 'complaint') $cnt['hot']++;   // a complaint chat is never counted as hot
     }
     usort($out, function ($a, $b) {
+        if (!empty($a['cx']) !== !empty($b['cx'])) return empty($a['cx']) ? -1 : 1;   // 🎫 owner (1 Dec 2026): a complaint chat always sits below every chat without a complaint
         $ba = $a['overdue'] ? 0 : ($a['waiting'] && $a['window'] ? 1 : 2); $bb = $b['overdue'] ? 0 : ($b['waiting'] && $b['window'] ? 1 : 2);
         if ($ba !== $bb) return $ba <=> $bb;
         return $ba === 0 ? strcmp($a['last_at'], $b['last_at']) : strcmp($b['last_at'], $a['last_at']);   // overdue: longest wait first · the others: newest customer message first

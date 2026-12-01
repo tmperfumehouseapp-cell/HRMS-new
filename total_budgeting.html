@@ -277,6 +277,7 @@ body.emb .tabs{display:none;}
       api.get('budget.timing'),
       api.get('budget.helpers', { month }),
       S.salMode === 'page' ? api.get('budget.salary_days', { month }) : Promise.resolve(null),
+      api.get('budget.tm4u_share', { month }),
     ]);
     const ok = (i) => R[i].status === 'fulfilled' ? R[i].value : null;
     // 📌 safety-pin people are paid the salary of the days they were PRESENT: read the Salary page's day amounts for them even when the page counts flat ÷ 30
@@ -320,6 +321,9 @@ body.emb .tabs{display:none;}
     empAll.forEach(e => { const r = add(e.full_name, e); if (/sales/i.test(r.dept) && !offline(r.empId, r.dept + ' ' + r.role)) r.inTeam = true; });          // every employee is a row; the sales ones are also the Sales Employees list
     (cm.people || []).forEach(p => { const e = byName[nk(p.name)]; const r = add(p.name, e); r.inTeam = true; (p.perday || []).forEach(x => { r.comm[x.day] = (r.comm[x.day] || 0) + (Number(x.new) || 0); }); });
     const byEmp = {}; Object.values(rows).forEach(r => { if (r.empId) byEmp[r.empId] = r; });
+    // 💍 TM4U 15% (Krishna Asti): 15% of the day's TM4U profit on a day the collection is above ₹2,500 — added to that person's commission, day by day
+    { const t4 = ok(13); const r4 = t4 && byEmp[Number(t4.employee_id)]; if (r4) { r4.t4 = t4.perday || {}; Object.entries(r4.t4).forEach(([d, v]) => { r4.comm[d] = (r4.comm[d] || 0) + (Number(v) || 0); }); r4.t4days = t4.days || {}; }
+      else if (t4 && !t4.employee_id) warn.push('TM4U 15%: no employee called Krishna Asti was found, so it is not counted.'); }
     [ok(3), ok(4)].forEach(p => ((p || {}).rows || []).forEach(x => { const r = byEmp[Number(x.employee_id)]; if (!r) return; r.pen[x.penalty_date] = (r.pen[x.penalty_date] || 0) + Number(x.amount || 0); r.why[x.penalty_date] = (r.why[x.penalty_date] ? r.why[x.penalty_date] + '; ' : '') + (x.title || x.category || 'Penalty'); }));
     const all = Object.values(rows).sort((a, b) => a.name.localeCompare(b.name));
     // group: a leader is paid by the leader commission, so their fixed salary on the employee card is NOT counted (no double pay)
