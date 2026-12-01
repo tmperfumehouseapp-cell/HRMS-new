@@ -12,13 +12,13 @@ function retail_display_rows($pdo, $id) { return $id === 1 ? [['product_name' =>
 $GLOBALS['RR_TABLES_READY'] = 1; $GLOBALS['TODAY'] = '2026-11-25';
 $pdo = new PDO('sqlite::memory:'); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 foreach ([
-    "CREATE TABLE retail_shops (shop_id INTEGER PRIMARY KEY, shop_name TEXT, owner_name TEXT DEFAULT '', mobile TEXT DEFAULT '', area TEXT DEFAULT '', lat REAL, lng REAL, status TEXT DEFAULT 'active', city TEXT DEFAULT '')",
+    "CREATE TABLE retail_shops (shop_id INTEGER PRIMARY KEY, shop_name TEXT, owner_name TEXT DEFAULT '', mobile TEXT DEFAULT '', area TEXT DEFAULT '', lat REAL, lng REAL, status TEXT DEFAULT 'active', city TEXT DEFAULT '', created_at TEXT DEFAULT '2026-11-20')",
     "CREATE TABLE retail_route_stop (stop_id INTEGER PRIMARY KEY AUTOINCREMENT, city TEXT, route_no INT, shop_id INT, sort_no INT, priority INT DEFAULT 0, disp_flag INT DEFAULT 0, updated_at TEXT, UNIQUE (city, shop_id))",
-    "CREATE TABLE retail_route_cfg (city TEXT PRIMARY KEY, start_date TEXT, days INT, learned TEXT, made_by TEXT DEFAULT '', made_at TEXT, office_lat REAL, office_lng REAL, office_name TEXT DEFAULT '', due_limit REAL, must_orders INT)",
+    "CREATE TABLE retail_route_cfg (city TEXT PRIMARY KEY, start_date TEXT, days INT, learned TEXT, made_by TEXT DEFAULT '', made_at TEXT, office_lat REAL, office_lng REAL, office_name TEXT DEFAULT '', due_limit REAL, must_orders INT, gps_max INT, carry_max INT, tier_c_days INT, collect_pct INT)",
     "CREATE TABLE retail_route_synced (plan_id INT PRIMARY KEY, city TEXT, plan_date TEXT)",
-    "CREATE TABLE retail_route_skip (day TEXT, shop_id INT, reason TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, PRIMARY KEY (day, shop_id))",
+    "CREATE TABLE retail_route_skip (day TEXT, shop_id INT, reason TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', lat REAL, lng REAL, distance_m INT, PRIMARY KEY (day, shop_id))",
     "CREATE TABLE retail_visit_plan (plan_id INTEGER PRIMARY KEY AUTOINCREMENT, plan_date TEXT, shop_id INT, status TEXT DEFAULT 'pending', approval TEXT DEFAULT '', done_at TEXT, note TEXT DEFAULT '', created_by INT, created_at TEXT, UNIQUE (plan_date, shop_id))",
-    "CREATE TABLE retail_visits (visit_id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INT, employee_id INT, visit_at TEXT)",
+    "CREATE TABLE retail_visits (visit_id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INT, employee_id INT, visit_at TEXT, lat REAL, lng REAL, distance_m INT)",
     "CREATE TABLE employees (employee_id INTEGER PRIMARY KEY, full_name TEXT)",
     "CREATE TABLE retail_orders (order_id INTEGER PRIMARY KEY, shop_id INT, order_type TEXT, order_date TEXT, qty INT, delivered_qty INT, billed_total REAL, status TEXT DEFAULT 'delivered')",
     "CREATE TABLE retail_payments (payment_id INTEGER PRIMARY KEY, shop_id INT, pay_date TEXT, amount REAL)",
@@ -61,7 +61,9 @@ $last = end($b['days'][2]['cards'])['shop_id'];
 $pdo->exec("UPDATE retail_route_cfg SET start_date = '2026-11-24' WHERE city = 'Surat'");
 [$c, $b] = call('retail.route_board'); $d1 = $b['days'][0]['cards']; $d2 = $b['days'][1]['cards'];
 $carried = array_values(array_filter($d2, function ($x) { return $x['kind'] === 'carry'; }));
-ok($b['days'][1]['is_today'] && !$d1 && count($b['days'][0]['moved']) === count($carried) && count($carried) > 0 && $carried[0]['status'] === 'carry' && $carried[0]['due_date'] === '2026-11-24', 'yesterday not visited = carried forward to today (orange), its old day says moved (' . count($carried) . ')');
+$od = $b['days'][1]['overdue'];
+ok($b['days'][1]['is_today'] && count($b['days'][0]['moved']) === count($carried) && count($carried) === 6 && $carried[0]['status'] === 'carry' && $carried[0]['due_date'] === '2026-11-24', 'yesterday not visited = carried forward to today (orange), at most 6; its old day says moved');
+ok(count($od) === count($d1) && count($od) > 0 && $d1[0]['status'] === 'missed' && $b['totals']['overdue'] === count($od), '🛡 the rest is OVERDUE (manager list), not piled onto today (' . count($od) . ')');
 $rt = array_values(array_filter($d2, function ($x) { return $x['kind'] === 'route'; })); ok($rt && $rt[0]['status'] === 'today' && $b['days'][3]['cards'][0]['status'] === 'next', 'today, later');
 $d2 = array_values(array_filter($d2, function ($x) { return $x['kind'] === 'route'; }));
 $a = $d2[0]['shop_id']; $bq = $d2[1]['shop_id']; $cq = $d2[2]['shop_id'];
@@ -131,5 +133,18 @@ ok($firstOpen && $firstOpen['next'] && $later && rr_order_check($pdo, $later['sh
 $line2 = rr_line($pdo, 'Pal', $cfgP); $nx = null; foreach ($line2 as $x) if ($x['next']) $nx = $x;
 ok($c === 200 && $nx && $nx['shop_id'] !== $firstOpen['shop_id'], 'skipped (shop closed) → the next stop opens');
 $GLOBALS['TODAY'] = '2026-12-06'; ok(rr_line($pdo, 'Pal', $cfgP) === [] && rr_order_check($pdo, $later['shop_id']) === null, 'Sunday: no route, no order check');
+
+
+// 🛡 GPS: a visit only at the shop (Pal shop 401 is pinned), settings saved
+$GLOBALS['TODAY'] = '2026-12-03';
+$p401 = $pdo->query("SELECT lat, lng FROM retail_shops WHERE shop_id = 401")->fetch();
+ok(rr_gps_check($pdo, 401, $p401['lat'], $p401['lng'], 10) === null && strpos((string)rr_gps_check($pdo, 401, $p401['lat'] + 0.01, $p401['lng'], 10), 'm from the shop') !== false && strpos((string)rr_gps_check($pdo, 401, null, null), 'Location') !== false, 'GPS: at the shop ok · 1 km away refused · no location refused');
+[$c, $b] = call('retail.route_settings', ['city' => 'Pal', 'gps_max' => 0, 'carry_max' => 3, 'tier_c_days' => 60, 'collect_pct' => 40]);
+ok($c === 200 && $b['gps_max'] === 0 && $b['carry_max'] === 3 && $b['collect_pct'] === 40 && rr_gps_check($pdo, 401, null, null) === null, 'settings saved; GPS rule off when 0');
+// 🅲 C shops: no order in 60 days → a phone call every 2nd cycle; 💰 target on the day
+$pdo->exec("UPDATE retail_shops SET created_at = '2026-01-01' WHERE city = 'Pal'");
+[$c, $b] = call('retail.route_board', [], ['city' => 'Pal']); $calls = 0; $tc = 0; foreach ($b['days'] as $d) { $calls += count($d['calls']); foreach ($d['cards'] as $x) if ($x['tier'] === 'C') $tc++; }
+ok($b['totals']['tier_c'] > 0 && $calls > 0 && $calls + $tc >= $b['totals']['tier_c'], 'C shops: some walked this cycle, the others a 📞 call (' . $calls . ' calls)');
+ok(isset($b['days'][1]['target'], $b['days'][1]['collected']), 'each day has a collection target and what was collected');
 
 echo $fail ? "\n$fail FAILED\n" : "\nall passed\n"; exit($fail ? 1 : 0);
