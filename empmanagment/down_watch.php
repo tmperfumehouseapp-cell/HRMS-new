@@ -269,7 +269,7 @@ if ($__dw === 'dw.board') {
     $tr = null; if (is_array($todayReal)) { $tr = []; foreach ($todayReal as $e => $v) $tr[$e] = ['cq' => $v[0], 'real' => $v[1]]; }
     // 🪜 Rank ladder: is it switched on, is it running right now, and why not (shown in the strip's header)
     $lad = null; try { if (!function_exists('wql_state') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
-        if (function_exists('wql_state')) { $ls = wql_state($pdo); $tiers = [0, 0, 0, 0]; foreach ((array)$ls['wait'] as $w) $tiers[min(3, (int)((int)$w / 60))]++;
+        if (function_exists('wql_state')) { $ls = wql_state($pdo); $tiers = [0, 0, 0, 0]; foreach ((array)$ls['wait'] as $w) $tiers[min(3, (int)((int)$w / max(1, wql_step())))]++;
             $lad = ['on' => wql_setting_on($pdo), 'active' => !empty($ls['active']), 'why' => (string)$ls['why'], 'ranked' => (int)$ls['ranked'], 'working' => (int)$ls['working'], 'tiers' => $tiers, 'mode' => function_exists('wa_query_mode') ? wa_query_mode($pdo) : '']; } } catch (Throwable $e) { $lad = null; }
     json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
         'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending], 'ladder' => $lad]);      // 🧹 today's campaign queries per person: all of them and the ones that count; pending = older ones not read yet

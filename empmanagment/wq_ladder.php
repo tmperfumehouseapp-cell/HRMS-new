@@ -1,7 +1,7 @@
 <?php
 /**
  * 🪜 RANK LADDER (owner, 1 Dec) — Open market only. A NEW query waiting in Requests is first open to the people with the best ratio TODAY:
- *     its first minute: ranks 1–10 · its second minute: also ranks 11–20 · its third minute: also ranks 21–30 · after 3 minutes: everybody.
+ *     its first 2 minutes: ranks 1–10 · the next 2 minutes: also ranks 11–20 · the next 2 minutes: also ranks 21–30 · after 6 minutes: everybody.
  *   • The rank is the one of Sales → Live → 🚦 Today vs own line: all orders ÷ the queries that count (fresh + the real campaign ones), best = 1, the same ratio shares a number.
  *   • It starts by itself only when the day has "formed": at least 8 of 10 working sales executives have 10 queries, and the team's ratio is 8% or more. Before that nothing changes.
  *   • A person who has under 10 queries today has no rank yet: he takes as before (no wait), so he can reach 10.
@@ -11,6 +11,8 @@
  */
 if (!function_exists('wql_build')) {
 
+/** How long each step of the ladder lasts, in seconds (owner, 1 Dec evening: 2 minutes — it was 1). */
+function wql_step(): int { return 120; }
 /** Pure: today's rows → the ladder. $rows: [emp => ['n' => orders, 'q' => queries that count, 'off' => 0/1]]. */
 function wql_build(array $rows, int $minQ = 10, float $minTeam = 8.0, float $share = 0.8): array
 {
@@ -23,7 +25,7 @@ function wql_build(array $rows, int $minQ = 10, float $minTeam = 8.0, float $sha
     if ($team < $minTeam) { $o['why'] = 'the team ratio is ' . $team . '% (starts at ' . $minTeam . '%)'; return $o; }
     $ids = array_keys($rk); usort($ids, function ($a, $b) use ($rk) { return ($rk[$b] <=> $rk[$a]) ?: ($a <=> $b); });
     $r = 0; $last = null;
-    foreach ($ids as $e) { $v = (string)$rk[$e]; if ($v !== $last) { $r++; $last = $v; } $o['rank'][$e] = $r; $o['wait'][$e] = $r <= 10 ? 0 : ($r <= 20 ? 60 : ($r <= 30 ? 120 : 180)); }
+    foreach ($ids as $e) { $v = (string)$rk[$e]; if ($v !== $last) { $r++; $last = $v; } $o['rank'][$e] = $r; $o['wait'][$e] = ($r <= 10 ? 0 : ($r <= 20 ? 1 : ($r <= 30 ? 2 : 3))) * wql_step(); }
     $o['active'] = true; return $o;
 }
 function wql_setting_on(PDO $pdo): bool { try { return (string)setting_get($pdo, 'wq_ladder', '1') !== '0'; } catch (Throwable $e) { return false; } }      // on unless the setting says 0

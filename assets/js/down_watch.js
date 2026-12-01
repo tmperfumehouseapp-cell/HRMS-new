@@ -114,11 +114,11 @@
     return h;
   }
 
-  // 🪜 Rank ladder (Open market): a new query is open to today's ranks 1–10 in its first minute, then 11–20, then 21–30, then everybody. It starts by itself once the day has formed; this line only shows its state.
+  // 🪜 Rank ladder (Open market): a new query is open to today's ranks 1–10 for its first 2 minutes, then also 11–20 for 2 minutes, then also 21–30 for 2 minutes, then everybody. It starts by itself once the day has formed; this line only shows its state.
   function ladder() {
     const L = A && A.ladder; if (!L) return '';
     const t = L.tiers || [0, 0, 0, 0];
-    const st = !L.on ? 'off' : (L.active ? '<b>running</b> · a new query: 1st minute ranks 1–10 (' + t[0] + ' people), 2nd minute + 11–20 (' + t[1] + '), 3rd minute + 21–30 (' + t[2] + '), then everybody (' + t[3] + ' more)'
+    const st = !L.on ? 'off' : (L.active ? '<b>running</b> · a new query: first 2 minutes ranks 1–10 (' + t[0] + ' people), next 2 minutes + 11–20 (' + t[1] + '), next 2 minutes + 21–30 (' + t[2] + '), after 6 minutes everybody (' + t[3] + ' more)'
       : 'waiting to start: ' + esc(L.why || ''));
     return '<div class="dw-k">🪜 Rank ladder: ' + st + '</div>';
   }
