@@ -54,7 +54,7 @@ if (!function_exists('wof_run')) {
         [$qty, $size] = wof_want($in, $out);
         if (!function_exists('wa_clr_deal') && is_file(__DIR__ . '/wa_style.php')) { try { require_once __DIR__ . '/wa_style.php'; } catch (Throwable $e) { } }
         $__cd = function_exists('wa_clr_deal') ? wa_clr_deal(in_array($size, [20, 50, 100], true) ? $size : 50, $pdo) : null;   // 🚨 owner 30 Nov 2026 14:45: while the stock clearance is on, the offer IS its deal of his size (else 50 ml): Rs 1,999
-        if ($__cd) return ['kind' => 'clear', 'pct' => 0, 'qty' => $__cd['qty'], 'ml' => $__cd['ml'], 'price' => $__cd['price'], 'online' => ([20 => 499, 50 => 1199, 100 => 1810][$__cd['ml']] ?? 0) * $__cd['qty']];
+        /* owner 2 Dec 2026: the clearance deal's Rs 1,999 is now a VARIABLE: the same 200 ml deal, at the price of the column this customer is on (the first offer 6%, then one column lower each time, down to the 2.8% floor); the chart's 200 ml row gives the price, and only if the chart has no 200 ml row the old fixed price stays */
         if ($lvl !== null && $lvl <= 6.0 + 0.001) {   // he has seen 6% or lower: the NEXT LOWER column (only for the one who asked; an offer that goes lower for nobody who asked is not made)
             /* owner 27 Nov 2026: EVERY customer who answers gets an offer. The one who did not ask for less, and the one who is at the last column already, get the price they saw ONCE MORE (kind 'again'); a lower price is still only for the one who asked */
             $same = -1; $sd0 = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - $lvl); if ($d < $sd0) { $sd0 = $d; $same = $i; } }
@@ -63,6 +63,7 @@ if (!function_exists('wof_run')) {
         } elseif ($lvl !== null && $asked) { $tc = -1; $tp = -1.0; foreach ($cols as $i => $cv) if ($cv < $lvl - 0.001 && $cv > $tp) { $tp = $cv; $tc = $i; } if ($tc < 0) { $why = 'no lower column'; return []; } $kind = 'lower'; }
         else { $tc = -1; $bd = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - 6.0); if ($d < $bd) { $bd = $d; $tc = $i; } } if ($tc < 0) { $why = 'no 6% column'; return []; } $kind = 'six'; }
         $pct = (float)$cols[$tc];
+        if ($__cd) { $__p = (int)($ch['rows'][$__cd['qty'] * $__cd['ml']][$tc] ?? 0); return ['kind' => 'clear', 'pct' => $pct, 'qty' => $__cd['qty'], 'ml' => $__cd['ml'], 'price' => $__p > 0 ? $__p : $__cd['price'], 'online' => ([20 => 499, 50 => 1199, 100 => 1810][$__cd['ml']] ?? 0) * $__cd['qty']]; }
         if ($qty < 1 || $size < 20) {   // nothing named: a combo of his size (else 50 ml) that reaches Rs 2,700+ at this price
             $sz = $size >= 20 ? $size : 50; $qty = 0;
             for ($q = 3; $q <= 12; $q++) { $t = $q * $sz; if (isset($ch['rows'][$t]) && (int)($ch['rows'][$t][$tc] ?? 0) >= 2700) { $qty = $q; break; } }
