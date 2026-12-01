@@ -980,7 +980,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
 <script src="assets/js/layout.js?v=36"></script>
 <script src="assets/js/must3.js?v=8"></script>
 <script src="assets/js/side_chat.js?v=2"></script>
-<script src="assets/js/ml_slab.js?v=0112a"></script>
+<script src="assets/js/ml_slab.js?v=0112b"></script>
 <script src="assets/js/addon_view.js?v=2"></script>
 <script src="assets/js/wmo_edit.js?v=1"></script>
 <script src="assets/js/order_source.js?v=4" defer></script>
@@ -3087,7 +3087,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const o = allOrders[i]; if (!o) return;
     const ML_CHART = mlDay(o);      // this order's day + salesman (📅 special days)
     const { m, r, ex, x } = mlInfo(o);
-    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status) && !(MLSLAB.minFrom && String(o.biz_date || '').slice(0, 10) >= MLSLAB.minFrom());   // 💳 no prepaid add-back from the offer_min_from day (30 Nov 2026)
+    const amt = Number(o.total || 0), pre = MLSLAB.isPre(o.financial_status) && !(MLSLAB.minFrom && String(o.biz_date || '').slice(0, 10) >= MLSLAB.minFrom());   // 💳 no prepaid add-back from the offer_min_from day (24 Nov 2026)
     const line = (n, t) => `<div style="display:flex; gap:10px; padding:7px 0; border-bottom:1px solid #f1f3f6; font-size:13.5px; line-height:1.5;"><b style="flex:none; width:22px; height:22px; border-radius:50%; background:#6d28d9; color:#fff; font-size:11.5px; display:flex; align-items:center; justify-content:center; margin-top:1px;">${n}</b><div>${t}</div></div>`;
     let h = `<div style="font-size:13px; color:var(--muted); margin-bottom:8px;">${esEsc(o.order_name)} · ${esEsc(o.salesman || '—')} · ${fmtMoney(amt, 'INR')} · ${esEsc(o.financial_status || '—')}${o.code ? ' · code ' + esEsc(o.code) : ' · <b style="color:#b91c1c;">no code</b>'}</div>`;
     let n = 1;
