@@ -64,9 +64,12 @@
   function chip(o) {
     const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
     const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
+    // third line: orders still needed today — first to the own line, then (A) to today's TEAM AVERAGE; ✓ = already there. The collection and the 5-day team line are in the tap detail.
+    const gA = (NOW.team != null && NOW.team > 0 && o.q >= MINQ && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
+    const third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : [o.ratio != null ? (o.need > 0 ? '+' + o.need : '✓') : '', gA == null ? '' : 'A' + (gA > 0 ? '+' + gA : '✓')].filter(Boolean).join(' · ') || '&nbsp;';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + esc(nick(o.e.name)) + '</b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
-      + '<u>' + (o.need > 0 ? '+' + o.need + ' · ' + kk(o.needRs) : (o.ratio == null ? '&nbsp;' : (o.belowT ? 'T+' + o.needT + ' · ' + kk(o.needTRs) : '✓'))) + '</u></button>';      // third line: what is still missing — to the own line first, then (T) to the team line; ✓ = above both
+      + '<u>' + third + '</u></button>';
   }
 
   function detail(o) {
@@ -127,7 +130,7 @@
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
-        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>+3 · ₹7.5k</b> = to reach the own line, <b>T+3</b> = to reach the team line, ✓ = above both. Tap a name.</div>')
+        + '<div class="dw-k"><b>Big</b> = today: all orders ÷ all queries, %. <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. Tap a name.</div>')
       + '</div>');
   }
 
