@@ -627,7 +627,8 @@ function wa_number_caps(PDO $pdo, array $health): array
     $lu = wa_lim_used($pdo, $since); $used = $lu['by'];
     // each number's first template send never moves, so it is looked up once and remembered (the full scan of wa_messages took seconds and ran every time the Campaign panel opened)
     $first = []; $fc = json_decode((string)setting_get($pdo, 'wa_first_tpl_cache', ''), true); $fc = is_array($fc) ? $fc : [];
-    $needScan = false; foreach ($health as $h) { if (empty($fc[(int)$h['id']]) && (int)($fc['_t'] ?? 0) < time() - 3600) $needScan = true; }
+    $needScan = false; foreach ($health as $h) { if (empty($fc[(int)$h['id']]) && (int)($fc['_t'] ?? 0) < time() - 86400) $needScan = true; }   // 1 h -> 1 day (2 Dec 00:50: a number that never sent a template made this scan of ALL messages run every hour: 6 minutes on a loaded server)
+    if ($needScan && isset($fc['_t']) && function_exists('hrms_busy') && hrms_busy()) $needScan = false;   // 🛡 busy server: what is remembered is used
     if ($needScan) {
         // ONE scan at a time on the whole server (30 Nov: 12 copies of 5 minutes each). A named database lock is asked for without waiting: whoever does not get it uses what is remembered.
         // The stamp alone was not enough: a request that had read the settings before the stamp was saved still started its own copy.

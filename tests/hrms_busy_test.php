@@ -25,4 +25,8 @@ ok(strpos($dq, "wa_dq_hours(\$pdo, (function_exists('hrms_busy') && hrms_busy())
 ok(strpos($dq, "hrms_memo('wa_dq_week_old:' . \$from, 3600, \$__old)") !== false, 'the days before today are read once an hour');
 ok(strpos($more, "function_exists('hrms_busy') && hrms_busy()") !== false, 'per-number 7-day totals: stored copy while busy');
 ok(substr_count($pace . $dq . $more, 'hrms_busy()') === substr_count($pace . $dq . $more, "function_exists('hrms_busy') && hrms_busy()"), 'every call is behind function_exists');
+$sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php');
+ok(strpos($sc, "\$__busy = !\$force && function_exists('hrms_busy') && hrms_busy();") !== false && strpos($sc, "time() - (\$__busy ? 21600 : 3600)") !== false, 'customer summary: while busy the light update goes on (up to 6 h), a forced rebuild is never held back');
+ok(strpos($sc, "if (\$__busy && wa_cust_age(\$pdo) < 999999) {") !== false && strpos($sc, "if (\$__busy && wa_cust_age(\$pdo) < 999999) {") < strpos($sc, 'DROP TABLE IF EXISTS wa_cust_new'), 'customer summary: no full rebuild is started on a busy server when a summary exists (incoming messages waited behind it)');
+ok(strpos($more, "< time() - 86400) \$needScan = true;") !== false && strpos($more, "if (\$needScan && isset(\$fc['_t']) && function_exists('hrms_busy') && hrms_busy()) \$needScan = false;") !== false, 'first template of each number: the scan of all messages at most once a day, never on a busy server');
 echo ($bad ? "$bad of $n FAILED\n" : "all $n passed\n"); exit($bad ? 1 : 0);
