@@ -1173,10 +1173,24 @@ function st_proof_map(PDO $pdo, array $ids): array
     try { $q = $pdo->query("SELECT bill_id, kind, by_name, created_at FROM st_bill_proofs WHERE bill_id IN (" . implode(',', $ids) . ")"); foreach ($q->fetchAll() as $r) $out[(int)$r['bill_id']][(string)$r['kind']] = ['by' => (string)$r['by_name'], 'at' => (string)$r['created_at']]; } catch (Throwable $e) { }
     return $out;
 }
-/** bills that have BOTH screenshots (read-only: never creates the table) */
+/** ⭐ Owner 1 Dec: from this business day a bill also needs a THIRD screenshot — the customer's Google review — before it is counted in the commission.
+ *  Bills of earlier days stay as they were (number saved + community = counted). Setting st_review_req_from, default 2026-12-02. */
+function st_review_from(PDO $pdo): string
+{
+    $v = ''; try { if (function_exists('setting_get')) $v = (string)setting_get($pdo, 'st_review_req_from', ''); } catch (Throwable $e) { }
+    if ($v === 'off') return '';
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : '2026-12-02';
+}
+/** bills that have ALL the screenshots they need: number saved + community, and (from st_review_from) the Google review too (read-only: never creates the table) */
 function st_proof_done_ids(PDO $pdo): array
 {
-    try { if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return []; return array_map('intval', $pdo->query("SELECT bill_id FROM st_bill_proofs GROUP BY bill_id HAVING COUNT(DISTINCT kind) >= 2")->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { return []; }
+    try {
+        if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return [];
+        $rf = st_review_from($pdo); $out = [];
+        $q = $pdo->query("SELECT p.bill_id, b.biz_date, SUM(p.kind = 'contact') c, SUM(p.kind = 'community') m, SUM(p.kind = 'review') r FROM st_bill_proofs p LEFT JOIN st_bills b ON b.bill_id = p.bill_id GROUP BY p.bill_id, b.biz_date");
+        foreach ($q->fetchAll() as $x) if ((int)$x['c'] > 0 && (int)$x['m'] > 0 && ((int)$x['r'] > 0 || $rf === '' || (string)$x['biz_date'] < $rf)) $out[] = (int)$x['bill_id'];
+        return $out;
+    } catch (Throwable $e) { return []; }
 }
 /** ↺ RETURNING CUSTOMER (owner 29 Nov): a customer whose number was already saved AND who was already added to the community on an EARLIER bill (that bill has both
  *  screenshots) does not need them again — the new bill is counted in the commission by itself. [bill_id => first earlier bill that proved it] */
