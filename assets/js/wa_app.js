@@ -146,6 +146,7 @@
   #wxRt .l1{display:flex;justify-content:space-between;align-items:center;gap:8px}#wxRt .l1>span:first-child{min-width:0}#wxRt .p{font-size:19px;font-weight:900}#wxRt.g .p{color:#15803d}#wxRt.r .p{color:#dc2626}#wxRt.y .p{color:#b45309}
   #wxRt .tm{flex:none;font-size:11.5px;font-weight:800;border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--bg);white-space:nowrap}
   #wxRt .l2{margin-top:3px;font-weight:800}#wxRt .l2 u{text-decoration:none;border-bottom:2px solid currentColor}
+  #wxRt .mx{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}#wxRt .mx span{border-radius:999px;padding:2px 9px;font-weight:800;font-size:12px;border:1px solid}#wxRt .mx .f{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}#wxRt .mx .c{background:#fff7ed;color:#c2410c;border-color:#fed7aa}#wxRt .mx .d{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
   #wxRt table{border-collapse:collapse;width:100%;margin-top:6px;font-size:12.5px}#wxRt td{padding:2px 0}#wxRt td.v{text-align:right;font-weight:800;white-space:nowrap}
   #wxFold{display:flex;align-items:center;gap:8px;margin:3px 8px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-weight:700;font-size:12px;line-height:1.2;font-family:inherit;text-align:left;cursor:pointer;flex:none}
   #wxFold .fl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#wxFold b{background:#f97316;color:#fff;border-radius:9px;padding:1px 7px;font-size:11px}#wxFold i{font-style:normal;opacity:.6;transition:transform .15s}.wx:not(.wx-tips-off) #wxFold i{transform:rotate(180deg)}
@@ -533,6 +534,10 @@
         const early = m.q < mq, above = !early && t.pct != null && d.need_team === 0, cls = early || t.pct == null ? 'y' : above ? 'g' : 'r';
         const l1 = '<div class="l1"><span>🎯 Today ' + (early ? '' : '<span class="p">' + pc(m.pct) + '</span> · ') + one(m.n, 'order') + ' / ' + qs(m.q) + '</span><span class="tm">Team ' + pc(t.pct) + '</span></div>';
         const l2 = early ? '⏳ % shows after ' + mq + ' queries' : t.pct == null ? 'The team has no ratio yet' : above ? (d.can_take > 0 ? '✅ Above team — you can take <u>' + qs(d.can_take) + ' more</u>' : '✅ On the team line — your next order lets you take more queries') : '⚠️ <u>' + one(d.need_team, 'more order') + '</u> to go above team ' + (RTO ? '▴' : '▾');
+        // 🆕📣 owner (1 Dec 2026): the fresh / campaign split of the queries I can take (5 fresh → 10 campaign · 10 → 18 · 20 → 32 · 50 → 65), or the campaign queries due for my fresh ones
+        const X = d.mix || null; let mx = '';
+        if (X) { if (above && d.can_take > 0) mx = (X.take_f > 0 ? '<span class="f">🆕 ' + X.take_f + ' fresh</span>' : '') + (X.take_c > 0 ? '<span class="c">📣 ' + X.take_c + ' campaign</span>' : '');
+          else if (X.due > 0) mx = '<span class="d">📣 Campaign due: ' + X.due + ' (for your ' + X.fresh + ' fresh)</span>'; }
         let det = '';
         if (RTO) det = '<table>'
           + '<tr><td>Today</td><td class="v">' + pc(m.pct) + cnt(m.n, m.q) + '</td></tr>'
@@ -541,9 +546,10 @@
           + (L && d.need_line != null && !early ? '<tr><td>To my own line</td><td class="v">' + (d.need_line > 0 ? '+' + one(d.need_line, 'order') : '✓') + '</td></tr>' : '')
           + (!early && t.pct != null ? '<tr><td>To the team</td><td class="v">' + (d.need_team > 0 ? '+' + one(d.need_team, 'order') + ' (≈ ' + rs(d.need_team * (d.ticket || 2400)) + ')' : '✓') + '</td></tr>' : '')
           + (!early && t.pct != null && d.need_team > 0 && d.after_take > 0 ? '<tr><td>After that</td><td class="v">' + qs(d.after_take) + ' more</td></tr>' : '')
+          + (X ? '<tr><td>Today 🆕 fresh / 📣 campaign</td><td class="v">' + X.fresh + ' / ' + X.camp + '</td></tr><tr><td>For ' + X.fresh + ' fresh, campaign needed</td><td class="v">' + X.need + '</td></tr><tr><td>📣 Campaign due now</td><td class="v">' + (X.due > 0 ? X.due : '✓') + '</td></tr>' + (above && d.can_take > 0 ? '<tr><td>Next ' + d.can_take + ': take</td><td class="v">🆕 ' + X.take_f + ' + 📣 ' + X.take_c + '</td></tr>' : '') : '')
           + (!early && above && d.can_take > 0 ? '<tr><td>Every new order adds</td><td class="v">+' + qs(Math.max(1, Math.floor(100 / t.pct))) + '</td></tr>' : '')
           + '</table>';
-        el.className = cls; el.innerHTML = l1 + '<div class="l2">' + l2 + '</div>' + det; el.title = 'Tap for details'; };
+        el.className = cls; el.innerHTML = l1 + '<div class="l2">' + l2 + '</div>' + (mx ? '<div class="mx">' + mx + '</div>' : '') + det; el.title = 'Tap for details'; };
       const paintRt = async () => { try { RTD = await api.get('sp.ratio'); } catch (e) { return; } rtDraw(); };
       paintRt(); setInterval(() => { if (!document.hidden) paintRt(); }, 120000); }
     // 🧭 Team manager card: one line from Claude for ME (only when the admin has switched the manager to Apply): what to do now — clear complaints, take orders, raise the ticket, or "take more chats"
