@@ -3,7 +3,7 @@
 // Stripes on a chip = today is below the TEAM line (the team's last 5 days), whatever the colour — green with stripes = better than before but still behind the team.
 // Third line = how many more orders (and about how much collection, at his own ₹ per order) turn him green with the queries he has now.
 // A small number in the corner of a chip = today's rank by ratio among everybody with at least 10 queries (1 = best; ties share a number): more queries go to the low numbers.
-// The lowest 20 of the last 30 days sit first (the watch list). 10 chips in a line on a computer, 5 on a phone (the rank number needs the room).
+// All chips in ONE line in today's rank order (owner, 1 Dec 2026): 1 first, then 2, 3 … ; people without a rank yet after them. 👀 on a chip = on the watch list (lowest 20 of the last 30 days). 10 chips in a line on a computer, 5 on a phone.
 // Today's numbers come from the page (ct.tower, every 2 minutes); his own line comes from dw.board (empmanagment/down_watch.php). Read-only.
 (function () {
   'use strict';
@@ -29,6 +29,7 @@
       + '.dw-dot{width:9px;height:9px;border-radius:3px;flex:none}'
       + '.dw-g{font-size:11px;font-weight:800;margin:6px 0 3px}.dw-g small{font-weight:600;opacity:.7}'
       + '.dw-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}'
+      + '.dw-w{flex:none;font-size:9px;line-height:1;margin-right:1px}'
       + '.dw-c{font:inherit;border:0;border-radius:6px;padding:3px 2px 4px;text-align:center;cursor:pointer;min-width:0;min-height:0;height:auto;width:auto;line-height:1.1;display:block;margin:0}.dw-rk{flex:none;min-width:14px;height:14px;padding:0 2px;box-sizing:border-box;border-radius:999px;background:#fff;color:#111;border:1px solid rgba(0,0,0,.35);font-style:normal;font-size:9px;font-weight:800;line-height:12px;text-align:center;font-variant-numeric:tabular-nums}.dw-rk1{background:#facc15;border-color:#a16207}.dw-rk2{background:#d4d4d8;border-color:#52525b}.dw-rk3{background:#f59e0b;border-color:#92400e}'
       + '.dw-c b{display:flex;justify-content:center;align-items:center;gap:2px;font-size:10.5px;font-weight:700;white-space:nowrap;overflow:hidden}.dw-c b s{text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis}'
       + '.dw-c span{display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}.dw-c u{display:block;text-decoration:none;font-size:9.5px;font-weight:700;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;opacity:.95}.dw-c i{font-style:normal;font-size:14px;font-weight:800;display:inline}.dw-c small{font-size:10px;opacity:.85;margin-left:3px}'
@@ -69,7 +70,7 @@
     const gA = (NOW.team != null && NOW.team > 0 && o.q >= MINQ && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
     const third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : [o.ratio != null ? (o.need > 0 ? '+' + o.need : '✓') : '', gA == null ? '' : 'A' + (gA > 0 ? '+' + gA : '✓')].filter(Boolean).join(' · ') || '&nbsp;';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
-      + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
+      + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + (o.a && o.a.watch > 0 ? '<span class="dw-w" title="On the watch list (lowest 20 of the last 30 days)">👀</span>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
       + '<u>' + third + '</u></button>';
   }
 
@@ -123,8 +124,8 @@
     const rk = list.filter((o) => o.q >= MINQ && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)); let rN = 0, rLast = null;
     rk.forEach((o) => { const v = p1(o.today); if (v !== rLast) { rN++; rLast = v; } o.rank = rN; }); const rTot = rN;
     all.forEach((o) => { o.rankOf = rTot; });
-    const isW = (o) => o.a && o.a.watch > 0;
-    const watch = list.filter(isW).sort(sortFn), rest = list.filter((o) => !isW(o)).sort(sortFn);
+    // 🏅 owner (1 Dec 2026): ONE line in rank order — 1 first, then 2, 3 … (the same rank: more queries first); people without a rank yet (under MINQ queries) after them. 👀 on a chip = on the watch list.
+    const ranked = list.slice().sort((x, y) => (x.rank && y.rank) ? ((x.rank - y.rank) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name))) : (x.rank ? -1 : y.rank ? 1 : sortFn(x, y)));
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
@@ -144,8 +145,7 @@
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
       + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
-      + (HIDE ? '' : (watch.length ? '<div class="dw-g">👀 Watch list <small>· lowest 20 of the last 30 days</small></div><div class="dw-grid">' + watch.map(chip).join('') + '</div>' : '')
-        + (rest.length ? '<div class="dw-g">Everyone else</div><div class="dw-grid">' + rest.map(chip).join('') + '</div>' : '')
+      + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
