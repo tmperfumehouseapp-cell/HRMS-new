@@ -1,9 +1,15 @@
-# READ-ONLY: of the campaign / community queries of a few closed days, how many were only "ok / yes / no / stop" and how many showed a wish to buy.
-# Only SELECTs. Prints counts and frequent short generic replies (never a phone number or a name). Changes nothing.
+# READ-ONLY: every salesperson's collection (orders + rupees) per sales day, for setting targets (avg + 10%).
+# Same rules as the Commission page / tower (coach_sales_load): allocated Shopify / WhatsApp-manual orders + manual / website / quick-entry orders with a salesperson,
+# cancelled and Direct orders left out, the day from the Day timing start (weekday table + date overrides). Prints a tab-separated table. Changes nothing.
 name: Salesperson collection per day (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Sales days, comma separated (YYYY-MM-DD)"
+        required: true
+        default: "2026-11-24,2026-11-25,2026-11-26"
 
 jobs:
   check:
@@ -19,49 +25,42 @@ jobs:
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
 
-      - name: Campaign query quality (read-only)
+      - name: Collection per person and day
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
         run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
-          cat > /tmp/cq_quality.php <<'PHP'
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9,-' | cut -c1-200)
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/ec_check.php <<'PHP'
           <?php
           require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
           date_default_timezone_set("Asia/Kolkata");
-          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          $from = '2026-11-26 10:00:00'; $to = '2026-12-01 10:00:00';
-          $ack = '/^(ok+|okay+|okk+|k+|kk|yes+|yess|ya+|yeah|yep|haa*n*|han|ha+|hmm+|hm+|ji+|jee|thanks?|thank ?you|thx|tq|ty|nice|good|great|super|wow|hi+|hii+|hello+|hey+|hlo|hlw|namaste|jai shree krishna|jsk|gm|good morning|good evening|good night|welcome|sure|fine|done|theek hai|thik hai|accha|acha|achha|oh|ohh|ohk|ok ?ji|ok ?sir|yes ?sir|ha ?ji|haan ?ji|ji ?ha+n?|sir|bhai|mam|madam)$/u';
-          $dec = '/^(no+|nope|nahi+|nahin|nai|na+|not interested|no thanks?|no thank you|stop|unsubscribe|band karo|band kro|no more|not now|abhi nahi|abhi nahin|nahi chahiye|nahin chahiye|mat bhejo|don\'?t (send|message|msg)|block|later|baad me|baad mein|no need|not required|nathi joitu|nathi|na joiye)$/u';
-          $after = '/(tracking|track my|track order|where is my order|order status|order id|order no|\bawb\b|kab aayega|kab tak aayega|kab milega|nahi mila|not received|refund|return|replace|damaged|leak|wrong (item|product)|cancel my order|order kaha|parcel)/iu';
-          $norm = function ($b) { $t = mb_strtolower(trim((string)$b)); $t = preg_replace('/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE0F}\x{200D}\x{1F1E6}-\x{1F1FF}]/u', '', $t); $t = preg_replace('/[^\p{L}\p{N}\s\']/u', ' ', $t); return trim(preg_replace('/\s+/u', ' ', $t)); };
-          $q = $d->prepare("SELECT q.id, q.phone, q.opened_at, COALESCE(t.type, 'unclear') ty, COALESCE(s.orders, 0) ords, COALESCE(s.person_n, 0) pn FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0"); $q->execute([$from, $to]);
-          $m = $d->prepare("SELECT mtype, body FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts >= ? AND ts < ? ORDER BY id LIMIT 40");
-          $B = []; $short = []; $mt = []; $n = 0; $t0 = microtime(true);
-          while ($r = $q->fetch()) {
-            $kind = in_array($r['ty'], ['campaign', 'community'], true) ? 'camp' : 'fresh'; $n++;
-            $o = strtotime($r['opened_at']); $m->execute([$r['phone'], date('Y-m-d H:i:s', $o - 120), date('Y-m-d H:i:s', $o + 86400)]); $msgs = $m->fetchAll();
-            $texts = []; $media = 0; $first = '';
-            foreach ($msgs as $i => $x) { if ($i === 0) $first = (string)$x['mtype']; $b = $norm($x['body']); if (in_array($x['mtype'], ['image', 'video', 'audio', 'document', 'location', 'contacts', 'order'], true)) $media++; if ($b !== '') $texts[] = $b; }
-            if (!$msgs) $c = 'no_message'; else {
-              $allAck = true; $anyDec = false; $anyAfter = false; $anyReal = false;
-              foreach ($texts as $b) { $isA = (bool)preg_match($ack, $b); $isD = (bool)preg_match($dec, $b); if ($isD) $anyDec = true; if (preg_match($after, $b)) $anyAfter = true; if (!$isA && !$isD) { $anyReal = true; $allAck = false; } }
-              if ($media > 0) $anyReal = true;
-              if ($anyAfter && !$anyReal) $c = 'after_sales'; elseif ($anyAfter) $c = 'after_sales'; elseif ($anyReal) $c = 'real'; elseif ($anyDec) $c = 'said_no'; else $c = 'only_ok_yes';
-              if ($c === 'real' && count($texts) === 1 && $media === 0 && mb_strlen($texts[0]) <= 18 && !preg_match('/\d{5,}/', $texts[0])) $short[$kind][$texts[0]] = ($short[$kind][$texts[0]] ?? 0) + 1;
-              if ($c === 'only_ok_yes' || $c === 'said_no') foreach ($texts as $b) $junk[$kind][$b] = ($junk[$kind][$b] ?? 0) + 1;
-            }
-            $B[$kind][$c]['q'] = ($B[$kind][$c]['q'] ?? 0) + 1; if ((int)$r['ords'] > 0) $B[$kind][$c]['o'] = ($B[$kind][$c]['o'] ?? 0) + 1; if ((int)$r['pn'] > 0) $B[$kind][$c]['p'] = ($B[$kind][$c]['p'] ?? 0) + 1;
-            $mt[$kind][$first] = ($mt[$kind][$first] ?? 0) + 1;
-            if (microtime(true) - $t0 > 150) { echo "stopped early after $n queries (time)\n"; break; }
-          }
-          echo "window $from -> $to · queries read $n · " . round(microtime(true) - $t0, 1) . " s\n";
-          foreach ($B as $kind => $cs) { echo "== $kind\n"; foreach ($cs as $c => $v) echo "  $c: queries " . ($v['q'] ?? 0) . " · with an order " . ($v['o'] ?? 0) . " · a person replied " . ($v['p'] ?? 0) . "\n"; }
-          foreach ($mt as $kind => $v) { arsort($v); echo "first message type ($kind): " . json_encode(array_slice($v, 0, 8, true)) . "\n"; }
-          foreach ((array)($junk ?? []) as $kind => $v) { arsort($v); echo "counted as only ok / yes / no ($kind), the most frequent: " . json_encode(array_slice($v, 0, 40, true), JSON_UNESCAPED_UNICODE) . "\n"; }
-          foreach ($short as $kind => $v) { arsort($v); $v = array_filter($v, function ($x) { return $x >= 4; }); echo "short single replies counted as REAL ($kind), 4 times or more: " . json_encode(array_slice($v, 0, 70, true), JSON_UNESCAPED_UNICODE) . "\n"; }
+          $days = array_values(array_filter(explode(",", (string)$argv[2]), fn($x) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $x))); sort($days); if (!$days) { echo "no days\n"; exit; }
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; for ($t = strtotime('2026-11-08'); $t <= strtotime('2026-11-15'); $t += 86400) $ov[date('Y-m-d', $t)] = '12:00';
+          try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $q->execute(); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) { $ov = []; foreach ($j as $k => $v) if (preg_match('/^\d{2}:\d{2}$/', (string)$v)) $ov[(string)$k] = (string)$v; } } catch (Throwable $e) { }
+          $ov['2026-11-21'] = '12:25';
+          $start = fn(string $dt) => $ov[$dt] ?? $wd[(int)date('w', strtotime($dt))];
+          $bday = function (string $ts) use ($start) { $t = strtotime($ts); $dt = date('Y-m-d', $t); if (date('H:i', $t) < $start($dt)) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          foreach ($days as $x) echo "day $x starts " . $start($x) . "\n";
+          $from = $days[0] . ' 00:00:00'; $to = date('Y-m-d', strtotime(end($days) . ' +2 day')) . ' 00:00:00';
+          $alloc = []; foreach ($d->query("SELECT source, order_id, employee_id, is_direct FROM order_allocations")->fetchAll() as $r) $alloc[$r['source'] . '|' . $r['order_id']] = [(int)$r['employee_id'], (int)$r['is_direct']];
+          $canc = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels")->fetchAll() as $r) $canc[$r['source'] . '|' . $r['order_id']] = 1; } catch (Throwable $e) { }
+          $S = []; $add = function ($emp, $day, $amt) use (&$S, $days) { if ($emp <= 0 || !in_array($day, $days, true)) return; $S[$emp][$day]['n'] = ($S[$emp][$day]['n'] ?? 0) + 1; $S[$emp][$day]['a'] = ($S[$emp][$day]['a'] ?? 0) + $amt; };
+          $q = $d->prepare("SELECT store_key, shopify_id, created_at, total, tags FROM shop_orders WHERE created_at >= ? AND created_at < ? AND total > 0"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $o) { $k = $o['store_key'] . '|' . $o['shopify_id']; if (isset($canc[$k]) || stripos((string)$o['tags'], 'cancel') !== false) continue; $a = $alloc[$k] ?? null; if (!$a || $a[1] || $a[0] <= 0) continue; $add($a[0], $bday((string)$o['created_at']), (float)$o['total']); }
+          $q = $d->prepare("SELECT manual_order_id, order_date, total, employee_id, COALESCE(is_direct, 0) is_direct FROM manual_orders WHERE order_date >= ? AND order_date < ?"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $m) { $k = 'manual|' . $m['manual_order_id']; if (isset($canc[$k])) continue; $a = $alloc[$k] ?? null; if (($a && $a[1]) || (int)$m['is_direct'] === 1) continue; $who = ($a && $a[0] > 0) ? $a[0] : (int)$m['employee_id']; $add($who, $bday((string)$m['order_date']), (float)$m['total']); }
+          $emp = []; foreach ($d->query("SELECT employee_id, full_name, status FROM employees")->fetchAll() as $r) $emp[(int)$r['employee_id']] = [(string)$r['full_name'], (string)$r['status']];
+          echo "\nTABLE\nid\tname\tstatus"; foreach ($days as $x) echo "\t" . $x . " orders\t" . $x . " Rs"; echo "\n";
+          $tot = []; uksort($S, fn($a, $b) => strcmp($emp[$a][0] ?? '', $emp[$b][0] ?? ''));
+          foreach ($S as $e => $byDay) { echo $e . "\t" . ($emp[$e][0] ?? '#' . $e) . "\t" . ($emp[$e][1] ?? ''); foreach ($days as $x) { $n = $byDay[$x]['n'] ?? 0; $a = round($byDay[$x]['a'] ?? 0); $tot[$x] = ($tot[$x] ?? 0) + $a; echo "\t$n\t$a"; } echo "\n"; }
+          echo "TOTAL"; foreach ($days as $x) echo "\t" . $x . "=" . $tot[$x]; echo "\nEND\n";
           PHP
-          php /tmp/cq_quality.php "$P"; rm -f /tmp/cq_quality.php
+          php /tmp/ec_check.php "$P" "$D"; rm -f /tmp/ec_check.php
           REMOTE
