@@ -1429,7 +1429,7 @@ try {
             $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); $rt = st_returning_ok($pdo);
             foreach ($rows as &$r) { $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; if (isset($rt[(int)$r['bill_id']])) $r['proof_returning'] = (int)$rt[(int)$r['bill_id']]; } unset($r);      // ↺ already saved + in the community on an earlier bill
             $ff = st_follow_from($pdo);
-            json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
+            json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'review_from' => st_review_from($pdo), 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
             break;
         }
 
@@ -1637,7 +1637,7 @@ try {
         case 'st_bill.proof_save': {      // a screenshot for one bill: kind 'contact' (customer's number saved) or 'community' (added to the community). Pasted (Ctrl+V), picked or dropped on the page.
             $auth = require_auth(); if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $id = (int)($in['bill_id'] ?? 0); $kind = (string)($in['kind'] ?? '');
-            if (!in_array($kind, ['contact', 'community'], true)) json_response(['error' => 'Wrong kind.'], 422);
+            if (!in_array($kind, ['contact', 'community', 'review'], true)) json_response(['error' => 'Wrong kind.'], 422);      // ⭐ 'review' = the customer's Google review screenshot
             $q = $pdo->prepare("SELECT bill_no, biz_date, status FROM st_bills WHERE bill_id = ?"); $q->execute([$id]); $b = $q->fetch();
             if (!$b) json_response(['error' => 'Bill not found.'], 404);
             if ($b['status'] !== 'ok') json_response(['error' => 'This bill is cancelled.'], 409);
@@ -1659,8 +1659,8 @@ try {
             $old = $pdo->prepare("SELECT file FROM st_bill_proofs WHERE bill_id = ? AND kind = ?"); $old->execute([$id, $kind]); $of = (string)$old->fetchColumn();
             $pdo->prepare("INSERT INTO st_bill_proofs (bill_id, kind, file, file_hash, by_name, created_at) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE file = VALUES(file), file_hash = VALUES(file_hash), by_name = VALUES(by_name), created_at = VALUES(created_at)")->execute([$id, $kind, $name, $hash, mb_substr($who, 0, 100), date('Y-m-d H:i:s')]);
             if ($of !== '' && is_file($dir . $of)) @unlink($dir . $of);
-            $m = st_proof_map($pdo, [$id])[$id] ?? [];
-            json_response(['ok' => true, 'proof' => $m, 'complete' => isset($m['contact'], $m['community'])]);
+            $m = st_proof_map($pdo, [$id])[$id] ?? []; $rf = st_review_from($pdo);
+            json_response(['ok' => true, 'proof' => $m, 'complete' => isset($m['contact'], $m['community']) && (isset($m['review']) || $rf === '' || (string)$b['biz_date'] < $rf)]);
             break;
         }
 

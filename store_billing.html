@@ -559,17 +559,18 @@
     const c = e.target.closest('[data-copy]'); if (c) { try { await navigator.clipboard.writeText(c.dataset.copy); c.textContent = 'Copied ✓'; } catch (err) { prompt('Copy this link', c.dataset.copy); } return; }
     if (e.target.id === 'doneX') $('doneBox').innerHTML = '';
   });
-  let followFrom = '', followDate = '';
-  /* the two screenshots of a bill: the customer's number saved + added to the community. Paste (Win+Shift+S, then Ctrl+V), pick a file or drop one on the box. */
+  let followFrom = '', followDate = '', reviewFrom = '';
+  /* the screenshots of a bill: the customer's number saved + added to the community (+ ⭐ the Google review, from review_from). Paste (Win+Shift+S, then Ctrl+V), pick a file or drop one on the box. */
   const proofRow = (b) => {
     if (b.status !== 'ok') return '';
-    if (b.proof_returning && !(b.proof && b.proof.contact && b.proof.community)) return `<div class="prf"><span class="st y" style="background:var(--sx-violet-t);color:var(--sx-violet);font-weight:800">↺ Returning customer — number saved and in the community already (${b.proof_returning < 0 ? 'old POS customer' : 'bill ST-' + String(b.proof_returning).padStart(6, "0")}) · no screenshots needed</span><span class="st y" style="font-weight:800">Counted in commission ✓</span></div>`;
-    const P = b.proof || {}, done = !!(P.contact && P.community), on = !!followFrom && followDate >= followFrom;
+    if (b.proof_returning && !(b.proof && b.proof.contact && b.proof.community && b.proof.review)) return `<div class="prf"><span class="st y" style="background:var(--sx-violet-t);color:var(--sx-violet);font-weight:800">↺ Returning customer — number saved, in the community and review done already (${b.proof_returning < 0 ? 'old POS customer' : 'bill ST-' + String(b.proof_returning).padStart(6, "0")}) · no screenshots needed</span><span class="st y" style="font-weight:800">Counted in commission ✓</span></div>`;
+    const needRev = !!reviewFrom && followDate >= reviewFrom;      // ⭐ from this day the Google review screenshot is the 3rd must
+    const P = b.proof || {}, done = !!(P.contact && P.community && (P.review || !needRev)), on = !!followFrom && followDate >= followFrom;
     const one = (k, label) => P[k]
       ? `<span class="st y">✅ ${label} · ${esc(P[k].by || '')} ${esc(String(P[k].at || '').slice(11, 16))}</span>${isManager ? `<button class="minibtn" data-pview="${b.bill_id}|${k}">View</button><button class="minibtn" data-pclr="${b.bill_id}|${k}" style="color:#b3261e">✕</button>` : ''}`
       : `<span class="pbox" tabindex="0" data-pb="${b.bill_id}|${k}" title="Click here, then press Ctrl+V to paste the screenshot (Windows: Win+Shift+S to take it). You can also drop a picture here.">📋 ${label}: click · Ctrl+V · <label class="plink">📎 file<input type="file" accept="image/*" data-pf="${b.bill_id}|${k}" style="display:none"></label></span>`;
-    const state = done ? '<span class="st y" style="font-weight:800">Counted in commission ✓</span>' : (on ? '<span class="st n" style="font-weight:800;background:#fde8e8;color:#b3261e">Not counted yet — both screenshots needed</span>' : '');
-    return `<div class="prf">${one('contact', '📇 Number saved')}${one('community', '👥 Added to community')}${state}</div>`;
+    const state = done ? '<span class="st y" style="font-weight:800">Counted in commission ✓</span>' : (on ? `<span class="st n" style="font-weight:800;background:#fde8e8;color:#b3261e">Not counted yet — ${needRev ? 'all 3 screenshots needed (number saved · community · Google review)' : 'both screenshots needed'}</span>` : '');
+    return `<div class="prf">${one('contact', '📇 Number saved')}${one('community', '👥 Added to community')}${needRev || P.review ? one('review', '⭐ Google review') : ''}${state}</div>`;
   };
   const stp = (at, label) => `<span class="st ${at ? 'y' : 'n'}">${label}</span>`;
   const peopleRow = (b) => !(b.people && b.people.length) || b.status !== 'ok' ? '' : `<div class="ppl">${b.people.map((p) => p.declined ? `<span class="pp"><b>${esc(p.name || 'Customer')}</b><span class="st">no number${p.reason ? ' · ' + esc(p.reason) : ''}</span></span>`
@@ -608,7 +609,7 @@
       const d = await api.get('st_bill.list', listDate ? { date: listDate } : {}), ok = d.bills.filter((b) => b.status === 'ok');
       if (!listDate || listDate === d.today) { $('hTotal').textContent = inr(d.total); $('hBills').textContent = ok.length; $('hMl').textContent = d.total_ml; $('hAvg').textContent = inr(ok.length ? d.total / ok.length : 0); }
       $('hDay').textContent = '· ' + new Date(d.today + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · a new day starts at ' + d.day_start + ' AM';
-      lastBills = d.bills; followFrom = d.follow_from || ''; followDate = d.date; $('dayPick').value = d.date; $('dayPick').max = d.today; setBizDay(d.today);
+      lastBills = d.bills; followFrom = d.follow_from || ''; reviewFrom = d.review_from || ''; followDate = d.date; $('dayPick').value = d.date; $('dayPick').max = d.today; setBizDay(d.today);
       $('dayTot').textContent = `${ok.length} bill${ok.length === 1 ? '' : 's'} · ${inr(d.total)} · ${d.total_ml} ml`;
       renderPayF(d.bills); const shown = d.bills.filter(passPay);
       $('bills').innerHTML = shown.length ? shown.map((b) => `<div class="brow ${b.status === 'void' ? 'void' : ''}"><span class="av">${sxAv(b.emp_name)}</span>
