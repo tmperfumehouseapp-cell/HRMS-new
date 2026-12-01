@@ -114,6 +114,15 @@
     return h;
   }
 
+  // 🪜 Rank ladder (Open market): a new query is open to today's ranks 1–10 in its first minute, then 11–20, then 21–30, then everybody. Admin / HR switch it here.
+  function ladder() {
+    const L = A && A.ladder; if (!L) return '';
+    const t = L.tiers || [0, 0, 0, 0];
+    const st = !L.on ? 'off' : (L.active ? '<b>running</b> · a new query: 1st minute ranks 1–10 (' + t[0] + ' people), 2nd minute + 11–20 (' + t[1] + '), 3rd minute + 21–30 (' + t[2] + '), then everybody (' + t[3] + ' more)'
+      : '<b>on</b>, waiting to start: ' + esc(L.why || ''));
+    return '<div class="dw-k">🪜 Rank ladder: ' + st + (L.on && L.mode && L.mode !== 'om' ? '' : '') + (L.can_set ? ' <button type="button" class="dw-t" data-dwl="' + (L.on ? 0 : 1) + '">' + (L.on ? 'Turn off' : 'Turn on') + '</button>' : '') + '</div>';
+  }
+
   function draw() {
     const bx = boxes(); if (!bx.length || !T) return;
     css(); const put = (h) => bx.forEach((b) => { b.innerHTML = h; });
@@ -147,6 +156,7 @@
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
       + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
+      + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
         + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
@@ -167,6 +177,10 @@
     const cl = (sel) => ev.target.closest && ev.target.closest(sel);
     if (cl('[data-dwt]')) { HIDE = !HIDE; try { localStorage.setItem('dw_hide', HIDE ? '1' : '0'); } catch (e) { } draw(); return; }
     if (cl('[data-dwo]')) { OFFS = !OFFS; draw(); return; }
+    const lb = cl('[data-dwl]');
+    if (lb) { const on = lb.dataset.dwl === '1';
+      if (!window.confirm(on ? 'Turn the rank ladder ON?\n\nIn Open market a new query will be open to today\'s ranks 1–10 for its first minute, then 11–20, then 21–30, then everybody. It starts by itself once most people have 10 queries today.' : 'Turn the rank ladder OFF? Everybody can take a new query at once again.')) return;
+      lb.disabled = true; api.post('dw.ladder_set', { on: on ? 1 : 0 }).then(() => load(), (e) => { lb.disabled = false; window.alert((e && e.message) || 'Could not save.'); }); return; }
     const c = cl('[data-dw]'); if (!c) return;
     const host = c.closest(BOXES), id = Number(c.dataset.dw); OPEN = OPEN === id ? 0 : id; draw();
     const d = host && host.querySelector('.dw-d'); if (d && d.scrollIntoView) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

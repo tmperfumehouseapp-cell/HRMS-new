@@ -1670,6 +1670,10 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             $in = json_input(); $key = wa_key($in['phone'] ?? ''); $emp = max(0, (int)($in['emp_id'] ?? 0)); $c0 = $key ? wa_contact($pdo, $key) : null;
             if (!$c0) json_response(['error' => 'Chat not found.'], 404);
             if ($emp > 0 && (int)$c0['assigned_emp'] <= 0 && wa_simple_ensure() && wsimp_is_reserved($pdo, $key)) json_response(['error' => '🤖 The bot is selling in this chat (Sales lane). It comes back to the team by itself the moment a person is needed.', 'bot_lane' => 1], 423);
+            // 🪜 Rank ladder (owner, 1 Dec): a salesperson taking a NEW unassigned chat for himself waits for his turn (best ratios of today first). Giving a chat to somebody else by hand is not touched.
+            if (!wa_is_admin($pdo, $auth) && $emp > 0 && $emp === (int)($auth['employee_id'] ?? 0) && (int)$c0['assigned_emp'] <= 0) { try { if (!function_exists('wql_block_msg') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
+                $__lm = function_exists('wql_block_msg') ? wql_block_msg($pdo, $emp, !empty($c0['last_in_at']) ? time() - (int)strtotime((string)$c0['last_in_at']) : 9999) : ''; } catch (Throwable $e) { $__lm = ''; }
+                if ($__lm !== '') json_response(['error' => $__lm, 'ladder' => 1], 409); }
             if (!wa_is_admin($pdo, $auth) && $emp > 0 && wa_can_assign($pdo, $auth) && !((int)($c0['cx_id'] ?? 0) > 0)) { if (!isset(employee_names_by_id($pdo)[$emp])) json_response(['error' => 'That person was not found.'], 422); wa_assign_to($pdo, $key, $emp, (int)($auth['employee_id'] ?? 0), 'manual'); json_response(['ok' => true]); }   // 👤 the people who may ASSIGN give any chat to anybody (no Take over needed)
             if (!wa_is_admin($pdo, $auth)) {   // a salesperson may only take an unassigned chat for themselves ("Take it")
                 $me = (int)($auth['employee_id'] ?? 0);
