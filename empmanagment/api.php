@@ -19843,6 +19843,7 @@ if (strpos((string)$action, 'fi.') === 0) { require_once __DIR__ . '/finance_in.
 if (strpos((string)$action, 'fn.') === 0) { require_once __DIR__ . '/finance_new.php'; }       // Finance New: a separate, from-scratch Finance (actions "fn.*")
 if (strpos((string)$action, 'st_') === 0) { require __DIR__ . '/store_pos.php'; }      // Store inventory + billing (short per-bottle barcodes, total-ml price, commission like online)
 if (strpos((string)$action, 'cp.') === 0) { require __DIR__ . '/ct_people.php'; }
+if ((string)$action === 'sp.ratio' && is_file(__DIR__ . '/sp_ratio.php')) { require __DIR__ . '/sp_ratio.php'; }   // 🎯 My chats: my ratio today against the team (own numbers only)
 if (strpos((string)$action, 'dw.') === 0 && is_file(__DIR__ . '/down_watch.php')) { require __DIR__ . '/down_watch.php'; }   // 🚦 Down watch: today against each person's own average (Sales → Live → Queries)
 if (strpos((string)$action, 'lr.') === 0) { require __DIR__ . '/leader_roas.php'; }
 if (strpos((string)$action, 'budget.cm_') === 0 && is_file(__DIR__ . '/budget_cm.php')) { require __DIR__ . '/budget_cm.php'; }   // 💰 the commission engine and its screens: Total Budgeting's own (was inside the Boss Engine)
