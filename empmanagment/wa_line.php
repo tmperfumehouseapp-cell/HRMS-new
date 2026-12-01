@@ -541,6 +541,15 @@ function wln_price_info(PDO $pdo, string $phone, int $ml = 200): ?array
     $j = json_decode((string)setting_get($pdo, 'ml_slab_chart', ''), true); if (!is_array($j) || empty($j['cols']) || empty($j['rows'])) return null;
     $cols = array_values(array_map('floatval', (array)$j['cols'])); $cq = 4; $cs = 50; if ($ml === 200) { [$cq, $cs, $ml] = wln_want_combo($pdo, $phone, (array)$j['rows']); }   // owner 28 Nov: the combo of HIS size
     $row = null; foreach ((array)$j['rows'] as $r) if ((int)($r['ml'] ?? 0) === $ml) { $row = $r; break; } if (!$row || empty($row['p'])) return null;
+    /* owner 2 Dec 2026: "the 24-hour offer and the price steps also go HALF a point down, reading the old chat: from the last price that went (the 10-minute offer or any other), 0.5% lower" - the ladder is the offer engine's (6.5 -> 6 -> 5.5 -> 5 ... -> 3 -> 2.8, prices from the chart's own line); the start is the deepest column already quoted in his chat, every earlier price step of the Lineup counts one column. Off: wo_half_steps = 0 (the old whole-column ladder below). */
+    try { if ((string)setting_get($pdo, 'wo_half_steps', '1') !== '0') { if (!function_exists('wof_chart') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php';
+        $ch2 = function_exists('wof_chart') ? wof_chart($pdo) : null;
+        if ($ch2 && isset($ch2['rows'][$ml]) && count($ch2['rows'][$ml]) === count($ch2['cols'])) { $c2 = $ch2['cols']; $p2 = $ch2['rows'][$ml];
+            $b2 = 0; $bd2 = 1e9; foreach ($c2 as $i => $cv) { $d = abs($cv - 7.0); if ($d < $bd2) { $bd2 = $d; $b2 = $i; } }
+            $lv2 = function_exists('wof_level') ? wof_level($pdo, $phone, $ch2) : null; if ($lv2 !== null) foreach ($c2 as $i => $cv) if (abs($cv - $lv2) < 0.01) $b2 = max($b2, $i);
+            $k2 = 0; try { $q2 = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE phone = ? AND status = 'sent' AND SUBSTR(tpl_key, 1, 6) = 'ln_px_' AND step >= 5"); $q2->execute([$phone]); $k2 = (int)$q2->fetchColumn(); } catch (Throwable $e) { }
+            $i2 = min(count($c2) - 1, $b2 + 1 + $k2); $v2 = (int)($p2[$i2] ?? 0);
+            if ($v2 > 0) return ['text' => $cq . ' x ' . $cs . ' ml (' . $ml . ' ml) combo sirf Rs ' . number_format($v2), 'pct' => (float)$c2[$i2]]; } } } catch (Throwable $e) { }
     $base = 0; $bb = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - 7.0); if ($d < $bb) { $bb = $d; $base = $i; } }   // owner, 21 Nov: the first price is the 7% column; the Lineup's price steps then go 6.5% (day 1 evening / night), 6% (next day), 5% (day 5-6), then the deeper columns - one column per price step
     if (function_exists('pc_chat_level')) { try { $lv = pc_chat_level($pdo, $phone); if (empty($lv['default'])) foreach ($cols as $i => $cv) if (abs($cv - (float)$lv['pct']) < 0.01) $base = max($base, $i); } catch (Throwable $e) { } }
     $k = 0; try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE phone = ? AND status = 'sent' AND SUBSTR(tpl_key, 1, 6) = 'ln_px_' AND step >= 5"); $q->execute([$phone]); $k = (int)$q->fetchColumn(); } catch (Throwable $e) { }
