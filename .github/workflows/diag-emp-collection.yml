@@ -1,8 +1,15 @@
-# READ-ONLY: which Query mode is on and how chats reach the salespeople. Counts and settings only. Changes nothing.
+# READ-ONLY: every salesperson's collection (orders + rupees) per sales day, for setting targets (avg + 10%).
+# Same rules as the Commission page / tower (coach_sales_load): allocated Shopify / WhatsApp-manual orders + manual / website / quick-entry orders with a salesperson,
+# cancelled and Direct orders left out, the day from the Day timing start (weekday table + date overrides). Prints a tab-separated table. Changes nothing.
 name: Salesperson collection per day (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      days:
+        description: "Sales days, comma separated (YYYY-MM-DD)"
+        required: true
+        default: "2026-11-24,2026-11-25,2026-11-26"
 
 jobs:
   check:
@@ -18,32 +25,42 @@ jobs:
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
 
-      - name: Real query reading (read-only)
+      - name: Collection per person and day
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
         run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
-          cat > /tmp/rq_state.php <<'PHP'
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9,-' | cut -c1-200)
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/ec_check.php <<'PHP'
           <?php
           require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
           date_default_timezone_set("Asia/Kolkata");
-          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          // READ-ONLY: which Query mode is on, and how the chats reached the salespeople today and yesterday (counts only)
-          echo "now " . date('Y-m-d H:i:s') . "\n";
-          $S = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(not set)' : (string)$v; };
-          foreach (['wq_mode', 'wag_open_market', 'waa_off', 'wq_aa_req_take', 'wa_manual_assign', 'waa_gap', 'wq_late_min', 'wq_urgent_min'] as $k) echo "  setting $k = " . mb_substr($S($k), 0, 60) . "\n";
-          foreach ([0, 1] as $i) { $x = date('Y-m-d', time() - $i * 86400 - (date('G') < 10 ? 86400 : 0)); $a = $x . ' 10:00:00'; $b = date('Y-m-d', strtotime($x . ' +1 day')) . ' 10:00:00';
-            $q = $d->prepare("SELECT how, COUNT(*) n, SUM(by_emp = to_emp) self, SUM(by_emp = 0) sys FROM wa_assign_log WHERE at >= ? AND at < ? AND to_emp > 0 GROUP BY how ORDER BY n DESC"); $q->execute([$a, $b]);
-            echo "day $x · chats given to a person, by how:\n"; foreach ($q->fetchAll() as $r) echo "    " . str_pad((string)$r['how'], 10) . " " . $r['n'] . " (taken by the person himself " . (int)$r['self'] . " · by the system " . (int)$r['sys'] . ")\n";
-            try { $q = $d->prepare("SELECT kind, COUNT(*) n FROM waa_log WHERE at >= ? AND at < ? GROUP BY kind ORDER BY n DESC"); $q->execute([$a, $b]); echo "  auto assign log by kind: "; foreach ($q->fetchAll() as $r) echo $r['kind'] . " " . $r['n'] . " · "; echo "\n"; } catch (Throwable $e) { echo "  waa_log: " . $e->getMessage() . "\n"; }
-            // how long a new chat waited before it had a holder (unassigned -> first assignment), today's new queries
-            $q = $d->prepare("SELECT TIMESTAMPDIFF(SECOND, q.opened_at, (SELECT MIN(l.at) FROM wa_assign_log l WHERE l.phone = q.phone AND l.at >= q.opened_at AND l.to_emp > 0)) s FROM wa_queries q WHERE q.opened_at >= ? AND q.opened_at < ? AND q.first_emp = 0 LIMIT 6000"); $q->execute([$a, $b]); $v = []; foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) if ($s !== null) $v[] = (int)$s;
-            sort($v); $n = count($v); echo "  queries that opened with no holder: " . $n . ($n ? " · wait until somebody got it: median " . $v[intdiv($n, 2)] . " s · 75% under " . $v[(int)floor(($n - 1) * 0.75)] . " s · 90% under " . $v[(int)floor(($n - 1) * 0.9)] . " s" : '') . "\n";
-            $q = $d->prepare("SELECT SUM(first_emp > 0) withh, SUM(first_emp = 0) noh, COUNT(*) n FROM wa_queries WHERE opened_at >= ? AND opened_at < ?"); $q->execute([$a, $b]); $r = $q->fetch(); echo "  all queries " . $r['n'] . " · opened already inside somebody's chat " . $r['withh'] . " · opened with no holder " . $r['noh'] . "\n"; }
-          $q = $d->query("SELECT COUNT(*) FROM wa_contacts WHERE (assigned_emp IS NULL OR assigned_emp = 0) AND status = 'open' AND optout = 0 AND last_in_at >= '" . date('Y-m-d H:i:s', time() - 2 * 86400) . "'"); echo "waiting in Requests right now (no holder): " . $q->fetchColumn() . "\n";
+          $days = array_values(array_filter(explode(",", (string)$argv[2]), fn($x) => preg_match('/^\d{4}-\d{2}-\d{2}$/', $x))); sort($days); if (!$days) { echo "no days\n"; exit; }
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; for ($t = strtotime('2026-11-08'); $t <= strtotime('2026-11-15'); $t += 86400) $ov[date('Y-m-d', $t)] = '12:00';
+          try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $q->execute(); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) { $ov = []; foreach ($j as $k => $v) if (preg_match('/^\d{2}:\d{2}$/', (string)$v)) $ov[(string)$k] = (string)$v; } } catch (Throwable $e) { }
+          $ov['2026-11-21'] = '12:25';
+          $start = fn(string $dt) => $ov[$dt] ?? $wd[(int)date('w', strtotime($dt))];
+          $bday = function (string $ts) use ($start) { $t = strtotime($ts); $dt = date('Y-m-d', $t); if (date('H:i', $t) < $start($dt)) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          foreach ($days as $x) echo "day $x starts " . $start($x) . "\n";
+          $from = $days[0] . ' 00:00:00'; $to = date('Y-m-d', strtotime(end($days) . ' +2 day')) . ' 00:00:00';
+          $alloc = []; foreach ($d->query("SELECT source, order_id, employee_id, is_direct FROM order_allocations")->fetchAll() as $r) $alloc[$r['source'] . '|' . $r['order_id']] = [(int)$r['employee_id'], (int)$r['is_direct']];
+          $canc = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels")->fetchAll() as $r) $canc[$r['source'] . '|' . $r['order_id']] = 1; } catch (Throwable $e) { }
+          $S = []; $add = function ($emp, $day, $amt) use (&$S, $days) { if ($emp <= 0 || !in_array($day, $days, true)) return; $S[$emp][$day]['n'] = ($S[$emp][$day]['n'] ?? 0) + 1; $S[$emp][$day]['a'] = ($S[$emp][$day]['a'] ?? 0) + $amt; };
+          $q = $d->prepare("SELECT store_key, shopify_id, created_at, total, tags FROM shop_orders WHERE created_at >= ? AND created_at < ? AND total > 0"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $o) { $k = $o['store_key'] . '|' . $o['shopify_id']; if (isset($canc[$k]) || stripos((string)$o['tags'], 'cancel') !== false) continue; $a = $alloc[$k] ?? null; if (!$a || $a[1] || $a[0] <= 0) continue; $add($a[0], $bday((string)$o['created_at']), (float)$o['total']); }
+          $q = $d->prepare("SELECT manual_order_id, order_date, total, employee_id, COALESCE(is_direct, 0) is_direct FROM manual_orders WHERE order_date >= ? AND order_date < ?"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $m) { $k = 'manual|' . $m['manual_order_id']; if (isset($canc[$k])) continue; $a = $alloc[$k] ?? null; if (($a && $a[1]) || (int)$m['is_direct'] === 1) continue; $who = ($a && $a[0] > 0) ? $a[0] : (int)$m['employee_id']; $add($who, $bday((string)$m['order_date']), (float)$m['total']); }
+          $emp = []; foreach ($d->query("SELECT employee_id, full_name, status FROM employees")->fetchAll() as $r) $emp[(int)$r['employee_id']] = [(string)$r['full_name'], (string)$r['status']];
+          echo "\nTABLE\nid\tname\tstatus"; foreach ($days as $x) echo "\t" . $x . " orders\t" . $x . " Rs"; echo "\n";
+          $tot = []; uksort($S, fn($a, $b) => strcmp($emp[$a][0] ?? '', $emp[$b][0] ?? ''));
+          foreach ($S as $e => $byDay) { echo $e . "\t" . ($emp[$e][0] ?? '#' . $e) . "\t" . ($emp[$e][1] ?? ''); foreach ($days as $x) { $n = $byDay[$x]['n'] ?? 0; $a = round($byDay[$x]['a'] ?? 0); $tot[$x] = ($tot[$x] ?? 0) + $a; echo "\t$n\t$a"; } echo "\n"; }
+          echo "TOTAL"; foreach ($days as $x) echo "\t" . $x . "=" . $tot[$x]; echo "\nEND\n";
           PHP
-          php /tmp/rq_state.php "$P"; rm -f /tmp/rq_state.php
+          php /tmp/ec_check.php "$P" "$D"; rm -f /tmp/ec_check.php
           REMOTE
