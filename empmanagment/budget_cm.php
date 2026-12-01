@@ -235,7 +235,8 @@ function cm_offers(PDO $pdo, $all = true) {
     static $made = false;   // the CREATE TABLE is DDL: in MySQL it silently COMMITS an open transaction, so it runs once per request (and before a bill's transaction starts, see st_engine_warm)
     if (!$made) { $made = true; $pdo->exec("CREATE TABLE IF NOT EXISTS cm_offers (id INT AUTO_INCREMENT PRIMARY KEY, ml INT NOT NULL, price DECIMAL(10,2) NOT NULL, pct DECIMAL(5,2) NOT NULL, from_date DATE NOT NULL, to_date DATE NULL,
         active TINYINT NOT NULL DEFAULT 1, note VARCHAR(120) NULL, created_by VARCHAR(80) NULL, created_at DATETIME NOT NULL, stopped_at DATETIME NULL, INDEX (ml, active))");
-        try { $pdo->query("SELECT addons FROM cm_offers LIMIT 0"); } catch (Throwable $e) { try { $pdo->exec("ALTER TABLE cm_offers ADD COLUMN addons TEXT NULL"); } catch (Throwable $e2) { } } }
+        try { $pdo->query("SELECT addons FROM cm_offers LIMIT 0"); } catch (Throwable $e) { try { $pdo->exec("ALTER TABLE cm_offers ADD COLUMN addons TEXT NULL"); } catch (Throwable $e2) { } }
+        try { $pdo->query("SELECT hidden FROM cm_offers LIMIT 0"); } catch (Throwable $e) { try { $pdo->exec("ALTER TABLE cm_offers ADD COLUMN hidden TINYINT NOT NULL DEFAULT 0"); } catch (Throwable $e2) { } } }   // 🗑 removed from the Offers list (still counts for the days it ran)
     $rows = $pdo->query("SELECT * FROM cm_offers ORDER BY id DESC LIMIT 300")->fetchAll();
     foreach ($rows as &$__r) $__r['addons'] = cm_offer_addon_list($__r['addons'] ?? null); unset($__r);
     cm_global_addons($pdo);   // primes the global add-ons for cm_offer_match / cm_addon_chart
@@ -253,7 +254,7 @@ function cm_offer_save(PDO $pdo, array $in, $by) {
     $ads = cm_offer_addon_list($in['addons'] ?? null);
     $pdo->prepare("INSERT INTO cm_offers (ml, price, pct, from_date, to_date, note, created_by, created_at, addons) VALUES (?,?,?,?,?,?,?,?,?)")
         ->execute([$ml, $price, $pct, $from, $to !== '' ? $to : null, mb_substr(trim((string)($in['note'] ?? '')), 0, 120) ?: null, $by, cm_now(), $ads ? json_encode($ads) : null]);
-    return [true, 'Offer added: ' . $ml . ' ml at ₹' . number_format($price) . ' pays ' . $pct . '% (orders within ±₹20)' . ($ads ? ' · ' . count($ads) . ' add-on(s)' : '') . '.', 200];
+    return [true, 'Offer added: ' . $ml . ' ml at ₹' . number_format($price) . ' pays ' . $pct . '% (orders at this price or more)' . ($ads ? ' · ' . count($ads) . ' add-on(s)' : '') . '.', 200];
 }
 /** Replaces the add-ons of one offer (ML + amount each): an order with that offer + one add-on earns the offer's % on the whole amount. */
 function cm_offer_addons_set(PDO $pdo, $id, $v) {
@@ -264,6 +265,22 @@ function cm_offer_addons_set(PDO $pdo, $id, $v) {
 function cm_offer_stop(PDO $pdo, $id, $by) {
     cm_offers($pdo); $pdo->prepare("UPDATE cm_offers SET active = 0, stopped_at = ? WHERE id = ?")->execute([cm_now(), (int)$id]);
     return [true, 'Offer stopped.', 200];
+}
+/**
+ * 🗑 Delete an offer (owner, 1 Dec 2026), two ways:
+ *  'hide'   = take it off the Offers list: a running offer is stopped now; the days it already ran keep paying it (their commission does not change);
+ *  'delete' = an offer made by mistake: the row is removed, so the days it ran are paid by the chart again (the commission of those days is counted again).
+ */
+function cm_offer_delete(PDO $pdo, $id, string $mode, $by) {
+    cm_offers($pdo); $id = (int)$id; $q = $pdo->prepare("SELECT * FROM cm_offers WHERE id = ?"); $q->execute([$id]); $o = $q->fetch();
+    if (!$o) return [false, 'This offer is not there any more.', 404];
+    $lab = (int)$o['ml'] . ' ml ₹' . number_format((float)$o['price']) . ' ' . (float)$o['pct'] . '% (' . $o['from_date'] . ' → ' . ($o['to_date'] ?: 'open') . ')';
+    if ($mode === 'delete') {
+        $pdo->prepare("DELETE FROM cm_offers WHERE id = ?")->execute([$id]); cm_log('commission', 'offer#' . $id, 'offer deleted completely: ' . $lab, $by);
+        return [true, 'Offer deleted completely. The days it ran are paid by the chart again.', 200];
+    }
+    $pdo->prepare("UPDATE cm_offers SET hidden = 1, stopped_at = IF(active = 1, ?, stopped_at), active = 0 WHERE id = ?")->execute([cm_now(), $id]); cm_log('commission', 'offer#' . $id, 'offer removed from the list: ' . $lab, $by);
+    return [true, 'Offer removed from the list' . ((int)$o['active'] === 1 ? ' and stopped' : '') . '. The days it ran keep their commission.', 200];
 }
 /** people assigned to Retail wholesale or Store in Total Budgeting: they are paid by that rule (salary + collections % / store chart), so the online commission engine skips them */
 function cm_offline_ids(PDO $pdo) {
@@ -733,7 +750,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
     }
     case 'cm_view': { $adm(); if (function_exists('price_unify_once')) price_unify_once($pdo); $ch = cm_chart($pdo); $off = cm_offers($pdo); $bo = cm_boosts($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d');
         $dr = cm_day($pdo, $day, $ch, $off, $bo); $ppl = []; foreach (cm_emps($pdo) as $id => $e) $ppl[] = ['id' => $id, 'name' => trim((string)$e['full_name'])];
-        json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => $off, 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
+        json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => array_values(array_filter($off, function ($o) { return empty($o['hidden']); })), 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
     case 'cm_code_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_code_range($pdo, $f, $t)); }
     case 'cm_offer_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_offer_range($pdo, $f, $t)); }
     case 'cm_month_check': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-01'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : date('Y-m-d'); json_response(cm_month_check($pdo, $f, $t)); }
@@ -755,6 +772,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
         json_response(['ok' => true, 'message' => 'Pricing saved.', 'chart' => $c]); }
     case 'cm_offer_add': { $adm(); $post(); $out(cm_offer_save($pdo, $in, $by)); }
     case 'cm_offer_stop': { $adm(); $post(); $out(cm_offer_stop($pdo, $gid(), $by)); }
+    case 'cm_offer_delete': { $adm(); $post(); $out(cm_offer_delete($pdo, $gid(), (string)($in['mode'] ?? 'hide') === 'delete' ? 'delete' : 'hide', $by)); }
     case 'cm_addons_set': { $adm(); $post(); $ads = cm_offer_addon_list($in['addons'] ?? ''); setting_set($pdo, 'cm_addons', json_encode($ads)); cm_global_addons($pdo, true); $out([true, $ads ? 'Add-ons for every order saved (' . count($ads) . ').' : 'Add-ons for every order cleared.', 200]); }
     case 'cm_offer_addons': { $adm(); $post(); $out(cm_offer_addons_set($pdo, $gid(), $in['addons'] ?? '')); }
     case 'cm_bday_save': { $adm(); $post(); $on = !empty($in['on']); $pc = max(0, min(20, round((float)($in['pct'] ?? 0), 2))); if ($on && $pc <= 0) json_response(['error' => 'Type the birthday commission % (for example 7).'], 422);
