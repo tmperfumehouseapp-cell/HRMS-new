@@ -36,6 +36,11 @@
   }
 
   // The slab % for a size and a price, before the target / code rules. null = outside the chart.
+  /* 💳 owner, 1 Dec 2026: "we give NO prepaid discount any more - stop adding the 2% back, and stop the ±₹110 offer window". From MIN_FROM (business day; the server sends
+     offer_min_from, set with MLSLAB.setMinFrom) a prepaid order is looked up at the amount itself, and an order is in an offer when it has the offer's ML and is sold
+     at the offer price OR MORE (a salesperson who got ₹50-100 more keeps the offer %); below the offer price = the chart. Earlier days keep the old rules. */
+  let MIN_FROM = '2026-11-30';
+  const nr = (day) => { const d = String(day || '').slice(0, 10); return !!d && !!MIN_FROM && d >= MIN_FROM; };
   function pctOf(chart, ml, price) {
     const row = rowFor(chart, ml);
     if (!row) return null;
@@ -109,6 +114,7 @@
   // One price chart section: attar / shower gel / others in an order are priced on their own charts (pieces). Their money (o.x_amt) is taken
   // out of the order before the perfume part is looked up on this slab by perfume ml, and their own commission (o.x_com, worked out on the server) is added.
   function orderCom(chart, o, hit, over) {
+    if (o && o.pre && nr(o.day)) o = Object.assign({}, o, { pre: false });   // 💳 no prepaid add-back from MIN_FROM
     const xa = Number(o && o.x_amt) || 0, xc = Number(o && o.x_com) || 0;
     // a combo (2+ kinds, e.g. perfume 150 ml + 2 attar + 1 gel): the whole order is on its combo row (worked out on the server); no row yet = 0 with a note
     if (o && o.x_all) return chart && Number(chart.on) ? { v: xc, pct: o.x_pct == null ? 0 : Number(o.x_pct), base: o.x_pct == null ? 0 : Number(o.x_pct), steps: [o.x_note || 'Combo'], ml: Number(o.ml) || 0, look: Number(o.amt) || 0, disc: 0, overMax: false, combo: true, missing: o.x_pct == null } : null;
@@ -187,8 +193,8 @@
    * their price before the prepaid discount (the company bears it). null = size outside the chart.
    * Example: 100 ml chart ₹1,810 → ₹18.10 / ml; ₹1,700 pays for 93.9 ml → 6.1 ml extra (₹110).
    */
-  function extraByPrice(chart, ml, amt, pre) {
-    ml = Number(ml); amt = Number(amt) || 0;
+  function extraByPrice(chart, ml, amt, pre, day) {
+    ml = Number(ml); amt = Number(amt) || 0; if (pre && nr(day)) pre = false;   // 💳 no prepaid add-back from MIN_FROM
     const row = rowFor(chart, ml);
     if (!row || !(ml > 0)) return null;
     const cp = Number(row.p[0]), per = cp / ml;
@@ -257,6 +263,18 @@
     // free 10 ml pieces (120 ml + 10 ml free = 130): if the whole size has no offer, try the size that was bought (same as the server)
     if (o && Number(o.extra) > 0 && !o._b) { const r0 = offerCom(offers, win, chart, Object.assign({}, o, { _b: 1 })); if (r0) return r0; return offerCom(offers, win, chart, Object.assign({}, o, { ml: Number(o.ml) - Number(o.extra), _b: 1 })); }
     const ml = Math.round(Number(o.ml)), day = String(o.day || '').slice(0, 10), amt = Number(o.amt) || 0; if (!(ml > 0) || !day || !(amt > 0) || !offers || !offers.length) return null;
+    if (nr(day)) {   // 💳 from MIN_FROM: the amount itself, the offer's ML, the offer price or more (no window); the highest offer price he reached; add-ons the same way
+      const live2 = (f) => (!f.from || day >= f.from) && (!f.to || day <= f.to) && (Number(f.active) || (f.stopped && day <= f.stopped));
+      let x2 = null, ad2 = null, best = -1;
+      for (const f of offers) { if (!live2(f)) continue; const fp = Number(f.price);
+        if (Math.round(Number(f.ml)) === ml && amt >= fp - 1e-9 && fp > best) { x2 = f; ad2 = null; best = fp; }
+        for (const d of (f.addons || []).concat((chart && chart.addons) || [])) { const tp = fp + Number(d.amount); if (Math.round(Number(f.ml)) + Math.round(Number(d.ml)) === ml && amt >= tp - 1e-9 && tp > best) { x2 = f; ad2 = d; best = tp; } } }
+      if (!x2) return null;
+      const full2 = !!(o.code || o.codeOk), nc2 = chart && chart.nocode != null && chart.nocode !== '' ? Number(chart.nocode) : 50;
+      let base2 = Number(x2.pct); const cp = chart ? pctOf(chart, ml, amt) : null; const useChart = cp && Number(cp.pct) > base2; if (useChart) base2 = Number(cp.pct);   // the chart pays more at this price: the higher one
+      const pct2 = base2 * (full2 ? 1 : nc2 / 100);
+      return { v: amt * pct2 / 100, pct: r2(pct2), base: r2(base2), steps: [(useChart ? '📈 chart (more than the offer) · ' : '🏷 offer · ') + (ad2 ? Math.round(Number(x2.ml)) + ' ml + add-on ' + Math.round(Number(ad2.ml)) + ' ml' : Math.round(Number(x2.ml)) + ' ml') + ' · sold ₹' + Math.round(amt).toLocaleString('en-IN') + ' (offer ₹' + Math.round(best).toLocaleString('en-IN') + ' or more) → ' + r2(base2) + '%' + (full2 ? '' : ' · no code → ' + nc2 + '% of it = ' + r2(pct2) + '%')], ml, look: amt, disc: 0, overMax: false, offer: x2 };
+    }
     const pre = o.pre && chart && Number(chart.prepaid) > 0 ? Number(chart.prepaid) : 0, gross = pre ? amt / (1 - pre / 100) : amt, W = Number(win) || 110;
     const live = (f) => (!f.from || day >= f.from) && (!f.to || day <= f.to) && (Number(f.active) || (f.stopped && day <= f.stopped));
     let x = offers.find((f) => Math.round(Number(f.ml)) === ml && live(f) && Math.abs(gross - Number(f.price)) <= W + 1e-9), ad = null;
@@ -268,5 +286,5 @@
     return { v: gross * pct / 100, pct: r2(pct), base: r2(Number(x.pct)), steps: ['🏷 offer · ' + (ad ? Math.round(Number(x.ml)) + ' ml + add-on ' + Math.round(Number(ad.ml)) + ' ml at ' + Math.round(Number(x.price)) + ' + ' + Math.round(Number(ad.amount)) : ml + ' ml at ' + Math.round(Number(x.price))) + ' (±' + W + ') → ' + r2(Number(x.pct)) + '%' + (full ? '' : ' → no code: ' + r2(pct) + '%')], ml, look: gross, disc: 0, overMax: false, bonus: false, special: null, offer: true };
   }
 
-  window.MLSLAB = { bonusFor, tiersOf, codeNeed, tagCodes, rowFor, pctOf, orderCom, forDay, specialsOn, parts, preview, isPre, extraByPrice, activeOn, datesTxt, flashFor, flashCom, offerCom, on: (c) => !!(c && Number(c.on)) };
+  window.MLSLAB = { setMinFrom: (d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))) MIN_FROM = String(d); }, minFrom: () => MIN_FROM, bonusFor, tiersOf, codeNeed, tagCodes, rowFor, pctOf, orderCom, forDay, specialsOn, parts, preview, isPre, extraByPrice, activeOn, datesTxt, flashFor, flashCom, offerCom, on: (c) => !!(c && Number(c.on)) };
 })();
