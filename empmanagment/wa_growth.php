@@ -1098,7 +1098,12 @@ function wag_complaint_sweep(PDO $pdo, int $max = 6): int
         $h = cx_looks_like($pdo, $key, true); if (!$h) continue;   // strict: whole words only, and "exchange / replace" alone is a question, not a complaint (owner, 25 Nov)
         // 🛡 only what the customer wrote AFTER the last answer counts, and a question about the policy ("refund karna rahe, koi damage rahe to ...", "if ... then") or a short "ok / thik hai" is NOT a complaint (owner, 21 Nov: a customer asked about the return policy, a person answered, he said "Thik hai" and the bot raised a damage complaint)
         try {
-            $__lo = $ans ? date('Y-m-d H:i:s', $now - 23 * 3600) : (string)($c['last_out_at'] ?? ''); $__q = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' AND mtype = 'text' AND ts > ? ORDER BY id DESC LIMIT 4"); $__q->execute([$key, $__lo !== '' ? $__lo : '2000-01-01 00:00:00']);
+            $__lo = $ans ? date('Y-m-d H:i:s', $now - 23 * 3600) : (string)($c['last_out_at'] ?? '');
+            /* 🛡 owner, 1 Dec 2026 (C-2205): a complaint solved (from the chat or the board) was re-opened by this sweep in the same second, from the SAME refund words of before the solve.
+               Only words the customer wrote AFTER the last solve may raise / re-open a ticket. */
+            $__rs = (string)setting_get($pdo, 'cxres_' . $key, ''); try { $__rq = $pdo->prepare("SELECT MAX(COALESCE(resolved_at, closed_at, updated_at)) FROM cx_cases WHERE phone = ? AND status IN ('resolved', 'closed')"); $__rq->execute([$key]); $__r2 = (string)$__rq->fetchColumn(); if ($__r2 > $__rs) $__rs = $__r2; } catch (Throwable $e) { }
+            if ($__rs !== '' && $__rs > $__lo) $__lo = $__rs;
+            $__q = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' AND mtype = 'text' AND ts > ? ORDER BY id DESC LIMIT 4"); $__q->execute([$key, $__lo !== '' ? $__lo : '2000-01-01 00:00:00']);
             $__t = ' ' . mb_strtolower(implode(' ', array_column($__q->fetchAll(), 'body'))) . ' ';
             $__pk = function_exists('cx_text_problem') ? cx_text_problem($__t, true) : ''; if ($__pk === '') continue;   // 🛡 owner (25 Nov 2026): the customer's NEW words must name a real problem — whole words only ("fireplace" is not "replace"), and exchange / replace / quality alone do not count
             if (in_array($__pk, ['notdelivered', 'quality', 'refund'], true) && !$ans && !wag_cx_has_order($pdo, $key)) continue;   // "kab aayega", "refund milega?", "fake to nahi?" from somebody who never ordered is a sales question (a parcel that leaked / a wrong item needs no such check)
