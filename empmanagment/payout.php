@@ -28,10 +28,20 @@ function po_rows(PDO $pdo, string $month, string $kind): array
 {
     $rows = [];
     if ($kind === 'salary') {
+        // the same people Total Budgeting pays a salary: NOT the leaders (paid by the leader commission), the Leaders Helper people (paid by their own payout)
+        // or anyone set "no pay" in Total Budgeting — they are listed apart, with the reason, and are not in the total
+        $cfg = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true); $cfg = is_array($cfg) ? $cfg : [];
+        $why = [];
+        foreach ((array)($cfg['leader_map'] ?? []) as $ln => $eid) if ((int)$eid > 0) $why[(int)$eid] = 'Leader — paid by the leader commission';
+        foreach ((array)($cfg['people'] ?? []) as $eid => $pp) if (is_array($pp) && !empty($pp['np'])) $why[(int)$eid] = $why[(int)$eid] ?? 'Set "no pay" in Total Budgeting';
+        try { if (!function_exists('lh_people') && is_file(__DIR__ . '/leader_helper.php')) require_once __DIR__ . '/leader_helper.php'; if (function_exists('lh_people')) foreach (lh_people($pdo) as $hp) $why[(int)$hp['id']] = $why[(int)$hp['id']] ?? 'Leaders Helper — paid by the helper payout'; } catch (Throwable $x) { }
         $rules = function_exists('salary_rules_load') ? salary_rules_load($pdo) : [];
         foreach ($pdo->query("SELECT e.*, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND e.monthly_salary > 0 ORDER BY e.full_name")->fetchAll() as $e) {
-            $net = 0.0; try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); } } catch (Throwable $x) { }
-            $rows[] = ['pkey' => 'e:' . (int)$e['employee_id'], 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => round($net, 2), 'phone' => (string)($e['mobile'] ?? '')];
+            $net = 0.0; $earned = 0.0; $pen = 0.0; $dp = 0;
+            try { if (function_exists('salary_calc')) { $r = salary_calc($pdo, $e, $month, $rules); $net = (float)($r['net_pay'] ?? 0); $earned = (float)($r['earned'] ?? 0); $pen = (float)($r['penalty_total'] ?? 0); $dp = (float)($r['pay_days'] ?? 0); } } catch (Throwable $x) { }
+            $id = (int)$e['employee_id'];
+            $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => round($net, 2), 'phone' => (string)($e['mobile'] ?? ''),
+                'monthly' => (float)$e['monthly_salary'], 'earned' => round($earned, 2), 'penalty' => round($pen, 2), 'pay_days' => $dp, 'out' => $why[$id] ?? ''];
         }
     } else {
         $j = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true);
@@ -86,13 +96,16 @@ function po_handle(PDO $pdo, string $action): void
         $out = []; $tot = 0; $paid = 0; $inb = 0; $nPaid = 0; $noBank = 0;
         foreach ($rows as $r) {
             $b = $bank[$r['pkey']] ?? null; $p = $pay[$r['pkey']] ?? null; $amt = $p ? (float)$p['amount'] : $r['amount'];
-            $st = $p ? (string)$p['status'] : 'pending'; $tot += $amt; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b) $noBank++;
+            $st = $p ? (string)$p['status'] : 'pending'; if (!empty($r['out']) && !$p) { $out[] = $r + ['bank' => null, 'status' => 'out', 'pay_amount' => $amt, 'utr' => '', 'paid_on' => '', 'batch_id' => 0, 'link_sent' => '']; continue; }
+            $tot += $amt; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b) $noBank++;
             $out[] = $r + ['bank' => $b ? ['bank' => (string)$b['bank_name'], 'end' => po_mask((string)$b['account']), 'ifsc' => (string)$b['ifsc'], 'holder' => (string)$b['holder'], 'upi' => (string)$b['upi']] : null,
                 'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? ''];
         }
+        $groups = []; foreach ($out as $o) { if ($o['status'] === 'out') continue; $g = $o['group'] !== '' ? $o['group'] : 'Other'; $groups[$g] = ($groups[$g] ?? ['n' => 0, 'amount' => 0.0, 'paid' => 0.0]); $groups[$g]['n']++; $groups[$g]['amount'] += $o['pay_amount']; if ($o['status'] === 'paid') $groups[$g]['paid'] += $o['pay_amount']; }
+        uasort($groups, fn($a, $b) => $b['amount'] <=> $a['amount']);
         [$bud, $used] = $budLeft();
         $bs = $pdo->prepare("SELECT id, kind, total, n, day, by_name, created_at FROM po_batch WHERE month = ? ORDER BY id DESC LIMIT 20"); $bs->execute([$month]);
-        json_response(['month' => $month, 'kind' => $kind, 'admin' => $admin, 'rows' => $out, 'total' => round($tot, 2), 'paid' => round($paid, 2), 'in_bank' => round($inb, 2), 'left' => round($tot - $paid, 2), 'n_paid' => $nPaid, 'n' => count($out), 'no_bank' => $noBank,
+        json_response(['month' => $month, 'kind' => $kind, 'admin' => $admin, 'rows' => $out, 'total' => round($tot, 2), 'paid' => round($paid, 2), 'in_bank' => round($inb, 2), 'left' => round($tot - $paid, 2), 'n_paid' => $nPaid, 'n' => count(array_filter($out, fn($o) => $o['status'] !== 'out')), 'no_bank' => $noBank, 'groups' => $groups,
             'today' => $today, 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll()]);
     }
     if ($action === 'po.batch_csv') {
