@@ -5,7 +5,9 @@
  *
  *   dw.board  GET  ?date=YYYY-MM-DD   (whoever may open the Queries page)
  *     → { day, today, window: [from, to], days, team: { c5, c20, c30, s5, s20 }, best: { c20, ids20, c5, ids5, s20, sids20, s5, sids5 }, people: { id: { … } }, watch_n }
- *       conversion here = ALL orders ÷ ALL queries (fresh + campaign + community), in %
+ *       conversion here = ALL orders ÷ the queries that count, in %: every fresh query + the campaign / community queries that are REAL
+ *       (the customer shows a wish to buy, or an order came, or it was given by hand — see dw_msg_class; feedback taps, "not now", only "ok / yes" and order-status questions are left out)
+ *       real: { today: { id: { cq: all campaign queries of the day, real: the ones that count } }, pending: older ones not read yet } — null before the WhatsApp Sales cut-over
  *       people (sales executives only), from the 30 closed sales days before that day:
  *         c5 / q5 / d5   his conversion, queries and day count over his LAST 5 WORKING DAYS  (c5 = null under 30 queries)  ← the line he has to beat today
  *         c20 / q20 / d20  the same over the last 20 closed days
@@ -16,7 +18,8 @@
  *       team: the same conversions for the whole team · best: the average of the best 3 people of the last 20 days and of the last 5 working days (among people with a real load of queries), with who they are
  *
  * Read from Live's own saved day rows (setting cp_d_<day>: the same rows as Team performance and Follow-up) — no second calculation.
- * Today's numbers are NOT here: the page already has them (ct.tower). Read-only, nothing is written except those saved day rows. PHP 7.4 safe.
+ * Today's orders and fresh queries are NOT here: the page already has them (ct.tower). Nothing is written except those saved day rows and wq_real
+ * (one small row per campaign query: what the customer said). No other count of the HRMS reads wq_real. PHP 7.4 safe.
  */
 if (!function_exists('dw_avg')) {
 
@@ -34,6 +37,89 @@ function dw_day_rows(PDO $pdo, string $day, string $today, int &$budget): array
     return $have ? (array)$c['rows'] : [];
 }
 
+// ------------------------------------------------------------------------------------------------------------------ 🧹 which campaign / community queries are REAL (owner, 1 Dec)
+// A reply to a campaign or a community message counts as a query only when the customer shows a wish to buy. Not counted: a feedback / rating tap, "Not now" / "Stop" / "No",
+// only "ok / hi / yes / thanks", an order-status question. It ALWAYS counts when an order came from it, or when somebody gave it to the person by hand. Fresh queries (Meta ad, new) all count, as before.
+// Used ONLY by this strip: every other count of the HRMS stays as it is.
+
+/** One customer message → 'buy' (shows a wish to buy) | 'after' (order status / return) | 'fb' (feedback or rating) | 'no' (not now / stop) | 'ack' (only ok / hi / yes) . */
+function dw_msg_class(string $mtype, string $body): string
+{
+    if (in_array($mtype, ['image', 'video', 'audio', 'document', 'location', 'contacts', 'order'], true)) return 'buy';      // a photo, a voice note, a cart: he is asking for something
+    $t = mb_strtolower(trim($body));
+    $t = (string)preg_replace('/[^\p{L}\p{N}\s\']/u', ' ', $t); $t = trim((string)preg_replace('/\s+/u', ' ', $t));
+    if ($t === '' || in_array($mtype, ['reaction', 'sticker', 'unsupported'], true)) return 'ack';
+    if (preg_match('/(tracking|track my|track order|where is my order|order status|order id|order no|\bawb\b|kab aayega|kab tak aayega|kab milega|nahi mila|not received|refund|return|replace|damaged|leak|wrong (item|product)|cancel my order|order kaha|parcel|already ordered)/u', $t)) return 'after';
+    if (preg_match('/(feedback|experience|review|\bstars?\b|could be better|theek thaak|thik thak|bahut badhiya|bahut achha|bahut acha|achha nahi|acha nahi|kharab|all good|sab badhiya|\d ya kam|ek dikkat|dikkat thi)/u', $t)) return 'fb';
+    if (preg_match('/^(very good|good|nice|great|super|awesome|best|excellent|\d|\d (theek|thik|kharab|bahut achha|achha))$/u', $t)) return 'fb';
+    if (preg_match('/(order|price|rate|kitna|kitne|kitni|chahiye|\bwant|\bneed|\bbuy|\bbook|send|bhej|dikha|dekhna|\bshow|detail|\blist|combo|offer|\bdeal|size|\bml\b|\d\s*ml|\bcod\b|\bpay|\bupi\b|available|stock|\bmen\b|women|ladies|gents|fragrance|perfume|attar|surprise|call me|help|batao|bataiye|reveal|select|popular|discount|free|gift)/u', $t)
+        && !preg_match('/^(nahi chahiye|nahin chahiye|no need|not required|na joiye|nathi joitu)$/u', $t)) return 'buy';
+    if (preg_match('/^(no+|nope|nahi+|nahin|nai|na+|not interested|no thanks?|no thank you|stop|unsubscribe|band karo|band kro|no more|not now|abhi nahi|abhi nahin|nahi chahiye|nahin chahiye|mat bhejo|don\'?t (send|message|msg)|block|later|baad me|baad mein|no need|not required|nathi joitu|nathi|na joiye)$/u', $t)) return 'no';
+    if (preg_match('/^(ok+|okay+|okk+|k+|yes+|yess|ya+|yeah|yep|haa*n*|han|ha+|hmm+|hm+|ji+|jee|thanks?|thank ?you|thx|tq|ty|wow|hi+|hello+|hey+|hlo|hlw|namaste|jai shree krishna|jsk|gm|good morning|good evening|good night|welcome|sure|fine|done|theek hai|thik hai|accha|acha|achha|oh+|ohk|ok ?ji|ok ?sir|yes ?sir|ha ?ji|haan ?ji|ji ?ha+n?|sir|bhai|mam|madam)$/u', $t)) return 'ack';
+    return mb_strlen($t) >= 3 ? 'buy' : 'ack';      // any other sentence is taken as a real question (never throw a real inquiry away)
+}
+/** All the customer's messages of one query → the class of the query: one buying message makes it 'buy'; else after > fb > no > ack; '' = no message found. */
+function dw_query_class(array $msgs): string
+{
+    $rank = ['buy' => 5, 'after' => 4, 'fb' => 3, 'no' => 2, 'ack' => 1]; $best = '';
+    foreach ($msgs as $m) { $c = dw_msg_class((string)($m['mtype'] ?? 'text'), (string)($m['body'] ?? '')); if ($best === '' || $rank[$c] > $rank[$best]) $best = $c; if ($best === 'buy') break; }
+    return $best;
+}
+function dw_real_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS wq_real (query_id INT NOT NULL PRIMARY KEY, cls VARCHAR(8) NOT NULL DEFAULT '', hand TINYINT NOT NULL DEFAULT 0, at DATETIME NOT NULL)"); $ok = true; }
+    catch (Throwable $e) { error_log('dw_real_table: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+/**
+ * Reads the campaign / community queries opened in [$from, $to) that were not read yet (or got a new customer message since), newest first, until $deadline or $max.
+ * Writes one small row per query (wq_real: what the customer said, and whether somebody gave it by hand). Returns how many it read.
+ */
+function dw_real_fill(PDO $pdo, string $from, string $to, float $deadline, int $max = 6000): int
+{
+    if (!dw_real_table($pdo)) return 0; $n = 0;
+    try {
+        $q = $pdo->prepare("SELECT q.id, q.phone, q.opened_at, q.emp_id FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id
+            WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 AND (r.query_id IS NULL OR (q.last_in_at IS NOT NULL AND q.last_in_at > r.at)) ORDER BY q.id DESC LIMIT " . (int)$max);
+        $q->execute([$from, $to]); $rows = $q->fetchAll(PDO::FETCH_ASSOC); if (!$rows) return 0;
+        $m = $pdo->prepare("SELECT mtype, body FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts >= ? AND ts < ? ORDER BY id LIMIT 40");
+        $h = $pdo->prepare("SELECT 1 FROM wa_assign_log WHERE phone = ? AND to_emp = ? AND at >= ? AND at < ? AND how IN ('manual', 'transfer', 'added') AND by_emp <> to_emp LIMIT 1");      // given by somebody else, by hand (a person taking a chat himself is not "given")
+        $w = $pdo->prepare("REPLACE INTO wq_real (query_id, cls, hand, at) VALUES (?, ?, ?, ?)");
+        foreach ($rows as $r) {
+            $o = (int)strtotime((string)$r['opened_at']); $a = date('Y-m-d H:i:s', $o - 120); $b = date('Y-m-d H:i:s', $o + 86400);
+            $m->execute([$r['phone'], $a, $b]); $cls = dw_query_class($m->fetchAll(PDO::FETCH_ASSOC));
+            $hand = 0; try { $h->execute([$r['phone'], (int)$r['emp_id'], $a, $b]); $hand = $h->fetchColumn() ? 1 : 0; } catch (Throwable $e) { }
+            $w->execute([(int)$r['id'], $cls, $hand, date('Y-m-d H:i:s')]); $n++;
+            if (microtime(true) > $deadline) break;
+        }
+    } catch (Throwable $e) { error_log('dw_real_fill: ' . $e->getMessage()); }
+    return $n;
+}
+/**
+ * Campaign / community queries opened in [$from, $to), per holder: [emp => [all, real, not read yet]].
+ * real = the customer showed a wish to buy, OR an order came from the query, OR it was given by hand. A query not read yet counts as real until it is read. null = cannot be worked out here.
+ */
+function dw_real_counts(PDO $pdo, string $from, string $to): ?array
+{
+    if (!dw_real_table($pdo)) return null;
+    try {
+        $q = $pdo->prepare("SELECT q.emp_id e, COUNT(*) n, SUM(CASE WHEN r.query_id IS NULL THEN 1 ELSE 0 END) pend,
+                SUM(CASE WHEN r.query_id IS NULL OR r.cls = 'buy' OR r.hand = 1 OR COALESCE(s.orders, 0) > 0 THEN 1 ELSE 0 END) rl
+            FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id
+            WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 GROUP BY q.emp_id");
+        $q->execute([$from, $to]); $o = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[(int)$r['e']] = [(int)$r['n'], (int)$r['rl'], (int)$r['pend']];
+        return $o;
+    } catch (Throwable $e) { error_log('dw_real_counts: ' . $e->getMessage()); return null; }
+}
+/** The clock window of one sales day: ['Y-m-d H:i:s' start, start of the next day]. */
+function dw_day_window(PDO $pdo, string $day): array
+{
+    $st = function (string $d) use ($pdo) { $t = '10:00'; try { if (function_exists('day_start_for')) $t = (string)day_start_for($pdo, $d); } catch (Throwable $e) { } return $d . ' ' . (preg_match('/^\d{2}:\d{2}$/', $t) ? $t : '10:00') . ':00'; };
+    return [$st($day), $st(date('Y-m-d', strtotime($day . ' +1 day')))];
+}
+
 /**
  * Everybody over the $span closed days before $day. $cut = the first day campaign queries are counted like today ('' = every day).
  * A worked day = not off, and at least one order or one query. Returns [people, from, to, days read].
@@ -46,8 +132,9 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
         $d = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); if ($d >= $today) continue;      // only closed days
         $rows = dw_day_rows($pdo, $d, $today, $budget); if (!$rows) continue; $read++;
         $inCut = $cut === '' || $d >= $cut; $t5 = $td5 < 5 && $inCut; if ($t5) $td5++;
+        $rc = null; if ($cut !== '' && $d >= $cut) { [$wa, $wb] = dw_day_window($pdo, $d); $rc = dw_real_counts($pdo, $wa, $wb); }      // 🧹 only the campaign queries that are real (null = keep the day's own count)
         foreach ($rows as $e => $x) {
-            $n = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0); $a = $q + (int)($x['cq'] ?? 0);
+            $n = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0); $a = $q + ($rc !== null ? (int)($rc[(int)$e][1] ?? 0) : (int)($x['cq'] ?? 0));
             if (!empty($x['off']) || ($n <= 0 && $a <= 0)) continue; $e = (int)$e;
             if (!isset($per[$e])) $per[$e] = ['days' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0, 'n5' => 0, 'a5' => 0, 'd5' => 0, 'n30' => 0, 'a30' => 0, 'd30' => 0, 'tn5' => 0, 'ta5' => 0, 'n20' => 0, 'a20' => 0, 'd20' => 0, 'sv5' => 0, 'sd5' => 0, 'sv20' => 0, 'sd20' => 0, 'tsv5' => 0, 'tsd5' => 0];
             $p = &$per[$e];
@@ -150,6 +237,17 @@ if ($__dw === 'dw.board') {
     if (!(function_exists('qb_ok') ? qb_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true))) json_response(['error' => 'Not allowed.'], 403);
     $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
     @set_time_limit(120);
+    // 🧹 read the campaign replies that were not read yet: this day first, then back over the window; a few seconds a call, one caller at a time
+    $cut0 = ''; try { if (function_exists('qa_cut')) $cut0 = (string)qa_cut($pdo); } catch (Throwable $e) { $cut0 = ''; }
+    $todayReal = null; $pending = 0;
+    if ($cut0 !== '' && $day >= $cut0) {
+        [$dA, $dB] = dw_day_window($pdo, $day); $lo = max($cut0, date('Y-m-d', strtotime($day . ' -30 day'))); [$loA] = dw_day_window($pdo, $lo);
+        $lock = true; try { $lk = $pdo->query("SELECT GET_LOCK('dw_real_fill', 0)"); $lock = (int)$lk->fetchColumn() === 1; } catch (Throwable $e) { $lock = true; }      // no lock function (tests): go on
+        if ($lock) { $dl = microtime(true) + 5.0; $did = dw_real_fill($pdo, $dA, $dB, $dl, 3000); if (microtime(true) < $dl) $did += dw_real_fill($pdo, $loA, $dA, $dl, 6000);
+            try { $pdo->query("SELECT RELEASE_LOCK('dw_real_fill')"); } catch (Throwable $e) { } }
+        $todayReal = dw_real_counts($pdo, $dA, $dB);
+        try { $pq = $pdo->prepare("SELECT COUNT(*) FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 AND r.query_id IS NULL"); $pq->execute([$loA, $dB]); $pending = (int)$pq->fetchColumn(); } catch (Throwable $e) { $pending = 0; }
+    }
     $build = function () use ($pdo, $day, $today) {
         $cut = ''; try { if (function_exists('qa_cut')) $cut = (string)qa_cut($pdo); } catch (Throwable $e) { $cut = ''; }
         [$people, $from, $to, $read] = dw_avg($pdo, $day, $today, $cut);
@@ -159,7 +257,9 @@ if ($__dw === 'dw.board') {
         $teamC = dw_team($people); $best = array_merge(dw_best($people), dw_best_sales($people)); $people = dw_watch($people); $wn = 0; foreach ($people as $p) if ($p['watch'] > 0) $wn++;
         return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'best' => $best, 'people' => $people, 'watch_n' => $wn];
     };
-    $a = function_exists('hrms_memo') ? hrms_memo('dw_avg5_' . $day, 1800, $build) : $build();
-    json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n']]);
+    $a = function_exists('hrms_memo') ? hrms_memo('dw_avg6_' . $day, $pending > 0 ? 120 : 1800, $build) : $build();      // while older chats are still being read the lines are worked out again every 2 minutes
+    $tr = null; if (is_array($todayReal)) { $tr = []; foreach ($todayReal as $e => $v) $tr[$e] = ['cq' => $v[0], 'real' => $v[1]]; }
+    json_response(['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
+        'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending]]);      // 🧹 today's campaign queries per person: all of them and the ones that count; pending = older ones not read yet
 }
 json_response(['error' => 'Unknown action.'], 404);
