@@ -278,7 +278,8 @@
     if (!oShop) { msg('oMsg', 'Pick the shop first.', true); return; }
     const codes = oCodes.filter(x => !x.bad).map(x => x.code); if (!codes.length) { msg('oMsg', 'Scan the bottles first.', true); return; }
     const b = $('oSave'); b.disabled = true;
-    try { const d = await api.post('retail.bc_out', { codes, shop_id: oShop.id, order_id: oOrder }); msg('oMsg', d.message); oCodes = []; oDraw(); }
+    try { try { const d = await api.post('retail.bc_out', { codes, shop_id: oShop.id, order_id: oOrder }); msg('oMsg', d.message); oCodes = []; oDraw(); }
+    catch (e0) { if (/Owner allows/.test(e0.message) && confirm(e0.message.replace(' (Admin: tick "Owner allows" to give anyway.)', '') + '\n\nGive the bottles anyway? (it is written in the log)')) { try { const d = await api.post('retail.bc_out', { codes, shop_id: oShop.id, order_id: oOrder, allow_due: 1 }); msg('oMsg', d.message); oCodes = []; oDraw(); } catch (e1) { msg('oMsg', e1.message, true); } } else throw e0; } }
     catch (e) { msg('oMsg', e.message, true); }
     b.disabled = false;
   });
