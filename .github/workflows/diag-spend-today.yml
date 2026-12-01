@@ -109,6 +109,13 @@ jobs:
           }
           $mt = 0.0; ksort($mc); foreach ($mc as $k => $x) { $mt += $x['c']; printf("  %-34s %9s msgs  %12s\n", $k, $n($x['v']), $rs($x['c'])); }
           if ($mc) echo "  META TOTAL  " . $rs($mt) . "  + GST 18% " . $rs($mt * 0.18) . "  = " . $rs($mt * 1.18) . "   (from " . date('Y-m-d H:i', $s0) . ", Meta's half-hour steps; Meta's figures can lag 15–60 minutes)\n";
+          // the Live page's own counter (wab_live_spend), timed, for the same window: it must give the same module figures
+          if (!function_exists('json_response')) { function json_response($x, $c = 200) { } }
+          $pdo = $d; $action = ''; require $argv[1] . 'empmanagment/wa_bill.php';
+          if (function_exists('wab_live_spend')) { $tt = microtime(true); $mem0 = memory_get_peak_usage(true); $L = wab_live_spend($d, $t0, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400));
+            echo "\nLIVE PAGE COUNTER  " . round(microtime(true) - $tt, 1) . " s · peak memory " . round(memory_get_peak_usage(true) / 1048576) . " MB · price marketing ₹" . $L['rate']['m'] . " utility ₹" . $L['rate']['u'] . ($L['rate']['meta'] ? " (Meta's own)" : " (HRMS)") . "\n";
+            foreach ($L['mods'] as $x) printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s  waiting %6s  failed %6s\n", $x['name'], $n($x['m']), $n($x['u']), number_format($x['rs'], 0), number_format($x['rs'] * 1.18, 0), $n($x['wait']), $n($x['fail']));
+            printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s\n", 'ALL', $n($L['all']['m']), $n($L['all']['u']), number_format($L['all']['rs'], 0), number_format($L['all']['rs'] * 1.18, 0)); }
           PHP
           php /tmp/spend_today.php "$P"; rm -f /tmp/spend_today.php
           REMOTE
