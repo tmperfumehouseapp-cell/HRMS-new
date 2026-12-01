@@ -63,7 +63,7 @@ jobs:
           echo "\nOPENED|CUSTOMER|TYPE|CARD|FIRST EVER MESSAGE|LAST MESSAGE BEFORE THIS QUERY|SILENT BEFORE|PREVIOUS QUERY|NEW OR BACK|HOW IT CAME TO HIM\n";
           foreach ($R as $r) {
             $firstIn->execute([$r['phone']]); $fi = (string)$firstIn->fetchColumn();
-            $prevIn->execute([$r['phone'], $r['opened_at']]); $pi = (string)$prevIn->fetchColumn();
+            $prevIn->execute([$r['phone'], date('Y-m-d H:i:s', strtotime($r['opened_at']) - 180)]); $pi = (string)$prevIn->fetchColumn();
             $prevQ->execute([$r['phone'], $r['opened_at']]); $pq = (string)$prevQ->fetchColumn();
             $gap = $pi !== '' ? (strtotime($r['opened_at']) - strtotime($pi)) : null; $gapT = $gap === null ? 'first time' : ($gap >= 86400 ? round($gap / 86400, 1) . ' days' : round($gap / 3600, 1) . ' h');
             $how->execute([$r['phone'], $emp, date('Y-m-d H:i:s', strtotime($r['opened_at']) - 86400)]); $h = $how->fetch(); if (!$h) { $how0->execute([$r['phone'], $emp]); $h = $how0->fetch(); }
