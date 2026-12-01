@@ -1,0 +1,60 @@
+# READ-ONLY: hour-by-hour shape of ALL orders (website TM Store + panel / manual + Shopify) over the last complete business days (10 AM -> 10 AM),
+# Query / Campaign / untyped, and today so far. The first hourly check read Shopify only, which is almost empty since the new website (24 Nov). Totals only. Changes nothing.
+name: Hourly order shape - all orders (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'How many complete business days of history'
+        required: true
+        default: '6'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Hourly shape
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          N=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "${N:-6}" <<'REMOTE' || true
+          P="$1"; N="$2"
+          cat > /tmp/hp2.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $nd = max(1, min(20, (int)$argv[2])); $now = time(); $bdNow = date("G") >= 10 ? date("Y-m-d") : date("Y-m-d", $now - 86400);
+          $from = date("Y-m-d 10:00:00", strtotime($bdNow . " -$nd day"));
+          $canc = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels") as $r) $canc[$r["source"] . "|" . $r["order_id"]] = 1; } catch (Throwable $e) { }
+          $rows = [];
+          $q = $d->prepare("SELECT manual_order_id id, order_date at, total, order_type t, channel FROM manual_orders WHERE order_date >= ? AND total > 0"); $q->execute([$from]);
+          foreach ($q->fetchAll() as $r) { if (isset($canc["manual|" . $r["id"]])) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["t"]]; }
+          $q = $d->prepare("SELECT o.created_at at, o.total, COALESCE(a.order_type, '') t, o.store_key, o.shopify_id FROM shop_orders o LEFT JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at >= ? AND o.total > 0 AND (o.tags IS NULL OR o.tags NOT LIKE '%cancel%')"); $q->execute([$from]);
+          foreach ($q->fetchAll() as $r) { if (isset($canc[$r["store_key"] . "|" . $r["shopify_id"]])) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["t"]]; }
+          $hist = []; $today = []; $days = [];
+          foreach ($rows as [$at, $tot, $t]) { $ts = strtotime($at); $bd = date("G", $ts) >= 10 ? date("Y-m-d", $ts) : date("Y-m-d", $ts - 86400); $h = (int)date("G", $ts); $k = in_array($t, ["query", "campaign"], true) ? $t : "none";
+            if ($bd === $bdNow) { $today[$h][$k]["n"] = ($today[$h][$k]["n"] ?? 0) + 1; $today[$h][$k]["a"] = ($today[$h][$k]["a"] ?? 0) + $tot; }
+            else { $days[$bd]["a"] = ($days[$bd]["a"] ?? 0) + $tot; $days[$bd]["n"] = ($days[$bd]["n"] ?? 0) + 1; $hist[$h][$k]["n"] = ($hist[$h][$k]["n"] ?? 0) + 1; $hist[$h][$k]["a"] = ($hist[$h][$k]["a"] ?? 0) + $tot; } }
+          $n = max(1, count($days)); ksort($days);
+          echo "now (IST) " . date("Y-m-d H:i") . " · business day $bdNow · history: $n days\n"; foreach ($days as $k => $v) echo "  $k (" . date("D", strtotime($k)) . "): Rs " . round($v["a"]) . " · " . $v["n"] . " orders\n";
+          $order = array_merge(range(10, 23), range(0, 9));
+          echo "\nhour | avg/day query Rs (n) · campaign Rs (n) · none Rs (n) | TODAY query · campaign · none\n";
+          foreach ($order as $h) { $o = []; foreach (["query", "campaign", "none"] as $k) $o[] = round(($hist[$h][$k]["a"] ?? 0) / $n) . " (" . round(($hist[$h][$k]["n"] ?? 0) / $n, 1) . ")"; $t2 = []; foreach (["query", "campaign", "none"] as $k) $t2[] = round($today[$h][$k]["a"] ?? 0) . "/" . ($today[$h][$k]["n"] ?? 0); echo sprintf("%02d", $h) . " | " . implode(" · ", $o) . " | " . implode(" · ", $t2) . "\n"; }
+          $ta = 0; $tn = 0; foreach ($today as $x) foreach ($x as $y) { $ta += $y["a"]; $tn += $y["n"]; } echo "\nTODAY so far: Rs " . round($ta) . " · $tn orders\n";
+          PHP
+          php /tmp/hp2.php "$P" "$N"; rm -f /tmp/hp2.php
+          REMOTE

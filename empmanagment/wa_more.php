@@ -629,9 +629,21 @@ function wa_number_caps(PDO $pdo, array $health): array
     $first = []; $fc = json_decode((string)setting_get($pdo, 'wa_first_tpl_cache', ''), true); $fc = is_array($fc) ? $fc : [];
     $needScan = false; foreach ($health as $h) { if (empty($fc[(int)$h['id']]) && (int)($fc['_t'] ?? 0) < time() - 3600) $needScan = true; }
     if ($needScan) {
-        $fc['_t'] = time();
-        foreach ($pdo->query("SELECT number_id, MIN(ts) AS t FROM wa_messages WHERE dir = 'out' AND mtype = 'template' GROUP BY number_id")->fetchAll() as $r) $fc[(int)$r['number_id']] = (string)$r['t'];
-        try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }
+        // ONE scan at a time on the whole server (30 Nov: 12 copies of 5 minutes each). A named database lock is asked for without waiting: whoever does not get it uses what is remembered.
+        // The stamp alone was not enough: a request that had read the settings before the stamp was saved still started its own copy.
+        $__lk = 1; try { $__lk = (int)$pdo->query("SELECT GET_LOCK('hrms_wa_first_tpl', 0)")->fetchColumn(); } catch (Throwable $e) { $__lk = 1; }
+        if ($__lk === 1) {
+            try {
+                $__fresh = null; try { $__q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $__q->execute(['wa_first_tpl_cache']); $__fresh = json_decode((string)$__q->fetchColumn(), true); } catch (Throwable $e) { }
+                if (is_array($__fresh) && (int)($__fresh['_t'] ?? 0) >= time() - 3600) $fc = $__fresh;   // somebody finished (or started) the scan since this request read the settings
+                else {
+                    $fc['_t'] = time();
+                    try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }   // the stamp is saved BEFORE the scan
+                    foreach ($pdo->query("SELECT number_id, MIN(ts) AS t FROM wa_messages WHERE dir = 'out' AND mtype = 'template' GROUP BY number_id")->fetchAll() as $r) $fc[(int)$r['number_id']] = (string)$r['t'];
+                    try { setting_set($pdo, 'wa_first_tpl_cache', json_encode($fc)); } catch (Throwable $e) { }
+                }
+            } finally { try { $pdo->query("SELECT RELEASE_LOCK('hrms_wa_first_tpl')"); } catch (Throwable $e) { } }
+        }
     }
     foreach ($fc as $k => $v) if ($k !== '_t' && $v) $first[(int)$k] = (string)$v;
     $port = $lu['all'];
@@ -728,6 +740,7 @@ if (is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.
 if (is_file(__DIR__ . '/wa_needphoto.php')) require_once __DIR__ . '/wa_needphoto.php';   // 📷 Needed photos on top of the Campaigns page (wa.need_photos, wa.need_photo_add) - BEFORE wa_seg.php
 if (is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php';   // 📊 the daily scoreboard (wa.board; step 1 of the 10-day plan, owner 28 Nov): only counts
 if (is_file(__DIR__ . '/wa_ordersrc.php')) require_once __DIR__ . '/wa_ordersrc.php';   // 🧭 where the orders came from: trigger, module, campaign, message per order (wa.order_source) - BEFORE wa_seg.php
+if (is_file(__DIR__ . '/wa_clrrep.php')) require_once __DIR__ . '/wa_clrrep.php';   // 🚨 stock clearance report, hour by hour and per salesperson (wa.clr_report)
 require_once __DIR__ . '/wa_seg.php';      // customer journey, stage / value filters, Claude context pack, decisions (wa.seg_*, wa.dec_*) — MUST stay the LAST require: its router runs at include time
 
 // ---------------------------------------------------------------------------------------------------------------- router
@@ -883,7 +896,10 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
         }
         case 'wa.callnow': {
             $cronOk = (string)setting_get($pdo, 'wa_cron_at', '') >= date('Y-m-d H:i:s', time() - 150);   // the minute cron is running: pages never run the engine
-            if ($me <= 0) { wa_reply_early(['items' => []]); if (!$cronOk) wa_tick($pdo); exit; }
+            // ⚡ the stand-in engine run (only when the cron's last FINISHED run is older than 150 s) starts only when no engine run holds the cron's own lock — the same rule wa.g_inbox has.
+            //    Before: on a slow server the cron's run took longer than 150 s, so every open phone started ANOTHER full engine run next to it (27-77 s each, 30 Nov) and made the server slower still.
+            $__standIn = function () use ($pdo) { try { if ((int)$pdo->query("SELECT GET_LOCK('hrms_wa_cron', 0)")->fetchColumn()) wa_tick($pdo); } catch (Throwable $e) { } };
+            if ($me <= 0) { wa_reply_early(['items' => []]); if (!$cronOk) $__standIn(); exit; }
             $st = $pdo->prepare("SELECT phone, name, summary, callnow, callnow_at FROM wa_contacts WHERE assigned_emp = ? AND callnow IN (1, 2) AND status = 'open' ORDER BY callnow_at"); $st->execute([$me]);
             $items = array_map(fn($r) => ['phone' => $r['phone'], 'name' => $r['name'], 'summary' => $r['summary'], 'tel' => '+91' . $r['phone'], 'since_sec' => max(0, time() - strtotime((string)$r['callnow_at'])), 'escalated' => (int)$r['callnow'] === 2], $st->fetchAll());
             try {   // reminders that are due ("Remind me in 1 h")
@@ -893,7 +909,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             wa_reply_early(['items' => $items, 'escalate_min' => wa_team_cfg($pdo)['escalate_min']]);
             if (function_exists('cfun_fast')) { try { cfun_fast($pdo, 1500, 5, 25); } catch (Throwable $e) { } }   // ⚡ the funnel follows delivered messages / replies within seconds while people are online
             if (function_exists('waa_catchup')) waa_catchup($pdo);   // 🏪 Auto assign: a query nobody could take yet is given within seconds (answered first; at most one pass every 8 s)
-            if (!$cronOk) wa_tick($pdo);   // only when the cron is NOT running (a backup) — and AFTER the answer, so the page never waits for it
+            if (!$cronOk) $__standIn();   // only when the cron is NOT running (a backup) — and AFTER the answer, so the page never waits for it
             exit;
         }
         case 'wa.suggest': {
@@ -943,7 +959,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             $rows = $pdo->query("SELECT * FROM wa_numbers ORDER BY id")->fetchAll(); $by = []; foreach ($rows as $r) $by[(int)$r['id']] = $r; $out = [];
             foreach ($health as $h) {
                 $r = $by[(int)$h['id']] ?? null; if (!$r) continue; $id = (int)$r['id'];
-                $m = null; $mk = 'wa_num7_' . $id; { try { $hit = json_decode((string)setting_get($pdo, $mk, ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 120) $m = ['i' => $hit['i'], 'o' => $hit['o']]; elseif (is_array($hit) && isset($hit['i']) && (int)setting_get($pdo, $mk . '_lk', '0') > time() - 60) $m = ['i' => $hit['i'], 'o' => $hit['o']]; /* another request is already counting: use the last copy */ } catch (Throwable $e) { } }   // ⚡ the 7-day count of a big table: remembered for 2 minutes, one counter at a time (also when the panel refreshes 'live': that refresh is about the number's health, not this 7-day total)
+                $m = null; $mk = 'wa_num7_' . $id; { try { $hit = json_decode((string)setting_get($pdo, $mk, ''), true); if (is_array($hit) && (int)($hit['t'] ?? 0) > time() - 900) $m = ['i' => $hit['i'], 'o' => $hit['o']]; elseif (is_array($hit) && isset($hit['i']) && (int)setting_get($pdo, $mk . '_lk', '0') > time() - 600) $m = ['i' => $hit['i'], 'o' => $hit['o']]; /* another request is already counting: use the last copy */ } catch (Throwable $e) { } }   // ⚡ the 7-day count of a big table: remembered for 2 minutes, one counter at a time (also when the panel refreshes 'live': that refresh is about the number's health, not this 7-day total)
                 if ($m === null) { try { setting_set($pdo, $mk . '_lk', (string)time()); } catch (Throwable $e) { } $q = $pdo->prepare("SELECT SUM(CASE WHEN dir = 'in' THEN 1 ELSE 0 END) AS i, SUM(CASE WHEN dir = 'out' THEN 1 ELSE 0 END) AS o FROM wa_messages WHERE number_id = ? AND ts >= ?"); $q->execute([$id, $week]); $m = $q->fetch(); try { setting_set($pdo, $mk, json_encode(['t' => time(), 'i' => (int)$m['i'], 'o' => (int)$m['o']])); } catch (Throwable $e) { } }
                 $hid = array_values(array_filter(array_map('intval', explode(',', (string)$r['handlers'])))); $c = $caps[$id] ?? ['cap' => 0, 'used' => 0, 'left' => 0, 'why' => '', 'age' => 0];
                 $out[] = ['id' => $id, 'label' => $h['label'], 'raw_label' => (string)$r['label'], 'display' => $h['display'] ?: (string)$r['display'], 'phone_id' => (string)$r['phone_id'], 'waba_id' => wa_waba_of($r), 'verified_name' => $h['verified_name'], 'name_status' => $h['name_status'],

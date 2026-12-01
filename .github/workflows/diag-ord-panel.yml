@@ -1,0 +1,48 @@
+# READ-ONLY: why the chat's "Orders of this customer" panel may show nothing for new website (TM Store) orders: where the orders of the last days are
+# (shop_orders, dp_dsp_parcels, manual_orders) and, for the latest website orders, whether the panel's tables hold a row for the customer. Counts only, no phone numbers.
+name: Chat orders panel check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/op_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $run = function ($t, $sql) use ($d) { echo "--- $t ---\n"; try { foreach ($d->query($sql) as $r) echo "  " . implode(" | ", array_map("strval", $r)) . "\n"; } catch (Throwable $e) { echo "  n/a: " . substr($e->getMessage(), 0, 150) . "\n"; } };
+          $run("shop_orders per store and day (7 days)", "SELECT store_key, DATE(created_at) d, COUNT(*) n FROM shop_orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY store_key, d ORDER BY d DESC, store_key");
+          $run("dp_dsp_parcels per store and day (7 days)", "SELECT store_key, DATE(created_at) d, COUNT(*) n FROM dp_dsp_parcels WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY store_key, d ORDER BY d DESC, store_key");
+          $run("manual_orders per channel and day (7 days)", "SELECT channel, DATE(order_date) d, COUNT(*) n FROM manual_orders WHERE order_date >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY channel, d ORDER BY d DESC, channel");
+          $run("dp_dsp_parcels columns", "SELECT GROUP_CONCAT(COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dp_dsp_parcels'");
+          echo "--- the 12 latest website (TM Store) orders: does the chat panel find them? ---\n";
+          $ph10 = function ($c) { return "RIGHT(REPLACE(REPLACE(REPLACE($c, '+', ''), ' ', ''), '-', ''), 10)"; };
+          foreach ($d->query("SELECT manual_order_id, mp_no, phone, order_date FROM manual_orders WHERE channel = 'TM Store' AND phone <> '' ORDER BY manual_order_id DESC LIMIT 12") as $o) {
+            $k = substr(preg_replace("/\D+/", "", (string)$o["phone"]), -10);
+            $a = $d->prepare("SELECT COUNT(*) FROM shop_orders WHERE " . $ph10("phone") . " = ? AND created_at >= ?"); $a->execute([$k, date("Y-m-d", strtotime($o["order_date"]) - 86400)]); $sh = (int)$a->fetchColumn();
+            $b = $d->prepare("SELECT COUNT(*) FROM dp_dsp_parcels WHERE " . $ph10("phone") . " = ? AND created_at >= ?"); $b->execute([$k, date("Y-m-d", strtotime($o["order_date"]) - 86400)]); $pa = (int)$b->fetchColumn();
+            $c = $d->prepare("SELECT COUNT(*) FROM dp_dsp_parcels WHERE order_name IN (?, ?)"); $c->execute([$o["mp_no"], "#" . $o["mp_no"]]); $pn = (int)$c->fetchColumn();
+            echo "  " . $o["mp_no"] . " · " . $o["order_date"] . " · shop_orders rows (same phone, since the day before): $sh · parcels by phone: $pa · parcels by order number: $pn\n"; }
+          PHP
+          php /tmp/op_check.php "$P"; rm -f /tmp/op_check.php
+          REMOTE

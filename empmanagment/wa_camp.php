@@ -888,8 +888,40 @@ function wa_camp_start_due(PDO $pdo): void
     } catch (Throwable $e) { }
 }
 /** One sending round. The lock is freed the moment the round ends, so the next round (cron, an open page or ⚡ Send fast) starts at once instead of waiting out the lock. */
+/** 🚨 FINAL STOCK CLEARANCE in Module A (owner 30 Nov 2026: "today ONLY the stock clearance, in every module, Module A too"). On the clearance day (wa_clr_max) every RUNNING or SCHEDULED campaign
+ *  whose first blank is the customer's name is switched to the clearance message approved on the most accounts (the people still waiting get it; the sent ones are not touched).
+ *  The campaign's own message is kept in wa_clr_camp_orig; when the owner stops the clearance (wa_clr_on = 0) those campaigns get their own message back. Every 2 minutes at most. */
+function wa_clr_camps(PDO $pdo): void
+{
+    try {
+        if (!function_exists('wa_clr_on') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (!function_exists('wa_clr_on')) return;
+        if ((int)setting_get($pdo, 'wa_clr_camp_at', '0') > time() - 120) return; setting_set($pdo, 'wa_clr_camp_at', (string)time());
+        $orig = json_decode((string)setting_get($pdo, 'wa_clr_camp_orig', '{}'), true); if (!is_array($orig)) $orig = [];
+        $clr = []; foreach ($pdo->query("SELECT id FROM wa_templates WHERE name LIKE 'tmph\\_clr\\_%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN) as $i) $clr[(int)$i] = 1;
+        if (!wa_clr_on($pdo)) {   // stopped: the campaigns get their own message back
+            if (!$orig) return; $n = 0;
+            foreach ($orig as $cid => $old) { $c = wa_camp_row($pdo, (int)$cid); if ($c && in_array((string)$c['status'], ['running', 'scheduled', 'paused'], true) && isset($clr[(int)$c['tpl_id']])) { $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([(int)$old, (int)$cid]); $n++; } }
+            setting_set($pdo, 'wa_clr_camp_orig', '{}'); if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance stopped: ' . $n . ' campaigns got their own message back'); return;
+        }
+        if (!function_exists('wa_clr_max') || !wa_clr_max($pdo) || !$clr) return;
+        $best = 0; $bn = 0; foreach (array_keys($clr) as $id) { $t = wa_camp_tpl($pdo, $id, true, 0); if ($t && (int)$t['nvars'] === 1 && count($t['ok_wabas']) > $bn) { $bn = count($t['ok_wabas']); $best = $id; } }
+        if (!$best) return;
+        $n = 0; $names = [];
+        foreach ($pdo->query("SELECT id FROM wa_campaigns WHERE status IN ('running', 'scheduled')")->fetchAll(PDO::FETCH_COLUMN) as $cid) {
+            $c = wa_camp_row($pdo, (int)$cid); if (!$c || isset($clr[(int)$c['tpl_id']])) continue;
+            $ot = wa_camp_tpl($pdo, (int)$c['tpl_id'], true, (int)($c['media_lib_id'] ?? 0)); $on = $ot ? count($ot['ok_wabas']) : 0;
+            if ($bn < min(3, max(1, $on))) continue;   // the clearance is approved on too few accounts yet to carry this campaign: it waits for the next check
+            $sp = wa_camp_vars_norm($c['vars'] ?? [], 1); if ((string)($sp[0]['src'] ?? 'name') !== 'name') continue;   // its first blank is not the name: "Hello {{1}}" would read wrong
+            if (!isset($orig[(string)$cid])) $orig[(string)$cid] = (int)$c['tpl_id'];
+            $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([$best, (int)$cid]); $n++; $names[] = (string)($c['name'] ?? ('#' . $cid));
+        }
+        setting_set($pdo, 'wa_clr_camp_orig', json_encode($orig));
+        if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance day: ' . $n . ' running / scheduled campaigns now send the clearance message (' . implode(', ', array_slice($names, 0, 8)) . ')');
+    } catch (Throwable $e) { error_log('wa_clr_camps: ' . $e->getMessage()); }
+}
 function wa_camp_tick(PDO $pdo, int $only = 0): array   // $only > 0: the ⚡ Send fast worker — it sends THAT campaign only, under its own lock, beside the normal running pool
 {
+    if ($only === 0) wa_clr_camps($pdo);   // 🚨 the stock clearance day (owner 30 Nov 2026)
     $r = wa_camp_tick_run($pdo, $only);
     if (empty($r['skipped'])) { try { setting_set($pdo, $only ? 'wa_lock_campfast' . $only : 'wa_lock_camp', '0'); } catch (Throwable $e) { } }
     return $r;

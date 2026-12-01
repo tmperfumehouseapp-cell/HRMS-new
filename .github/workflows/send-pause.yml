@@ -1,0 +1,75 @@
+# Run by hand, at the owner's request (30 Nov, server overloaded): PAUSE or RESUME the automatic WhatsApp sending.
+#   pause  = the Lineup engine is switched to 'off' (the emergency value the app itself accepts in wa.line_save; this also holds its Cold / rescue / offer / After-Order rounds)
+#            and every campaign that is RUNNING is set to 'paused' exactly as the Pause button does. Nothing is deleted or dropped: planned rows and queued people stay.
+#   resume = the Lineup goes back to the mode it had, and ONLY the campaigns this workflow paused (and that are still paused) run again.
+# Chats, the bot's answers, orders and everything else are not touched.
+name: Pause or resume automatic sending (by hand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "pause or resume"
+        required: true
+        type: choice
+        options: [pause, resume]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          case "$WHAT" in pause|resume) ;; *) echo "bad input"; exit 1;; esac
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
+          P="$1"; W="$2"
+          cat > /tmp/sendpause.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = $argv[2] === "resume" ? "resume" : "pause";
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
+          $d->exec("SET SESSION innodb_lock_wait_timeout = 20");
+          $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+          $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
+          $cfg = json_decode($get("wl_cfg"), true); if (!is_array($cfg)) $cfg = []; $mode = (string)($cfg["mode"] ?? "auto");
+          $st = json_decode($get("wa_load_pause"), true); if (!is_array($st)) $st = [];
+          echo "before: lineup mode = " . $mode . " · campaigns: "; foreach ($d->query("SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running','scheduled','paused') GROUP BY status")->fetchAll(PDO::FETCH_NUM) as $r) echo $r[0] . " " . $r[1] . "  "; echo "\n";
+          if ($what === "pause") {
+            if (!empty($st["on"])) { echo "already paused by this workflow at " . ($st["at"] ?? "?") . " (nothing done)\n"; }
+            else {
+              $ids = array_map("intval", $d->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN));
+              $put("wa_load_pause", json_encode(["on" => 1, "at" => date("Y-m-d H:i:s"), "mode" => $mode, "ids" => $ids]));
+              if ($mode !== "off") { $cfg["mode"] = "off"; $put("wl_cfg", json_encode($cfg, JSON_UNESCAPED_UNICODE)); }
+              $n = 0; if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'paused', note = 'Paused by you' WHERE status = 'running' AND id IN (" . implode(",", $ids) . ")");
+              echo "PAUSED: lineup mode " . $mode . " -> off · campaigns paused: " . $n . " (ids " . implode(",", $ids) . ")\n";
+            }
+          } else {
+            if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
+            else {
+              $back = in_array((string)($st["mode"] ?? ""), ["manual", "auto"], true) ? (string)$st["mode"] : "auto";
+              if ($mode === "off" && (string)($st["mode"] ?? "") !== "off") { $cfg["mode"] = $back; $put("wl_cfg", json_encode($cfg, JSON_UNESCAPED_UNICODE)); }
+              $ids = array_values(array_filter(array_map("intval", (array)($st["ids"] ?? [])))); $n = 0;
+              if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'running', note = '' WHERE status = 'paused' AND id IN (" . implode(",", $ids) . ")");
+              $put("wa_load_pause", json_encode(["on" => 0, "at" => date("Y-m-d H:i:s")]));
+              echo "RESUMED: lineup mode -> " . ($mode === "off" ? $back : $mode) . " · campaigns running again: " . $n . " of " . count($ids) . "\n";
+            }
+          }
+          $cfg2 = json_decode($get("wl_cfg"), true); echo "after: lineup mode = " . (string)($cfg2["mode"] ?? "auto") . " · campaigns: "; foreach ($d->query("SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running','scheduled','paused') GROUP BY status")->fetchAll(PDO::FETCH_NUM) as $r) echo $r[0] . " " . $r[1] . "  "; echo "\n";
+          echo "load average: " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+          PHP
+          php /tmp/sendpause.php "$P" "$W"; rm -f /tmp/sendpause.php
+          REMOTE
