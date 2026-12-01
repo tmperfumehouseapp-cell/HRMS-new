@@ -11,7 +11,7 @@
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
     ['r2', 0, 'far below'], ['r1', 50, 'below'], ['y', 80, 'just below'], ['g1', 100, 'at his line'], ['g2', 125, 'well above'],
   ];
-  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestNames: [], names: {} };      // NOW = today's team figure and today's best 3 people (their average and names), worked out at each draw
+  let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] };      // NOW = today's team figure and today's best 3 people (their average and names), worked out at each draw
   try { HIDE = localStorage.getItem('dw_hide') === '1'; } catch (e) { }
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -36,7 +36,7 @@
       + '.dw-n{background:rgba(127,127,127,.18);color:inherit}'
       + '.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.2) 0 3px,transparent 3px 8px)}.dw-y.dw-bt,.dw-g1.dw-bt,.dw-n.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.16) 0 3px,transparent 3px 8px)}'      // stripes = below the team line
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
-      + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}'
+      + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}.dw-2{display:flex;flex-wrap:wrap;gap:4px 34px;align-items:flex-start}.dw-2>div{min-width:0;max-width:100%;overflow-x:auto}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
       + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(6,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-tb{gap:1px 9px;font-size:12px}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
@@ -84,14 +84,24 @@
     const gap = (v) => (v == null || !(v > 0) || o.q < MINQ ? 0 : Math.max(0, Math.ceil(v * o.q / 100 - 1e-9) - o.n));
     const nd = (v) => (v == null || !(v > 0) || o.q < MINQ ? '' : ' <span class="dw-nd">(' + (gap(v) > 0 ? '+' + gap(v) : '✓') + ')</span>');
     const cell = (v) => pc(v) + nd(v), tk = (a && a.ticket) || 2400, gT = gap(NOW.team);
-    h += '<div class="dw-tb">' + row('', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
+    // 💰 the same table for collection (₹ a day): today's rupees against the own, the team's and the best 3's day; (+7.8k) = rupees still to collect today to reach that figure
+    const k1 = (n) => { n = Number(n) || 0; return n >= 100000 ? (n / 100000).toFixed(1) + 'L' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n)); };
+    const sToday = Number(e.sales) || 0, gS = (v) => (v == null || !(v > 0) ? 0 : Math.max(0, Math.round(v - sToday)));
+    const cS = (v) => (v == null || !(v > 0) ? '–' : k1(v) + ' <span class="dw-nd">(' + (gS(v) > 0 ? '+' + k1(gS(v)) : '✓') + ')</span>');
+    const sb5 = ids(bs.sids5, 0), sb20 = ids(bs.sids20, 0), sbt = NOW.bestSNames.join(', ');
+    const tbS = '<div class="dw-tb">' + row('💰 ₹ a day', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
+      + row(esc(nick(e.name)), k1(sToday), cS(a ? a.s5 : null), cS(a ? a.s20 : null), 'dw-me')
+      + row('Team avg', cS(NOW.teamS), cS(tm.s5), cS(tm.s20), '')
+      + row('Best 3 avg', cS(NOW.bestS), cS(bs.s5), cS(bs.s20), '') + '</div>';
+    h += '<div class="dw-2"><div><div class="dw-tb">' + row('🎯 Ratio %', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
       + row(esc(nick(e.name)), pc(o.today), cell(a ? a.c5 : null), cell(own20), 'dw-me')
       + row('Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c20), '')
-      + row('Best 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c20), '') + '</div>'
-      + (o.q >= MINQ ? '<div style="opacity:.75">(+2) = orders still needed today, from the queries held now, to reach that figure · (✓) = already there</div>' : '')
+      + row('Best 3 avg', cell(NOW.best), cell(bs.c5), cell(bs.c20), '') + '</div></div><div>' + tbS + '</div></div>'
+      + '<div style="opacity:.75">' + (o.q >= MINQ ? '(+2) = orders still needed today, from the queries held now, to reach that ratio · ' : '') + '(+7.8k) = rupees still to collect today to reach that day · (✓) = already there</div>'
       + '<div style="opacity:.75">Today: ' + o.n + ' order' + (o.n === 1 ? '' : 's') + ' ÷ ' + o.q + ' quer' + (o.q === 1 ? 'y' : 'ies') + (a && a.d5 ? ' · own 5 days = last ' + a.d5 + ' working days' : '')
       + '</div>'
-      + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '');
+      + ((b3t || b35 || b320) ? '<div style="opacity:.75">Best 3' + (b3t ? ' · today (' + esc(b3t) + ')' : '') + (b35 ? ' · 5 days (' + esc(b35) + ')' : '') + (b320 ? ' · 20 days (' + esc(b320) + ')' : '') + '</div>' : '')
+      + ((sbt || sb5 || sb20) ? '<div style="opacity:.75">Best 3 collection' + (sbt ? ' · today (' + esc(sbt) + ')' : '') + (sb5 ? ' · 5 days (' + esc(sb5) + ')' : '') + (sb20 ? ' · 20 days (' + esc(sb20) + ')' : '') + '</div>' : '');
     if (o.why === 'early') h += '<div>Under ' + MINQ + ' queries so far — too early to judge.</div>';
     else if (o.ratio != null) h += '<div>' + (o.need > 0 ? '<b>' + o.need + ' more order' + (o.need === 1 ? '' : 's') + ' (about ' + inr(o.needRs) + ' collection)</b> from the queries held now reach the own line. More queries without an order raise this number.' : 'On or above the own line.') + '</div>'
       + (NOW.team != null ? '<div>Team average today ' + p1(NOW.team) + '%: ' + (gT > 0 ? '<b>' + gT + ' more order' + (gT === 1 ? '' : 's') + ' (about ' + inr(gT * tk) + ')</b> reach it.' : 'on or above it.') + '</div>' : '')
@@ -113,9 +123,13 @@
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0; list.forEach((o) => { tn += o.n; tq += o.q; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
-    NOW = { team: tToday, best: null, bestNames: [], names: {} }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
+    NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
     if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
+    // 💰 collection today: the team's average per working person, and the best 3 so far
+    const sl = (o) => Number(o.e.sales) || 0; let sSum = 0; list.forEach((o) => { sSum += sl(o); }); NOW.teamS = list.length ? sSum / list.length : null;
+    const topS = list.filter((o) => sl(o) > 0).sort((x, y) => sl(y) - sl(x)).slice(0, 3); NOW.bestS = null; NOW.bestSNames = [];
+    if (topS.length) { NOW.bestS = topS.reduce((x, o) => x + sl(o), 0) / topS.length; NOW.bestSNames = topS.map((o) => nick(o.e.name)); }
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
       + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
