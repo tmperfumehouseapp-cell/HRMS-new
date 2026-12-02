@@ -16333,9 +16333,25 @@ function addons_attach(PDO $pdo, array &$rows, string $nameKey = 'order_name'): 
     foreach ($rows as &$r0) { $r0['addons'] = []; $r0['addon_total'] = 0; $r0['addon_text'] = ''; } unset($r0);
     if (!$names) return;
     $by = [];
+    // A website order has two numbers: the HRMS one (M2793) and the shop's own (TM12822). The add-on may be saved under either, so both are looked up.
+    $alias = [];
+    foreach ($rows as $r) { $k = $norm($r[$nameKey] ?? ''); $m = $norm($r['mp_no'] ?? ''); if ($k !== '' && $m !== '' && $m !== $k) $alias[$k][$m] = true; }
+    try {
+        foreach (array_chunk(array_keys($names), 300) as $chunk) {
+            $ph = implode(',', array_fill(0, count($chunk), '?'));
+            $st = $pdo->prepare("SELECT order_no, mp_no FROM manual_orders WHERE mp_no <> '' AND (LOWER(order_no) IN ($ph) OR LOWER(mp_no) IN ($ph))");
+            $st->execute(array_merge($chunk, $chunk));
+            foreach ($st->fetchAll() as $m) {
+                $a = $norm($m['order_no']); $b = $norm($m['mp_no']); if ($a === '' || $b === '' || $a === $b) continue;
+                if (isset($names[$a])) $alias[$a][$b] = true;
+                if (isset($names[$b])) $alias[$b][$a] = true;
+            }
+        }
+    } catch (Throwable $e) { }
     try {
         if (!ensure_addons_table($pdo)) return;
-        $all = array_keys($names);
+        $allN = $names; foreach ($alias as $__al) foreach ($__al as $__a => $__t) $allN[$__a] = true;
+        $all = array_map('strval', array_keys($allN));
         foreach (array_chunk($all, 400) as $chunk) {
             $ph = []; $par = [];
             foreach ($chunk as $k) { $ph[] = '?'; $par[] = $k; $ph[] = '?'; $par[] = '#' . $k; }
@@ -16351,8 +16367,11 @@ function addons_attach(PDO $pdo, array &$rows, string $nameKey = 'order_name'): 
         }
     } catch (Throwable $e) { return; }
     foreach ($rows as &$r) {
-        $k = $norm($r[$nameKey] ?? ''); if ($k === '' || empty($by[$k])) continue;
-        $groups = array_values($by[$k]); $tot = 0.0; $txt = [];
+        $k = $norm($r[$nameKey] ?? ''); if ($k === '') continue;
+        $gm = $by[$k] ?? [];
+        foreach (array_keys($alias[$k] ?? []) as $__a) foreach (($by[(string)$__a] ?? []) as $__g => $__v) if (!isset($gm[$__g])) $gm[$__g] = $__v;
+        if (!$gm) continue;
+        $groups = array_values($gm); $tot = 0.0; $txt = [];
         foreach ($groups as $g) {
             $tot += $g['price'];
             $its = array_map(function ($i) { return trim($i['product_name'] . ($i['size_ml'] !== '' ? ' ' . $i['size_ml'] . (stripos($i['size_ml'], 'ml') === false ? ' ML' : '') : '') . ($i['qty'] > 1 ? ' x' . $i['qty'] : '')); }, $g['items']);
@@ -31467,7 +31486,7 @@ switch ($action) {
         $b64 = preg_replace('/\s+/', '', $mm[2]); if (strlen($b64) > 4200000 || base64_decode($b64, true) === false) json_response(['error' => 'The screenshot is too big. Send it under 3 MB.'], 422);
         $dq = $pdo->prepare("SELECT order_no, employee_id FROM manual_orders WHERE channel = ? AND mp_no = ? LIMIT 1"); $dq->execute([$CH[$chan], $no]); $du = $dq->fetch();
         if ($du) json_response(['error' => 'This ' . $CH[$chan] . ' order number is already added (order #' . $du['order_no'] . (($nm0 = employee_names_by_id($pdo)[(int)$du['employee_id']] ?? '') !== '' ? ', for ' . $nm0 : '') . '). The same order cannot be counted twice.'], 409);
-        $pdo->prepare("INSERT INTO manual_orders (order_no, customer_name, phone, items, total, payment_status, fulfillment_status, order_date, remarks, created_by, employee_id, order_type, house, batch, outstanding, channel, mp_no, shot_mime, shot_b64) VALUES (NULL, ?, '', 1, ?, 'paid', 'fulfilled', ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?, ?)")
+        $pdo->prepare("INSERT INTO manual_orders (order_no, customer_name, phone, items, total, payment_status, fulfillment_status, order_date, remarks, created_by, employee_id, order_type, house, batch, outstanding, channel, mp_no, shot_mime, shot_b64) VALUES (NULL, ?, '', 1, ?, 'paid', 'fulfilled', ?, ?, ?, ?, ?, 'tmph', ?, 0, ?, ?, ?, ?)")
             ->execute([$CH[$chan] . ' order ' . $no, $amt, date('Y-m-d H:i:s'), mb_substr($CH[$chan] . ' order ' . $no . ' (screenshot attached)' . ((string)($in['remarks'] ?? '') !== '' ? ' · ' . trim((string)$in['remarks']) : ''), 0, 200), (string)$auth['username'], $me, $ot, substr(bin2hex(random_bytes(8)), 0, 12), $CH[$chan], $no, $mm[1], $b64]);
         $id = (int)$pdo->lastInsertId(); $ono = 'M' . str_pad((string)$id, 4, '0', STR_PAD_LEFT); $pdo->prepare("UPDATE manual_orders SET order_no = ? WHERE manual_order_id = ?")->execute([$ono, $id]);
         json_response(['ok' => true, 'message' => $CH[$chan] . ' order added: #' . $ono . '. It is counted for you now.', 'order_no' => $ono, 'id' => $id], 201);
@@ -31750,6 +31769,8 @@ switch ($action) {
                     if (!$pdo->query("SHOW COLUMNS FROM manual_orders LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE manual_orders ADD COLUMN $c $d");
                 }
             } catch (PDOException $e) {}
+            // One time: the marketplace orders the salespeople added before had no panel, so they sat on nobody's sheet. They belong to TM Perfume House.
+            try { if (setting_get($pdo, 'mp_house_fix1', '') !== '1') { setting_set($pdo, 'mp_house_fix1', '1'); if (isset(house_labels()['tmph'])) $pdo->exec("UPDATE manual_orders SET house = 'tmph' WHERE house = '' AND channel IN ('Myntra', 'Amazon', 'Flipkart')"); } } catch (Throwable $e) { }
             $mStmt = $pdo->prepare(
                 "SELECT * FROM manual_orders
                  WHERE order_date >= ? AND order_date <= ?" . ($empScopeId !== null ? " AND employee_id = " . (int)$empScopeId : "") . "
@@ -31778,7 +31799,7 @@ switch ($action) {
                     'employee_id' => (int)($m['employee_id'] ?? 0),
                     'order_type' => (string)($m['order_type'] ?? ''),
                     'tags' => (string)($m['order_type'] ?? ''),
-                    'house' => (string)($m['house'] ?? ''),   // a quick entry is counted in this panel's boxes (Query / Campaign / collection)
+                    'house' => ((string)($m['house'] ?? '') === '' && in_array((string)($m['channel'] ?? ''), ['Myntra', 'Amazon', 'Flipkart'], true) && isset(house_labels()['tmph'])) ? 'tmph' : (string)($m['house'] ?? ''),   // a marketplace order a salesperson added has no panel of its own: it counts in TM Perfume House, or it would sit on nobody's sheet · a quick entry is counted in this panel's boxes (Query / Campaign / collection)
                     'outstanding' => (isset($m['outstanding']) && $m['outstanding'] !== null) ? (float)$m['outstanding'] : null,
                     'batch' => (string)($m['batch'] ?? ''),
                 ] + manual_order_details($m) + [
