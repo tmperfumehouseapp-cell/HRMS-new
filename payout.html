@@ -272,7 +272,19 @@
     const noBk = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending' && !r.bank);
     if (noBk.length) { say(noBk.length + ' ticked ' + (noBk.length === 1 ? 'person has' : 'people have') + ' no bank details (' + noBk.slice(0, 3).map((r) => r.name).join(', ') + (noBk.length > 3 ? '…' : '') + '). Untick them, send the link, or pay them in cash.', 'error'); return; }
     const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
-    if (!items.length) { say('Tick the people (Pending, with bank details) to pay.', 'error'); return; }
+    if (!items.length) {
+      // owner 2 Dec: the ticked people are ALREADY in a bank file (made before) — say so plainly and give that file again
+      const inb = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'in_bank');
+      if (inb.length) {
+        const ids = [...new Set(inb.map((r) => Number(r.batch_id) || 0).filter(Boolean))], amt = inb.reduce((a, r) => a + (Number(r.pay_amount) || 0), 0);
+        if (confirm('These ' + inb.length + ' people (' + inr(amt) + ') are ALREADY in a bank file' + (ids.length ? ' (#' + ids.join(', #') + ')' : '') + ' — a new file is not made, so nobody is paid twice.\n\nOK = download that bank file again.\n\nAfter the bank has paid, press "✓ Mark the ticked paid" and type the UTR.')) {
+          for (const id of ids) { try { const x = await api.get('po.batch_csv', { id }); download(x.name, x.csv); } catch (x) { say(x.message, 'error'); } }
+        }
+        say(inb.length + ' ticked are already in the bank file' + (ids.length ? ' #' + ids.join(', #') : '') + '. When the bank has paid → "✓ Mark the ticked paid". To take someone out of the file → "undo" next to their name.', 'success');
+        return;
+      }
+      say('Tick the people who are Pending and have bank details, then press this again.', 'error'); return;
+    }
     if (!confirm('Make the bank file for ' + items.length + ' people · ' + inr(items.reduce((a, b) => a + b.amount, 0)) + '?')) return;
     try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); download(r.name, r.csv); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
   };
