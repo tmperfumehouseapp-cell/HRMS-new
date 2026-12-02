@@ -243,5 +243,18 @@ if ($__wab === 'wa.live_spend') {
         return $o;
     };
     $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
-    json_response(['ok' => true, 'day' => $day, 'offers' => $offers] + (array)$r);
+    /* owner 2 Dec 2026: "put the estimated cost there: what will still be spent until 10 AM tomorrow" - a plain count: for each module, today's rupees so far x (active hours still to come / active hours already gone), Cold only inside its 09:00-23:00 window, the others except the 03:00-09:00 quiet hours; Module A only what is queued in its RUNNING campaigns (a campaign nobody starts costs nothing). Only for the running day. */
+    $est = null;
+    if ($day === $today) { try {
+        $t0 = strtotime($sa); $t1 = strtotime($sb); $now = time();
+        $act = function (int $from, int $to, bool $cold) { $h = 0.0; for ($t = $from; $t < $to; $t += 300) { $hr = (int)date('G', $t); $ok = $cold ? ($hr >= 9 && $hr < 23) : !($hr >= 3 && $hr < 9); if ($ok) $h += 300 / 3600; } return $h; };
+        $items = []; $tot = 0.0;
+        foreach ((array)($r['mods'] ?? []) as $x) { $k = (string)($x['k'] ?? ''); if (!in_array($k, ['K', 'L', 'F', 'B', 'C'], true)) continue; $cold = $k === 'K';
+            $so = $act($t0, $now, $cold); $re = $act($now, $t1, $cold); $rs = (float)($x['rs'] ?? 0); $v = $so > 0.25 ? $rs * $re / $so : 0.0; $tot += $v; $items[] = ['k' => $k, 'name' => (string)$x['name'], 'rs' => round($v, 0)]; }
+        $q = 0; try { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.status = 'running' AND i.status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } catch (Throwable $e) { }
+        $am = null; foreach ((array)($r['mods'] ?? []) as $x) if (($x['k'] ?? '') === 'A') $am = $x;
+        $avg = $am && ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) > 100 ? (float)$am['rs'] / ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) : 0.4; $va = $q * $avg; $tot += $va; $items[] = ['k' => 'A', 'name' => 'A · Campaign (' . $q . ' queued)', 'rs' => round($va, 0)];
+        $est = ['rs' => round($tot, 0), 'items' => $items, 'until' => date('H:i', $t1)];
+    } catch (Throwable $e) { $est = null; } }
+    json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est] + (array)$r);
 }
