@@ -873,7 +873,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             ['cx_roi', fn() => function_exists('cx_roi_tick') ? cx_roi_tick($pdo) : null],   // 📋 the 30-day study behind the daily plan (once a day, quiet hours)   // 🔁 no-reply follow-ups of campaigns (10:00–20:00, small batches)
             ['cust_funnel', fn() => function_exists('cfun_tick') ? cfun_tick($pdo) : null],   // 📊 customer funnel numbers (at most once an hour, 25 s budget)
             ['cust_segs', fn() => function_exists('wcs_tick') ? wcs_tick($pdo) : null],   // live segments take in new matches (hourly)
-            ['round7', fn() => function_exists('wr7_tick') ? wr7_tick($pdo) : null],   // 🔄 7-Day Round: the daily count, and (only when the owner switched it on) today's campaign of one part per run
+            ['round7', fn() => function_exists('wr7_tick') ? wr7_tick($pdo) : null],   // 🔄 7-Day Round: ONLY its daily count (about 7 s, once a day); it sends and makes nothing by itself
         ];
         $__rot = 0; try { $__rot = (int)setting_get($pdo, 'wa_cron_rot', '0'); setting_set($pdo, 'wa_cron_rot', (string)($__rot + 1)); } catch (Throwable $e) { }
         for ($__i = 0; $__i < count($__heavy); $__i++) {
