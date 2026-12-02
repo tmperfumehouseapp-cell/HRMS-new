@@ -1,0 +1,52 @@
+# READ-ONLY: the marketplace / typed orders and the add-ons of the last 3 days: who has them, their date, and whether the add-on's order name meets an order (order numbers and staff names only).
+# Changes nothing. Run it by hand: Actions → "Auto assign check (read-only)" → Run workflow.
+name: Marketplace orders and add-ons check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Marketplace and add-ons
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/ma_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          echo "IST " . date("Y-m-d H:i:s") . "\n"; $since = date("Y-m-d 00:00:00", time() - 3 * 86400);
+          $sales = []; $nm = []; foreach ($d->query("SELECT e.employee_id, e.full_name, e.status, COALESCE(d.department_name, '') dn FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll(PDO::FETCH_ASSOC) as $e) { $nm[(int)$e["employee_id"]] = $e["full_name"] . ($e["status"] === "ex" ? " (EX)" : "") . (stripos($e["dn"], "sales") === false ? " [" . $e["dn"] . "]" : ""); }
+          $al = []; foreach ($d->query("SELECT source, order_id, order_type, employee_id, COALESCE(is_direct, 0) dr FROM order_allocations WHERE source = 'manual'")->fetchAll(PDO::FETCH_ASSOC) as $a) $al[$a["order_id"]] = $a;
+          $cn = []; try { foreach ($d->query("SELECT order_id FROM order_cancels WHERE source = 'manual'")->fetchAll(PDO::FETCH_COLUMN) as $c) $cn[(string)$c] = 1; } catch (Throwable $e) { }
+          echo "--- orders that are NOT website orders (marketplace / typed), last 3 days\n";
+          $q = $d->prepare("SELECT manual_order_id, order_no, COALESCE(mp_no, '') mp, COALESCE(channel, '') ch, total, employee_id, COALESCE(order_type, '') ot, order_date, payment_status, COALESCE(fulfillment_status, '') fs, COALESCE(created_by, '') cb, COALESCE(batch, '') bt FROM manual_orders WHERE order_date >= ? AND COALESCE(channel, '') <> 'TM Store' ORDER BY order_date DESC LIMIT 60"); $q->execute([$since]);
+          foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $id = (string)$o["manual_order_id"]; $a = $al[$id] ?? null; $e = (int)$o["employee_id"]; $fl = []; if (isset($cn[$id])) $fl[] = "CANCEL mark"; if ($a && (int)$a["dr"]) $fl[] = "DIRECT"; if ($e <= 0) $fl[] = "NO salesperson"; if ($o["ot"] === "") $fl[] = "no Query/Campaign type"; if ($a) $fl[] = "alloc row emp=" . $a["employee_id"] . " type=" . $a["order_type"];
+            echo "  " . $o["order_no"] . ($o["mp"] ? "/" . $o["mp"] : "") . " · [" . ($o["ch"] ?: "manual") . "] · Rs " . round($o["total"]) . " · " . $o["order_date"] . " · " . ($e > 0 ? ($nm[$e] ?? "#" . $e) : "-") . " · type [" . $o["ot"] . "] · pay " . $o["payment_status"] . " · by " . $o["cb"] . ($o["bt"] ? " · batch" : "") . ($fl ? " · " . implode(" + ", $fl) : "") . "\n"; }
+          echo "--- add-ons of the last 3 days\n";
+          try { $q = $d->prepare("SELECT addon_id, employee_id, addon_date, order_name, product_name, size_ml, qty, price, COALESCE(created_by, '') cb FROM employee_addons WHERE addon_date >= ? ORDER BY addon_id DESC LIMIT 60"); $q->execute([substr($since, 0, 10)]); $m1 = $d->prepare("SELECT order_no, COALESCE(mp_no, '') mp, COALESCE(channel, '') ch, employee_id FROM manual_orders WHERE order_no = ? OR mp_no = ? LIMIT 1"); $s1 = $d->prepare("SELECT order_name FROM shop_orders WHERE REPLACE(order_name, '#', '') = ? LIMIT 1"); $hit = 0; $miss = 0; $web = 0;
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $a) { $k = ltrim(trim((string)$a["order_name"]), "#"); $m1->execute([$k, $k]); $mo = $m1->fetch(PDO::FETCH_ASSOC); $s1->execute([$k]); $so = $s1->fetchColumn();
+              $how = $mo ? ("order " . $mo["order_no"] . ($mo["mp"] ? "/" . $mo["mp"] : "") . " [" . ($mo["ch"] ?: "manual") . "]" . ($mo["ch"] === "TM Store" && strcasecmp($k, $mo["mp"]) !== 0 ? " -> WEBSITE order, add-on is under its HRMS number, the sales read its website number: NOT COUNTED" : " -> counted")) : ($so ? "Shopify order -> counted" : "NO order with this name");
+              if ($mo && $mo["ch"] === "TM Store" && strcasecmp($k, $mo["mp"]) !== 0) $web++; elseif ($mo || $so) $hit++; else $miss++;
+              echo "  " . $a["addon_date"] . " · [" . $a["order_name"] . "] · Rs " . round($a["price"]) . " · " . mb_substr((string)$a["product_name"], 0, 24) . " " . $a["size_ml"] . "ml x" . $a["qty"] . " · " . ($nm[(int)$a["employee_id"]] ?? "#" . $a["employee_id"]) . " · " . $how . "\n"; }
+            echo "SUMMARY add-ons: counted $hit · on a website order and NOT counted $web · no order found $miss\n";
+          } catch (Throwable $e) { echo "add-ons: " . $e->getMessage() . "\n"; }
+          PHP
+          php /tmp/ma_check.php "$P"; rm -f /tmp/ma_check.php
+          REMOTE
