@@ -209,6 +209,36 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
 }
 }
 
+/** 💸 Live page extras (owner 2 Dec 2026): the offers of the sales day and the estimated rupees still to be spent until 10 AM tomorrow. Returns ['offers' => [...], 'est' => [...]|null]. */
+if (!function_exists('wab_live_extra')) {
+function wab_live_extra(PDO $pdo, string $day, string $today, string $sa, string $sb, array $r): array
+{
+    /* owner 2 Dec 2026: the offers of this sales day next to the money - how many went within 10 minutes of the customer's reply, how many later (still inside his 24 hours), the free 21st-hour offer of the Lineup, and the light reminders */
+    $off = function () use ($pdo, $sa, $sb) {
+        $o = ['all' => 0, 'min10' => 0, 'later' => 0, 'free21' => 0, 'follow' => 0];
+        try { $q = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(TIMESTAMPDIFF(MINUTE, reply_at, at) <= 10), 0) FROM wa_offer WHERE mode = 'live' AND ok = 1 AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $x = $q->fetch(PDO::FETCH_NUM); $o['all'] = (int)$x[0]; $o['min10'] = (int)$x[1]; $o['later'] = $o['all'] - $o['min10']; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE mode = 'live' AND ok = 2 AND kind = 'follow' AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $o['follow'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb]); $o['free21'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        return $o;
+    };
+    $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
+    /* owner 2 Dec 2026: "put the estimated cost there: what will still be spent until 10 AM tomorrow" - a plain count: for each module, today's rupees so far x (active hours still to come / active hours already gone), Cold only inside its 09:00-23:00 window, the others except the 03:00-09:00 quiet hours; Module A only what is queued in its RUNNING campaigns (a campaign nobody starts costs nothing). Only for the running day. */
+    $est = null;
+    if ($day === $today) { try {
+        $t0 = strtotime($sa); $t1 = strtotime($sb); $now = time();
+        $act = function (int $from, int $to, bool $cold) { $h = 0.0; for ($t = $from; $t < $to; $t += 300) { $hr = (int)date('G', $t); $ok = $cold ? ($hr >= 9 && $hr < 23) : !($hr >= 3 && $hr < 9); if ($ok) $h += 300 / 3600; } return $h; };
+        $items = []; $tot = 0.0;
+        foreach ((array)($r['mods'] ?? []) as $x) { $k = (string)($x['k'] ?? ''); if (!in_array($k, ['K', 'L', 'F', 'B', 'C'], true)) continue; $cold = $k === 'K';
+            $so = $act($t0, $now, $cold); $re = $act($now, $t1, $cold); $rs = (float)($x['rs'] ?? 0); $v = $so > 0.25 ? $rs * $re / $so : 0.0; $tot += $v; $items[] = ['k' => $k, 'name' => (string)$x['name'], 'rs' => round($v, 0)]; }
+        $q = 0; try { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.status = 'running' AND i.status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } catch (Throwable $e) { }
+        $am = null; foreach ((array)($r['mods'] ?? []) as $x) if (($x['k'] ?? '') === 'A') $am = $x;
+        $avg = $am && ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) > 100 ? (float)$am['rs'] / ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) : 0.4; $va = $q * $avg; $tot += $va; $items[] = ['k' => 'A', 'name' => 'A · Campaign (' . $q . ' queued)', 'rs' => round($va, 0)];
+        $est = ['rs' => round($tot, 0), 'items' => $items, 'until' => date('H:i', $t1)];
+    } catch (Throwable $e) { $est = null; } }
+    return ['offers' => $offers, 'est' => $est];
+}
+}
+
 $__wab = (string)($action ?? ($_GET['action'] ?? ''));
 if ($__wab === 'wa.bill') {
     $auth = require_auth();
@@ -234,27 +264,6 @@ if ($__wab === 'wa.live_spend') {
     if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
     [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
     $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
-    /* owner 2 Dec 2026: the offers of this sales day next to the money - how many went within 10 minutes of the customer's reply, how many later (still inside his 24 hours), the free 21st-hour offer of the Lineup, and the light reminders */
-    $off = function () use ($pdo, $sa, $sb) {
-        $o = ['all' => 0, 'min10' => 0, 'later' => 0, 'free21' => 0, 'follow' => 0];
-        try { $q = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(TIMESTAMPDIFF(MINUTE, reply_at, at) <= 10), 0) FROM wa_offer WHERE mode = 'live' AND ok = 1 AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $x = $q->fetch(PDO::FETCH_NUM); $o['all'] = (int)$x[0]; $o['min10'] = (int)$x[1]; $o['later'] = $o['all'] - $o['min10']; } catch (Throwable $e) { }
-        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE mode = 'live' AND ok = 2 AND kind = 'follow' AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $o['follow'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
-        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb]); $o['free21'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
-        return $o;
-    };
-    $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
-    /* owner 2 Dec 2026: "put the estimated cost there: what will still be spent until 10 AM tomorrow" - a plain count: for each module, today's rupees so far x (active hours still to come / active hours already gone), Cold only inside its 09:00-23:00 window, the others except the 03:00-09:00 quiet hours; Module A only what is queued in its RUNNING campaigns (a campaign nobody starts costs nothing). Only for the running day. */
-    $est = null;
-    if ($day === $today) { try {
-        $t0 = strtotime($sa); $t1 = strtotime($sb); $now = time();
-        $act = function (int $from, int $to, bool $cold) { $h = 0.0; for ($t = $from; $t < $to; $t += 300) { $hr = (int)date('G', $t); $ok = $cold ? ($hr >= 9 && $hr < 23) : !($hr >= 3 && $hr < 9); if ($ok) $h += 300 / 3600; } return $h; };
-        $items = []; $tot = 0.0;
-        foreach ((array)($r['mods'] ?? []) as $x) { $k = (string)($x['k'] ?? ''); if (!in_array($k, ['K', 'L', 'F', 'B', 'C'], true)) continue; $cold = $k === 'K';
-            $so = $act($t0, $now, $cold); $re = $act($now, $t1, $cold); $rs = (float)($x['rs'] ?? 0); $v = $so > 0.25 ? $rs * $re / $so : 0.0; $tot += $v; $items[] = ['k' => $k, 'name' => (string)$x['name'], 'rs' => round($v, 0)]; }
-        $q = 0; try { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.status = 'running' AND i.status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } catch (Throwable $e) { }
-        $am = null; foreach ((array)($r['mods'] ?? []) as $x) if (($x['k'] ?? '') === 'A') $am = $x;
-        $avg = $am && ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) > 100 ? (float)$am['rs'] / ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) : 0.4; $va = $q * $avg; $tot += $va; $items[] = ['k' => 'A', 'name' => 'A · Campaign (' . $q . ' queued)', 'rs' => round($va, 0)];
-        $est = ['rs' => round($tot, 0), 'items' => $items, 'until' => date('H:i', $t1)];
-    } catch (Throwable $e) { $est = null; } }
+    $__x = wab_live_extra($pdo, $day, $today, $sa, $sb, (array)$r); $offers = $__x['offers']; $est = $__x['est'];
     json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est] + (array)$r);
 }
