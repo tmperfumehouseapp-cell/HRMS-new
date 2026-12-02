@@ -1,0 +1,75 @@
+<?php
+// 🔄 7-Day Round (owner, 3 Dec 2026): every customer is in exactly ONE part and ONE day of the week; the campaign filter (r7seg + r7day) picks exactly that slice; an unknown part = nobody;
+// the Round makes nothing while it is off or while the server-load pause holds campaigns; a made campaign is a copy of the owner's campaign for "part x today". In-memory database.
+date_default_timezone_set('Asia/Kolkata');
+$src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
+foreach (['wr7_groups', 'wr7_segs', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_cfg', 'wr7_held', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_undo', 'wr7_tick', 'wr7_camp_ids'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+$sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
+function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
+$S = []; function setting_get($p, $k, $d = '') { global $S; return $S[$k] ?? $d; } function setting_set($p, $k, $v) { global $S; $S[$k] = (string)$v; }
+function wa_lock($p, $n, $s) { return true; } function wa_log($p, $k, $ok, $i) { global $LOG; $LOG[] = $i; }
+$fail = function ($m) { echo "FAIL: $m\n"; exit(1); };
+$pdo = new PDO('sqlite::memory:'); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+$pdo->sqliteCreateFunction('CRC32', fn($x) => sprintf('%u', crc32((string)$x)), 1);   /* as text: pdo_sqlite cuts a big number to 32 bits; MySQL's CRC32 is unsigned */ $pdo->sqliteCreateFunction('MOD', fn($a, $b) => (int)$a % (int)$b, 2);
+$pdo->exec("CREATE TABLE wa_contacts (phone TEXT PRIMARY KEY, name TEXT DEFAULT '', last_in_at TEXT, last_out_at TEXT, optout INT DEFAULT 0, camp_optout INT DEFAULT 0, status TEXT DEFAULT 'open', source TEXT DEFAULT '', first_seen TEXT)");
+$pdo->exec("CREATE TABLE wa_cust (phone TEXT PRIMARY KEY, name TEXT DEFAULT '', n INT DEFAULT 0, last_order TEXT, spent REAL DEFAULT 0, ign INT DEFAULT 0)");
+$pdo->exec("CREATE TABLE wa_cfun (phone TEXT PRIMARY KEY, in_n INT DEFAULT 0, out_n INT DEFAULT 0, deliv_n INT DEFAULT 0, orders_n INT DEFAULT 0, intent TEXT DEFAULT '')");
+$pdo->exec("CREATE TABLE wa_campaigns (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, tpl_id INT, audience TEXT, vars TEXT, rate INT, win_end TEXT, start_at TEXT, freq_days INT, switch_after INT, media_lib_id INT, media_folder TEXT, push TEXT, retry INT, own_hour INT, def_hour INT, extra TEXT, status TEXT, created_by INT, created_at TEXT, started_at TEXT, finished_at TEXT, note TEXT DEFAULT '')");
+$pdo->exec("CREATE TABLE wa_camp_items (id INTEGER PRIMARY KEY AUTOINCREMENT, camp_id INT, phone TEXT, name TEXT, send_at TEXT, status TEXT DEFAULT 'queued', last_status TEXT)");
+$now = strtotime('2026-12-03 10:50:00'); $d0 = wr7_day0($now); $ago = fn($days, $h = 12) => date('Y-m-d H:i:s', $d0 - $days * 86400 + $h * 3600);
+// ---- 1) every part has a condition, the keys are unique, and a set of made-up customers falls into exactly one part each
+$segs = wr7_segs(); if (count($segs) !== 44) $fail('parts: ' . count($segs)); foreach ($segs as $k => $x) { if (wr7_seg_sql($k, $d0) === null) $fail("no sql for $k"); if (!isset(wr7_groups()[$x[1]])) $fail("group of $k"); }
+if (wr7_seg_sql('nope', $d0) !== null) $fail('unknown part must be null');
+$n = 0; $ph = function () use (&$n) { return (string)(9000000000 + (++$n)); }; $exp = [];
+$add = function (?float $ord, int $on, ?float $in, array $fx, string $want, int $opt = 0) use ($pdo, $ph, $ago, &$exp) {
+    $p = $ph(); $pdo->prepare("INSERT INTO wa_contacts (phone, name, last_in_at, optout) VALUES (?, ?, ?, ?)")->execute([$p, 'C' . $p, $in === null ? null : $ago($in), $opt]);
+    if ($ord !== null || $on > 0) $pdo->prepare("INSERT INTO wa_cust (phone, n, last_order) VALUES (?, ?, ?)")->execute([$p, $on, $ord === null ? null : $ago($ord)]);
+    if ($fx) $pdo->prepare("INSERT INTO wa_cfun (phone, in_n, out_n, deliv_n, orders_n, intent) VALUES (?, ?, ?, ?, ?, ?)")->execute([$p, $fx['in'] ?? 0, $fx['out'] ?? 0, $fx['del'] ?? 0, $fx['ord'] ?? 0, $fx['intent'] ?? '']);
+    $exp[$p] = $want; return $p;
+};
+$add(0, 1, 1, [], 'b1_7'); $add(6, 1, null, [], 'b1_7'); $add(7, 3, 2, [], 'b2_15'); $add(14, 1, 2, [], 'b1_15'); $add(15, 2, 2, [], 'b2_30'); $add(29, 1, 2, [], 'b1_30'); $add(30, 1, 2, [], 'b1_60'); $add(59, 5, 2, [], 'b2_60');
+$add(60, 1, 2, [], 'b1_90'); $add(100, 2, 2, [], 'b2_180'); $add(200, 1, 2, [], 'b1_365'); $add(364, 1, 2, [], 'b1_365'); $add(365, 1, 2, [], 'b1_old'); $add(900, 4, null, [], 'b2_old');
+$add(null, 0, 3, ['ord' => 2, 'in' => 5], 'bx');
+$add(null, 0, 0, ['in' => 6, 'intent' => 'hot'], 'hot_7'); $add(null, 0, 10, ['in' => 1, 'intent' => 'hot'], 'hot_30'); $add(null, 0, 45, ['in' => 4, 'intent' => 'interested'], 'int_60'); $add(null, 0, 300, ['in' => 4, 'intent' => 'considering'], 'con_old');
+$add(null, 0, 6, ['in' => 3], 'talk_7'); $add(null, 0, 7, ['in' => 9], 'talk_30'); $add(null, 0, 2, ['in' => 2], 'hello_7'); $add(null, 0, 31, ['in' => 1], 'hello_60'); $add(null, 0, 61, [], 'hello_old'); $add(null, 0, 20, ['in' => 7, 'intent' => 'not_interested'], 'not_30');
+$add(null, 0, null, ['out' => 3, 'del' => 2], 'n_silent'); $add(null, 0, null, ['out' => 2], 'n_notdel'); $add(null, 0, null, [], 'n_untried'); $add(null, 0, null, ['out' => 0], 'n_untried', 1);
+foreach ($exp as $p => $want) {
+    $hit = []; foreach ($segs as $k => $x) { $q = $pdo->query("SELECT COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone WHERE c.phone = '$p' AND " . wr7_seg_sql($k, $d0)); if ((int)$q->fetch()['n'] === 1) $hit[] = $k; }
+    if ($hit !== [$want]) $fail("customer $p should be in $want, is in " . json_encode($hit));
+}
+// ---- 2) the count: everybody once, the 7 days add up, the opted-out customer is not in "can be messaged"
+$c = wr7_count($pdo, 'contacts', $now); if ($c['total'] !== count($exp) || $c['ok'] !== count($exp) - 1) $fail('count total ' . json_encode([$c['total'], $c['ok']]));
+$sum = 0; foreach ($c['segs'] as $k => $x) { $sum += $x['n']; if (array_sum($x['parts']) !== $x['ok']) $fail("days of $k do not add up"); } if ($sum !== count($exp)) $fail('parts do not add up to the total: ' . $sum);
+if ($c['segs']['b1_7']['n'] !== 2 || $c['segs']['n_untried']['n'] !== 2 || $c['segs']['n_untried']['ok'] !== 1) $fail('count of single parts');
+// ---- 3) the campaign filter: part x day = that slice only; the 7 days of a part = the whole part, nobody twice; PHP and SQL agree on the day of a phone; unknown part / day = nobody
+for ($i = 0; $i < 300; $i++) $add(40, 1, 50, [], 'b1_60');
+$all = []; for ($d = 1; $d <= 7; $d++) { [$fq, $p] = wa_aud_where('contacts', ['r7seg' => 'b1_60', 'r7day' => $d]); $q = $pdo->prepare("SELECT c.phone FROM $fq"); $q->execute($p); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $x) { if (isset($all[$x])) $fail("$x is in two days"); if (wr7_phone_part((string)$x) !== $d) $fail("day of $x differs between PHP and SQL"); $all[$x] = $d; } }
+if (count($all) !== 301) $fail('7 days of b1_60 give ' . count($all) . ' customers, not 301'); $per = array_count_values($all); if (min($per) < 20) $fail('a day is almost empty: ' . json_encode($per));
+foreach ([['r7seg' => 'nope'], ['r7seg' => 'b1_60', 'r7day' => 9]] as $bad) { [$fq, $p] = wa_aud_where('contacts', $bad); $q = $pdo->prepare("SELECT COUNT(*) AS n FROM $fq"); $q->execute($p); if ((int)$q->fetch()['n'] !== 0) $fail('a wrong filter must match nobody: ' . json_encode($bad)); }
+[$fq, $p] = wa_aud_where('contacts', []); if (strpos($fq, 'x7') !== false || strpos($fq, 'CRC32') !== false) $fail('a campaign without the Round filters must not change');
+// ---- 4) the maker: nothing while off / held / before its time; then ONE campaign = a copy of the owner's campaign for part x today, the list filled; not made twice
+function wa_camp_tpl($pdo, $id, $m = false, $lib = 0) { return $id === 77 ? ['id' => 77] : null; }
+function wa_camp_user_hours($pdo, $phones) { return []; } function wa_camp_send_at($pdo, $base, $h, $ph) { return $base; }
+function wa_camp_audience($pdo, $aud, $freq) { global $AUD; $AUD = $aud; [$fq, $p] = wa_aud_where((string)$aud['src'], (array)$aud['f']); $q = $pdo->prepare("SELECT c.phone, c.name FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($p); $r = $q->fetchAll(); return [$r, ['matched' => count($r)]]; }
+$pdo->prepare("INSERT INTO wa_campaigns (name, tpl_id, audience, vars, rate, freq_days, switch_after, media_lib_id, media_folder, push, retry, own_hour, def_hour, extra, status, created_by, created_at) VALUES ('My offer', 77, ?, '[{\"src\":\"name\"}]', 240, 0, 2, 5, '', 'normal', 1, 0, 19, '{\"u_pct\":20,\"mix\":true}', 'done', 3, '2026-12-01 10:00:00')")->execute([json_encode(['src' => 'paste', 'paste' => '9999999999', 'f' => ['dsl' => '30'], 'skip_got' => 0, 'gap_days' => 0])]);
+if (wr7_cfg($pdo)['skip_lineup'] !== 1 || wr7_cfg($pdo)['on'] !== 0) $fail('defaults: off, and people in the 60-Day Follow-up are left out');
+$cfg = ['on' => 0, 'skip_lineup' => 0, 'segs' => ['b1_60' => ['on' => 1, 'camps' => [1], 'at' => '11:00'], 'hot_7' => ['on' => 1, 'camps' => [], 'at' => '11:00'], 'b2_60' => ['on' => 1, 'camps' => [1], 'at' => '18:00']]]; $S['wa_r7_cfg'] = json_encode($cfg); $S['wa_r7_counts'] = json_encode(['at' => $now]);
+$cnt = fn() => (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'];
+$r = wr7_tick($pdo, $now); if ($cnt() !== 1 || empty($r['off'])) $fail('switched off: nothing may be made ' . json_encode($r));
+$cfg['on'] = 1; $S['wa_r7_cfg'] = json_encode($cfg); $S['wa_load_pause'] = json_encode(['on' => 1, 'ids' => [5, 6]]); $S['wa_r7_tick_at'] = '0';
+$r = wr7_tick($pdo, $now); if ($cnt() !== 1 || empty($r['held'])) $fail('campaigns are held for the server load: nothing may be made ' . json_encode($r));
+$S['wa_load_pause'] = json_encode(['on' => 1, 'ids' => []]); $S['wa_r7_tick_at'] = '0';
+$r = wr7_tick($pdo, $now - 3600); if ($cnt() !== 1) $fail('an hour before its time: nothing yet');
+$S['wa_r7_tick_at'] = '0'; $r = wr7_tick($pdo, $now); if ($cnt() !== 2 || ($r['made']['b1_60'] ?? '') !== 'done') $fail('10 minutes before 11:00 the campaign of b1_60 is made: ' . json_encode($r) . json_encode($LOG ?? []));
+$c2 = $pdo->query("SELECT * FROM wa_campaigns WHERE id = 2")->fetch(); $a2 = json_decode($c2['audience'], true); $today = wr7_part($now);
+if ($c2['status'] !== 'scheduled' || $c2['start_at'] !== '2026-12-03 11:00:00' || (int)$c2['tpl_id'] !== 77 || (int)$c2['rate'] !== 240 || (int)$c2['media_lib_id'] !== 5 || $c2['extra'] !== '{"u_pct":20,"mix":true}' || $c2['vars'] !== '[{"src":"name"}]') $fail('the copy differs from the owner\'s campaign: ' . json_encode($c2));
+if ($a2['src'] !== 'contacts' || isset($a2['paste']) || $a2['f'] !== ['r7seg' => 'b1_60', 'r7day' => $today] || ($a2['skip_got'] ?? 1) !== 0 || ($a2['r7']['from'] ?? 0) !== 1) $fail('audience of the copy: ' . json_encode($a2));
+$items = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = 2")->fetchAll(PDO::FETCH_COLUMN); $want = array_keys(array_filter($all, fn($d) => $d === $today)); sort($items); sort($want);
+if ($items !== array_map('strval', $want) || !$items) $fail('the list of the campaign is not "b1_60 x today": ' . count($items) . ' vs ' . count($want));
+if (strpos($c2['name'], '🔄 ') !== 0 || wr7_camp_ids($pdo, '2026-12-01 00:00:00') !== [2]) $fail('the Round campaigns are found by their name');
+$S['wa_r7_tick_at'] = '0'; wr7_tick($pdo, $now + 120); if ($cnt() !== 2) $fail('the same part is not made twice a day; a part without a campaign and one whose time is far are skipped');
+$S['wa_r7_tick_at'] = '0'; $r = wr7_tick($pdo, strtotime('2026-12-03 17:50:00')); $c3 = $pdo->query("SELECT * FROM wa_campaigns WHERE id = 3")->fetch();
+if (!$c3 || $c3['status'] !== 'cancelled' || ($r['made']['b2_60'] ?? '') !== 'empty') $fail('a part with nobody today: the made campaign is cancelled, state empty ' . json_encode($r));   // the only b2_60 customer belongs to another day or to today: either way handled
+$S['wa_r7_tick_at'] = '0'; $r = wr7_tick($pdo, strtotime('2026-12-04 10:50:00')); if (($r['made']['b1_60'] ?? '') !== 'done' || $cnt() !== 4) $fail('the next day the next slice is made: ' . json_encode($r));
+$i4 = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = 4")->fetchAll(PDO::FETCH_COLUMN); if (array_intersect($i4, $items)) $fail('tomorrow\'s list must not hold today\'s customers');
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part)\n";

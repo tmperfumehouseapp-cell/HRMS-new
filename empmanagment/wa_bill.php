@@ -177,6 +177,12 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
              ['a', "SELECT wamid, 0 FROM wa_arsc WHERE 0 < ? AND at >= ? AND at < ? AND ok = 1 AND wamid <> ''", '', 0],      // Module A's rescue utility
              ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE 0 < ? AND variant = 'U' AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],      // (its variant index)      // Module A's utility twins
              ['H', "SELECT wamid, tpl_id FROM wa_bulk_log WHERE 0 < ? AND at >= ? AND at < ? AND wamid <> ''", '', 0]];      // Chats → Select chats (only the utility ones need remembering)
+    // 🔄 7-Day Round (owner 3 Dec 2026): the campaigns that module made are shown on a line of their own, not inside Module A (their messages, their utility twins and the utility re-send of the failed ones)
+    try { $r7 = function_exists('wr7_camp_ids') ? wr7_camp_ids($pdo, date('Y-m-d H:i:s', strtotime($a) - 4 * 86400)) : [];
+        if ($r7) { $in7 = implode(',', array_map('intval', $r7));
+            $q = $pdo->prepare("SELECT wamid, variant FROM wa_camp_items WHERE camp_id IN ($in7) AND sent_at >= ? AND sent_at < ? AND wamid <> ''"); $q->execute([$from, $b]); while ($r = $q->fetch(PDO::FETCH_NUM)) $K[(string)$r[0]] = 'D' . ((string)$r[1] === 'U' ? 'u' : 'm');
+            $q = $pdo->prepare("SELECT x.wamid FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in7) AND x.at >= ? AND x.at < ? AND x.ok = 1 AND x.wamid <> ''"); $q->execute([$from, $b]); while ($r = $q->fetch(PDO::FETCH_NUM)) $K[(string)$r[0]] = 'Du'; } }
+    catch (Throwable $e) { error_log('wab_live_spend D: ' . $e->getMessage()); }
     $recent = strtotime($a) > time() - 3 * 86400;
     foreach ($logs as $L) {
         try { $q = $pdo->prepare($L[1]); $q->execute([$L[2] !== '' && $recent ? $newest($L[2], $L[3]) : 1, $from, $b]);
@@ -185,7 +191,7 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
         catch (Throwable $e) { error_log('wab_live_spend ' . $L[0] . ': ' . $e->getMessage()); }
     }
     $byWho = ['campaign' => 'A', 'emp' => 'H', 'bulk' => 'H', 'recover' => 'R', 'followup' => 'U', 'order' => 'O', 'flow' => 'W'];
-    $mods = []; foreach (['A', 'H', 'B', 'C', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
+    $mods = []; foreach (['A', 'D', 'H', 'B', 'C', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
     $sel = $hasCols ? 'bill_cat, billable' : "'' AS bill_cat, NULL AS billable";
     // one pass over the day's templates, read row by row (about 150,000 a day: never all held in memory)
     $buf = null; try { $buf = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY); $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false); } catch (Throwable $e) { $buf = null; }
@@ -200,7 +206,7 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
         $q->closeCursor();
     } catch (Throwable $e) { error_log('wab_live_spend pass: ' . $e->getMessage()); }
     if ($buf !== null) { try { $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buf); } catch (Throwable $e) { } }
-    $names = ['A' => 'A · Campaign', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
+    $names = ['A' => 'A · Campaign', 'D' => '7-Day Round', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
     $out = []; $all = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0, 'rs' => 0.0];
     foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
     $all['rs'] = round($all['rs'], 2);
