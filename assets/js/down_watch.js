@@ -47,6 +47,7 @@
       + '.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.2) 0 3px,transparent 3px 8px)}.dw-y.dw-bt,.dw-g1.dw-bt,.dw-n.dw-bt{background-image:repeating-linear-gradient(135deg,rgba(0,0,0,.16) 0 3px,transparent 3px 8px)}'      // stripes = below the team line
       + '.dw-d{margin-top:6px;padding:7px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:12.5px;line-height:1.5}.dw-d b{font-weight:800}'
       + '.dw-tb{display:grid;grid-template-columns:auto auto auto auto;justify-content:start;gap:1px 12px;margin:4px 0 3px;font-variant-numeric:tabular-nums}.dw-tb>div{min-width:0;white-space:nowrap}.dw-th{font-weight:800;font-size:11px;opacity:.8}.dw-me{font-weight:800}.dw-nd{font-weight:700;opacity:.75;font-size:.92em}.dw-2{display:flex;flex-wrap:wrap;gap:4px 34px;align-items:flex-start}.dw-2>div{min-width:0;max-width:100%;overflow-x:auto}'
+      + '.dw-abx{margin-top:8px;border:2px solid #3b82f6;background:rgba(59,130,246,.08);border-radius:10px;padding:6px 8px 8px}.dw-abx .dw-g{color:#1d4ed8;margin-top:0}.dw-ab{background:#2563eb;color:#fff}.dw-ab2{background:#1e3a8a;color:#fff}.dw-abw{display:block;font-size:9.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
       + '.dw-k{font-size:11px;opacity:.75;margin-top:5px;line-height:1.4}'
       + '.dw-t{font:inherit;font-size:11px;font-weight:700;border:1px solid rgba(127,127,127,.4);background:transparent;color:inherit;border-radius:999px;padding:2px 9px;cursor:pointer;min-height:0;height:auto;width:auto;line-height:1.4;margin:0}'
       + '.dw-c var{display:block;width:max-content;max-width:100%;margin:2px auto 0;padding:0 4px;border-radius:999px;font-style:normal;font-size:9.5px;font-weight:800;line-height:13px;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px rgba(255,255,255,.85)}'
@@ -65,7 +66,7 @@
     const a = A && A.people ? A.people[e.id] : null, n = Number(e.orders) || 0, q = fq + cqReal;
     const base = a ? (a.c5 != null ? a.c5 : a.c30) : null;
     const o = { e: e, a: a, n: n, q: q, today: q > 0 ? n / q * 100 : null, base: base, from5: !!(a && a.c5 != null), lv: 'n', ratio: null, why: '', need: 0, needRs: 0, team: null, needT: 0, needTRs: 0, belowT: false, fq: fq, cqReal: cqReal, cqOut: Math.max(0, cqAll - cqReal) };
-    if (e.working === false) { o.why = 'off'; return o; }
+    if (e.working === false || e.off_why === 'selling_while_off') { o.why = 'off'; return o; }   // 🔵 owner (2 Dec 2026, choice a): marked Absent / Leave but sold something = still in the Absent / Leave box (no rank, not in the team line)
     if (q < MINQ) { o.why = 'early'; return o; }
     if (base == null || !(base > 0)) { o.why = 'new'; return o; }
     o.ratio = Math.round(o.today / base * 100);
@@ -78,6 +79,19 @@
     return o;
   }
 
+  // 🔵 owner (2 Dec 2026): the people who are not working today (marked Absent, Leave, Week off, Holiday, no punch-in) sit in their OWN blue box under the ranked chips,
+  // always shown (the "N off" button is gone), each with the reason; one who is marked off but sold something is dark blue with his orders / ₹ (still not ranked).
+  const OFFW = { admin_off: '🔵 Absent', leave: '🌴 Leave', week_off: '📅 Week off', holiday: '🎉 Holiday', no_punch: '⏰ No punch-in' };
+  function offLabel(e) { const w = String(e.off_why || ''); if (w === 'selling_while_off') { const m = String(e.mark || ''); return (e.wm === 'off' ? OFFW.admin_off : (OFFW[m] || OFFW.admin_off)) + ' · sold'; } return OFFW[w] || '🔵 Not working'; }
+  function absChip(o) {
+    const sold = o.n > 0 || o.q > 0 || (Number(o.e.sales) || 0) > 0, lab = offLabel(o.e);
+    return '<button type="button" class="dw-c dw-ab' + (sold ? ' dw-ab2' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(lab.replace(/^\S+\s/, '')) + '" aria-label="' + esc(o.e.name) + ': ' + esc(lab.replace(/^\S+\s/, '')) + '">'
+      + '<b><s>' + esc(nick(o.e.name)) + '</s></b><span class="dw-abw">' + esc(lab) + '</span><u>' + (sold ? o.n + ' order' + (o.n === 1 ? '' : 's') + ' · ' + kk(o.e.sales) : '&nbsp;') + '</u></button>';
+  }
+  function absBox(offs) {
+    const L = offs.slice().sort((x, y) => ((y.n > 0) - (x.n > 0)) || String(x.e.name).localeCompare(String(y.e.name)));
+    return '<div class="dw-abx"><div class="dw-g">🔵 Absent / Leave · ' + L.length + ' <small>· not working today (marked Absent, leave, week off, holiday, no punch-in) — not ranked, not in the team line</small></div><div class="dw-grid">' + L.map(absChip).join('') + '</div></div>';
+  }
   function chip(o) {
     const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
     const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
@@ -174,7 +188,7 @@
     css(); const put = (h) => bx.forEach((b) => { b.innerHTML = h; });
     if (!A) { if (MINE) return; put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2><span class="dw-team">Loading…</span></div></div>'); return; }
     const order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
-    const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0);      // sales executives only (a head or a helper has no selling line)
+    const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0 || o.why === 'off');      // sales executives only (a head or a helper has no selling line)
     const offs = all.filter((o) => o.why === 'off'), list = all.filter((o) => o.why !== 'off');
     const sortFn = (x, y) => (order[x.lv] - order[y.lv]) || ((x.ratio == null ? 1e9 : x.ratio) - (y.ratio == null ? 1e9 : y.ratio)) || (y.q - x.q) || String(x.e.name).localeCompare(String(y.e.name));
     // 🏅 today's rank by ratio, for everybody who has at least MINQ queries: 1 = the best today; the same ratio (to one decimal) shares a number
@@ -202,7 +216,6 @@
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
       + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
-      + (offs.length ? '<button type="button" class="dw-t" data-dwo="1">' + offs.length + ' off ' + (OFFS ? '▴' : '▾') + '</button>' : '')
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
@@ -210,7 +223,7 @@
       + '<div class="dw-sum">' + sum + '</div></div>'
       + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
-        + (OFFS && offs.length ? '<div class="dw-g">Not working today</div><div class="dw-grid">' + offs.sort(sortFn).map(chip).join('') + '</div>' : '')
+        + (offs.length ? absBox(offs) : '')
         + (!list.length ? '<div class="empty">Nobody is working yet.</div>' : '')
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
         + '<div class="dw-k"><b>Big</b> = today: all orders ÷ the queries that count, %. A campaign or community reply counts only when the customer wants to buy, an order came, or it was given by hand (feedback taps, "not now", only "ok / yes", order status are left out; so is an old customer who comes back by himself with no campaign of ours in the 24 hours before). <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. <b>🎫</b> = today\'s ticket (₹ per order): green above today\'s team ticket, yellow about the same (±5%), red below. Tap a name.</div>'
