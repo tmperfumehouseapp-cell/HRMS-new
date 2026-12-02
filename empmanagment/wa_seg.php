@@ -454,7 +454,7 @@ function wsg_optout_sync(PDO $pdo): int
  * ONE grouped query. Filters that only look at the story table are answered from the story table alone (index only, tens of milliseconds);
  * filters that need the chat row or the order summary (messaged / bought recently, order counts, spend, last-wrote ranges) join those.
  */
-/** 🧵 What the 30-Day Lineup will do for THIS audience (owner, 21 Nov): how many of these people are in the Lineup, how many messages are still planned for them, how many customers get one on each coming day, and which steps. Counts only; a failure (no Lineup table) returns null. */
+/** 🧵 What the 60-Day Follow-up will do for THIS audience (owner, 21 Nov): how many of these people are in the Lineup, how many messages are still planned for them, how many customers get one on each coming day, and which steps. Counts only; a failure (no Lineup table) returns null. */
 function wsg_lineup(PDO $pdo, string $fq, array $p, int $total): ?array
 {
     if ($total <= 0 || $total > 400000) return null;
@@ -495,7 +495,7 @@ function wa_seg_count(PDO $pdo, array $filters, bool $withLineup = false): array
         $n = (int)$r['n']; $total += $n; $ok = $r['why'] === 'ok'; if ($ok) $send += $n; else $why[$r['why']] += $n;
         $add($stg, (string)$r['stg'], $n, $ok); $add($val, (string)$r['vt'], $n, $ok);
     }
-    $lab = ['optout' => 'opted out', 'complaint' => 'open complaint', 'bought' => 'bought ' . (isset($f['exclude_bought_days']) ? wsg_days_label((int)$f['exclude_bought_days']) : ''), 'messaged' => 'messaged ' . (isset($f['exclude_messaged_days']) ? wsg_days_label((int)$f['exclude_messaged_days']) : ''), 'lineup' => 'already in the 30-Day Lineup'];
+    $lab = ['optout' => 'opted out', 'complaint' => 'open complaint', 'bought' => 'bought ' . (isset($f['exclude_bought_days']) ? wsg_days_label((int)$f['exclude_bought_days']) : ''), 'messaged' => 'messaged ' . (isset($f['exclude_messaged_days']) ? wsg_days_label((int)$f['exclude_messaged_days']) : ''), 'lineup' => 'already in the 60-Day Follow-up'];
     $parts = []; foreach ($why as $k => $n) if ($n > 0) $parts[] = trim($lab[$k]) . ' ' . wsg_n($n); $skipped = $total - $send;
     $text = 'Total ' . wsg_n($total) . ' = sending ' . wsg_n($send) . ' + skipped ' . wsg_n($skipped) . ($parts ? ' (' . implode(', ', $parts) . ')' : '');
     $unb = $stg['unbuilt']['total'] ?? 0;
