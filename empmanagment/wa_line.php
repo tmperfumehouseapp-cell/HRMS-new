@@ -311,6 +311,9 @@ function wl_enroll(PDO $pdo, int $since): int
         foreach ($ch as $__rp) { if (!isset($reen[$__rp])) continue; $__ot = 0; foreach ($orders[substr(preg_replace('/\D+/', '', $__rp), -10)] ?? [] as $__ox) $__ot = max($__ot, (int)$__ox);   // came back after an order
             unset($first[$__rp]); if ($__ot <= 0) continue;
             $__f2 = $pdo->prepare("SELECT MIN(ts) FROM wa_messages WHERE dir = 'in' AND phone = ? AND ts >= ?"); $__f2->execute([$__rp, date('Y-m-d H:i:s', $__ot + $reDays * 86400)]); $__t2 = (int)strtotime((string)$__f2->fetchColumn()); if ($__t2 > 0 && $__t2 >= $since) $first[$__rp] = $__t2; }
+        /* owner 2 Dec 2026: "664 bulk customers who wrote to us were not in the Lineup" - every one of them had ordered AFTER his first message since the start (1 Nov), and 'ordered since he wrote' kept him out for good although he wrote again later. Now the same re-entry rule as for the ones who left the Lineup by ordering: a customer who wrote again at least wl_reenter_days (10) after his LAST order comes in as a new Day 0 at that message. Off: wl_reenter_all = 0. */
+        if ((string)setting_get($pdo, 'wl_reenter_all', '1') !== '0') foreach ($ch as $__rp) { if (isset($reen[$__rp]) || !isset($first[$__rp])) continue; $__os = $orders[substr(preg_replace('/\D+/', '', $__rp), -10)] ?? []; if (!$__os) continue; $__ot = max($__os); if ((int)$first[$__rp] > $__ot) continue;
+            $__f3 = $pdo->prepare("SELECT MIN(ts) FROM wa_messages WHERE dir = 'in' AND phone = ? AND ts >= ?"); $__f3->execute([$__rp, date('Y-m-d H:i:s', $__ot + $reDays * 86400)]); $__t3 = (int)strtotime((string)$__f3->fetchColumn()); if ($__t3 > 0 && $__t3 >= $since) $first[$__rp] = $__t3; else unset($first[$__rp]); }
         if (!$first) continue; $ph = array_keys($first); $in2 = implode(',', array_fill(0, count($ph), '?'));
         $b = $pdo->prepare("SELECT phone, n FROM wa_cust WHERE phone IN ($in2)"); $b->execute($ph); $buy = []; foreach ($b->fetchAll() as $r) $buy[(string)$r['phone']] = (int)$r['n'] > 0;
         $m = $pdo->prepare("SELECT phone, body FROM wa_messages WHERE dir = 'in' AND mtype IN ('text','interactive','button') AND phone IN ($in2) AND ts >= ? ORDER BY id"); $m->execute(array_merge($ph, [date('Y-m-d H:i:s', $since)])); $txt = [];
@@ -414,11 +417,11 @@ function wl_block(PDO $pdo, array $c, string $anchor, array $orders = [], bool $
 /** A customer who answered and then went quiet for 24 h is read again: a new topic = a new ladder (what he already got is never repeated; max 2 changes; never beyond 14 days). */
 function wl_recheck(PDO $pdo, int $now): int
 {
-    $q = $pdo->prepare("SELECT * FROM wa_line_cust WHERE status = 'replied' AND recheck_at IS NOT NULL AND recheck_at <= ? LIMIT 200"); $q->execute([date('Y-m-d H:i:s', $now)]); $n = 0;
+    $q = $pdo->prepare("SELECT * FROM wa_line_cust WHERE status = 'replied' AND recheck_at IS NOT NULL AND recheck_at <= ? LIMIT 400"); $q->execute([date('Y-m-d H:i:s', $now)]); $n = 0;
     foreach ($q->fetchAll() as $r) {
         $phone = (string)$r['phone']; $anchor = (int)strtotime((string)$r['anchor_at']);
         $done = function (string $why) use ($pdo, $phone) { $pdo->prepare("UPDATE wa_line_cust SET status = 'done', left_why = ?, recheck_at = NULL WHERE phone = ?")->execute([$why, $phone]); };
-        if ($now > $anchor + 32 * 86400) { $done('30 days over'); continue; }
+        if ($now > $anchor + max(32, (int)setting_get($pdo, 'wl_replied_days', '62')) * 86400) { $done('60 days over'); continue; }   // owner 2 Dec 2026: a customer who replied can come back into the Lineup for 60 days (was 32), so nobody is missed
         $c = function_exists('wa_contact') ? wa_contact($pdo, $phone) : null; if (!$c) { $done('no contact'); continue; }
         if (wl_block($pdo, $c, date('Y-m-d H:i:s', $anchor)) === 'ordered') { $done('ordered'); continue; }
         $li = !empty($c['last_in_at']) ? (int)strtotime((string)$c['last_in_at']) : 0;
@@ -731,7 +734,7 @@ function wl_tick(PDO $pdo, array $opt = []): array
     $now = time(); [, $h] = wl_ist($now); if (!$force && ($h < $cfg['from'] || $h >= $cfg['to'])) return $o;   // only inside the sending window (none unless wl_cfg.win = 1)
     if ($book) { try { wln_unwindow($pdo); wln_since_back($pdo); wln_requeue_failed($pdo); wln_ladder30($pdo); wln_since_15($pdo); wln_since_1($pdo); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup unwindow: ' . $e->getMessage()); } } $__mk('unwindow_requeue_ladder');
     $cfg = wl_cfg($pdo);   // (since may just have moved)
-    if ($book && function_exists('wa_lock') && wa_lock($pdo, 'wlenrol', 300)) { try { $o['entered'] = wl_enroll($pdo, $cfg['since']); $o['entered_camp'] = wln_enroll_camp($pdo, $cfg['since']); wln_camp_cleanup($pdo); wl_recheck($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup enrol: ' . $e->getMessage()); } } $__mk('enrol_recheck');
+    if ($book && function_exists('wa_lock') && wa_lock($pdo, 'wlenrol', 300)) { try { try { wl_recheck($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup recheck: ' . $e->getMessage()); } /* owner 2 Dec 2026: the re-read of the customers who replied runs FIRST and on its own (8,175 waited while the enrolment, which can take the whole round, went first) */ $o['entered'] = wl_enroll($pdo, $cfg['since']); $o['entered_camp'] = wln_enroll_camp($pdo, $cfg['since']); wln_camp_cleanup($pdo); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup enrol: ' . $e->getMessage()); } } $__mk('enrol_recheck');
     if ($book) { try { $o['rescued'] = wln_rescue($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup rescue: ' . $e->getMessage()); } } $__mk('rescue');
     $N = 8; $shard = -1;   // 8 groups always (owner 21 Nov: finish the day's plan before the next day's steps are added): cron_line.php runs up to 8 sending copies on the command line
       // SHARDS (owner, 21 Nov: speed): the due customers are split into N groups by their phone; every caller (the engine and the sending job) takes the first group nobody works on, so several run at once
