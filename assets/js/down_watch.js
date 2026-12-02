@@ -127,10 +127,10 @@
       + row('Best 3 avg', cS(NOW.bestS), cS(bs.s5), cS(bs.s20), '') + '</div>';
     // 🎫 the same for the ticket (₹ per order): today against the team today and the best 3 today; his own average over the window (30 days) beside it
     const tkW = (v) => (v == null ? '–' : inr(v)), myTk = tkOf(o), tkWord = { g: ' <span class="dw-nd">(above)</span>', y: ' <span class="dw-nd">(about the same)</span>', r: ' <span class="dw-nd">(below)</span>', n: '' };
-    const tbT = '<div class="dw-tb" style="grid-template-columns:auto auto auto">' + '<div class="dw-th">🎫 Ticket</div><div class="dw-th">Today</div><div class="dw-th">30 days</div>'
-      + '<div class="dw-me">' + esc(nick(e.name)) + '</div><div class="dw-me">' + tkW(myTk) + tkWord[tkBand(myTk)] + '</div><div class="dw-me">' + tkW(a && a.ticket) + '</div>'
-      + '<div>Team avg</div><div>' + tkW(NOW.tk) + '</div><div>' + tkW(NOW.tkW) + '</div>'
-      + '<div>Best 3 avg</div><div>' + tkW(NOW.tkB) + '</div><div>' + tkW(NOW.tkBW) + '</div></div>';
+    const tbT = '<div class="dw-tb" style="grid-template-columns:auto auto auto auto">' + '<div class="dw-th">🎫 Ticket</div><div class="dw-th">Today</div><div class="dw-th">3 days</div><div class="dw-th">30 days</div>'
+      + '<div class="dw-me">' + esc(nick(e.name)) + '</div><div class="dw-me">' + tkW(myTk) + tkWord[tkBand(myTk)] + '</div><div class="dw-me">' + tkW(a && a.tk3) + '</div><div class="dw-me">' + tkW(a && a.ticket) + '</div>'
+      + '<div>Team avg</div><div>' + tkW(NOW.tk) + '</div><div>' + tkW(NOW.tk3) + '</div><div>' + tkW(NOW.tkW) + '</div>'
+      + '<div>Best 3 avg</div><div>' + tkW(NOW.tkB) + '</div><div>' + tkW(NOW.tk3B) + '</div><div>' + tkW(NOW.tkBW) + '</div></div>';   // owner 2 Dec 2026: the ticket of the last 3 days too
     h += '<div class="dw-2"><div><div class="dw-tb">' + row('🎯 Ratio %', 'Today', 'Last 5 days', 'Last 20 days', 'dw-th')
       + row(esc(nick(e.name)), pc(o.today), cell(a ? a.c5 : null), cell(own20), 'dw-me')
       + row('Team avg', cell(NOW.team), cell(tm.c5), cell(tm.c20), '')
@@ -212,6 +212,7 @@
     let sT = 0, nT = 0; list.forEach((o) => { if (o.n > 0) { sT += Number(o.e.sales) || 0; nT += o.n; } }); NOW.tk = nT > 0 ? sT / nT : null;
     const tTop = list.filter((o) => o.n >= 3).map(tkOf).sort((x, y) => y - x).slice(0, 3); NOW.tkB = tTop.length ? tTop.reduce((x, v) => x + v, 0) / tTop.length : null;
     let wS = 0, wN = 0; const wTk = []; all.forEach((o) => { const a = o.a; if (a && a.days > 0 && a.orders > 0) { wS += (Number(a.sales) || 0) * a.days; wN += (Number(a.orders) || 0) * a.days; if (a.days >= 10 && a.ticket) wTk.push(Number(a.ticket)); } });
+    { let s3 = 0, n3 = 0; const t3 = []; all.forEach((o) => { const a = o.a; if (a && a.n3 > 0) { s3 += Number(a.s3) || 0; n3 += Number(a.n3) || 0; if (a.n3 >= 3 && a.tk3) t3.push(Number(a.tk3)); } }); NOW.tk3 = n3 > 0 ? s3 / n3 : null; t3.sort((x, y) => y - x); NOW.tk3B = t3.length ? t3.slice(0, 3).reduce((x, v) => x + v, 0) / Math.min(3, t3.length) : null; }
     NOW.tkW = wN > 0 ? wS / wN : null; wTk.sort((x, y) => y - x); NOW.tkBW = wTk.length ? wTk.slice(0, 3).reduce((x, v) => x + v, 0) / Math.min(3, wTk.length) : null;
     if (MINE) { put(mine(all, ranked, tToday)); return; }
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
