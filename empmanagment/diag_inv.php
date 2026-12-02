@@ -640,6 +640,11 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
     try { $o = []; foreach ([0, 1, 2, 3] as $d) { $day = date('Y-m-d', time() - $d * 86400); $c = json_decode((string)setting_get($pdo, 'cp_d_' . $day, ''), true); $rows = is_array($c) ? (array)($c['rows'] ?? []) : []; $r8 = []; $k = 0; foreach ($rows as $e => $x) { if ($k++ >= 8) break; $r8[] = [(string)$e, (int)($x['n'] ?? 0), (int)($x['s'] ?? 0), isset($x['name']) ? substr((string)$x['name'], 0, 8) : '']; } $o[$day] = ['rows' => count($rows), 'first8 [id, orders, sales, name]' => $r8, 'keys' => $rows ? array_slice(array_keys((array)reset($rows)), 0, 14) : []]; }
         echo "ASK DWTK cached day rows (orders n and sales s per person) " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
     } catch (Throwable $e) { echo "ASK DWTK ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $ids = json_decode((string)setting_get($pdo, 'wl_tpls', ''), true); $keys = ['ln_px_3', 'ln_px_4', 'ln_px_6', 'ln_px_8', 'ln_px_10', 'ln_px_12', 'ln_px_5k', 'ln_px_5l', 'ln_px_5m', 'ln_px_5kp', 'ln_px_7e', 'ln_px_9e', 'ln_px_11e']; $o = [];
+        $nacc = (int)$pdo->query("SELECT COUNT(DISTINCT waba_id) FROM wa_tpl_waba")->fetchColumn();
+        foreach ($keys as $k) { $id = (int)($ids[$k] ?? 0); if ($id <= 0) { $o[$k] = 'not made'; continue; } $q = $pdo->prepare("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id = ? GROUP BY UPPER(status)"); $q->execute([$id]); $o[$k] = [$id, $q->fetchAll(PDO::FETCH_KEY_PAIR)]; }
+        echo "ASK LNPX the new 60-Day Follow-up price messages: Meta status per account (of " . $nacc . " accounts) " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK LNPX ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
