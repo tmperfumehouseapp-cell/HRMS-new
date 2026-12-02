@@ -1,0 +1,53 @@
+# READ-ONLY: the marketplace / typed orders and the add-ons of the last 3 days: who has them, their date, and whether the add-on's order name meets an order (order numbers and staff names only).
+# Changes nothing. Run it by hand: Actions → "Auto assign check (read-only)" → Run workflow.
+name: Marketplace orders and add-ons check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Marketplace and add-ons
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/ma_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          echo "IST " . date("Y-m-d H:i:s") . "\n";
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll(PDO::FETCH_ASSOC) as $e) $nm[(int)$e["employee_id"]] = $e["full_name"];
+          $cn = []; try { foreach ($d->query("SELECT order_id FROM order_cancels WHERE source = 'manual'")->fetchAll(PDO::FETCH_COLUMN) as $c) $cn[(string)$c] = 1; } catch (Throwable $e) { }
+          foreach ([["2026-11-01 00:00:00", "2026-11-30 23:59:59", "NOVEMBER"], ["2026-12-01 00:00:00", "2026-12-31 23:59:59", "DECEMBER so far"]] as $w) {
+            echo "=== " . $w[2] . "\n";
+            $q = $d->prepare("SELECT m.manual_order_id id, m.employee_id e, m.order_no, m.mp_no, a.price FROM employee_addons a JOIN manual_orders m ON m.mp_no <> '' AND LOWER(m.mp_no) = REPLACE(LOWER(TRIM(a.order_name)), '#', '') AND LOWER(m.order_no) <> LOWER(m.mp_no) WHERE m.order_date >= ? AND m.order_date <= ?");
+            $q->execute([$w[0], $w[1]]); $tot = 0; $n = []; $by = []; $cx = 0;
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cn[(string)$r["id"]])) { $cx += (float)$r["price"]; continue; } $tot += (float)$r["price"]; if ((float)$r["price"] > 0) $n[$r["id"]] = 1; $k = $nm[(int)$r["e"]] ?? "nobody"; $by[$k] = ($by[$k] ?? 0) + (float)$r["price"]; }
+            echo "add-ons that the Orders page did not show before: Rs " . round($tot) . " on " . count($n) . " orders (cancelled orders left out: Rs " . round($cx) . ")\n"; arsort($by);
+            foreach ($by as $k => $v) if ($v > 0) echo "    " . $k . " Rs " . round($v) . "\n";
+            $q = $d->prepare("SELECT manual_order_id id, employee_id e, total, house, COALESCE(shot_mime, '') sm FROM manual_orders WHERE channel IN ('Myntra', 'Amazon', 'Flipkart') AND order_date >= ? AND order_date <= ?");
+            $q->execute([$w[0], $w[1]]); $all = 0; $an = 0; $sp = 0; $sn = 0; $left = 0; $by = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cn[(string)$r["id"]])) continue; $all += (float)$r["total"]; $an++; if ((string)$r["house"] === "") $left++; if ((string)$r["sm"] !== "") { $sp += (float)$r["total"]; $sn++; $k = $nm[(int)$r["e"]] ?? "nobody"; $by[$k] = ($by[$k] ?? 0) + (float)$r["total"]; } }
+            echo "marketplace orders: all " . $an . " = Rs " . round($all) . " · added by a salesperson with a screenshot (these had no panel) " . $sn . " = Rs " . round($sp) . " · still without a panel now " . $left . "\n"; arsort($by);
+            foreach ($by as $k => $v) echo "    " . $k . " Rs " . round($v) . "\n";
+          }
+          $f = $d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'mp_house_fix1'")->fetchColumn(); echo "one-time panel repair ran: " . ($f === "1" ? "yes" : "not yet") . "\n";
+          PHP
+          php /tmp/ma_check.php "$P"; rm -f /tmp/ma_check.php
+          REMOTE

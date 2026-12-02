@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Chat — HRMS</title>
-<!-- Simple read-only chat: customer name, number and the messages. Nothing else (no reply, follow-up, price chart…). Used by the side chat of Orders / Order Allocation. wa_read.html?phone=9876543210 -->
+<!-- Read-only chat with the details (owner 2 Dec 2026: "show it clearly, like the chat screen"): on top who has the chat, where it came from and when the query came; every message says WHO sent it (customer / the salesperson's name / bot / campaign / pre-made), from which of our numbers, the time and the ticks; the chat's events (given to …, order, complaint) are in between. No reply box. Used by the side chat of Orders / Order Allocation. wa_read.html?phone=9876543210 -->
 <style>
   *{box-sizing:border-box}html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#e9edf0}
   body{display:flex;flex-direction:column}
@@ -18,10 +18,14 @@
   .b img{max-width:100%;border-radius:6px;display:block}.ld{color:#2563eb;cursor:pointer;font-weight:600}
   #more{display:block;margin:6px auto;border:1px solid #cbd5e1;background:#fff;border-radius:99px;padding:5px 14px;font-size:13px;cursor:pointer}
   #msg{padding:30px;text-align:center;color:#64748b}
+  #inf{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}#inf span{font-size:11.5px;font-weight:700;border-radius:99px;padding:2px 9px;background:#eef2ff;color:#3730a3}#inf .g{background:#dcfce7;color:#166534}#inf .a{background:#ffedd5;color:#9a3412}#inf .x{background:#f1f5f9;color:#334155}
+  .w{font-size:11px;font-weight:800;margin-bottom:2px;color:#0f766e}.i .w{color:#7c3aed}.t i{font-style:normal;margin-left:4px}.t .rd{color:#0284c7}.t .fl{color:#b91c1c;font-weight:700}
+  .ev{text-align:center;margin:6px 0;font-size:11.5px;color:#475569}.ev span{display:inline-block;background:#f1f5f9;border-radius:10px;padding:3px 10px;max-width:92%}
+  .q{border-left:3px solid #94a3b8;background:rgba(0,0,0,.05);border-radius:6px;padding:3px 7px;margin-bottom:4px;font-size:12.5px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
-<div id="hd"><div id="nm">Chat</div><div id="ph"></div></div>
+<div id="hd"><div id="nm">Chat</div><div id="ph"></div><div id="inf"></div></div>
 <div id="ms"><div id="msg">Loading…</div></div>
 <script src="assets/js/config.js?v=2"></script>
 <script src="assets/js/api.js?v=14"></script>
@@ -47,11 +51,26 @@
     }
     return t || '<i>' + esc(m.mtype || 'message') + '</i>';
   }
+  function info(c) {   // who has the chat · where it came from · when the query came · the last message · open / closed
+    const SRC = { query: 'New query (ad)', campaign: 'Campaign', community: 'Community' }, full = (ts) => { const d = new Date(String(ts || '').replace(' ', 'T')); return isNaN(d) ? '' : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ', ' + d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }); };
+    const p = [], q = c.query || null;
+    p.push('<span class="' + (c.assigned_name ? 'g' : 'a') + '">👤 ' + esc(c.assigned_name ? 'With ' + c.assigned_name : 'Nobody has this chat') + '</span>');
+    if (q && q.at) p.push('<span>🕒 Query came ' + esc(full(q.at)) + (SRC[q.src] ? ' · ' + SRC[q.src] : '') + (q.again ? ' · came back' : '') + '</span>'); else if (SRC[c.source]) p.push('<span>' + SRC[c.source] + '</span>');
+    if (q && q.emp && q.emp !== c.assigned_name) p.push('<span class="x">Query with ' + esc(q.emp) + '</span>');
+    if (c.last_at) p.push('<span class="x">Last message ' + esc(full(c.last_at)) + '</span>');
+    if (c.first_seen) p.push('<span class="x">Customer since ' + esc(full(c.first_seen)) + '</span>');
+    if (c.status === 'closed') p.push('<span class="x">Closed</span>'); if (c.is_cx) p.push('<span class="a">⚠ Complaint</span>'); if (c.optout) p.push('<span class="a">Opted out</span>');
+    $('inf').innerHTML = p.join('');
+  }
   function draw(keep) {
     const box = $('ms'), atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80; let h = more ? '<button id="more" type="button">Load older messages</button>' : '', last = '';
-    msgs.filter((m) => m.dir !== 'sys').forEach((m) => {
+    const WHO = { bot: '🤖 Bot', campaign: '📣 Campaign', followup: '🔁 Follow-up', recover: '↩ Win-back', offer: '🎯 Price offer', auto: '⚙ Automatic', flow: '⚙ Automatic', order: '📦 Order update', test: 'Test' };
+    const who = (m) => m.dir === 'in' ? 'Customer' : ((m.who === 'emp' || m.who === 'phone' || (!WHO[m.who] && m.emp_name)) ? (m.emp_name || 'Team') : (WHO[m.who] || 'Team')) + (m.mtype === 'template' ? ' · pre-made' : '');
+    const tick = (m) => m.dir !== 'out' ? '' : (m.status === 'read' ? '<i class="rd">✓✓ read</i>' : m.status === 'delivered' ? '<i>✓✓ delivered</i>' : m.status === 'failed' ? '<i class="fl">⚠ failed</i>' : '<i>✓ sent</i>');
+    msgs.forEach((m) => {
       const dd = dayOf(m.ts); if (dd !== last) { last = dd; h += '<div class="d"><span>' + esc(dl(m.ts)) + '</span></div>'; }
-      h += '<div class="r ' + (m.dir === 'out' ? 'o' : 'i') + '"><div class="b">' + body(m) + '<div class="t">' + esc(hm(m.ts)) + '</div></div></div>';
+      if (m.dir === 'sys') { h += '<div class="ev"><span>' + esc(m.body || '') + ' · ' + esc(hm(m.ts)) + '</span></div>'; return; }   // what happened in the chat: given to …, taken over, order, complaint
+      h += '<div class="r ' + (m.dir === 'out' ? 'o' : 'i') + '"><div class="b"><div class="w">' + esc(who(m)) + '</div>' + (m.quote && m.quote.text ? '<div class="q">↩ ' + esc(m.quote.text) + '</div>' : '') + body(m) + '<div class="t">' + (m.number ? esc(m.number) + ' · ' : '') + esc(hm(m.ts)) + tick(m) + '</div></div></div>';
     });
     box.innerHTML = h || '<div id="msg">No messages yet.</div>'; if (!keep || atEnd) box.scrollTop = box.scrollHeight;
   }
@@ -59,7 +78,7 @@
     try {
       const d = await api.get('wa.chat', { phone, limit: 100, sig: first ? '' : sig }); if (d.same) return;
       sig = d.sig || ''; msgs = d.messages || []; more = !!d.more;
-      const c = d.contact || {}; $('nm').textContent = c.name || 'Customer'; draw(!first);
+      const c = d.contact || {}; $('nm').textContent = c.name || 'Customer'; info(c); draw(!first);
     } catch (e) { if (first) $('ms').innerHTML = '<div id="msg">' + esc(e.message || 'Could not load the chat.') + '</div>'; }
   }
   $('ms').addEventListener('click', async (e) => {
