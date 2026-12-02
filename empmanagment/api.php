@@ -1386,9 +1386,23 @@ function ora_judge_text(string $text, string $final = '', int $finalMl = 0): arr
 function ora_alt_chat_phone(PDO $pdo, string $k, int $t): string
 {
     try {
-        $q = $pdo->prepare("SELECT phone, body FROM wa_messages WHERE dir = 'in' AND ts >= ? AND ts <= ? AND body LIKE ? AND phone <> ? ORDER BY id DESC LIMIT 6");
-        $q->execute([date('Y-m-d H:i:s', $t - 3 * 86400), date('Y-m-d H:i:s', $t + 15 * 60), '%' . $k . '%', $k]);
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $__a = [date('Y-m-d H:i:s', $t - 3 * 86400), date('Y-m-d H:i:s', $t + 15 * 60), '%' . $k . '%', $k]; $__rows = null;
+        // ⚡ the same rows, read through the index (dir, who, ts): only the 3 days of incoming messages are looked at. Before, with fewer than 6 matches the database walked the WHOLE message table
+        //    backwards looking for them (up to 282 s, 2 Dec). The 'who' values of incoming messages are read first (a few index steps) so that the date range can bound the scan. Any error = the old query.
+        if ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            try {
+                $__w = $pdo->query("SELECT DISTINCT who FROM wa_messages FORCE INDEX (k_dir_who_ts) WHERE dir = 'in'")->fetchAll(PDO::FETCH_COLUMN);
+                if ($__w && count($__w) <= 40) {
+                    $q = $pdo->prepare("SELECT phone, body FROM wa_messages FORCE INDEX (k_dir_who_ts) WHERE dir = 'in' AND who IN (" . implode(',', array_fill(0, count($__w), '?')) . ") AND ts >= ? AND ts <= ? AND body LIKE ? AND phone <> ? ORDER BY id DESC LIMIT 6");
+                    $q->execute(array_merge(array_map('strval', $__w), $__a)); $__rows = $q->fetchAll(PDO::FETCH_ASSOC);
+                }
+            } catch (Throwable $e) { $__rows = null; }
+        }
+        if ($__rows === null) {
+            $q = $pdo->prepare("SELECT phone, body FROM wa_messages WHERE dir = 'in' AND ts >= ? AND ts <= ? AND body LIKE ? AND phone <> ? ORDER BY id DESC LIMIT 6");
+            $q->execute($__a); $__rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        }
+        foreach ($__rows as $r) {
             if (!preg_match('/primary|external|alternate|mobile|whatsapp|contact/i', (string)$r['body'])) continue;   // the address reply names its numbers
             $p = substr(preg_replace('/\D+/', '', (string)$r['phone']), -10); if (strlen($p) === 10 && $p !== $k) return $p;
         }
