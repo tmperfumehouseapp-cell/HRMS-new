@@ -1857,6 +1857,7 @@ function wag_fb_closer(string $body, string $mtype, string $prevOut): bool
     if (preg_match('/^(sorry\W*)?(abhi nahi|abhi nhi|baad me|baad mein|later|maybe later|no thanks?|no thank you|not now|no need|not required|(mujhe |muje |hame |hume )?(nahi|nhi|nahin|nai) (lena|chahiye|chaiye|leni|lene)( hai| he| h)?)\W*$/iu', $t)) return true;   // + "mujhe nahi lena", "nhi chahiye"
     if (preg_match('/^(thank you for contacting|thanks for contacting|thank you for your message|we will get back to you|this is an automated|hello! thank you for contacting)/iu', $t)) return true;   // another business's auto-reply
     if (wag_cx_short_opinion($b)) return true;   // good / theek thaak / sab badhiya / 5 star / ⭐⭐⭐⭐⭐ …
+    if (mb_strlen($b) <= 60 && preg_match('/((nahi|nhi|nahin|nai)\s+(chahiye|chaiye|chahie|lena|leni)|not interested|not intrested|no interest|koi (bhi )?(perfume )?nahi chahiye)/iu', $t) && !preg_match('/(order|price|kitne|kitna|rate|ml\b|chahiye\?)/iu', $t)) return true;   // "mereko nahi chaiye koi bhi perfume" 
     if (in_array($mtype, ['button', 'interactive'], true)) {
         if (preg_match('/^(not now|no,? thanks?|no thank you|not interested|could be better|very good|good|great|excellent|average|okay|ok|bad|poor|maybe later|later|bahut badhiya|theek thaak|sab badhiya he|abhi nahi|share feedback|⭐+|[1-5] ?(star|stars|⭐))[.! ]*$/u', $t)) return true;
         if (preg_match(wag_fb_question_rx(), $prevOut)) return true;   // any button under one of our rating / feedback questions
@@ -1883,7 +1884,7 @@ function wag_fb_resolve(PDO $pdo): array
             if (microtime(true) - $t0 > ($once ? 12 : 20)) { $all = false; break; } if ($once) $cur = (int)$m['id']; $k = (string)$m['phone']; $body = (string)$m['body'];
             $prev->execute([$k, (int)$m['id']]); $pv = $prev->fetch(PDO::FETCH_ASSOC); if (!$pv) continue;   // he wrote first: not an answer to us
             if (in_array((string)$pv['who'], ['emp', 'phone'], true) || (int)$pv['emp_id'] > 0) continue;   // he answers a PERSON of ours: a live talk
-            $stop = (bool)preg_match('/^\W*(stop|unsubscribe|band karo|band kar do|mat bhejo|message mat karo|stop sending)\W*$/iu', trim($body));   // 🛑 owner (1 Dec 2026): a Stop is resolved at once (no offer)
+            $stop = (bool)preg_match('/^\W*(stop|unsubscribe|band karo|band kar do|mat bhejo|message mat karo|stop sending)\W*$/iu', trim($body)) || (mb_strlen($body) <= 60 && preg_match('/(don.?t|do not|dont)\s+(msg|message|text|send)|no more (msg|message)s?|msg mat karo|message mat bhejo|mat bhejna/iu', $body));   // + "Don't msg me"    // 🛑 owner (1 Dec 2026): a Stop is resolved at once (no offer)
             if (!$stop && !wag_fb_closer($body, (string)$m['mtype'], (string)$pv['body'])) continue;
             $later->execute([$k, (int)$m['id']]); if ($later->fetchColumn()) continue;   // a person wrote to him after it
             if (preg_match($neg, $body) && wag_fb_on($pdo, $k)) continue;   // a bad rating in feedback mode: a person looks at it
