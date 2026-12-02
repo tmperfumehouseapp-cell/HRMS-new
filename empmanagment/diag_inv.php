@@ -584,6 +584,13 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
             if ((int)$x['used'] > 0) foreach ($miss as $m) $S[$c]['used_missing:' . $m] = ($S[$c]['used_missing:' . $m] ?? 0) + 1; }
         echo "ASK ATOZ " . json_encode($S) . "\n";
     } catch (Throwable $e) { echo "ASK ATOZ ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: "how high do I set the API limit?" - the HRMS's own AI spend (ai_usage): this month, per day for the last 10 days, per purpose this month */
+    try { $m0 = date('Y-m-01'); $tot = (float)$pdo->query("SELECT COALESCE(SUM(cost_usd), 0) FROM ai_usage WHERE use_date >= '$m0'")->fetchColumn();
+        $pd = $pdo->query("SELECT use_date, ROUND(SUM(cost_usd), 1), SUM(calls) FROM ai_usage WHERE use_date >= DATE_SUB(CURDATE(), INTERVAL 10 DAY) GROUP BY use_date ORDER BY use_date")->fetchAll(PDO::FETCH_NUM);
+        $pp = $pdo->query("SELECT purpose, ROUND(SUM(cost_usd), 1), SUM(calls) FROM ai_usage WHERE use_date >= '$m0' GROUP BY purpose ORDER BY SUM(cost_usd) DESC LIMIT 14")->fetchAll(PDO::FETCH_NUM);
+        $pm = $pdo->query("SELECT DATE_FORMAT(use_date, '%Y-%m'), ROUND(SUM(cost_usd), 0) FROM ai_usage WHERE use_date >= DATE_SUB(CURDATE(), INTERVAL 90 DAY) GROUP BY 1 ORDER BY 1")->fetchAll(PDO::FETCH_NUM);
+        echo "ASK AIUSE month so far USD " . round($tot, 1) . " · by month " . json_encode($pm) . " · per day [date, USD, calls] " . json_encode($pd) . " · by purpose this month [purpose, USD, calls] " . json_encode($pp, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK AIUSE ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
