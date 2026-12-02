@@ -177,12 +177,12 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
         foreach ($rows as $e => $x) {
             $n = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0); $a = $q + ($rc !== null ? (int)($rc[(int)$e][1] ?? 0) : (int)($x['cq'] ?? 0));
             if (!empty($x['off']) || ($n <= 0 && $a <= 0)) continue; $e = (int)$e;
-            if (!isset($per[$e])) $per[$e] = ['days' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0, 'n5' => 0, 'a5' => 0, 'd5' => 0, 'n30' => 0, 'a30' => 0, 'd30' => 0, 'tn5' => 0, 'ta5' => 0, 'n20' => 0, 'a20' => 0, 'd20' => 0, 'sv5' => 0, 'sd5' => 0, 'sv20' => 0, 'sd20' => 0, 'tsv5' => 0, 'tsd5' => 0];
+            if (!isset($per[$e])) $per[$e] = ['days' => 0, 'n' => 0, 's' => 0, 'q' => 0, 'qo' => 0, 'n5' => 0, 'a5' => 0, 'd5' => 0, 'n30' => 0, 'a30' => 0, 'd30' => 0, 'tn5' => 0, 'ta5' => 0, 'n20' => 0, 'a20' => 0, 'd20' => 0, 'sv5' => 0, 'sd5' => 0, 'sv3' => 0, 'sd3' => 0, 'n3' => 0, 'sv20' => 0, 'sd20' => 0, 'tsv5' => 0, 'tsd5' => 0];
             $p = &$per[$e];
             $sv = (int)($x['s'] ?? 0);
             $p['days']++; $p['n'] += $n; $p['s'] += $sv; $p['q'] += $q; $p['qo'] += (int)($x['qo'] ?? 0);
             // 💰 collection: his last 5 worked days, the last 20 closed days, and (for the team) the last 5 closed days that have rows — rupees are counted the same way on every day, so no cut-over here
-            if ($p['sd5'] < 5) { $p['sv5'] += $sv; $p['sd5']++; } if ($i <= 20) { $p['sv20'] += $sv; $p['sd20']++; } if ($read <= 5) { $p['tsv5'] += $sv; $p['tsd5']++; }
+            if ($p['sd5'] < 5) { $p['sv5'] += $sv; $p['sd5']++; } if ($p['sd3'] < 3) { $p['sv3'] += $sv; $p['n3'] += $n; $p['sd3']++; }   /* owner 2 Dec 2026: the ticket of the last 3 worked days */ if ($i <= 20) { $p['sv20'] += $sv; $p['sd20']++; } if ($read <= 5) { $p['tsv5'] += $sv; $p['tsd5']++; }
             if ($inCut) { $p['n30'] += $n; $p['a30'] += $a; $p['d30']++; if ($i <= 20) { $p['n20'] += $n; $p['a20'] += $a; $p['d20']++; } if ($p['d5'] < 5) { $p['n5'] += $n; $p['a5'] += $a; $p['d5']++; } if ($t5) { $p['tn5'] += $n; $p['ta5'] += $a; } }
             unset($p);
         }
@@ -190,7 +190,7 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
     $out = [];
     foreach ($per as $e => $x) {
         $out[$e] = ['days' => $x['days'], 'sales' => (int)round($x['s'] / $x['days']), 'orders' => round($x['n'] / $x['days'], 1),
-            'conv' => $x['q'] >= 30 ? round($x['qo'] / $x['q'] * 100, 1) : null, 'ticket' => $x['n'] > 0 ? (int)round($x['s'] / $x['n']) : null, 'watch' => 0,
+            'conv' => $x['q'] >= 30 ? round($x['qo'] / $x['q'] * 100, 1) : null, 'ticket' => $x['n'] > 0 ? (int)round($x['s'] / $x['n']) : null, 'tk3' => $x['n3'] > 0 ? (int)round($x['sv3'] / $x['n3']) : null, 'n3' => (int)$x['n3'], 's3' => (int)$x['sv3'], 'watch' => 0,
             'c5' => $x['a5'] >= 30 ? round($x['n5'] / $x['a5'] * 100, 1) : null, 'q5' => $x['a5'], 'd5' => $x['d5'],
             'c30' => $x['a30'] >= 30 ? round($x['n30'] / $x['a30'] * 100, 1) : null, 'd30' => $x['d30'],
             'c20' => $x['a20'] >= 30 ? round($x['n20'] / $x['a20'] * 100, 1) : null, 'q20' => $x['a20'], 'd20' => $x['d20'],
