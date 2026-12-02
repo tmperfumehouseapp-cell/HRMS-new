@@ -101,7 +101,7 @@
     const tk = o.why === 'off' ? null : tkOf(o), tb = o.why === 'off' ? '' : '<var class="dw-tk-' + tkBand(tk) + '" title="Ticket today (₹ per order)">🎫' + tkS(tk) + '</var>';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + (MINE && ME === Number(o.e.id) ? ' me' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + (o.a && o.a.watch > 0 ? '<span class="dw-w" title="On the watch list (lowest 20 of the last 30 days)">👀</span>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
-      + '<u>' + third + '</u>' + tb + '</button>';
+      + '<u>' + third + '</u>' + tb + (o.why === 'off' ? '' : '<var class="dw-col" style="display:block;font-style:normal;font-size:11px;font-weight:800;margin-top:2px" title="Collection today">💰' + kk(Number(o.e.sales) || 0) + '</var>') + '</button>';   // owner 2 Dec 2026: the collection of each person on his chip
   }
 
   function detail(o) {
@@ -219,7 +219,7 @@
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
-      + '<span class="dw-team">Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
+      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
