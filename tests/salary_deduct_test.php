@@ -20,4 +20,6 @@ $ck('an advance is cut even with nothing earned', $sum(sd_calc($cfg, [], $adv, '
 // the salary engine cuts them last and never goes below zero
 $api = file_get_contents(dirname(__DIR__) . '/empmanagment/api.php');
 foreach (["sd_items(\$pdo, (int)\$empId, (string)\$month, (float)\$earned)", "\$netPay = max(0, round(\$netPay - \$dedTotal, 2));", "'deductions' => \$dedItems", "case 'salary_deduct.list':"] as $w) if (strpos($api, $w) === false) { echo "FAIL: api.php lacks: $w\n"; $bad++; }
+// owner 2 Dec: PT / PF are counted from November 2026 (the month being settled), not from December
+$src = file_get_contents(dirname(__DIR__) . '/empmanagment/salary_deduct.php'); if (strpos($src, "setting_get(\$pdo, 'salary_deduct_from', '2026-11')") === false) { echo "FAIL: the first month is not November 2026\n"; $bad++; }
 echo $bad ? "salary deduct test: $bad problem(s)\n" : "salary deduct test: ok\n"; exit($bad ? 1 : 0);
