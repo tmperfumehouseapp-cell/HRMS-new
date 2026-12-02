@@ -42,6 +42,8 @@ jobs:
           $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(not set)' : $v; };
           echo "now " . date('H:i:s') . " · since $since · wag_fbclean2=" . $g('wag_fbclean2') . " · wag_fb_resolve=" . $g('wag_fb_resolve') . "\n";
           echo "last engine steps: " . mb_substr((string)$g('wa_cron_steps'), 0, 900) . "\n";
+          echo "last resolver round: " . $g('wag_fb_last') . "\n";
+          $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE dir = 'sys' AND ts >= ? AND body LIKE '✅ Resolved automatically: the price offer went%'"); $q->execute([$since]); echo "resolved after the offer (no answer): " . $q->fetchColumn() . "\n";
           // the Requests pool: did an offer go after his last message, and why is it still open?
           $pp = $pdo->query("SELECT c.phone, c.last_in_at, c.last_out_at, (SELECT MAX(f.at) FROM wa_offer f WHERE f.phone = c.phone COLLATE utf8mb4_0900_ai_ci AND f.ok = 1 AND f.mode = 'live') off, '' anyoff FROM wa_contacts c WHERE c.status = 'open' AND c.assigned_emp = 0 AND (c.cx_id IS NULL OR c.cx_id = 0) AND c.last_in_at >= '" . date('Y-m-d H:i:s', time() - 86400) . "' ORDER BY c.last_in_at DESC LIMIT 400")->fetchAll();
           $nOff = 0; $nNo = 0; $ex = []; foreach ($pp as $r) { if ($r['off'] && $r['off'] > $r['last_in_at']) { $nOff++; if (count($ex) < 8) $ex[] = substr($r['last_in_at'], 11, 5) . ' in / offer ' . substr((string)$r['off'], 11, 5) . ' / last out ' . substr((string)$r['last_out_at'], 11, 5); } else $nNo++; }

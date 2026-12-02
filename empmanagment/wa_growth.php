@@ -1921,7 +1921,8 @@ function wag_fb_resolve(PDO $pdo): array
             $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; wag_fb_q_drop($pdo, $k, (string)$c['last_in_at']); $o['after_offer']++;
             if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the price offer went and the customer wrote nothing after it. It opens again when he writes.'); } catch (Throwable $e) { } }
         }
-    } catch (Throwable $e) { error_log('wag_fb_resolve: ' . $e->getMessage()); }
+    } catch (Throwable $e) { error_log('wag_fb_resolve: ' . $e->getMessage()); $o['error'] = mb_substr($e->getMessage(), 0, 200); }
+    try { setting_set($pdo, 'wag_fb_last', json_encode(['at' => date('Y-m-d H:i:s')] + $o)); } catch (Throwable $e) { }   // what the last round did (read by the check workflow)
     return $o;
 }
 /** The 24/7 bot: answers a waiting customer by itself — only from the taught guidebook, only text chats inside the 24-hour window, never a HOT chat. */
