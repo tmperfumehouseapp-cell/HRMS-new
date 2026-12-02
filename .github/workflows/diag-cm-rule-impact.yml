@@ -1,4 +1,4 @@
-# READ-ONLY (branch-only copy): runs the HRMS's own read-only reports budget.cm_code_range and budget.cm_compare for one business day. Changes nothing.
+# READ-ONLY (branch-only copy): per salesperson, how many orders of one business day an offer paid, and what the price chart would pay for them. Changes nothing.
 name: Commission rule change - impact (read-only)
 
 on:
@@ -42,12 +42,27 @@ jobs:
           require $argv[1] . "empmanagment/config.php";
           if (!defined("API_KEY") || API_KEY === "") { echo "no API key set\n"; exit; }
           $_SERVER["REQUEST_METHOD"] = "GET"; $_SERVER["HTTP_X_API_KEY"] = API_KEY; $_SERVER["REMOTE_ADDR"] = "127.0.0.1";
-          $_GET = $argv[2] === "range" ? ["action" => "budget.cm_code_range", "from" => $argv[3], "to" => $argv[4]] : ["action" => "budget.cm_compare", "day" => $argv[3], "days" => 10];
-          $_REQUEST = $_GET; chdir($argv[1] . "empmanagment");
-          ob_start(function ($b) { $j = json_decode($b, true); return is_array($j) && isset($j["text"]) ? $j["text"] . "\n" : $b . "\n"; });
+          $_GET = ["action" => "budget.cm_view", "day" => $argv[2]]; $_REQUEST = $_GET; chdir($argv[1] . "empmanagment");
+          ob_start(function ($b) {
+            $j = json_decode($b, true); if (!is_array($j) || empty($j["result"]["rows"])) return "no data: " . substr($b, 0, 300) . "\n";
+            $ch = $j["chart"]; $m = function ($v) { return number_format((float)$v, 0, ".", ","); }; $pc = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 1) . "%" : "-"; };
+            $P = []; $T = ["n" => 0, "on" => 0, "o6" => 0, "s" => 0.0, "os" => 0.0, "op" => 0.0, "cp" => 0.0, "tot" => 0.0, "all" => 0.0];
+            foreach ($j["result"]["rows"] as $x) { if ((int)$x["orders"] <= 0) continue;
+              $r = ["name" => $x["name"], "n" => 0, "on" => 0, "o6" => 0, "o7" => 0, "s" => 0.0, "os" => 0.0, "op" => 0.0, "cp" => 0.0, "tot" => (float)$x["total"], "all" => 0.0];
+              foreach ((array)$x["lines"] as $l) { $rl = (string)$l["rule"]; if (strpos($rl, "offer marketplace") === 0) continue; $r["n"]++; $r["s"] += (float)$l["price"]; $r["all"] += (float)($l["paid"] ?? $l["com"]);
+                if (strpos($rl, "offer #") !== 0) continue; $r["on"]++; if ((float)$l["pct"] == 6.0) $r["o6"]++; else $r["o7"]++;
+                $com = (float)$l["com"]; $r["os"] += (float)$l["price"]; $r["op"] += $com; $cpct = cm_pct($ch, (int)$l["ml"], (float)$l["price"]);
+                $r["cp"] += ($cpct !== null && (float)$l["pct"] > 0) ? $com * (float)$cpct / (float)$l["pct"] : 0; }
+              $P[] = $r; foreach (["n", "on", "o6", "s", "os", "op", "cp", "tot", "all"] as $k) $T[$k] += $r[$k]; }
+            usort($P, function ($a, $b) { return ($b["n"] ? $b["on"] / $b["n"] : 0) <=> ($a["n"] ? $a["on"] / $a["n"] : 0) ?: $b["n"] <=> $a["n"]; });
+            $o = "OFFER SHARE PER PERSON (" . $j["day"] . ")\n";
+            $o .= sprintf("TOTAL | orders %d | by an offer %d (%s) | of them 6%%: %d | sales on offers %s | the offers paid %s (%s) | the chart would pay %s (%s) | offers give more %s | all orders paid %s | day total %s\n", $T["n"], $T["on"], $pc($T["on"], $T["n"]), $T["o6"], $m($T["os"]), $m($T["op"]), $pc($T["op"], $T["os"]), $m($T["cp"]), $pc($T["cp"], $T["os"]), $m($T["op"] - $T["cp"]), $m($T["all"]), $m($T["tot"]));
+            $o .= "name | orders | by an offer | share | 6% offers | 7% offers | sales on offers | the offers paid | % | the chart would pay | % | offers give more | all orders paid | day total\n";
+            foreach ($P as $r) $o .= implode(" | ", [$r["name"], $r["n"], $r["on"], $pc($r["on"], $r["n"]), $r["o6"], $r["o7"], $m($r["os"]), $m($r["op"]), $pc($r["op"], $r["os"]), $m($r["cp"]), $pc($r["cp"], $r["os"]), $m($r["op"] - $r["cp"]), $m($r["all"]), $m($r["tot"])]) . "\n";
+            return $o;
+          });
           require $argv[1] . "empmanagment/api.php";
           PHP
-          echo "===== CODE RULE $F..$T"; php /tmp/cmr.php "$P" range "$F" "$T"
-          echo "===== COMPARE $F"; php /tmp/cmr.php "$P" compare "$F"
+          echo "===== OFFERS $F"; php /tmp/cmr.php "$P" "$F"
           rm -f /tmp/cmr.php
           REMOTE
