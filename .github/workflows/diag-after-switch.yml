@@ -1,0 +1,86 @@
+# READ-ONLY check after the database move (3 Dec): is everything that uses the database working against the new server?
+# Prints counts and times only: no names, phone numbers or message text. Changes nothing.
+name: "Diag: after the database move (read-only)"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/after_switch.php <<'PHP'
+          <?php
+          date_default_timezone_set("Asia/Kolkata");
+          $root = rtrim($argv[1], "/") . "/"; require $root . "empmanagment/config.php"; $host = defined("DB_HOST") ? DB_HOST : "127.0.0.1";
+          $LAST = 8224349; $STOP = "2026-12-03 01:45:37"; $BACK = "2026-12-03 02:04:58";   // last message before the stop; stop and restart (IST, as the app stores them)
+          $try = function (string $label, callable $f) { try { $f(); } catch (Throwable $e) { echo "  (" . $label . ": could not read — " . substr(preg_replace('/[0-9]{6,}/', '#', $e->getMessage()), 0, 140) . ")\n"; } };
+          try { $d = new PDO("mysql:host=" . $host . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_NUM]); }
+          catch (Throwable $e) { echo "DATABASE LOGIN FAILED: " . substr($e->getMessage(), 0, 150) . "\n"; exit; }
+          echo "now (IST) " . date("Y-m-d H:i:s") . " · app's database address " . $host . " -> server " . $d->query("SELECT @@hostname")->fetchColumn() . " · load " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+
+          echo "\n1) WhatsApp messages written since the restart (direction · sender type · message type · count · first · last):\n";
+          $try("messages", function () use ($d, $LAST) { foreach ($d->query("SELECT dir, who, mtype, COUNT(*), MIN(ts), MAX(ts) FROM wa_messages WHERE id > $LAST GROUP BY dir, who, mtype ORDER BY 4 DESC LIMIT 25")->fetchAll() as $r) echo "  " . str_pad($r[0], 4) . str_pad((string)$r[1], 10) . str_pad((string)$r[2], 12) . str_pad($r[3], 6) . substr($r[4], 11) . " - " . substr($r[5], 11) . "\n";
+            $f = $d->query("SELECT COUNT(*), SUM(status = 'failed') FROM wa_messages WHERE id > $LAST AND dir = 'out'")->fetch(); echo "  outgoing: " . $f[0] . " · of those failed: " . (int)$f[1] . "\n"; });
+          echo "\n2) messages whose own time lies INSIDE the stop (01:45:37 - 02:04:58) and that arrived afterwards (redelivered by WhatsApp):\n";
+          $try("stop window", function () use ($d, $LAST, $STOP, $BACK) { foreach ($d->query("SELECT dir, who, COUNT(*), MIN(ts), MAX(ts) FROM wa_messages WHERE id > $LAST AND ts >= '$STOP' AND ts < '$BACK' GROUP BY dir, who")->fetchAll() as $r) echo "  " . str_pad($r[0], 4) . str_pad((string)$r[1], 10) . str_pad($r[2], 6) . substr($r[3], 11) . " - " . substr($r[4], 11) . "\n";
+            $b = $d->query("SELECT COUNT(*) FROM wa_messages WHERE id > $LAST - 3000 AND dir = 'in' AND ts >= '2026-12-03 01:25:00' AND ts < '$STOP'")->fetchColumn(); echo "  for comparison, incoming in the 20 minutes BEFORE the stop: " . $b . "\n"; });
+
+          echo "\n3) the bot and the AI:\n";
+          $try("bot", function () use ($d, $LAST) { $r = $d->query("SELECT COUNT(*), MAX(ts) FROM wa_messages WHERE id > $LAST AND dir = 'out' AND who = 'bot'")->fetch(); echo "  bot replies since the restart: " . $r[0] . " · last " . ($r[1] ?: "-") . "\n"; });
+          $try("ai usage", function () use ($d) { echo "  AI calls today by hour (hour · purpose · calls):"; foreach ($d->query("SELECT hr, purpose, calls FROM ai_usage_hour WHERE use_date = '2026-12-03' ORDER BY hr, purpose")->fetchAll() as $r) echo "  " . $r[0] . "h " . $r[1] . " " . $r[2] . " ·"; echo "\n"; });
+          $try("ai log", function () use ($d, $BACK) { $r = $d->query("SELECT COUNT(*), MAX(at) FROM ai_log WHERE at >= '$BACK'")->fetch(); echo "  AI log lines since the restart: " . $r[0] . " · last " . ($r[1] ?: "-") . "\n"; });
+
+          echo "\n4) Guidebook and learning:\n";
+          $try("guidebook", function () use ($d) { foreach ($d->query("SELECT status, COUNT(*), MAX(version), MAX(CHAR_LENGTH(body)) FROM lib_guide GROUP BY status")->fetchAll() as $r) echo "  guidebook " . $r[0] . ": " . $r[1] . " · newest version " . $r[2] . " · longest text " . $r[3] . " characters\n"; });
+          foreach (["wa_learn", "wa_learn_hist", "ai_suggest", "grow_learn_log"] as $t) $try($t, function () use ($d, $t) { echo "  " . $t . ": " . $d->query("SELECT COUNT(*) FROM `$t`")->fetchColumn() . " rows\n"; });
+
+          echo "\n5) Shopify orders:\n";
+          $try("orders", function () use ($d, $BACK) { $r = $d->query("SELECT COUNT(*), MAX(created_at) FROM shop_orders")->fetch(); $n = $d->query("SELECT COUNT(*) FROM shop_orders WHERE created_at >= '$BACK'")->fetchColumn(); echo "  orders in all: " . $r[0] . " · newest " . $r[1] . " · arrived since the restart: " . $n . "\n"; });
+
+          echo "\n6) the second (sales) database through the same address:\n";
+          $try("sales", function () use ($host, $root) { $su = defined("SALES_DB_USER") ? SALES_DB_USER : "u897577217_sales"; $sp = defined("SALES_DB_PASS") ? SALES_DB_PASS : null;
+            if ($sp === null) { $src = (string)@file_get_contents($root . "empmanagment/api.php"); if (preg_match("/defined\\('SALES_DB_PASS'\\) \\? SALES_DB_PASS : '([^']*)'/", $src, $m)) $sp = $m[1]; }
+            if ($sp === null) { echo "  password not found (not tested)\n"; return; }
+            $s = new PDO("mysql:host=" . $host . ";dbname=u897577217_sales;charset=utf8mb4", $su, $sp, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); echo "  login ok -> server " . $s->query("SELECT @@hostname")->fetchColumn() . " · tables " . $s->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn() . "\n"; });
+
+          echo "\n7) what is paused now:\n";
+          $try("pause", function () use ($d) { $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+            $cfg = json_decode($get("wl_cfg"), true); echo "  lineup mode: " . (string)($cfg["mode"] ?? "auto") . " · campaigns:"; foreach ($d->query("SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running','scheduled','paused') GROUP BY status")->fetchAll() as $r) echo " " . $r[0] . " " . $r[1];
+            echo " · follow-up switches:"; foreach (["wa_rec_on", "wa_ru_on", "wa_rc_on"] as $k) echo " " . $k . "=" . ($get($k) === "0" ? "off" : "on"); echo "\n";
+            $q = $d->query("SELECT COUNT(*), MIN(at) FROM wa_status_q")->fetch(); echo "  delivery-receipt waiting list: " . $q[0] . " rows · oldest " . ($q[1] ?: "-") . "\n"; });
+
+          echo "\n8) database work right now (longest first):\n";
+          $try("processlist", function () use ($d) { $n = 0; foreach ($d->query("SELECT TIME, LEFT(INFO, 110) FROM information_schema.PROCESSLIST WHERE COMMAND <> 'Sleep' AND ID <> CONNECTION_ID() ORDER BY TIME DESC LIMIT 6")->fetchAll() as $x) { $n++; echo "  " . str_pad($x[0], 4) . "s " . preg_replace('/\s+/', ' ', preg_replace('/[0-9]{6,}/', '#', (string)$x[1])) . "\n"; } if (!$n) echo "  nothing running\n"; });
+          PHP
+          php /tmp/after_switch.php "$P"; rm -f /tmp/after_switch.php
+
+          echo; echo "9) web requests by answer code (nginx):"
+          A=$(ls /home/*/logs/nginx/access.log 2>/dev/null | head -1)
+          if [ -r "$A" ]; then
+            echo "  during the stop (20:15:45 - 20:34:58 UTC):"; tail -n 60000 "$A" | awk '$4 >= "[02/Dec/2026:20:15:45" && $4 < "[02/Dec/2026:20:34:58" { c[$9]++ } END { for (k in c) printf "    code %s: %d\n", k, c[k] }' | sort
+            echo "  during the stop, by address (top 8, code 5xx only):"; tail -n 60000 "$A" | awk '$4 >= "[02/Dec/2026:20:15:45" && $4 < "[02/Dec/2026:20:34:58" && $9 ~ /^5/ { u = $7; sub(/[?&].*/, "", u); gsub(/[0-9]{6,}/, "#", u); c[$6 " " u]++ } END { for (k in c) printf "    %6d %s\n", c[k], k }' | sort -rn | head -8
+            echo "  since the restart:"; tail -n 60000 "$A" | awk 'f || $4 >= "[02/Dec/2026:20:34:58" { f = 1; c[$9]++ } END { for (k in c) printf "    code %s: %d\n", k, c[k] }' | sort
+            echo "  since the restart, code 5xx by address (top 8):"; tail -n 60000 "$A" | awk '(f || $4 >= "[02/Dec/2026:20:34:58") { f = 1; if ($9 ~ /^5/) { u = $7; sub(/[?&].*/, "", u); gsub(/[0-9]{6,}/, "#", u); c[$6 " " u]++ } } END { for (k in c) printf "    %6d %s\n", c[k], k }' | sort -rn | head -8
+          else echo "  access log not readable here"; fi
+          echo; echo "10) PHP errors since the restart (shape only):"
+          for L in /home/*/logs/php/error.log "${P}empmanagment/error_log" "${P}error_log"; do [ -r "$L" ] || continue; echo "  -- $(echo "$L" | sed 's#.*/logs/#logs/#; s#.*/htdocs/[^/]*/##') · last change $(date -u -r "$L" '+%Y-%m-%d %H:%M UTC')"; tail -n 4000 "$L" | grep -E "^\[0[23]-Dec-2026" | awk '{ t = $2; if (($1 == "[02-Dec-2026" && t >= "20:34:58") || $1 == "[03-Dec-2026") print }' | sed -E 's/[0-9]{6,}/#/g' | cut -c1-210 | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | head -8; done
+          REMOTE
