@@ -1007,7 +1007,20 @@
     const base = w && w.meta && Number(w.meta.all_c) > 0 ? Number(w.meta.all_c) : (w && w.all ? Number(w.all.rs || 0) : 0), n = fl ? Number(fl.fresh || 0) + Number(fl.counted || 0) : null;
     const tip = 'WhatsApp bill of the whole sales day so far (10 AM → now): every module, every number, salesperson messages too' + (w && w.meta ? " — Meta's own figure, it can lag up to an hour" : '') + (n && base ? ' · about ' + inr(Math.round(base * g / n)) + ' per query (with GST)' : '');
     const q = n == null ? '' : '<span style="display:block;margin:0;color:#0f6e8c;font-weight:800;" title="New queries + campaign replies that count; feedback, not now, only ok, order status are taken out">📥 ' + n + ' queries</span>';
-    return (base > 0 ? '<span style="display:block;margin:3px 0 0;color:#b45309;font-weight:800;" title="' + esc(tip) + '">💸 ' + inr(base) + ' + GST = ' + inr(base * g) + '</span>' : '') + q + '<span>';
+    return (base > 0 ? '<button type="button" onclick="waPop()" style="display:block;margin:3px 0 0;padding:4px 8px;border:1px solid #f59e0b;background:#fffbeb;border-radius:8px;color:#b45309;font-weight:800;cursor:pointer;font-size:inherit;text-align:left;" title="' + esc(tip) + ' — tap for every module">💸 ' + inr(base) + ' + GST = ' + inr(base * g) + ' ▸</button>' : '') + q + '<span>';
+  };
+  /* the pop-up behind the single cost: every module (marketing / utility delivered, rupees) and the offers of the day (10 minutes / later / 21st-hour free / reminders) */
+  window.waPop = () => {
+    const w = waSpOf(T); if (!w) return; const g = 1 + (Number(w.gst) || 18) / 100, n = (v) => Number(v || 0).toLocaleString('en-IN'), td = 'padding:5px 7px;text-align:right;white-space:nowrap', th = td + ';font-size:11px;opacity:.7';
+    const row = (x, b) => '<tr' + (b ? ' style="font-weight:800;border-top:2px solid #e5e7eb"' : '') + '><td style="padding:5px 7px;text-align:left">' + esc(x.name) + '</td><td style="' + td + '">' + n(x.m) + '</td><td style="' + td + '">' + n(x.u) + '</td><td style="' + td + '">' + inr(x.rs) + '</td><td style="' + td + '">' + inr(Number(x.rs || 0) * g) + '</td></tr>';
+    const o = w.offers || null, ot = o ? '<div style="margin-top:10px;font-weight:800">🏷 Offers today</div><div style="line-height:1.7"><b>' + n(o.min10) + '</b> within 10 minutes of the reply · <b>' + n(o.later) + '</b> later (inside his 24 hours) · total <b>' + n(o.all) + '</b><br>🕘 <b>' + n(o.free21) + '</b> free 24-hour offer of the Lineup (21st hour) · 🔔 <b>' + n(o.follow) + '</b> light reminders</div>' : '';
+    const old = document.getElementById('waPopBox'); if (old) old.remove();
+    const d = document.createElement('div'); d.id = 'waPopBox'; d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:flex-end;justify-content:center;';
+    d.onclick = (e) => { if (e.target === d) d.remove(); };
+    d.innerHTML = '<div style="background:#fff;color:#111827;width:100%;max-width:560px;max-height:85vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px 14px 20px;"><div style="display:flex;align-items:center;margin-bottom:8px"><b style="flex:1;font-size:15px">💸 WhatsApp cost by module · 10 AM → now</b><button type="button" onclick="document.getElementById(\'waPopBox\').remove()" style="border:0;background:#eef0f4;border-radius:8px;padding:6px 10px;font-weight:800">✕</button></div>'
+      + '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums"><thead><tr><th style="' + th + ';text-align:left">Module</th><th style="' + th + '">Marketing</th><th style="' + th + '">Utility</th><th style="' + th + '">₹</th><th style="' + th + '">+GST</th></tr></thead><tbody>' + (w.mods || []).map((x) => row(x)).join('') + (w.all ? row(Object.assign({ name: 'Total' }, w.all), true) : '') + '</tbody></table></div>'
+      + '<div style="font-size:11px;opacity:.7;margin-top:4px">Marketing / Utility = delivered (paid) messages. Price: ' + (w.rate && w.rate.meta ? "Meta's own" : "HRMS") + ' — marketing ₹' + (w.rate ? w.rate.m : '') + ', utility ₹' + (w.rate ? w.rate.u : '') + '.</div>' + ot + '</div>';
+    document.body.appendChild(d);
   };
   const waSp = (t, cS) => {
     const w = waSpOf(t); if (!w || !w.camp) return '';

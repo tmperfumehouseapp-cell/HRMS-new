@@ -234,5 +234,14 @@ if ($__wab === 'wa.live_spend') {
     if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
     [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
     $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
-    json_response(['ok' => true, 'day' => $day] + (array)$r);
+    /* owner 2 Dec 2026: the offers of this sales day next to the money - how many went within 10 minutes of the customer's reply, how many later (still inside his 24 hours), the free 21st-hour offer of the Lineup, and the light reminders */
+    $off = function () use ($pdo, $sa, $sb) {
+        $o = ['all' => 0, 'min10' => 0, 'later' => 0, 'free21' => 0, 'follow' => 0];
+        try { $q = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(TIMESTAMPDIFF(MINUTE, reply_at, at) <= 10), 0) FROM wa_offer WHERE mode = 'live' AND ok = 1 AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $x = $q->fetch(PDO::FETCH_NUM); $o['all'] = (int)$x[0]; $o['min10'] = (int)$x[1]; $o['later'] = $o['all'] - $o['min10']; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE mode = 'live' AND ok = 2 AND kind = 'follow' AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $o['follow'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb]); $o['free21'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        return $o;
+    };
+    $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
+    json_response(['ok' => true, 'day' => $day, 'offers' => $offers] + (array)$r);
 }
