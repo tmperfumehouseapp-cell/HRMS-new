@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <style>
-  /* 🔄 7-Day Round (owner, 3 Dec 2026): all customers in parts x 7 days, the owner's own campaign and time on each part. */
+  /* 🔄 7-Day Round (owner, 3 Dec 2026): all customers in parts x 7 days; the owner ticks parts of a day and starts his own campaign on them by hand. */
   :root { --font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: var(--font); background: #f3f6f4; color: #1b2430; }
@@ -24,20 +24,29 @@
   .r7-chk { display: block; margin: 10px 0 0; font-size: 13.5px; }
   .r7-how { margin: 10px 0 4px; padding: 9px 12px; border-radius: 10px; background: #f0f9ff; border: 1px solid #b9e6fe; font-size: 12.5px; line-height: 1.5; color: #0b4a6f; }
   .r7-g { margin-top: 12px; border: 1px solid #d5e3dc; border-radius: 14px; overflow: hidden; background: #fff; }
-  .r7-gh { display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; padding: 10px 12px; background: #eef6f2; cursor: pointer; font-size: 14.5px; }
-  .r7-all { padding: 8px 12px; font-size: 13px; background: #fafcfb; border-bottom: 1px solid #e6efe9; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .r7-row { display: grid; grid-template-columns: minmax(180px, 1.3fr) minmax(200px, 2fr) 150px minmax(120px, 1fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; }
-  .r7-row.on { background: #f6fef9; }
-  .r7-chip { display: inline-block; margin: 0 6px 4px 0; padding: 3px 8px; border-radius: 999px; background: #e0f2fe; font-size: 12px; }
-  .r7-chip a { color: #b42318; text-decoration: none; font-weight: 700; margin-left: 4px; }
-  .r7-row select, .r7-all select { max-width: 100%; padding: 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; }
-  .r7-row input[type=time], .r7-all input[type=time] { padding: 5px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 13px; }
-  .r7-t { display: flex; gap: 8px; align-items: center; }
+  .r7-warn.amber { background: #fffaeb; border-color: #fedf89; color: #93370d; }
+  .r7-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 12px; }
+  .r7-day { display: flex; flex-direction: column; gap: 2px; align-items: center; padding: 8px 4px; border: 1px solid #cbd5d0; border-radius: 12px; background: #fff; font: inherit; font-size: 13px; cursor: pointer; color: #1b2430; }
+  .r7-day i { font-style: normal; font-size: 10.5px; color: #0b7a5a; font-weight: 700; }
+  .r7-day span { font-size: 12px; color: #5b6b63; }
+  .r7-day em { font-style: normal; font-size: 10.5px; color: #067647; font-weight: 700; }
+  .r7-day.today { border-color: #0b7a5a; }
+  .r7-day.sel { background: #0b7a5a; border-color: #0b7a5a; color: #fff; }
+  .r7-day.sel i, .r7-day.sel span, .r7-day.sel em { color: #d9f5ea; }
+  .r7-gh { display: flex; gap: 10px; align-items: center; padding: 10px 12px; background: #eef6f2; font-size: 14.5px; }
+  .r7-gc { display: flex; align-items: center; }
+  .r7-gc input, .r7-row input[type=checkbox] { width: 18px; height: 18px; }
+  .r7-gt { flex: 1; display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; cursor: pointer; }
+  .r7-row { display: grid; grid-template-columns: 26px minmax(200px, 2.2fr) minmax(150px, 1fr) minmax(150px, 1fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; cursor: pointer; }
+  .r7-row.on { background: #ecfdf3; }
+  .r7-a b { font-size: 15px; }
+  .r7-pk { font-size: 13.5px; }
+  .r7-save select { flex: 1; min-width: 200px; max-width: 100%; padding: 8px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 13px; }
   .r7-save { position: sticky; bottom: 0; margin-top: 12px; padding: 10px 12px; background: #fff; border: 1px solid #d5e3dc; border-radius: 14px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; box-shadow: 0 -4px 14px rgba(0, 0, 0, .06); }
   .r7-rep { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .r7-rep th, .r7-rep td { padding: 6px 8px; border-top: 1px solid #eef2f0; text-align: left; white-space: nowrap; }
   .r7-rep tr.tot td { background: #f3f8f5; font-weight: 700; }
-  @media (max-width: 760px) { .r7-row { grid-template-columns: 1fr; gap: 6px; } .r7-save .r7-n { display: none; } }
+  @media (max-width: 760px) { .r7-row { grid-template-columns: 26px 1fr; gap: 4px 10px; } .r7-row .r7-a, .r7-row .r7-s { grid-column: 2; } .r7-days { grid-template-columns: repeat(4, 1fr); } }
   .ver { margin: 8px 2px 0; font-size: 12px; color: #6b7a73; }
 </style>
 </head>
@@ -45,12 +54,12 @@
 <header><a href="dashboard.html">‹ HRMS</a><h1>🔄 7-Day Round</h1><a href="whatsapp.html">WhatsApp ›</a></header>
 <main>
   <div class="wp big" id="app"><div style="padding:8px 0">Loading the Round…</div></div>
-  <div class="ver">7-Day Round · updates itself every minute · nothing is sent from this page</div>
+  <div class="ver">7-Day Round · updates itself every minute · a campaign starts only when you press Start campaign</div>
 </main>
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r1"></script>
+<script src="assets/js/wa_round_ui.js?v=r2"></script>
 <script>
   (function () {
     const host = document.getElementById('app');
