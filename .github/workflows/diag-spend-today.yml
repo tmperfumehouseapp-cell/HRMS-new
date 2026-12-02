@@ -116,7 +116,7 @@ jobs:
             echo "\nLIVE PAGE COUNTER  " . round(microtime(true) - $tt, 1) . " s · peak memory " . round(memory_get_peak_usage(true) / 1048576) . " MB · price marketing ₹" . $L['rate']['m'] . " utility ₹" . $L['rate']['u'] . ($L['rate']['meta'] ? " (Meta's own)" : " (HRMS)") . "\n";
             foreach ($L['mods'] as $x) printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s  waiting %6s  failed %6s\n", $x['name'], $n($x['m']), $n($x['u']), number_format($x['rs'], 0), number_format($x['rs'] * 1.18, 0), $n($x['wait']), $n($x['fail']));
             printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s\n", 'ALL', $n($L['all']['m']), $n($L['all']['u']), number_format($L['all']['rs'], 0), number_format($L['all']['rs'] * 1.18, 0)); }
-          if (isset($L) && function_exists('wab_live_extra')) { try { $__x = wab_live_extra($d, $day, $day, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00')), date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400), (array)$L); echo "\nLIVE EXTRA (offers + estimate) " . json_encode($__x, JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo "\nLIVE EXTRA ERR " . $e->getMessage() . "\n"; } }
+          if (isset($L) && function_exists('wab_live_extra')) { try { $__te = microtime(true); $__x = wab_live_extra($d, $day, $day, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00')), date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400), (array)$L); echo "\nLIVE EXTRA (offers + estimate) " . json_encode($__x, JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo "\nLIVE EXTRA ERR " . $e->getMessage() . "\n"; } }
           PHP
           php /tmp/spend_today.php "$P"; rm -f /tmp/spend_today.php
           REMOTE

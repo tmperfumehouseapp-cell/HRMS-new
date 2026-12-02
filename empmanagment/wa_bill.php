@@ -218,7 +218,7 @@ function wab_live_extra(PDO $pdo, string $day, string $today, string $sa, string
         $o = ['all' => 0, 'min10' => 0, 'later' => 0, 'free21' => 0, 'follow' => 0];
         try { $q = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(TIMESTAMPDIFF(MINUTE, reply_at, at) <= 10), 0) FROM wa_offer WHERE mode = 'live' AND ok = 1 AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $x = $q->fetch(PDO::FETCH_NUM); $o['all'] = (int)$x[0]; $o['min10'] = (int)$x[1]; $o['later'] = $o['all'] - $o['min10']; } catch (Throwable $e) { }
         try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE mode = 'live' AND ok = 2 AND kind = 'follow' AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $o['follow'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
-        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb]); $o['free21'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND due_at >= DATE_SUB(?, INTERVAL 3 DAY) AND due_at < ? AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb, $sa, $sb]); $o['free21'] = (int)$q->fetchColumn();   /* the (status, due_at) index: a row is sent at or after its due time (the same trick as the cost counter) - the old query read the whole plan table */ } catch (Throwable $e) { }
         return $o;
     };
     $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
@@ -230,7 +230,7 @@ function wab_live_extra(PDO $pdo, string $day, string $today, string $sa, string
         $items = []; $tot = 0.0;
         foreach ((array)($r['mods'] ?? []) as $x) { $k = (string)($x['k'] ?? ''); if (!in_array($k, ['K', 'L', 'F', 'B', 'C'], true)) continue; $cold = $k === 'K';
             $so = $act($t0, $now, $cold); $re = $act($now, $t1, $cold); $rs = (float)($x['rs'] ?? 0); $v = $so > 0.25 ? $rs * $re / $so : 0.0; $tot += $v; $items[] = ['k' => $k, 'name' => (string)$x['name'], 'rs' => round($v, 0)]; }
-        $q = 0; try { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.status = 'running' AND i.status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } catch (Throwable $e) { }
+        $q = 0; try { $ids = array_map('intval', $pdo->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN)); if ($ids) { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items WHERE camp_id IN (" . implode(',', $ids) . ") AND status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } } catch (Throwable $e) { }
         $am = null; foreach ((array)($r['mods'] ?? []) as $x) if (($x['k'] ?? '') === 'A') $am = $x;
         $avg = $am && ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) > 100 ? (float)$am['rs'] / ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) : 0.4; $va = $q * $avg; $tot += $va; $items[] = ['k' => 'A', 'name' => 'A · Campaign (' . $q . ' queued)', 'rs' => round($va, 0)];
         $est = ['rs' => round($tot, 0), 'items' => $items, 'until' => date('H:i', $t1)];
@@ -264,6 +264,9 @@ if ($__wab === 'wa.live_spend') {
     if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
     [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
     $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
-    $__x = wab_live_extra($pdo, $day, $today, $sa, $sb, (array)$r); $offers = $__x['offers']; $est = $__x['est'];
+    $__x = ['offers' => null, 'est' => null];
+    try { $__rr = (array)$r; $__t0 = microtime(true); $__fx = function () use ($pdo, $day, $today, $sa, $sb, $__rr) { return wab_live_extra($pdo, $day, $today, $sa, $sb, $__rr); };
+        $__x = function_exists('hrms_memo') ? hrms_memo('wab_extra_' . $day, 120, $__fx) : $__fx(); if (!is_array($__x)) $__x = ['offers' => null, 'est' => null]; } catch (Throwable $e) { error_log('wab_live_extra: ' . $e->getMessage()); }   // owner 2 Dec 2026: the extras (offers, estimate) can never hold the cost back
+    $offers = $__x['offers'] ?? null; $est = $__x['est'] ?? null;
     json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est] + (array)$r);
 }
