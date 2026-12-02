@@ -1,4 +1,6 @@
-# READ-ONLY (branch-only copy): per salesperson, how many orders of one business day an offer paid, and what the price chart would pay for them. Changes nothing.
+# READ-ONLY: what the new commission rules (no prepaid add-back, offer price or more, from cm_offer_min_from) change against the old ones (prepaid 2% added back, offer ±window)
+# for the orders of a date range: per day and per salesperson. Uses the engine's own functions (budget_cm.php: cm_chart, cm_offers, cm_offer_match, cm_offer_match_min, cm_pct).
+# Before the code rule / birthday / gel-attar extras (they act the same on both). Names and totals only. Changes nothing.
 name: Commission rule change - impact (read-only)
 
 on:
@@ -7,11 +9,11 @@ on:
       from:
         description: 'First business day YYYY-MM-DD'
         required: true
-        default: '2026-12-01'
+        default: '2026-11-24'
       to:
         description: 'Last business day YYYY-MM-DD'
         required: true
-        default: '2026-12-01'
+        default: '2026-11-30'
 
 jobs:
   diag:
@@ -26,7 +28,7 @@ jobs:
           printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
-      - name: Reports (read-only)
+      - name: Impact (read-only)
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
@@ -37,32 +39,38 @@ jobs:
           F=$(printf '%s' "$FROM" | tr -cd '0-9-'); T=$(printf '%s' "$TO" | tr -cd '0-9-')
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$F" "$T" <<'REMOTE' || true
           P="$1"; F="$2"; T="$3"
-          cat > /tmp/cmr.php <<'PHP'
+          cat > /tmp/cmi.php <<'PHP'
           <?php
-          require $argv[1] . "empmanagment/config.php";
-          if (!defined("API_KEY") || API_KEY === "") { echo "no API key set\n"; exit; }
-          $_SERVER["REQUEST_METHOD"] = "GET"; $_SERVER["HTTP_X_API_KEY"] = API_KEY; $_SERVER["REMOTE_ADDR"] = "127.0.0.1";
-          $_GET = ["action" => "budget.cm_view", "day" => $argv[2]]; $_REQUEST = $_GET; chdir($argv[1] . "empmanagment");
-          ob_start(function ($b) {
-            $j = json_decode($b, true); if (!is_array($j) || empty($j["result"]["rows"])) return "no data: " . substr($b, 0, 300) . "\n";
-            $ch = $j["chart"]; $m = function ($v) { return number_format((float)$v, 0, ".", ","); }; $pc = function ($a, $b) { return $b > 0 ? number_format($a / $b * 100, 1) . "%" : "-"; };
-            $P = []; $T = ["n" => 0, "on" => 0, "o6" => 0, "s" => 0.0, "os" => 0.0, "op" => 0.0, "cp" => 0.0, "tot" => 0.0, "all" => 0.0];
-            foreach ($j["result"]["rows"] as $x) { if ((int)$x["orders"] <= 0) continue;
-              $r = ["name" => $x["name"], "n" => 0, "on" => 0, "o6" => 0, "o7" => 0, "s" => 0.0, "os" => 0.0, "op" => 0.0, "cp" => 0.0, "tot" => (float)$x["total"], "all" => 0.0];
-              foreach ((array)$x["lines"] as $l) { $rl = (string)$l["rule"]; if (strpos($rl, "offer marketplace") === 0) continue; $r["n"]++; $r["s"] += (float)$l["price"]; $r["all"] += (float)($l["paid"] ?? $l["com"]);
-                if (strpos($rl, "offer #") !== 0) continue; $r["on"]++; if ((float)$l["pct"] == 6.0) $r["o6"]++; else $r["o7"]++;
-                $com = (float)$l["com"]; $r["os"] += (float)$l["price"]; $r["op"] += $com; $cpct = cm_pct($ch, (int)$l["ml"], (float)$l["price"]);
-                $r["cp"] += ($cpct !== null && (float)$l["pct"] > 0) ? $com * (float)$cpct / (float)$l["pct"] : 0; }
-              $P[] = $r; foreach (["n", "on", "o6", "s", "os", "op", "cp", "tot", "all"] as $k) $T[$k] += $r[$k]; }
-            usort($P, function ($a, $b) { return ($b["n"] ? $b["on"] / $b["n"] : 0) <=> ($a["n"] ? $a["on"] / $a["n"] : 0) ?: $b["n"] <=> $a["n"]; });
-            $o = "OFFER SHARE PER PERSON (" . $j["day"] . ")\n";
-            $o .= sprintf("TOTAL | orders %d | by an offer %d (%s) | of them 6%%: %d | sales on offers %s | the offers paid %s (%s) | the chart would pay %s (%s) | offers give more %s | all orders paid %s | day total %s\n", $T["n"], $T["on"], $pc($T["on"], $T["n"]), $T["o6"], $m($T["os"]), $m($T["op"]), $pc($T["op"], $T["os"]), $m($T["cp"]), $pc($T["cp"], $T["os"]), $m($T["op"] - $T["cp"]), $m($T["all"]), $m($T["tot"]));
-            $o .= "name | orders | by an offer | share | 6% offers | 7% offers | sales on offers | the offers paid | % | the chart would pay | % | offers give more | all orders paid | day total\n";
-            foreach ($P as $r) $o .= implode(" | ", [$r["name"], $r["n"], $r["on"], $pc($r["on"], $r["n"]), $r["o6"], $r["o7"], $m($r["os"]), $m($r["op"]), $pc($r["op"], $r["os"]), $m($r["cp"]), $pc($r["cp"], $r["os"]), $m($r["op"] - $r["cp"]), $m($r["all"]), $m($r["tot"])]) . "\n";
-            return $o;
-          });
-          require $argv[1] . "empmanagment/api.php";
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $GLOBALS["pdo"] = $pdo; $GLOBALS["cm_funcs_only"] = 1;
+          function setting_get($pdo, $k, $d = "") { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : $v; }
+          function setting_set($pdo, $k, $v) { }
+          function json_response($a = null, $c = 200) { echo json_encode($a) . "\n"; exit; }
+          require $argv[1] . "empmanagment/budget_cm.php";
+          $from = $argv[2]; $to = $argv[3]; $a = $from . " 10:00:00"; $b = date("Y-m-d 09:59:59", strtotime($to . " +1 day"));
+          $ch = cm_chart($pdo); $offers = cm_offers($pdo); $W = (float)($ch["window"] ?? 110); $pre = (float)($ch["prepaid"] ?? 0);
+          $nm = []; foreach ($pdo->query("SELECT employee_id, full_name FROM employees") as $r) $nm[(int)$r["employee_id"]] = $r["full_name"];
+          $canc = []; try { foreach ($pdo->query("SELECT source, order_id FROM order_cancels") as $r) $canc[$r["source"] . "|" . $r["order_id"]] = 1; } catch (Throwable $e) { }
+          $rows = [];
+          $q = $pdo->prepare("SELECT manual_order_id id, order_date at, total, payment_status ps, ml, employee_id e, channel FROM manual_orders WHERE order_date BETWEEN ? AND ? AND total > 0 AND employee_id > 0"); $q->execute([$a, $b]);
+          foreach ($q->fetchAll() as $r) { if (isset($canc["manual|" . $r["id"]]) || in_array((string)$r["channel"], ["Myntra", "Amazon", "Flipkart"], true)) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], 0, (int)$r["e"]]; }
+          $q = $pdo->prepare("SELECT o.created_at at, o.total, o.financial_status ps, o.ml_total ml, o.ml10, a.employee_id e, o.store_key, o.shopify_id FROM shop_orders o JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at BETWEEN ? AND ? AND o.total > 0 AND a.employee_id > 0"); try { $q->execute([$a, $b]); foreach ($q->fetchAll() as $r) { if (isset($canc[$r["store_key"] . "|" . $r["shopify_id"]])) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], (int)$r["ml10"], (int)$r["e"]]; } } catch (Throwable $e) { echo "shop n/a\n"; }
+          $D = []; $E = []; $T = ["n" => 0, "old" => 0, "new" => 0, "gain" => 0, "lose" => 0, "gn" => 0, "ln" => 0, "in_offer_old" => 0, "in_offer_new" => 0];
+          foreach ($rows as [$at, $amt, $ps, $ml, $ml10, $e]) {
+            if ($ml <= 0) continue; $ts = strtotime($at); $day = date("G", $ts) >= 10 ? date("Y-m-d", $ts) : date("Y-m-d", $ts - 86400); $isPre = (bool)preg_match("/^(paid|partially_paid|partially paid)/i", $ps);
+            $go = ($isPre && $pre > 0) ? $amt / (1 - $pre / 100) : $amt; $of = cm_offer_match($offers, $ml, $go, $day, $W); if (!$of && $ml10 > 0 && $ml - 10 * $ml10 > 0) $of = cm_offer_match($offers, $ml - 10 * $ml10, $go, $day, $W);
+            $po = $of ? (float)$of["pct"] : cm_pct($ch, $ml, $go); if ($po === null) continue; $co = $go * $po / 100;
+            $gn = $amt; $of2 = cm_offer_match_min($offers, $ml, $gn, $day); if (!$of2 && $ml10 > 0 && $ml - 10 * $ml10 > 0) $of2 = cm_offer_match_min($offers, $ml - 10 * $ml10, $gn, $day);
+            $pcC = cm_pct($ch, $ml, $gn); $pn = $of2 ? max((float)$of2["pct"], (float)($pcC ?? 0)) : $pcC; if ($pn === null) continue; $cn = $gn * $pn / 100;
+            $d = $cn - $co; $T["n"]++; $T["old"] += $co; $T["new"] += $cn; if ($of) $T["in_offer_old"]++; if ($of2) $T["in_offer_new"]++; if ($d > 0.5) { $T["gain"] += $d; $T["gn"]++; } elseif ($d < -0.5) { $T["lose"] += $d; $T["ln"]++; }
+            $D[$day]["old"] = ($D[$day]["old"] ?? 0) + $co; $D[$day]["new"] = ($D[$day]["new"] ?? 0) + $cn; $D[$day]["n"] = ($D[$day]["n"] ?? 0) + 1;
+            $E[$e]["old"] = ($E[$e]["old"] ?? 0) + $co; $E[$e]["new"] = ($E[$e]["new"] ?? 0) + $cn; $E[$e]["n"] = ($E[$e]["n"] ?? 0) + 1; if ($d > 0.5) $E[$e]["up"] = ($E[$e]["up"] ?? 0) + 1; if ($d < -0.5) $E[$e]["down"] = ($E[$e]["down"] ?? 0) + 1;
+          }
+          printf("TOTAL %s..%s: orders %d · commission OLD Rs %d · NEW Rs %d · change Rs %+d (gain on %d orders Rs %d, loss on %d orders Rs %d) · in an offer: old %d, new %d\n", $from, $to, $T["n"], round($T["old"]), round($T["new"]), round($T["new"] - $T["old"]), $T["gn"], round($T["gain"]), $T["ln"], round($T["lose"]), $T["in_offer_old"], $T["in_offer_new"]);
+          ksort($D); echo "\nDAY|ORDERS|OLD|NEW|CHANGE\n"; foreach ($D as $k => $x) printf("%s|%d|%d|%d|%+d\n", $k, $x["n"], round($x["old"]), round($x["new"]), round($x["new"] - $x["old"]));
+          uasort($E, function ($a, $b) { return abs($b["new"] - $b["old"]) <=> abs($a["new"] - $a["old"]); });
+          echo "\nPERSON|ORDERS|OLD|NEW|CHANGE|UP|DOWN\n"; foreach ($E as $k => $x) printf("%s|%d|%d|%d|%+d|%d|%d\n", $nm[$k] ?? "#$k", $x["n"], round($x["old"]), round($x["new"]), round($x["new"] - $x["old"]), $x["up"] ?? 0, $x["down"] ?? 0);
           PHP
-          echo "===== OFFERS $F"; php /tmp/cmr.php "$P" "$F"
-          rm -f /tmp/cmr.php
+          php /tmp/cmi.php "$P" "$F" "$T"; rm -f /tmp/cmi.php
           REMOTE
