@@ -624,6 +624,11 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
                 $R['none of these (should have been enrolled)']++; if (count($ex) < 6) $ex[] = [substr($p, -4), (string)$c['last_in_at'], $first[$p]]; } }
         echo "ASK BULKLINE4 Lineup start " . $sinceS . " · " . count($ph) . " bulk people not in the Lineup, by the first reason " . json_encode($R, JSON_UNESCAPED_UNICODE) . " · examples [last 4 digits, last_in_at, first message in the window] " . json_encode($ex) . "\n";
     } catch (Throwable $e) { echo "ASK BULKLINE4 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $b5 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $q = $pdo->prepare("SELECT b.tpl_id, COUNT(*) n, t.name, t.header_format hf, t.buttons, t.body FROM wa_bulk_log b JOIN wa_templates t ON t.id = b.tpl_id WHERE b.at >= ? GROUP BY b.tpl_id ORDER BY n DESC LIMIT 7"); $q->execute([$b5]); $o = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $bt = json_decode((string)$r['buttons'], true); $o[] = [(int)$r['tpl_id'], (int)$r['n'], (string)$r['name'], (string)$r['hf'], is_array($bt) ? array_map(function ($z) { return (string)($z['text'] ?? ''); }, $bt) : [], str_replace("\n", ' / ', mb_substr((string)$r['body'], 0, 520))]; }
+        echo "ASK BULKTOP the salespeople's most used bulk messages today [id, sent, name, header, buttons, body] " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKTOP ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
