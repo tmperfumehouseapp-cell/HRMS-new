@@ -140,6 +140,11 @@
   .fu-acol.red .fu-arow{border-left:3px solid #d9423b;} .fu-acol.amb .fu-arow{border-left:3px solid #e0a43a;}
   .fu-acol .fu-more{display:inline-block;margin-top:8px;font-size:12.5px;font-weight:700;color:#6b7280;}
   .fu-att .fu-who{border-top:1px solid #f0f1f3;border-radius:0;}
+  .fu-aic{width:28px;height:28px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;background:#fff;border:1px solid #eceef2;}
+  .fu-acol .fu-arow .t{font-size:13.5px;line-height:1.35;} .fu-acol .fu-arow .d{padding:3px 9px;border-radius:99px;font-size:11.5px;}
+  .fu-acol.red .fu-arow .d{background:#fde8e8;} .fu-acol.amb .fu-arow .d{background:#fdf0d5;}
+  .fu-att{border-radius:16px;box-shadow:0 1px 3px rgba(17,24,39,.04);}
+  .fu-att .fu-who:hover{background:#fafbfc;}
   @media (max-width:820px){ .fu-alist{grid-template-columns:1fr;} }
 </style>
 </head>
@@ -364,7 +369,7 @@ guardPage(); renderSidebar('followup');
     if (!OV.late.length && !OV.empty.length) return '<div class="fu-card fu-att ok"><b>✓ All clear.</b> No deadline is missed and every topic has today’s update, in every section.</div>';
     const many = D.sections.length > 1;
     const row = (r, txt) => '<button type="button" class="fu-arow" data-go="' + r.section_id + '"><span class="t">' + esc(r.topic) + '</span><span class="m">' + (many ? esc(r.section) + ' · ' : '') + (r.who ? esc(r.who) : (person(r.emp) ? 'no person · boss: ' + esc(person(r.emp).name) : 'not given to anyone')) + '</span><span class="d">' + txt + '</span></button>';
-    const col = (cls, title, rows, f, none) => (rows.length ? '<div class="fu-acol ' + cls + '"><div class="fu-ah"><b>' + rows.length + '</b> ' + title + '</div><div class="fu-alist">' + rows.slice(0, cls === 'red' ? 12 : 10).map((r) => row(r, f(r))).join('') + '</div>' + (rows.length > (cls === 'red' ? 12 : 10) ? '<span class="fu-more">+ ' + (rows.length - (cls === 'red' ? 12 : 10)) + ' more — open the section</span>' : '') + '</div>' : '<div class="fu-acol ' + cls + '" style="padding:10px 14px"><span class="fu-sub">✓ ' + none + '</span></div>');
+    const col = (cls, title, rows, f, none) => (rows.length ? '<div class="fu-acol ' + cls + '"><div class="fu-ah"><span class="fu-aic">' + (cls === 'red' ? '⏰' : '📝') + '</span><b>' + rows.length + '</b> ' + title + '</div><div class="fu-alist">' + rows.slice(0, cls === 'red' ? 12 : 10).map((r) => row(r, f(r))).join('') + '</div>' + (rows.length > (cls === 'red' ? 12 : 10) ? '<span class="fu-more">+ ' + (rows.length - (cls === 'red' ? 12 : 10)) + ' more — open the section</span>' : '') + '</div>' : '<div class="fu-acol ' + cls + '" style="padding:10px 14px"><span class="fu-sub">✓ ' + none + '</span></div>');
     // by person: who has how much open, with the buttons to call (a topic given to nobody counts for the boss of its section)
     const by = {}; [['late', OV.late], ['empty', OV.empty]].forEach(([k, rows]) => rows.forEach((r) => { const e = r.emp || 0; if (!by[e]) by[e] = { emp: e, late: 0, empty: 0, secs: {} }; by[e][k]++; by[e].secs[r.section] = 1; }));
     const ppl = Object.values(by).sort((a, b) => (b.late * 100 + b.empty) - (a.late * 100 + a.empty));
