@@ -51,9 +51,9 @@
         <div class="sx-card"><h3>What the card shows <small>now: ${Number(n.orders || 0).toLocaleString('en-IN')} orders · ${Number(n.bottles || 0).toLocaleString('en-IN')} bottles · ${Number(n.community || 0).toLocaleString('en-IN')} community</small></h3>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px">
             <label class="sx-f">Period<select class="sx-in" id="fPer">${Object.keys(PER).map((k) => `<option value="${k}"${c.period === k ? ' selected' : ''}>${PER[k]}</option>`).join('')}</select></label>
-            <label class="sx-f">WhatsApp community members now<input class="sx-in" type="number" min="0" id="fCom" value="${Number(c.community_base || 0)}"></label>
-            <label class="sx-f">Google reviews<input class="sx-in" type="number" min="0" id="fRev" value="${Number(c.google_reviews || 0)}"></label>
-            <label class="sx-f">Average Google rating (like 4.9)<input class="sx-in" id="fRat" value="${esc(c.rating || '')}"></label>
+            <label class="sx-f">WhatsApp community members now <b style="color:#0f7a4f">· on the TV now: ${Number(n.community || 0)}</b><input class="sx-in" type="number" min="0" id="fCom" value="${Number(c.community_base || 0)}"></label>
+            <label class="sx-f">Google reviews ${(n.auto || {}).reviews ? '<b style="color:#0f7a4f">· auto from Google: ' + Number(n.reviews || 0) + '</b>' : '<span style="color:#b45309">· type it (Google not synced)</span>'}<input class="sx-in" type="number" min="0" id="fRev" value="${Number(c.google_reviews || 0)}"${(n.auto || {}).reviews ? ' title="Used only if Google stops syncing"' : ''}></label>
+            <label class="sx-f">Average Google rating ${(n.auto || {}).rating ? '<b style="color:#0f7a4f">· auto from Google: ' + esc(n.rating || '') + '</b>' : '<span style="color:#b45309">· type it (like 4.9)</span>'}<input class="sx-in" id="fRat" value="${esc(c.rating || '')}"></label>
             <label class="sx-f">Button text<input class="sx-in" id="fCta" value="${esc(c.cta)}"></label>
             <label class="sx-f">Website<input class="sx-in" id="fUrl" value="${esc(c.url)}"></label>
             <label class="sx-f">Name<input class="sx-in" id="fTit" value="${esc(c.title)}"></label>
@@ -65,7 +65,7 @@
             <label class="sx-f" style="margin-top:8px">Own words (optional — write {name} where the name goes)<input class="sx-in" id="fVm" maxlength="200" value="${esc(c.voice_msg || '')}" placeholder="Thank you {name}, for shopping at T M Perfume House. Enjoy your fragrance!"></label>
             <label class="sx-f" style="margin-top:8px">When there is no name (optional)<input class="sx-in" id="fVn" maxlength="200" value="${esc(c.voice_msg_noname || '')}" placeholder="Thank you for shopping at T M Perfume House. Enjoy your fragrance!"></label>
             <div class="sx-mut" style="font-size:12px;margin-top:6px">The TV speaks with its own Chrome voice. Press OK on the remote once after the TV page opens (Chrome allows sound only after that).</div></div>
-          <div class="sx-mut" style="font-size:12.5px;margin-top:8px;line-height:1.6">Orders and bottles come by themselves from the bills. The community number counts up by itself from the new customers added to the community in billing after you save. Google does not give reviews and rating to any tool for free, so type those two when they change.</div>
+          <div class="sx-mut" style="font-size:12.5px;margin-top:8px;line-height:1.6">Orders and bottles come by themselves from the bills. The community number counts up by itself from the new customers added to the community in billing after you save. Google reviews and the average rating come by themselves from the connected Google Business account (each sync). The typed numbers are used only when Google is not synced.</div>
           <div style="margin-top:12px"><button class="sx-btn" id="bSave">Save</button> <span id="smsg" style="font-size:13px;margin-left:8px"></span></div></div>
       </div></div>`;
     if (innerWidth < 760) $('dg').style.gridTemplateColumns = '1fr';
