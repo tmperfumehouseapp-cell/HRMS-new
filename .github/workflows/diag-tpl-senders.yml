@@ -1,0 +1,45 @@
+# READ-ONLY: who sent WhatsApp template messages in the last 15 minutes (counts per sender type and employee number; no names, no phone numbers, no message text).
+# Run it by hand: Actions -> "Template senders in the last 15 minutes (read-only)" -> Run workflow.
+name: Template senders in the last 15 minutes (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Count
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tpl_senders.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; }
+          require $f; date_default_timezone_set("Asia/Kolkata");
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
+          $now = date("Y-m-d H:i:s"); echo "now (IST) " . $now . " · newest message ts " . $d->query("SELECT MAX(ts) FROM wa_messages WHERE id > (SELECT MAX(id) - 2000 FROM wa_messages)")->fetchColumn() . "\n";
+          foreach ([15, 5] as $min) {
+            $from = date("Y-m-d H:i:s", time() - $min * 60);
+            $q = $d->prepare("SELECT /*+ MAX_EXECUTION_TIME(15000) */ who, emp_id, COUNT(*) n, MIN(ts) a, MAX(ts) b FROM wa_messages WHERE id > (SELECT MAX(id) - 300000 FROM wa_messages) AND dir = 'out' AND mtype = 'template' AND ts >= ? GROUP BY who, emp_id ORDER BY n DESC LIMIT 15");
+            $q->execute([$from]); echo "\ntemplate messages sent in the last " . $min . " minutes (sender type · employee number · count · first · last):\n"; $t = 0;
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $t += $r["n"]; echo "  " . str_pad((string)$r["who"], 12) . " emp " . str_pad((string)$r["emp_id"], 6) . " " . str_pad((string)$r["n"], 6) . " " . substr((string)$r["a"], 11) . " - " . substr((string)$r["b"], 11) . "\n"; }
+            echo "  total of the rows shown: " . $t . "\n";
+          }
+          PHP
+          php /tmp/tpl_senders.php "$P"; rm -f /tmp/tpl_senders.php
+          REMOTE
