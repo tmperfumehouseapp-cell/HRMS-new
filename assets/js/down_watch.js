@@ -16,7 +16,7 @@
   ];
   let A = null, T = null, BUSY = false, OPEN = 0, HIDE = false, OFFS = false, NOW = { team: null, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [], tk: null };
   let MINE = false, ME = 0, ALL = false, OPENSET = false;      // 🏅 My Sales mode: the salesperson's own phone (ME = his id, ALL = the whole team is open)
-  try { ALL = localStorage.getItem('dw_all') === '1'; } catch (e) { }      // NOW = today's team figure and today's best 3 people (their average and names), worked out at each draw
+  try { ALL = localStorage.getItem('dw_all') !== '0'; } catch (e) { ALL = true; }      // owner 2 Dec 2026: on My Sales the whole team (with everyone's collection) is open by default, like the Live page      // NOW = today's team figure and today's best 3 people (their average and names), worked out at each draw
   try { HIDE = localStorage.getItem('dw_hide') === '1'; } catch (e) { }
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
@@ -171,12 +171,13 @@
         L.push(gA > 0 ? '👉 ટીમ એવરેજ સુધી પહોંચવા હજી <b>' + gA + ' ઓર્ડર</b> જોઈએ' : '✅ ટીમ એવરેજ પહોંચી ગયા');
         if (my.ratio != null) L.push(my.need > 0 ? '👉 તમારા 5 દિવસના ' + p1(my.base) + '% સુધી હજી <b>' + my.need + ' ઓર્ડર</b>' : '✅ તમારા 5 દિવસના ' + p1(my.base) + '% થી ઉપર');
       }
+      if (my.why !== 'off') L.push('💰 તમારું કલેક્શન <b>₹' + Math.round(Number(my.e.sales) || 0).toLocaleString('en-IN') + '</b>');
       if (my.why !== 'off') L.push('🎫 Ticket ' + (tk == null ? 'હજી ઓર્ડર નથી' : '<b>' + inr(tk) + '</b> · ટીમ ' + (NOW.tk ? inr(NOW.tk) : '–') + ' · ' + ({ g: '🟢 ટીમથી વધારે', y: '🟡 ટીમ જેટલો', r: '🔴 ટીમથી ઓછો', n: '' }[bd])));
       top = '<div class="dw-my">' + chip(my) + '<div><div class="dw-big">' + (my.rank ? '#' + my.rank + ' <small>/ ' + my.rankOf + '</small>' : '–') + '</div><div class="dw-ln" style="opacity:.75">આજનો નંબર (1 = સૌથી સારો ratio)</div></div></div><div class="dw-ln">' + L.join('<br>') + '</div>';
     }
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     const key = 'મોટો આંકડો = આજનો ratio (ઓર્ડર ÷ query, %) · નાનો = પોતાના છેલ્લા 5 દિવસ · <b>રંગ</b> = પોતાના 5 દિવસ સામે (લીલો ઉપર, પીળો થોડો નીચે, લાલ નીચે, ઘેરો લાલ અડધાથી નીચે) · <b>પટ્ટા</b> = ટીમ લાઇનથી નીચે · ખૂણાનો નંબર = આજનો નંબર · <b>+2</b> = પોતાની લાઇન માટે હજી 2 ઓર્ડર · <b>A+3</b> = ટીમ એવરેજ માટે હજી 3 ઓર્ડર · ✓ = પહોંચી ગયા · <b>🎫</b> = આજનો ticket (એક ઓર્ડરના ₹): લીલો ટીમથી વધારે, પીળો ટીમ જેટલો, લાલ ટીમથી ઓછો · કોઈના નામ પર tap કરો તો એની વિગત દેખાશે.';
-    return '<div class="card dw"><div class="dw-h"><h2>🏅 આજે મારું સ્થાન</h2><span class="dw-team">ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (NOW.tk ? ' · ticket <b>' + inr(NOW.tk) + '</b>' : '') + '</span></div>' + top
+    return '<div class="card dw"><div class="dw-h"><h2>🏅 આજે મારું સ્થાન</h2><span class="dw-team">💰 કુલ કલેક્શન <b>₹' + Math.round(all.reduce((x, o) => x + (o.why === 'off' ? 0 : (Number(o.e.sales) || 0)), 0)).toLocaleString('en-IN') + '</b> · ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (NOW.tk ? ' · ticket <b>' + inr(NOW.tk) + '</b>' : '') + '</span></div>' + top
       + (open && !ALL ? '<div class="dw-d">' + detail(open) + '</div>' : '')
       + '<button type="button" class="dw-all" data-dwall="1">' + (ALL ? 'આખી ટીમ બંધ કરો ▴' : '👥 આખી ટીમ જુઓ ▾') + '</button>'
       + (ALL ? (ranked.length ? '<div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '<div class="dw-ln">હજી કોઈ કામ પર નથી.</div>') + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '') + '<div class="dw-k">' + key + '</div>' : '')
