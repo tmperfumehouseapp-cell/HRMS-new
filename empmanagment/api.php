@@ -8555,6 +8555,7 @@ function ct_recon(PDO $pdo, string $day): array
         'direct'    => ['label' => 'Direct orders (no salesperson)', 'note' => 'Orders page counts it, the tower does not', 'n' => 0, 'amt' => 0.0, 'list' => []],
         'tag_only'  => ['label' => 'Tagged, waiting for allocation', 'note' => 'move it on the Order Allocation page and it counts everywhere', 'n' => 0, 'amt' => 0.0, 'list' => []],
         'unalloc'   => ['label' => 'Not allocated, no salesperson', 'note' => 'counts nowhere yet', 'n' => 0, 'amt' => 0.0, 'list' => []],
+        'nobody'    => ['label' => 'Website / HRMS order nobody has yet', 'note' => 'Orders page counts it, the tower does not — give it on Website orders / Allocation and it counts in both', 'n' => 0, 'amt' => 0.0, 'list' => []],
     ];
     $add = function (string $k, array $o, string $who = '') use (&$kinds) {
         $kinds[$k]['n']++; $kinds[$k]['amt'] += (float)$o['total'];
@@ -8589,8 +8590,18 @@ function ct_recon(PDO $pdo, string $day): array
         $who = (int)$o['emp_id'];
         if ($who && isset($emps[$who])) $add('counted', $o, (string)$emps[$who]['full_name']); else $add('other_emp', $o, (string)($o['salesman'] ?? ''));
     }
+    // 🛍 owner (2 Dec 2026: "Live says 162 orders, Orders says 175"): the orders are website / HRMS orders now (manual_orders) and this check never read them. One with a salesperson of the Sales list is in both;
+    //    one nobody has yet (a paid website order waiting on Allocation, usually a small one) is on the Orders page only.
+    try { [$__wf, $__wt] = biz_window($pdo, $day, $day); $__nm = employee_names_by_id($pdo);
+        $__mq = $pdo->prepare("SELECT manual_order_id, order_no, COALESCE(mp_no, '') mp_no, order_date, total, employee_id, COALESCE(fulfillment_status, '') fs FROM manual_orders WHERE order_date >= ? AND order_date <= ?"); $__mq->execute([$__wf, $__wt]);
+        foreach ($__mq->fetchAll(PDO::FETCH_ASSOC) as $__m) { $__k = 'manual|' . (string)$__m['manual_order_id']; if (isset($cancel[$__k]) || stripos((string)$__m['fs'], 'cancel') !== false) continue;
+            $__a = $allocMap[$__k] ?? null; $__o = ['order_name' => (string)$__m['mp_no'] !== '' ? (string)$__m['mp_no'] : '#' . (string)$__m['order_no'], 'total' => (float)$__m['total'], 'created_at' => (string)$__m['order_date']];
+            if ($__a && !empty($__a['direct'])) { $add('direct', $__o); continue; }
+            $__w = ($__a && !empty($__a['emp'])) ? (int)$__a['emp'] : (int)$__m['employee_id'];
+            if ($__w && isset($emps[$__w])) $add('counted', $__o, (string)$emps[$__w]['full_name']); elseif ($__w) $add('other_emp', $__o, (string)($__nm[$__w] ?? '')); else $add('nobody', $__o); }
+    } catch (Throwable $e) { $errs[] = 'manual orders: ' . substr($e->getMessage(), 0, 80); }
     $tower = $kinds['counted']['amt'];
-    $page = $kinds['counted']['amt'] + $kinds['other_emp']['amt'] + $kinds['direct']['amt'];
+    $page = $kinds['counted']['amt'] + $kinds['other_emp']['amt'] + $kinds['direct']['amt'] + $kinds['nobody']['amt'];
     foreach ($kinds as &$k) $k['amt'] = round($k['amt'], 2);
     unset($k);
     return ['day' => $day, 'tower' => round($tower, 2), 'orders_page' => round($page, 2), 'gap' => round($page - $tower, 2), 'waiting' => round($kinds['tag_only']['amt'], 2),
@@ -12163,6 +12174,7 @@ function ct_snapshot(PDO $pdo, string $day): array
     $team = ['orders' => $T['orders'], 'query_orders' => $T['qo'], 'community_orders' => $T['co'], 'campaign_orders' => $T['co'], 'sales' => round($T['sales']),
         'ticket' => $T['orders'] ? round($T['sales'] / $T['orders']) : 0, 'queries' => $T['queries'], 'exp' => round($exp, 3),
         'qsales' => round($T['qs']), 'csales' => round($T['cs']), 'sales_prev' => ct_prev_sales($pdo, $day),
+        'ungiven' => (function () use ($pdo, $day) { try { $q = $pdo->prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) a FROM manual_orders WHERE order_date >= ? AND order_date <= ? AND employee_id = 0 AND COALESCE(fulfillment_status, '') NOT LIKE '%cancel%'"); $q->execute(biz_window($pdo, $day, $day)); $r = $q->fetch(PDO::FETCH_ASSOC); return ['n' => (int)$r['n'], 'amt' => (int)round((float)$r['a'])]; } catch (Throwable $e) { return ['n' => 0, 'amt' => 0]; } })(),   // 🛍 orders of the day nobody has yet: the Orders page counts them, these tiles do not (owner 2 Dec: the two screens must tie)
         'q_goal_pct' => $qGoal, 'q_expected_now' => (int)$qNow, 'q_conv' => $T['queries'] > 0 ? round($T['qo'] / $T['queries'] * 100, 1) : null,
         'q_state' => $T['queries'] < 20 ? 'early' : ($T['qo'] >= $qNow * $cfg['q_warn_pct'] / 100 ? 'ok' : ($T['qo'] >= $qNow * $cfg['q_red_pct'] / 100 ? 'warn' : 'red')),
         'mix_pct' => $pieces ? round(($T['dg'] + $T['lg'] + $T['wh']) / $pieces * 100, 1) : null, 'pieces' => $pieces, 'dg' => $T['dg'], 'lg' => $T['lg'], 'wh' => $T['wh'], 'oth' => $T['oth'],
