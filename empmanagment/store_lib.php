@@ -1995,7 +1995,7 @@ if (!function_exists('budget_store_calc')) {
     function budget_store_calc(PDO $pdo, string $from, string $to): array
     {
         static $memo = []; $mk = $from . '|' . $to; if (isset($memo[$mk])) return $memo[$mk];
-        $ch = cm_chart($pdo); $offers = cm_offers($pdo); $rows = []; $groups = []; $noMl = 0; $unpriced = 0; $pool = array_flip(st_pool_ids($pdo));
+        $ch = cm_chart($pdo); $offers = st_offers_all($pdo); $rows = []; $groups = []; $noMl = 0; $unpriced = 0; $pool = array_flip(st_pool_ids($pdo));
         $flashList = []; try { if (function_exists('cm_is_live') && !cm_is_live($pdo) && function_exists('flash_offer_list_get')) $flashList = flash_offer_list_get($pdo); } catch (Throwable $e) { }     // a Flash Offer only counts while the old engine pays (the new engine has no flash offers)
         if (function_exists('ensure_st_tables')) ensure_st_tables($pdo);
         $xc = function_exists('st_x_cols'); if ($xc) st_x_cols($pdo);      // 🧴 shower gel / attar pieces of a bill (store_pos.php)
@@ -2042,3 +2042,23 @@ if (!function_exists('budget_store_calc')) {
     }
 }
 
+/** 🏪 STORE-ONLY OFFERS (owner 2 Dec): "550 ml for ₹2,300" on the store's own, never online. Same shape as Commission Rules' offers (cm_offers) so the same matcher reads them:
+ *  a store bill of exactly that total ml, price within ±window of the offer price, on a day the offer runs, pays the offer's %. Stopped = counts up to the day it was stopped (like cm_offers).
+ *  The CREATE runs once per request, before any bill transaction (st_engine_warm). */
+function st_offers_rows(PDO $pdo): array
+{
+    static $made = false;
+    try {
+        if (!$made) { $made = true; $pdo->exec("CREATE TABLE IF NOT EXISTS st_offers (id INT AUTO_INCREMENT PRIMARY KEY, ml INT NOT NULL, price DECIMAL(10,2) NOT NULL, pct DECIMAL(5,2) NOT NULL, from_date DATE NOT NULL, to_date DATE NULL,
+            active TINYINT NOT NULL DEFAULT 1, note VARCHAR(120) NULL, created_by VARCHAR(80) NULL, created_at DATETIME NOT NULL, stopped_at DATETIME NULL, hidden TINYINT NOT NULL DEFAULT 0, INDEX (ml, active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); }
+        $rows = $pdo->query("SELECT * FROM st_offers ORDER BY id DESC LIMIT 200")->fetchAll();
+        foreach ($rows as &$r) { $r['addons'] = []; $r['store_only'] = 1; } unset($r);
+        return $rows;
+    } catch (Throwable $e) { error_log('st_offers_rows: ' . $e->getMessage()); return []; }
+}
+/** Every offer a STORE bill can use: the store-only ones first (they win on the same size), then Commission Rules' offers. */
+function st_offers_all(PDO $pdo): array
+{
+    $c = []; try { if (function_exists('cm_offers')) $c = cm_offers($pdo); } catch (Throwable $e) { }
+    return array_merge(st_offers_rows($pdo), $c);
+}

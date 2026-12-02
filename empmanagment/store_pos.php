@@ -170,7 +170,7 @@ function st_find_bottles(PDO $pdo, array $codes, bool $lock = false): array
 /** Loads the commission engine and makes its tables BEFORE a bill's transaction starts: a CREATE TABLE inside a transaction silently commits it ("There is no active transaction" at commit). */
 function st_engine_warm(PDO $pdo): void
 {
-    try { if (function_exists('budget_engine_ready') && budget_engine_ready()) { cm_offers($pdo); cm_chart($pdo); } } catch (Throwable $e) { error_log('st_engine_warm: ' . $e->getMessage()); }
+    try { if (function_exists('budget_engine_ready') && budget_engine_ready()) { cm_offers($pdo); cm_chart($pdo); } st_offers_rows($pdo); } catch (Throwable $e) { error_log('st_engine_warm: ' . $e->getMessage()); }
 }
 /** FIXED-PRICE perfumes (for example the OG perfumes): "title contains <text>, <ml> ml = ₹<price>". Saved in the setting st_fixed_prices as a list of {text, ml, price}. */
 function st_fixed_rules(PDO $pdo): array
@@ -230,8 +230,8 @@ function st_quote(PDO $pdo, int $totalMl, int $empId, array $bottles = []): arra
     // the OFFERS of Commission Rules (the same list the online sales use): an offer on this exact size is one more price to pick, with its own commission %
     $offers = []; $flash = null;
     if ($totalMl > 0 && budget_engine_ready()) {
-        try { foreach (cm_offers($pdo) as $o) { if (empty($o['active']) || (int)$o['ml'] !== $totalMl) continue; if ($o['from_date'] && $day < $o['from_date']) continue; if ($o['to_date'] && $day > $o['to_date']) continue;
-            $cols[] = ['col' => count($cols), 'price' => (float)$o['price'], 'pct' => round((float)$o['pct'], 2), 'label' => 'Offer', 'offer' => true, 'note' => (string)($o['note'] ?? '')]; $offers[] = (int)$o['id']; } } catch (Throwable $e) { error_log('st_quote offers: ' . $e->getMessage()); }
+        try { foreach (st_offers_all($pdo) as $o) { if (empty($o['active']) || (int)$o['ml'] !== $totalMl) continue; if ($o['from_date'] && $day < $o['from_date']) continue; if ($o['to_date'] && $day > $o['to_date']) continue;
+            $cols[] = ['col' => count($cols), 'price' => (float)$o['price'], 'pct' => round((float)$o['pct'], 2), 'label' => !empty($o['store_only']) ? 'Store offer' : 'Offer', 'offer' => true, 'note' => (string)($o['note'] ?? '')]; $offers[] = (int)$o['id']; } } catch (Throwable $e) { error_log('st_quote offers: ' . $e->getMessage()); }
         try { if (!cm_is_live($pdo)) { $fp = flash_offer_pct_for(flash_offer_list_get($pdo), $totalMl, 0.0, time()); if ($fp !== null) $flash = ['pct' => (float)$fp['pct']]; } } catch (Throwable $e) { }
     }
     return ['total_ml' => $totalMl, 'in_chart' => $prices !== null || $offers, 'columns' => $cols, 'chart_on' => !empty($chart['on']), 'flash' => $flash];
@@ -275,7 +275,7 @@ function st_pct_for(PDO $pdo, int $totalMl, float $amt, int $empId, bool $hasCod
     $day = $day ?: st_day(); $ts = $ts ?: time();
     $chart = ml_slab_for(ml_slab_get($pdo), $day, $empId);
     if ($totalMl > 0 && budget_engine_ready()) {
-        try { $of = cm_offer_match(cm_offers($pdo), $totalMl, $amt, $day, (float)cm_chart($pdo)['window']); if ($of) return ['pct' => (float)$of['pct'], 'source' => 'offer'];
+        try { $of = cm_offer_match(st_offers_all($pdo), $totalMl, $amt, $day, (float)cm_chart($pdo)['window']); if ($of) return ['pct' => (float)$of['pct'], 'source' => !empty($of['store_only']) ? 'store offer' : 'offer'];
             if (!cm_is_live($pdo)) { $flash = flash_offer_pct_for(flash_offer_list_get($pdo), $totalMl, $amt, $ts); if ($flash !== null) return ['pct' => (float)$flash['pct'], 'source' => 'flash offer']; } } catch (Throwable $e) { error_log('st_pct_for offers: ' . $e->getMessage()); }
     } else { $flash = flash_offer_pct_for(flash_offer_list_get($pdo), $totalMl, $amt, $ts); if ($flash !== null) return ['pct' => (float)$flash['pct'], 'source' => 'flash offer']; }
     $pc = !empty($chart['on']) ? coach_slab_pct($chart, $totalMl, $amt, false) : null;
@@ -1546,11 +1546,41 @@ try {
             if (count($rows) > 60) json_response(['error' => 'At most 60 lines.'], 422);
             setting_set($pdo, 'st_fixed_prices', json_encode($rows, JSON_UNESCAPED_UNICODE)); json_response(['ok' => true, 'rules' => $rows]); break;
         }
+        case 'st_offer.list': case 'st_offer.save': case 'st_offer.stop': case 'st_offer.again': case 'st_offer.hide': {      // 🏪 store-only offers (owner 2 Dec): add / change / stop / start again — Admin, HR or Commission access
+            $auth = require_auth();
+            $can = in_array((string)($auth['role'] ?? ''), ['Admin', 'HR'], true) || user_can($auth, 'commission');
+            if ($action === 'st_offer.list') { json_response(['offers' => array_values(array_filter(st_offers_rows($pdo), fn($o) => empty($o['hidden']))), 'can_edit' => $can, 'today' => st_day()]); break; }
+            if (!$can) json_response(['error' => 'Only the Admin can change the store offers.'], 403);
+            $in = json_input(); $by = mb_substr((string)($auth['name'] ?? $auth['username'] ?? 'admin'), 0, 80); $now = date('Y-m-d H:i:s'); st_offers_rows($pdo);
+            $id = (int)($in['id'] ?? 0);
+            if ($action === 'st_offer.save') {
+                $ml = (int)($in['ml'] ?? 0); $price = round((float)($in['price'] ?? 0), 2); $pct = round((float)($in['pct'] ?? 0), 2);
+                $from = (string)($in['from_date'] ?? ''); $to = (string)($in['to_date'] ?? ''); $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 120));
+                if ($ml < 1 || $ml > 5000) json_response(['error' => 'Type the total ml of the offer (like 550).'], 422);
+                if ($price <= 0) json_response(['error' => 'Type the offer price (like 2300).'], 422);
+                if ($pct < 0 || $pct > 50) json_response(['error' => 'Commission % must be between 0 and 50.'], 422);
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from)) $from = st_day();
+                if ($to !== '' && (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $to < $from)) json_response(['error' => 'The end date must be on or after the start date (or leave it empty).'], 422);
+                if ($id > 0) { $u = $pdo->prepare("UPDATE st_offers SET ml = ?, price = ?, pct = ?, from_date = ?, to_date = ?, note = ? WHERE id = ?"); $u->execute([$ml, $price, $pct, $from, $to !== '' ? $to : null, $note, $id]); json_response(['ok' => true, 'message' => 'Store offer changed.']); }
+                $pdo->prepare("INSERT INTO st_offers (ml, price, pct, from_date, to_date, active, note, created_by, created_at) VALUES (?,?,?,?,?,1,?,?,?)")->execute([$ml, $price, $pct, $from, $to !== '' ? $to : null, $note, $by, $now]);
+                json_response(['ok' => true, 'message' => 'Store offer is ON.']);
+            }
+            if ($id <= 0) json_response(['error' => 'Pick an offer.'], 422);
+            if ($action === 'st_offer.stop') { $pdo->prepare("UPDATE st_offers SET active = 0, stopped_at = ? WHERE id = ? AND active = 1")->execute([$now, $id]); json_response(['ok' => true, 'message' => 'Store offer stopped. Bills up to today keep its commission.']); }
+            if ($action === 'st_offer.again') {      // start again = a NEW line from today, so the days it was off stay off
+                $q = $pdo->prepare("SELECT * FROM st_offers WHERE id = ?"); $q->execute([$id]); $o = $q->fetch(); if (!$o) json_response(['error' => 'Not found.'], 404);
+                $pdo->prepare("INSERT INTO st_offers (ml, price, pct, from_date, to_date, active, note, created_by, created_at) VALUES (?,?,?,?,NULL,1,?,?,?)")->execute([(int)$o['ml'], (float)$o['price'], (float)$o['pct'], st_day(), (string)($o['note'] ?? ''), $by, $now]);
+                $pdo->prepare("UPDATE st_offers SET hidden = 1 WHERE id = ?")->execute([$id]);
+                json_response(['ok' => true, 'message' => 'Store offer is ON again from today.']);
+            }
+            if ($action === 'st_offer.hide') { $pdo->prepare("UPDATE st_offers SET hidden = 1 WHERE id = ? AND active = 0")->execute([$id]); json_response(['ok' => true, 'message' => 'Removed from the list (its old bills keep their commission).']); }
+            break;
+        }
         case 'st_price.card': {           // the price chart + every offer running now + the commission rules, read-only, for the Store pages (same figures as Learning → Pricing and Commission Rules)
             $auth = require_auth(); $out = ['cols' => [], 'rows' => [], 'offers' => [], 'flash' => [], 'live' => true];
             if (budget_engine_ready()) {
                 try { $ch = cm_chart($pdo); $out['cols'] = array_map('floatval', (array)$ch['cols']); $out['rows'] = array_map(fn($r) => ['ml' => (int)$r['ml'], 'p' => array_map('floatval', (array)$r['p'])], (array)$ch['rows']); $out['window'] = (float)($ch['window'] ?? 20); $out['floor'] = (float)($ch['floor'] ?? 0); $out['rules'] = ['codepct' => (float)($ch['codepct'] ?? 0), 'nocode' => (float)($ch['nocode'] ?? 0), 'prepaid' => (float)($ch['prepaid'] ?? 0)]; } catch (Throwable $e) { }
-                try { $day = st_day(); foreach (cm_offers($pdo) as $o) { if (empty($o['active'])) continue; if ($o['from_date'] && $day < $o['from_date']) continue; if ($o['to_date'] && $day > $o['to_date']) continue; $out['offers'][] = ['ml' => (int)$o['ml'], 'price' => (float)$o['price'], 'pct' => (float)$o['pct'], 'from' => (string)$o['from_date'], 'to' => (string)($o['to_date'] ?? ''), 'note' => (string)($o['note'] ?? '')]; } usort($out['offers'], fn($a, $b) => $a['ml'] <=> $b['ml']); } catch (Throwable $e) { }
+                try { $day = st_day(); foreach (st_offers_all($pdo) as $o) { if (empty($o['active']) || !empty($o['store_only'])) continue; if ($o['from_date'] && $day < $o['from_date']) continue; if ($o['to_date'] && $day > $o['to_date']) continue; $out['offers'][] = ['ml' => (int)$o['ml'], 'price' => (float)$o['price'], 'pct' => (float)$o['pct'], 'from' => (string)$o['from_date'], 'to' => (string)($o['to_date'] ?? ''), 'note' => (string)($o['note'] ?? '')]; } usort($out['offers'], fn($a, $b) => $a['ml'] <=> $b['ml']); } catch (Throwable $e) { }
                 try { $out['live'] = cm_is_live($pdo); if (!$out['live']) foreach (flash_offer_running(flash_offer_list_get($pdo)) as $x) $out['flash'][] = ['pct' => (float)$x['pct'], 'ends_at' => (string)$x['ends_at'], 'sizes' => array_values(array_map(fn($i) => (int)($i['ml'] ?? 0), (array)($x['items'] ?? [])))]; } catch (Throwable $e) { }
             }
             try { $ids = st_pool_ids($pdo); if ($ids) { $in = implode(',', array_map('intval', $ids)); $out['team'] = array_map(fn($r) => (string)$r['full_name'], $pdo->query("SELECT full_name FROM employees WHERE employee_id IN ($in) AND status != 'ex' ORDER BY full_name")->fetchAll()); } } catch (Throwable $e) { }
