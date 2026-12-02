@@ -1,0 +1,38 @@
+# READ-ONLY: why the site answers 502: the PHP worker pools, what listens, the web server's last errors. Changes nothing.
+name: PHP workers check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: PHP workers
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"; date; id | cut -c1-100
+          echo "--- php-fpm processes"; ps -eo pid,user,etimes,args | grep "php-fpm" | grep -v grep | cut -c1-150
+          echo "--- listening (php ports / sockets)"; (ss -ltnp 2>/dev/null | grep -E ":(1[0-9]{4}|9[0-9]{3}) " | cut -c1-160) ; ls -l /run/php/ 2>&1 | cut -c1-160
+          echo "--- pool files"; for d in /etc/php/*/fpm/pool.d; do echo "$d:"; ls -l --time-style=long-iso "$d" 2>&1 | cut -c1-160; done
+          for f in /etc/php/*/fpm/pool.d/*.conf; do grep -H -E "^\[|^listen *=|^user *=|^pm *=|^pm.max_children" "$f" 2>/dev/null | cut -c1-160; done
+          echo "--- vhost fastcgi"; grep -R -h -E "fastcgi_pass|server_name" /etc/nginx/sites-enabled/ 2>/dev/null | sort | uniq -c | cut -c1-160
+          echo "--- site logs"; H=$(echo "$P" | cut -d/ -f1-3); ls -l --time-style=long-iso "$H/logs" "$H/logs/nginx" "$H/logs/php" 2>&1 | cut -c1-160
+          for f in "$H"/logs/nginx/error.log "$H"/logs/php/error.log; do echo "## $f"; tail -n 12 "$f" 2>&1 | sed -E 's/client: [0-9a-f.:]+/client: x/; s/[0-9]{10,13}/N/g' | cut -c1-330; done
+          echo "--- fpm service logs"; for f in /var/log/php*-fpm.log; do echo "## $f"; tail -n 8 "$f" 2>&1 | cut -c1-260; done
+          systemctl list-units --no-pager "php*" 2>&1 | cut -c1-160 | head -20
+          REMOTE
