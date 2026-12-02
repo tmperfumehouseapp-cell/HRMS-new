@@ -180,6 +180,19 @@ function swl_handle(PDO $pdo, string $action, int $me, bool $post): void
         json_response(['cust' => $c + ['age' => $age], 'log' => $l->fetchAll(), 'steps' => array_map(fn($s) => ['day' => $s['day'], 'on' => $s['on']], $cfg['steps'])]);
     }
     if (!$post) json_response(['error' => 'Method not allowed.'], 405); $in = json_input();
+    if ($action === 'st_wa.ln_pack2') {      // the owner's 5-step Follow-up (Day 1, 5, 15, 30, 45): drafts made, these steps ON, the other steps OFF (kept in the list), their button answers added
+        [$made, $skip] = swt_lineup_seed($pdo, $me, swt_lineup2_defs()); $o = $cfg; $new = []; $fams = [];
+        foreach (swt_lineup2_defs() as $d) { $f = preg_replace('/_gu$/', '', (string)$d['name']); $new[] = ['day' => (int)$d['day'], 'family' => $f, 'on' => true, 'vars' => ['name', 'perfume']]; $fams[$f] = 1; }
+        foreach ($o['steps'] as $st) if (!isset($fams[$st['family']])) $new[] = ['day' => $st['day'], 'family' => $st['family'], 'on' => false, 'vars' => $st['vars']];
+        usort($new, fn($a, $b) => $a['day'] <=> $b['day'] ?: ($b['on'] <=> $a['on'])); $o['steps'] = $new;
+        $have = []; foreach ($o['replies'] as $r) $have[mb_strtolower(trim((string)$r['match']))] = 1; $loc = "📍 TM Perfume House, Vesu, Surat\nરોજ સવારે 11 થી રાત્રે 11\nhttps://maps.google.com/?q=TM+Perfume+House+Vesu+Surat";
+        foreach ([['બહુ સરસ છે', 'text', "સાંભળીને ખૂબ આનંદ થયો {name}! 🙏 Thank you.", 'Happy'], ['Favourite છે', 'text', "Wow, thank you {name}! 😍 તમારી favourite fragrance હંમેશા અમારી પાસે મળશે.", 'Happy'],
+                  ['ઠીક છે', 'help', "Feedback માટે thank you. તમને વધારે ગમે એવી fragrance શોધવામાં અમારી team મદદ કરશે 🙏", 'Not sure'], ['એ જ ફરી જોઈએ', 'text', "સરસ {name}! Store પર આવો ત્યારે જણાવજો, અમે તૈયાર રાખીશું 😊\n\n" . $loc, 'Refill'],
+                  ['નવી try કરવી છે', 'help', "જરૂર! અમારી team તમારી પસંદ પ્રમાણે નવી fragrances suggest કરશે 😊", 'Wants new'], ['સમજાઈ ગયું', 'text', "👍 Thank you {name}!", '']] as [$m, $a, $t, $tg])
+            if (empty($have[mb_strtolower($m)])) $o['replies'][] = ['match' => $m, 'action' => $a, 'text' => $t, 'tag' => $tg];
+        $pdo->prepare("INSERT INTO st_cs_settings (skey, svalue) VALUES ('swline', ?) ON DUPLICATE KEY UPDATE svalue = VALUES(svalue)")->execute([json_encode($o, JSON_UNESCAPED_UNICODE)]);
+        json_response(['ok' => true, 'made' => $made, 'skipped' => $skip]);
+    }
     if ($action === 'st_wa.ln_resume') { $p = substr(preg_replace('/\D/', '', (string)($in['phone'] ?? '')), -10); $pdo->prepare("UPDATE st_wa_ln_cust SET status = 'active', why = '' WHERE phone = ? AND status = 'help'")->execute([$p]); try { $pdo->prepare("DELETE FROM st_wa_tag WHERE phone = ? AND tag = 'Needs help'")->execute([$p]); } catch (Throwable $e) { } json_response(['ok' => true]); }
     if ($action === 'st_wa.ln_save') {
         $o = $cfg; if (isset($in['on'])) $o['on'] = !empty($in['on']); if (isset($in['backfill'])) $o['backfill'] = max(0, min(365, (int)$in['backfill']));
