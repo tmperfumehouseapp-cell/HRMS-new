@@ -591,6 +591,15 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         $pm = $pdo->query("SELECT DATE_FORMAT(use_date, '%Y-%m'), ROUND(SUM(cost_usd), 0) FROM ai_usage WHERE use_date >= DATE_SUB(CURDATE(), INTERVAL 90 DAY) GROUP BY 1 ORDER BY 1")->fetchAll(PDO::FETCH_NUM);
         echo "ASK AIUSE month so far USD " . round($tot, 1) . " · by month " . json_encode($pm) . " · per day [date, USD, calls] " . json_encode($pd) . " · by purpose this month [purpose, USD, calls] " . json_encode($pp, JSON_UNESCAPED_UNICODE) . "\n";
     } catch (Throwable $e) { echo "ASK AIUSE ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: the salespeople's bulk sends (Chats -> select chats) of the sales day: how many, marketing or utility, and how many of those people are in the 30-Day Lineup or After-Order ladders (so we know where they could be absorbed) */
+    try { $b0 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $r1 = $pdo->prepare("SELECT UPPER(COALESCE(t.category, '?')) c, COUNT(*) n, COUNT(DISTINCT b.phone) p FROM wa_bulk_log b LEFT JOIN wa_templates t ON t.id = b.tpl_id WHERE b.at >= ? GROUP BY c"); $r1->execute([$b0]); $cat = $r1->fetchAll(PDO::FETCH_ASSOC);
+        $r2 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_line_cust c WHERE c.phone = b.phone AND c.status = 'active')"); $r2->execute([$b0]); $inL = (int)$r2->fetchColumn();
+        $r3 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_aft_cust c WHERE c.phone = b.phone AND c.status = 'active')"); $r3->execute([$b0]); $inA = (int)$r3->fetchColumn();
+        try { $r4 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_cold_cust c WHERE c.phone = b.phone AND c.status = 'active')"); $r4->execute([$b0]); $inC = (int)$r4->fetchColumn(); } catch (Throwable $e) { $inC = -1; }
+        $r5 = $pdo->prepare("SELECT b.emp_id, COUNT(*) FROM wa_bulk_log b WHERE b.at >= ? GROUP BY b.emp_id ORDER BY 2 DESC LIMIT 6"); $r5->execute([$b0]);
+        echo "ASK BULKLINE since " . $b0 . " by category [cat, messages, people] " . json_encode($cat) . " · of those people: in the Lineup " . $inL . ", in After-Order " . $inA . ", in Cold " . $inC . " · by employee id " . json_encode($r5->fetchAll(PDO::FETCH_NUM)) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKLINE ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
