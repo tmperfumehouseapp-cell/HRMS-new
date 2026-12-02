@@ -565,6 +565,10 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         if ($ids6) { $in6 = implode(',', array_map('intval', $ids6)); foreach ($pdo->query("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id IN ($in6) GROUP BY UPPER(status)")->fetchAll(PDO::FETCH_ASSOC) as $r) $st6[$r['s']] = (int)$r['c']; }
         echo "ASK G6 six-point twins made " . count($ids6) . " · skipped " . (count($d6) - count($ids6)) . " · cap " . (string)setting_get($pdo, 'wa_g6_max', '300') . " · on " . (string)setting_get($pdo, 'wa_g6_on', '1') . " · status per account " . json_encode($st6) . "\n";
     } catch (Throwable $e) { echo "ASK G6 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $cols = $pdo->query("SHOW COLUMNS FROM wa_media_lib")->fetchAll(PDO::FETCH_COLUMN); $dc = in_array('created_at', $cols, true) ? 'created_at' : (in_array('at', $cols, true) ? 'at' : 'id');
+        $ml = $pdo->query("SELECT id, title, kind, $dc d FROM wa_media_lib WHERE kind = 'image' ORDER BY id DESC LIMIT 30")->fetchAll(PDO::FETCH_NUM);
+        echo "ASK MEDIANEW newest photos in the media library [id, title, kind, date] " . json_encode($ml, JSON_UNESCAPED_UNICODE) . " · six-point twin photo " . (string)setting_get($pdo, 'wa_g6_photo', '39') . "\n";
+    } catch (Throwable $e) { echo "ASK MEDIANEW ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 2 Dec 2026: "A to Z every template: photo, season, clearance words, emoji, excitement, the two buttons; utility: its own changes" - one count over the WHOLE approved library, per category, with what each is still missing */
     try { if (!function_exists('wa_btn_texts') && is_file(__DIR__ . '/wa_ordpack.php')) require_once __DIR__ . '/wa_ordpack.php'; $two = function_exists('wa_btn_texts') ? wa_btn_texts() : []; $S = [];
         $rowsT = $pdo->query("SELECT t.id, t.name, UPPER(t.category) c, t.body, t.header_format hf, t.buttons, t.used FROM wa_templates t WHERE EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) = 'APPROVED') LIMIT 30000")->fetchAll(PDO::FETCH_ASSOC);
