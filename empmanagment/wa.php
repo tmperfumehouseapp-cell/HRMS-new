@@ -740,7 +740,9 @@ function wa_contact(PDO $pdo, string $key): ?array { $q = $pdo->prepare("SELECT 
 
 /** Sends a text from the number the customer last used. Inside the 24-hour window only (templates come with the campaign step). */
 /** 🌙 UNIVERSAL QUIET HOURS (owner, 21 Nov): NO automatic message (campaign, marketing, follow-up, Lineup, recovery, drip) goes between 03:00 and 09:00 IST; follow-ups may run until 03:00. Replies to a customer who wrote, and order messages, are not touched. */
-if (!function_exists('wa_quiet_hours')) { function wa_quiet_hours($ts = null): bool { $h = (int)date('G', $ts === null ? time() : (int)$ts); return $h >= 3 && $h < 9; } }
+if (!function_exists('wa_quiet_hours')) { function wa_quiet_hours($ts = null, $who = ''): bool { $h = (int)date('G', $ts === null ? time() : (int)$ts); $end = 9;   /* owner 3 Dec 2026: "so that the load does not come at 9": the automatic follow-ups (60-Day Follow-up, After-Order, their rescue) start at 08:00; Cold, the campaigns (Module A) and their rescue stay at 09:00 - the morning pile of the night no longer starts together with them. Back to 9: setting wa_quiet_end_h = 9. */
+    if (!in_array($who, ['campaign', 'recover'], true)) { static $e = null; if ($e === null) { $e = 8; try { global $pdo; if ($pdo instanceof PDO && function_exists('setting_get')) $e = max(6, min(9, (int)setting_get($pdo, 'wa_quiet_end_h', '8'))); } catch (Throwable $x) { $e = 8; } } $end = $e; }
+    return $h >= 3 && $h < $end; } }
 /** ⏸ owner (22 Nov): a salesperson (or admin) can STOP BOT MESSAGES for one customer for a time ("I will send the address in the evening"): returns the end time (Y-m-d H:i:s) while the pause runs, else null. Stored in wq_meta 'botpause:<10 digits>'. No automatic message (bot, follow-up, flow, recovery, campaign) goes meanwhile; a person can always write. */
 function wa_bot_paused(PDO $pdo, string $key): ?string
 {
@@ -750,7 +752,7 @@ function wa_bot_paused(PDO $pdo, string $key): ?string
 }
 function wa_send_text(PDO $pdo, array $c, string $text, string $who, int $empId, string $replyTo = ''): array   // $replyTo: the wamid of the customer's / our message this one answers (↩ swipe to reply)
 {
-    if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours()) return [false, 'Quiet hours 03:00-09:00: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
+    if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours(null, $who)) return [false, 'Quiet hours: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
     if ((int)$c['optout'] === 1) return [false, 'This customer opted out — do not message them.'];
     if ($empId === 0 && in_array($who, ['bot', 'auto', 'flow', 'campaign', 'followup', 'recover'], true) && ($__bp = wa_bot_paused($pdo, (string)$c['phone']))) return [false, 'Bot messages are paused for this customer until ' . date('g:i a', strtotime($__bp)) . '.'];   // ⏸ stopped by the salesperson
     if ($empId === 0 && in_array($who, ['bot', 'auto', 'flow', 'campaign'], true) && function_exists('wa_auto_muted') && wa_auto_muted($pdo, (string)$c['phone'])) return [false, 'Order completed — automatic messages are off for this customer until tomorrow night.'];   // ✅ one lock for every engine
@@ -793,7 +795,7 @@ function wa_send_text(PDO $pdo, array $c, string $text, string $who, int $empId,
 /** A message with up to 3 quick-reply buttons (inside the 24-hour window, free): the customer answers with ONE tap and his tap arrives as a normal text (the button's title). Used by the bot's follow-ups (wording B). Returns [ok, wamid|error]. */
 function wa_send_buttons(PDO $pdo, array $c, string $text, array $buttons, string $who, int $empId, int $imgLib = 0): array
 {
-    if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours()) return [false, 'Quiet hours 03:00-09:00: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
+    if (in_array($who, ['followup', 'campaign', 'recover'], true) && wa_quiet_hours(null, $who)) return [false, 'Quiet hours: no automatic message goes.'];   // 🌙 universal rule (owner, 21 Nov)
     if ((int)$c['optout'] === 1) return [false, 'This customer opted out.'];
     if ($empId === 0 && in_array($who, ['bot', 'auto', 'flow', 'campaign', 'followup', 'recover'], true) && ($__bp = wa_bot_paused($pdo, (string)$c['phone']))) return [false, 'Bot messages are paused for this customer until ' . date('g:i a', strtotime($__bp)) . '.'];   // ⏸ stopped by the salesperson
     if ($empId === 0 && in_array($who, ['bot', 'auto', 'flow', 'campaign'], true) && function_exists('wa_auto_muted') && wa_auto_muted($pdo, (string)$c['phone'])) return [false, 'Order completed — automatic messages are off.'];
