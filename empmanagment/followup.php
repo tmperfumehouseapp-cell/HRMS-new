@@ -310,6 +310,24 @@ function fup_seed_myntra_topics(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_myntra_topics: ' . $e->getMessage()); }
 }
 
+/** Once (owner 2 Dec): "Extra parcels sent today" (Feedback) gets a 📷 photo box for the review screenshots of the customers who got the free 10/20 ml —
+ *  as many photos as needed (the photo box already takes many, added to each other). Optional. Not added twice. */
+function fup_extra_parcels_shots(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_extra_parcels_shots_v1', '') === '1') return;
+        $q = $pdo->query("SELECT id, fields FROM fu_topics WHERE active = 1 AND LOWER(title) LIKE 'extra parcels%'"); $rows = $q->fetchAll(); $q->closeCursor();
+        $up = $pdo->prepare("UPDATE fu_topics SET fields = ? WHERE id = ?");
+        foreach ($rows as $r) {
+            $old = json_decode((string)$r['fields'], true); if (!is_array($old)) $old = [];
+            $has = false; foreach ($old as $f) if (is_array($f) && ($f['type'] ?? '') === 'photo') $has = true;
+            if ($has) continue;
+            $new = $old; $new[] = ['label' => 'Review screenshots (all platforms)', 'type' => 'photo', 'req' => 0];
+            $up->execute([json_encode(fup_fields_clean($new, $old), JSON_UNESCAPED_UNICODE), (int)$r['id']]);
+        }
+        setting_set($pdo, 'fup_extra_parcels_shots_v1', '1');
+    } catch (Throwable $e) { error_log('fup_extra_parcels_shots: ' . $e->getMessage()); }
+}
 /** Once: the owner's order "the whole Feedback section is Sanna Rathod's": she becomes the OWNER of the section, so every topic nobody else was given is hers (My Day) without assigning each one. Only if the section has no owner yet and exactly ONE working employee matches her name; otherwise nothing is changed (and it is tried again later). */
 function fup_feedback_owner(PDO $pdo): void
 {
@@ -1652,6 +1670,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_all_day_before($pdo);
     fup_dispatch_manual($pdo);
     fup_feedback_owner($pdo);
+    fup_extra_parcels_shots($pdo);
     $w = fup_who($pdo, $auth); $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
     $needMgr = function () use ($w, $isPost) { if (!$w['manager']) json_response(['error' => 'Only the Admin or HR can change this.'], 403); if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); };
     $topicRow = function (int $id) use ($pdo) { $q = $pdo->prepare("SELECT * FROM fu_topics WHERE id = ? AND active = 1"); $q->execute([$id]); $t = $q->fetch(); if (!$t) json_response(['error' => 'This topic is not there any more.'], 404); return $t; };
