@@ -68,6 +68,34 @@
       </div>
 
       <div class="card">
+        <div class="card-head"><h2>➖ Deductions <span style="font-size:12px; color:var(--muted); font-weight:500;">— PT, PF, advance: cut from the final pay</span></h2></div>
+        <div style="padding:12px 20px 0; font-size:13px;"><b>1. PT (Professional Tax)</b> — cut from everybody, every month, by itself. <span id="dFrom" style="color:var(--muted);"></span></div>
+        <div style="padding:8px 20px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
+          <div class="field" style="margin:0;"><label for="dPt">PT ₹ a month (everybody)</label><input type="number" id="dPt" min="0" step="1" placeholder="200"></div>
+          <div><button type="button" class="btn" id="dPtSave" style="width:auto;">Save PT</button></div>
+        </div>
+        <div style="padding:8px 20px 0; font-size:13px; border-top:1px solid var(--line);"><b>2. One person</b> — PF every month, or no PT for this person.</div>
+        <div style="padding:8px 20px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
+          <div class="field" style="margin:0;"><label for="dWho">Who</label><select id="dWho"><option value="">Choose…</option></select></div>
+          <div class="field" style="margin:0;"><label for="dPf">PF ₹ a month <span style="font-weight:400; color:var(--muted);">(0 = no PF)</span></label><input type="number" id="dPf" min="0" step="1" placeholder="0"></div>
+          <label style="display:flex; gap:8px; align-items:center; font-size:13px; min-height:40px;"><input type="checkbox" id="dNoPt" style="width:auto;"> Do not cut PT for this person</label>
+          <div><button type="button" class="btn" id="dRuleSave" style="width:auto;">Save</button></div>
+        </div>
+        <div id="dPeople"></div>
+        <div style="padding:8px 20px 0; font-size:13px; border-top:1px solid var(--line);"><b>3. Advance</b> — money already given: cut from the salary of the month of the day you choose.</div>
+        <div style="padding:8px 20px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
+          <div class="field" style="margin:0;"><label for="dAWho">Who</label><select id="dAWho"><option value="">Choose…</option></select></div>
+          <div class="field" style="margin:0;"><label for="dADay">Day</label><input type="date" id="dADay"></div>
+          <div class="field" style="margin:0;"><label for="dAAmt">₹</label><input type="number" id="dAAmt" min="1" step="1" placeholder="5000"></div>
+          <div class="field" style="margin:0;"><label for="dAKind">What</label><select id="dAKind"><option value="advance">Advance</option><option value="other">Other deduction</option></select></div>
+          <div class="field" style="margin:0;"><label for="dAWhy">Note</label><input id="dAWhy" maxlength="200" placeholder="optional for an advance"></div>
+          <div><button type="button" class="btn" id="dAAdd" style="width:auto;">Cut from salary</button></div>
+        </div>
+        <div id="dErr" style="padding:0 20px 8px; font-size:13px; color:#c81e1e;"></div>
+        <div id="dList"></div>
+      </div>
+
+      <div class="card">
         <div class="card-head"><h2 id="ovTitle">Employees</h2><span style="font-size:12px; color:var(--muted);">Only employees with a Monthly Salary set are shown. Click a row for the day-wise view and to mark WFH / Leave / Holiday.</span></div>
         <div style="padding:12px 20px 4px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <input type="search" id="ovSearch" placeholder="🔍 Search employee — name or code…" autocomplete="off" style="flex:1; min-width:200px; max-width:380px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; font-size:14px;">
@@ -268,7 +296,7 @@
         <td style="color:${r.counts.absent > 0 ? '#c81e1e' : 'inherit'};">${r.counts.absent}</td>
         <td>${inr(r.earned)}</td>
         <td style="color:${r.penalty_total > 0 ? '#c81e1e' : 'var(--muted)'};">${r.penalty_total > 0 ? '− ' + inr(r.penalty_total) : '—'}</td>
-        <td style="font-weight:700;">${inr(r.net_pay)}${r.extra_total > 0 ? `<div style="font-size:11px; color:#0f7a41; font-weight:600;">incl. ➕ ${inr(r.extra_total)}</div>` : ''}</td>
+        <td style="font-weight:700;">${inr(r.net_pay)}${r.extra_total > 0 ? `<div style="font-size:11px; color:#0f7a41; font-weight:600;">incl. ➕ ${inr(r.extra_total)}</div>` : ''}${r.deduct_total > 0 ? `<div style="font-size:11px; color:#c81e1e; font-weight:600;">after ➖ ${inr(r.deduct_total)}</div>` : ''}</td>
       </tr>`).join('');
   }
   document.getElementById('ovSearch').addEventListener('input', drawOverview);
@@ -312,8 +340,9 @@
             <tr><td colspan="3" style="font-weight:700;">Earned so far (original)</td><td style="font-weight:700;">${inr(d.earned)}</td><td></td></tr>
             ${(d.penalties || []).map(p => `<tr><td colspan="3" style="font-size:12px; color:#c81e1e;">Penalty — ${escH(p.title)} <span style="color:var(--muted);">· ${new Date(p.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span></td><td style="color:#c81e1e; font-weight:600;">− ${inr(p.amount)}</td><td></td></tr>`).join('')}
             ${(d.extras || []).map(x => `<tr><td colspan="3" style="font-size:12px; color:#0f7a41;">➕ ${escH(x.reason)} <span style="color:var(--muted);">· ${new Date(x.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span></td><td style="color:#0f7a41; font-weight:600;">+ ${inr(x.amount)}</td><td></td></tr>`).join('')}
-            ${(d.extras || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
-            ${d.penalty_total > 0 && !(d.extras || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary after penalties</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
+            ${(d.deductions || []).map(x => `<tr><td colspan="3" style="font-size:12px; color:#c81e1e;">➖ ${escH(x.label)}${x.date ? ` <span style="color:var(--muted);">· ${new Date(x.date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}</span>` : ''}</td><td style="color:#c81e1e; font-weight:600;">− ${inr(x.amount)}</td><td></td></tr>`).join('')}
+            ${(d.extras || []).length || (d.deductions || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
+            ${d.penalty_total > 0 && !(d.extras || []).length && !(d.deductions || []).length ? `<tr><td colspan="3" style="font-weight:700;">Final salary after penalties</td><td style="font-weight:700;">${inr(d.net_pay)}</td><td></td></tr>` : ''}
             <tr><td colspan="5" style="font-size:11.5px; color:var(--muted);">Free leave pool remaining: ${d.pool_left} day(s) · 30-day month · Sunday is a paid off day</td></tr>
           </tbody>
         </table>`;
@@ -449,11 +478,41 @@
     catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
   });
 
+  // ---------- ➖ Deductions: PT for everybody, PF / no PT for one person, advances by hand ----------
+  let dData = null;
+  async function loadDeducts() {
+    const box = document.getElementById('dList'), ppl = document.getElementById('dPeople');
+    try { const d = await api.get('salary_deduct.list', { month: month() }); dData = d;
+      if (document.activeElement !== document.getElementById('dPt')) document.getElementById('dPt').value = d.pt;
+      document.getElementById('dFrom').textContent = 'Counted from ' + new Date(d.from + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) + '.';
+      const opts = '<option value="">Choose…</option>' + (d.employees || []).map(e => `<option value="${e.id}">${escH(e.name)}${e.code ? ' · ' + escH(e.code) : ''}</option>`).join('');
+      ['dWho', 'dAWho'].forEach(i => { const el = document.getElementById(i), v = el.value; el.innerHTML = opts; el.value = v; });
+      ppl.innerHTML = (d.people || []).length ? `<table><thead><tr><th>Who</th><th>PT</th><th>PF a month</th><th></th></tr></thead><tbody>${d.people.map(p => `<tr><td><b>${escH(p.name)}</b></td><td>${p.pt_off ? '<span style="color:#b45f06;">not cut</span>' : inr(d.pt)}</td><td>${p.pf > 0 ? inr(p.pf) : '—'}</td><td><a href="#" data-dedit="${p.id}">Change</a></td></tr>`).join('')}</tbody></table>` : '';
+      const rows = d.rows || [];
+      box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>What</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${r.kind === 'advance' ? 'Advance' : 'Other'}${r.reason ? ' — ' + escH(r.reason) : ''}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by)}</div></td><td style="color:#c81e1e; font-weight:600;">− ${inr(r.amount)}</td><td><a href="#" data-ddel="${r.id}" style="color:#c81e1e;">Remove</a></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Advances and other deductions this month</td><td style="font-weight:700; color:#c81e1e;">− ${inr(d.total)}</td><td></td></tr></tbody></table>`
+        : '<div class="empty-state" style="padding:14px; text-align:center;">No advance cut this month.</div>';
+    } catch (err) { box.innerHTML = `<div style="padding:16px 20px;"><div class="alert error">${escH(err.message)}</div></div>`; }
+  }
+  function dFill() { const id = +document.getElementById('dWho').value, p = dData && (dData.people || []).find(x => x.id === id); document.getElementById('dPf').value = p && p.pf > 0 ? p.pf : ''; document.getElementById('dNoPt').checked = !!(p && p.pt_off); }
+  document.getElementById('dWho').addEventListener('change', dFill);
+  async function dPost(btn, action, body, after) { const err = document.getElementById('dErr'); err.textContent = ''; btn.disabled = true;
+    try { const r = await api.post(action, body); showAlert(escH(r.message)); if (after) after(); await loadDeducts(); loadOverview(); } catch (e) { err.textContent = e.message; } finally { btn.disabled = false; } }
+  document.getElementById('dPtSave').addEventListener('click', (ev) => { const v = document.getElementById('dPt').value; if (v === '') { document.getElementById('dErr').textContent = 'Type the PT amount.'; return; } dPost(ev.currentTarget, 'salary_deduct.pt_save', { amount: +v }); });
+  document.getElementById('dRuleSave').addEventListener('click', (ev) => { const id = +document.getElementById('dWho').value; if (!id) { document.getElementById('dErr').textContent = 'Choose who.'; return; }
+    dPost(ev.currentTarget, 'salary_deduct.rule_save', { employee_id: id, pf: +document.getElementById('dPf').value || 0, pt_off: document.getElementById('dNoPt').checked ? 1 : 0 }, () => { document.getElementById('dWho').value = ''; dFill(); }); });
+  document.getElementById('dAAdd').addEventListener('click', (ev) => { const id = +document.getElementById('dAWho').value, day = document.getElementById('dADay').value; if (!id) { document.getElementById('dErr').textContent = 'Choose who.'; return; } if (!day) { document.getElementById('dErr').textContent = 'Choose the day.'; return; }
+    dPost(ev.currentTarget, 'salary_deduct.add', { employee_id: id, date: day, amount: +document.getElementById('dAAmt').value || 0, kind: document.getElementById('dAKind').value, reason: document.getElementById('dAWhy').value }, () => { ['dAWho', 'dAAmt', 'dAWhy'].forEach(i => document.getElementById(i).value = ''); }); });
+  document.addEventListener('click', async (ev) => {
+    const ed = ev.target.closest('[data-dedit]'); if (ed) { ev.preventDefault(); document.getElementById('dWho').value = ed.dataset.dedit; dFill(); document.getElementById('dPf').focus(); return; }
+    const del = ev.target.closest('[data-ddel]'); if (del) { ev.preventDefault(); if (!confirm('Remove this deduction? It will no longer be cut from the salary.')) return; try { await api.post('salary_deduct.delete', { id: +del.dataset.ddel }); loadDeducts(); loadOverview(); } catch (err) { showAlert(escH(err.message), 'error'); } }
+  });
+
   const now = new Date();
   document.getElementById('monthPick').value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
-  document.getElementById('monthPick').addEventListener('change', () => { loadOverview(); loadExtras(); });
+  document.getElementById('monthPick').addEventListener('change', () => { loadOverview(); loadExtras(); loadDeducts(); });
   loadRules();
   loadExtras();
+  loadDeducts();
   loadOverview();
 </script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>

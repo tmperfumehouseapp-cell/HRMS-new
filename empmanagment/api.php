@@ -13539,8 +13539,15 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
     $offItems = []; $offTotal = 0.0;
     try { require_once __DIR__ . '/salary_extra.php'; $offItems = sx_items($pdo, (int)$empId, (string)$month); $offTotal = round(array_sum(array_column($offItems, 'amount')), 2); } catch (Throwable $e) { $offItems = []; $offTotal = 0.0; }
     $netPay = round($netPay + $offTotal, 2);
+    // ➖ deductions (owner 2 Dec): PT for everybody, PF for those who have it, advances typed by hand. Cut last; the pay never goes below ₹0.
+    $dedItems = []; $dedTotal = 0.0;
+    try { require_once __DIR__ . '/salary_deduct.php'; $dedItems = sd_items($pdo, (int)$empId, (string)$month, (float)$earned); $dedTotal = round(array_sum(array_column($dedItems, 'amount')), 2); } catch (Throwable $e) { $dedItems = []; $dedTotal = 0.0; }
+    $beforeDed = $netPay; $netPay = max(0, round($netPay - $dedTotal, 2));
 
     return [
+        'deductions' => $dedItems,
+        'deduct_total' => $dedTotal,
+        'before_deductions' => $beforeDed,
         'extras' => $offItems,
         'extra_total' => $offTotal,
         'employee_id' => $empId,
@@ -26632,6 +26639,10 @@ switch ($action) {
         }
         json_response(['month' => $month, 'rows' => $rows, 'rules' => $rules]);
         break;
+    }
+
+    case 'salary_deduct.list': case 'salary_deduct.add': case 'salary_deduct.delete': case 'salary_deduct.pt_save': case 'salary_deduct.rule_save': {      // ➖ Salary → deductions: PT, PF, advance (Admin / HR)
+        require_once __DIR__ . '/salary_deduct.php'; sd_handle($pdo, $action); break;
     }
 
     case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': case 'salary_extra.punched': {      // ➕ Salary → extra pay by hand (Admin / HR)
