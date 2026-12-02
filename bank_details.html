@@ -20,6 +20,7 @@
 <div class="w" id="w"><p>Loading…</p></div>
 <script src="assets/js/config.js?v=1"></script>
 <script src="assets/js/api.js?v=14"></script>
+<script src="assets/js/bank_verify.js?v=1"></script>
 <script>
   const t = new URLSearchParams(location.search).get('t') || '', w = document.getElementById('w');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,8 +34,11 @@
       + '<label for="b">Bank name</label><input id="b">'
       + '<label for="u">UPI ID <small>(optional)</small></label><input id="u" autocomplete="off">'
       + '<button id="s">Save my bank details</button><div class="err" id="e"></div><div class="lock">🔒 Only the company\'s Admin sees these details.</div>';
+    const bv = window.bvSetup ? bvSetup({ a: 'a', a2: 'a2', ifsc: 'i', bank: 'b' }) : null;
     document.getElementById('s').onclick = async () => {
       const g = (i) => document.getElementById(i).value.trim(), e = document.getElementById('e'); e.textContent = '';
+      if (!g('h')) { e.textContent = 'Type the account holder name.'; return; }
+      const bad = bv ? bv.ok() : ''; if (bad) { e.textContent = bad; return; }
       const btn = document.getElementById('s'); btn.disabled = true;
       try { const r = await api.post('po.bank_save', { t, holder: g('h'), account: g('a'), account2: g('a2'), ifsc: g('i'), bank_name: g('b'), upi: g('u') }); w.innerHTML = '<div class="ok">✓ ' + esc(r.message) + '</div>'; }
       catch (x) { e.textContent = x.message; btn.disabled = false; }

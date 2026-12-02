@@ -197,6 +197,7 @@ function po_handle(PDO $pdo, string $action): void
     if ($action === 'po.bank_set') {      // the Admin types someone's bank details himself
         $pk = (string)($in['pkey'] ?? ''); if (!preg_match('/^[ex]:[0-9a-f]{1,16}$/', $pk)) json_response(['error' => 'Bad person.'], 422);
         $acc = preg_replace('/\s+/', '', (string)($in['account'] ?? '')); $ifsc = strtoupper(preg_replace('/\s+/', '', (string)($in['ifsc'] ?? ''))); $holder = trim(mb_substr((string)($in['holder'] ?? ''), 0, 160));
+        if (array_key_exists('account2', $in) && preg_replace('/\s+/', '', (string)$in['account2']) !== $acc) json_response(['error' => 'The two account numbers are not the same — check the digits.'], 422);      // typed twice: checked here too
         if ($holder === '' || !preg_match('/^\d{6,20}$/', $acc) || !preg_match('/^[A-Z]{4}0[A-Z0-9]{6}$/', $ifsc)) json_response(['error' => 'Check the name, the account number (digits) and the IFSC (like SBIN0001234).'], 422);
         $pdo->prepare("INSERT INTO po_bank (pkey, name, holder, account, ifsc, bank_name, upi, updated_at, by_name) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?) ON DUPLICATE KEY UPDATE holder = VALUES(holder), account = VALUES(account), ifsc = VALUES(ifsc), bank_name = VALUES(bank_name), updated_at = VALUES(updated_at), by_name = VALUES(by_name)")
             ->execute([$pk, trim(mb_substr((string)($in['name'] ?? ''), 0, 160)), $holder, $acc, $ifsc, trim(mb_substr((string)($in['bank_name'] ?? ''), 0, 120)), date('Y-m-d H:i:s'), $by]);
