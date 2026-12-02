@@ -40,13 +40,16 @@ jobs:
           echo "\n1) WhatsApp messages written since the restart (direction · sender type · message type · count · first · last):\n";
           $try("messages", function () use ($d, $LAST) { foreach ($d->query("SELECT dir, who, mtype, COUNT(*), MIN(ts), MAX(ts) FROM wa_messages WHERE id > $LAST GROUP BY dir, who, mtype ORDER BY 4 DESC LIMIT 25")->fetchAll() as $r) echo "  " . str_pad($r[0], 4) . str_pad((string)$r[1], 10) . str_pad((string)$r[2], 12) . str_pad($r[3], 6) . substr($r[4], 11) . " - " . substr($r[5], 11) . "\n";
             $f = $d->query("SELECT COUNT(*), SUM(status = 'failed') FROM wa_messages WHERE id > $LAST AND dir = 'out'")->fetch(); echo "  outgoing: " . $f[0] . " · of those failed: " . (int)$f[1] . "\n"; });
+          echo "\n1b) outgoing and failed, by sender type — since the restart, and the last 6000 messages BEFORE the stop for comparison:\n";
+          $try("failed", function () use ($d, $LAST) { foreach (["since restart" => "id > $LAST", "before stop " => "id > $LAST - 6000 AND id <= $LAST"] as $lab => $w) { echo "  " . $lab . ":"; foreach ($d->query("SELECT who, COUNT(*), SUM(status = 'failed') FROM wa_messages WHERE $w AND dir = 'out' GROUP BY who ORDER BY 2 DESC")->fetchAll() as $r) echo "  " . $r[0] . " " . $r[1] . "/" . (int)$r[2] . " failed (" . round(100 * (int)$r[2] / max(1, (int)$r[1])) . "%)"; echo "\n"; } });
+          $try("running campaigns", function () use ($d) { foreach ($d->query("SELECT id, status, created_at, started_at FROM wa_campaigns WHERE status IN ('running','scheduled')")->fetchAll() as $r) echo "  campaign " . $r[0] . " is " . $r[1] . " · made " . $r[2] . " · started " . ($r[3] ?: "-") . "\n"; });
           echo "\n2) messages whose own time lies INSIDE the stop (01:45:37 - 02:04:58) and that arrived afterwards (redelivered by WhatsApp):\n";
           $try("stop window", function () use ($d, $LAST, $STOP, $BACK) { foreach ($d->query("SELECT dir, who, COUNT(*), MIN(ts), MAX(ts) FROM wa_messages WHERE id > $LAST AND ts >= '$STOP' AND ts < '$BACK' GROUP BY dir, who")->fetchAll() as $r) echo "  " . str_pad($r[0], 4) . str_pad((string)$r[1], 10) . str_pad($r[2], 6) . substr($r[3], 11) . " - " . substr($r[4], 11) . "\n";
             $b = $d->query("SELECT COUNT(*) FROM wa_messages WHERE id > $LAST - 3000 AND dir = 'in' AND ts >= '2026-12-03 01:25:00' AND ts < '$STOP'")->fetchColumn(); echo "  for comparison, incoming in the 20 minutes BEFORE the stop: " . $b . "\n"; });
 
           echo "\n3) the bot and the AI:\n";
           $try("bot", function () use ($d, $LAST) { $r = $d->query("SELECT COUNT(*), MAX(ts) FROM wa_messages WHERE id > $LAST AND dir = 'out' AND who = 'bot'")->fetch(); echo "  bot replies since the restart: " . $r[0] . " · last " . ($r[1] ?: "-") . "\n"; });
-          $try("ai usage", function () use ($d) { echo "  AI calls today by hour (hour · purpose · calls):"; foreach ($d->query("SELECT hr, purpose, calls FROM ai_usage_hour WHERE use_date = '2026-12-03' ORDER BY hr, purpose")->fetchAll() as $r) echo "  " . $r[0] . "h " . $r[1] . " " . $r[2] . " ·"; echo "\n"; });
+          $try("ai usage", function () use ($d) { echo "  AI calls today by hour (hour · purpose · calls):"; foreach ($d->query("SELECT hr, purpose, calls FROM ai_usage_hour WHERE use_date = '2026-12-03' AND hr >= 2 ORDER BY hr, purpose")->fetchAll() as $r) echo "  " . $r[0] . "h " . $r[1] . " " . $r[2] . " ·"; echo "\n"; });
           $try("ai log", function () use ($d, $BACK) { $r = $d->query("SELECT COUNT(*), MAX(at) FROM ai_log WHERE at >= '$BACK'")->fetch(); echo "  AI log lines since the restart: " . $r[0] . " · last " . ($r[1] ?: "-") . "\n"; });
 
           echo "\n4) Guidebook and learning:\n";
@@ -81,6 +84,10 @@ jobs:
             echo "  since the restart:"; tail -n 60000 "$A" | awk 'f || $4 >= "[02/Dec/2026:20:34:58" { f = 1; c[$9]++ } END { for (k in c) printf "    code %s: %d\n", k, c[k] }' | sort
             echo "  since the restart, code 5xx by address (top 8):"; tail -n 60000 "$A" | awk '(f || $4 >= "[02/Dec/2026:20:34:58") { f = 1; if ($9 ~ /^5/) { u = $7; sub(/[?&].*/, "", u); gsub(/[0-9]{6,}/, "#", u); c[$6 " " u]++ } } END { for (k in c) printf "    %6d %s\n", c[k], k }' | sort -rn | head -8
           else echo "  access log not readable here"; fi
+          echo; echo "10a) PHP errors AFTER 20:47 UTC (after the last code upload):"
+          for L in /home/*/logs/php/error.log; do [ -r "$L" ] || continue; echo "  last change $(date -u -r "$L" '+%Y-%m-%d %H:%M UTC')"; tail -n 6000 "$L" | awk '($1 == "[02-Dec-2026" && $2 >= "20:47:00") || $1 == "[03-Dec-2026"' | sed -E 's/[0-9]{6,}/#/g' | cut -c1-210 | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | head -8; done
+          echo; echo "10b) the same kinds of error BEFORE the stop (today 15:00 - 20:15 UTC), for comparison:"
+          for L in /home/*/logs/php/error.log; do [ -r "$L" ] || continue; awk '$1 == "[02-Dec-2026" && $2 >= "15:00:00" && $2 < "20:15:45"' "$L" | grep -E "Illegal mix|wa_growth.php:2904|SQLSTATE" | sed -E 's/[0-9]{6,}/#/g' | cut -c1-170 | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | head -8; done
           echo; echo "10) PHP errors since the restart (shape only):"
           for L in /home/*/logs/php/error.log "${P}empmanagment/error_log" "${P}error_log"; do [ -r "$L" ] || continue; echo "  -- $(echo "$L" | sed 's#.*/logs/#logs/#; s#.*/htdocs/[^/]*/##') · last change $(date -u -r "$L" '+%Y-%m-%d %H:%M UTC')"; tail -n 4000 "$L" | grep -E "^\[0[23]-Dec-2026" | awk '{ t = $2; if (($1 == "[02-Dec-2026" && t >= "20:34:58") || $1 == "[03-Dec-2026") print }' | sed -E 's/[0-9]{6,}/#/g' | cut -c1-210 | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | head -8; done
           REMOTE
