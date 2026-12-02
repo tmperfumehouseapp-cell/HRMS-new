@@ -1,0 +1,55 @@
+# READ-ONLY on the HRMS server and its database. Tests, from the HRMS server, the connection to the NEW database server (189.31.42.95) with the same
+# user names and passwords the app already has in config.php: can it log in, is the data there, how long does a small query take compared with the local database.
+# The only write is one small test table that is created and dropped again on the NEW server (the trial copy, which the final copy replaces anyway).
+# Run it by hand: Actions -> "New database server: connection test" -> Run workflow.
+name: "New database server: connection test"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Test
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/newdb_test.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; }
+          require $f; $NEW = "189.31.42.95"; $OLD = defined("DB_HOST") ? DB_HOST : "127.0.0.1";
+          echo "config.php database host now: " . $OLD . "\n";
+          $open = function ($host, $db, $u, $p) { $t = microtime(true); $d = new PDO("mysql:host=" . $host . ";dbname=" . $db . ";charset=utf8mb4", $u, $p, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); return [$d, round((microtime(true) - $t) * 1000, 1)]; };
+          $bench = function ($d) { $t = microtime(true); for ($i = 0; $i < 300; $i++) $d->query("SELECT 1")->fetchColumn(); $a = (microtime(true) - $t) / 300 * 1000; $t = microtime(true); $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); for ($i = 0; $i < 300; $i++) { $q->execute(["wl_cfg"]); $q->fetchColumn(); } $b = (microtime(true) - $t) / 300 * 1000; return [round($a, 2), round($b, 2)]; };
+          foreach ([["OLD (local)", $OLD], ["NEW", $NEW]] as [$lab, $host]) {
+            echo "\n=== " . $lab . " ===\n";
+            try { [$d, $ms] = $open($host, DB_NAME, DB_USER, DB_PASS); } catch (Throwable $e) { echo "  main database: CANNOT CONNECT — " . substr($e->getMessage(), 0, 200) . "\n"; continue; }
+            $r = $d->query("SELECT @@hostname h, @@version v")->fetch(PDO::FETCH_ASSOC); echo "  main database: connected in " . $ms . " ms · server " . $r["h"] . " · version " . $r["v"] . "\n";
+            echo "  tables: " . $d->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn() . " · newest WhatsApp message: " . implode(" at ", $d->query("SELECT id, ts FROM wa_messages ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_NUM)) . "\n";
+            [$a, $b] = $bench($d); echo "  one tiny query: " . $a . " ms · one settings read: " . $b . " ms (average of 300)\n";
+            $t = microtime(true); $n = $d->query("SELECT COUNT(*) FROM wa_contacts WHERE status = 'open'")->fetchColumn(); echo "  count of open chats (" . $n . "): " . round((microtime(true) - $t) * 1000) . " ms\n";
+            if ($host === $NEW) { try { $d->exec("CREATE TABLE IF NOT EXISTS zz_move_test (id INT PRIMARY KEY, v VARCHAR(20))"); $d->exec("REPLACE INTO zz_move_test VALUES (1, 'ok')"); $v = $d->query("SELECT v FROM zz_move_test WHERE id = 1")->fetchColumn(); $d->exec("DROP TABLE zz_move_test"); echo "  write test (create, insert, read, drop): " . $v . "\n"; } catch (Throwable $e) { echo "  write test FAILED — " . substr($e->getMessage(), 0, 200) . "\n"; } }
+            // the MySales panel database, with the same user / password the app uses (config.php, or the fallback written in api.php)
+            $su = defined("SALES_DB_USER") ? SALES_DB_USER : "u897577217_sales"; $sp = defined("SALES_DB_PASS") ? SALES_DB_PASS : null;
+            if ($sp === null) { $src = (string)@file_get_contents($argv[1] . "empmanagment/api.php"); if (preg_match("/defined\\('SALES_DB_PASS'\\) \\? SALES_DB_PASS : '([^']*)'/", $src, $m)) $sp = $m[1]; }
+            if ($sp === null) { echo "  sales database: password not found (not tested)\n"; }
+            else { try { [$s, $ms2] = $open($host, "u897577217_sales", $su, $sp); echo "  sales database: connected in " . $ms2 . " ms · tables: " . $s->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()")->fetchColumn() . "\n"; } catch (Throwable $e) { echo "  sales database: CANNOT CONNECT — " . substr($e->getMessage(), 0, 200) . "\n"; } }
+          }
+          PHP
+          php /tmp/newdb_test.php "$P"; rm -f /tmp/newdb_test.php
+          REMOTE
