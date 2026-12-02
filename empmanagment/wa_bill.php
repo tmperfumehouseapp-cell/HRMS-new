@@ -153,7 +153,7 @@ function wab_meta_window(PDO $pdo, string $a, string $b): ?array
 }
 /**
  * 💸 Live page (owner, 1–2 Dec 2026): what WhatsApp cost in a sales-day window [$a, $b), EVERY module apart:
- *   A = campaigns · Chats = templates salespeople send (mostly Chats → Select chats bulk) · B = re-send utility · C · After-Order · 30-Day Lineup · Cold funnel · Follow-ups · Recover (other) · Order updates · Other.
+ *   A = campaigns · Chats = templates salespeople send (mostly Chats → Select chats bulk) · B = re-send utility · C · After-Order · 60-Day Follow-up · Cold funnel · Follow-ups · Recover (other) · Order updates · Other.
  *   paid = delivered / read and not marked free (Meta bills a template when it is DELIVERED) · wait = not delivered yet (paid only if delivered later) · fail = failed (not paid).
  *   The module of a message = the module log that holds its message id (B, C, After-Order, Lineup, Cold), else its sender (campaign → A, emp → Chats, …).
  *   Category = Meta's own (from the status webhook) when it is there, else the template's category; ₹ at Meta's own price of the window when Meta gives one, else the HRMS rates.
@@ -200,7 +200,7 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
         $q->closeCursor();
     } catch (Throwable $e) { error_log('wab_live_spend pass: ' . $e->getMessage()); }
     if ($buf !== null) { try { $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buf); } catch (Throwable $e) { } }
-    $names = ['A' => 'A · Campaign', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '30-Day Lineup', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
+    $names = ['A' => 'A · Campaign', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
     $out = []; $all = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0, 'rs' => 0.0];
     foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
     $all['rs'] = round($all['rs'], 2);
