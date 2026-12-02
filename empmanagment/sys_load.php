@@ -177,6 +177,36 @@ function sysload_block(array $blocks, int $start): array
 }
 
 /** The whole picture for the page. $mins = how far back the request lines are read (15–180). */
+/** The average between the newest snapshot and the one about $m minutes before it (the same sum sysload_view does for this server). */
+function sysload_avg_of(array $snaps, int $m): ?array
+{
+    $n = count($snaps); if ($n < 2) return null; $b = $snaps[$n - 1]; $a = null;
+    for ($i = $n - 2; $i >= 0; $i--) { if ($b['t'] - $snaps[$i]['t'] >= $m * 60 - 20) { $a = $snaps[$i]; break; } }
+    if ($a === null) { $a = $snaps[0]; if ($b['t'] - $a['t'] < 45) return null; }
+    $da = $b['all'] - $a['all']; if ($da <= 0) return null; $ds = (float)$b['steal'] - (float)$a['steal'];
+    return ['pct' => round(100 * (1 - (($b['idle'] - $a['idle']) + $ds) / $da), 1), 'steal' => round(100 * $ds / $da, 1), 'db' => ($a['db'] !== null && $b['db'] !== null && $b['db'] >= $a['db']) ? round(100 * ($b['db'] - $a['db']) / $da, 1) : null, 'mins' => (int)round(($b['t'] - $a['t']) / 60)];
+}
+
+/** THE DATABASE SERVER. Since 3 Dec 2026 the database runs on a second machine, so the figures above are only the HRMS machine's.
+ *  A small job on the database machine writes its own CPU counters into the table sys_db_load once a minute (the same counters, read the same way);
+ *  this turns them into the same averages and 5-minute lines. ['on' => false] while that table is missing or empty: the page then says so. One short read. */
+function sysload_db2(PDO $pdo, int $mins): array
+{
+    try {
+        $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(2000) */ t, c_all, c_idle, c_steal, c_db, ld, mem_total, mem_avail, cores, thr, qn FROM sys_db_load WHERE m >= ? ORDER BY m");
+        $q->execute([intdiv(time(), 60) - max(15, $mins) - 12]); $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) { return ['on' => false]; }
+    if (!$rows) return ['on' => false];
+    $snaps = []; foreach ($rows as $r) $snaps[] = ['t' => (int)$r['t'], 'all' => (float)$r['c_all'], 'idle' => (float)$r['c_idle'], 'steal' => (float)$r['c_steal'], 'db' => $r['c_db'] === null ? null : (float)$r['c_db']];
+    $L = $rows[count($rows) - 1]; $n = count($rows); $qpm = null; $thr = [];
+    for ($i = $n - 1; $i >= 0 && (int)$L['t'] - (int)$rows[$i]['t'] <= 330; $i--) { $thr[] = (int)$rows[$i]['thr']; if ($i < $n - 1 && (int)$L['t'] > (int)$rows[$i]['t'] && (float)$L['qn'] >= (float)$rows[$i]['qn']) $qpm = (int)round(((float)$L['qn'] - (float)$rows[$i]['qn']) / (((int)$L['t'] - (int)$rows[$i]['t']) / 60)); }
+    $ld = array_map('floatval', array_slice(preg_split('/\s+/', trim((string)$L['ld'])), 0, 3));
+    return ['on' => true, 'age_s' => max(0, time() - (int)$L['t']), 'at' => date('H:i:s', (int)$L['t']), 'cores' => max(1, (int)$L['cores']), 'load' => count($ld) === 3 ? array_map(fn($v) => round($v, 2), $ld) : null,
+        'mem' => (int)$L['mem_total'] > 0 ? ['total_mb' => (int)round((int)$L['mem_total'] / 1024), 'free_mb' => (int)round((int)$L['mem_avail'] / 1024)] : null,
+        'avg' => ['m1' => sysload_avg_of($snaps, 1), 'm5' => sysload_avg_of($snaps, 5), 'm15' => sysload_avg_of($snaps, 15), 'win' => sysload_avg_of($snaps, $mins)],
+        'blocks' => sysload_blocks($snaps, $mins), 'thr_now' => (int)$L['thr'], 'thr_avg' => $thr ? round(array_sum($thr) / count($thr), 1) : null, 'qpm' => $qpm];
+}
+
 function sysload_view(PDO $pdo, int $mins): array
 {
     $cores = sysload_cores(); $now = time(); $from = intdiv($now, 60) - $mins;
@@ -197,6 +227,7 @@ function sysload_view(PDO $pdo, int $mins): array
     };
     $out['avg'] = ['m1' => $avg(1), 'm5' => $avg(5), 'm15' => $avg(15), 'win' => $avg($mins)];
     $out['blocks'] = sysload_blocks($snaps, $mins);
+    $out['db2'] = sysload_db2($pdo, $mins);      // the database machine's own figures (see sysload_db2)
 
     // the busiest programs right now (needs shell access; many hosts switch it off — then this part is simply left out)
     $procs = []; $groups = [];
@@ -316,8 +347,11 @@ function sysload_view(PDO $pdo, int $mins): array
     foreach ($out['engine'] as $e) foreach (array_slice($e['steps'], 0, 4) as $st) if ($st['secs'] >= 5) $full .= "\n" . 'WhatsApp engine part "' . $st['step'] . '" took ' . $st['secs'] . ' s on its last run (the engine runs every minute)';
     foreach (array_slice($rows, 0, 12) as $r) $full .= "\n" . 'Function ' . $r['action'] . ': ' . $r['time_share'] . '% of request time, ' . number_format($r['calls']) . ' calls (' . $r['per_min'] . '/min), ' . $r['avg_ms'] . ' ms each, PHP ' . $r['cpu_s'] . ' s, waiting ' . $r['wait_s'] . ' s';
     $full .= "\n" . 'Work through them from the most expensive, one at a time.' . $rule;
+    $D5 = !empty($out['db2']['on']) ? ($out['db2']['avg']['m5'] ?? $out['db2']['avg']['m1'] ?? null) : null;
+    if ($D5) $full .= "\n" . 'Note: the database runs on a SECOND server (' . $out['db2']['cores'] . ' cores). Its CPU is ' . $D5['pct'] . '% on average over the last ' . max(1, (int)$D5['mins']) . ' min' . ($D5['db'] !== null ? ', of which MySQL itself is ' . $D5['db'] . '%' : '') . ($out['db2']['load'] ? ', load ' . $out['db2']['load'][0] : '') . '. The CPU figures above are the HRMS (PHP) server only.';
+    if ($D5 && (float)$D5['pct'] >= 50) array_unshift($adv, ['lvl' => (float)$D5['pct'] >= 60 ? 'bad' : 'warn', 't' => 'The DATABASE server is at ' . $D5['pct'] . '% CPU (average of the last ' . max(1, (int)$D5['mins']) . ' minutes).', 'd' => 'The hosting slows a server down when it stays above about 60% for long. The list "The database · this period" below shows which queries cost the most.']);
     $out['full_prompt'] = $full;
-    $out['prompt_on'] = ($busy !== null && $busy >= 40) || ($AW && (float)$AW['pct'] >= 40) || (!empty($out['load'][0]) && (float)$out['load'][0] >= 0.75 * $cores);      // the ONE prompt button is shown only while the load is high (CPU 40% or more now or on average, or the load number near the number of cores); a quiet server needs no prompt
+    $out['prompt_on'] = ($busy !== null && $busy >= 40) || ($AW && (float)$AW['pct'] >= 40) || (!empty($out['load'][0]) && (float)$out['load'][0] >= 0.75 * $cores) || ($D5 && (float)$D5['pct'] >= 40);      // the ONE prompt button is shown only while the load is high (CPU 40% or more now or on average, or the load number near the number of cores); a quiet server needs no prompt
     $out['advice'] = $adv;
     return $out;
 }
