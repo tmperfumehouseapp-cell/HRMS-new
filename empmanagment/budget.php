@@ -229,7 +229,7 @@ if ($__bg === 'budget.store_diag') {
     try { if (is_file(__DIR__ . '/budget_cm.php')) require_once __DIR__ . '/budget_cm.php'; } catch (Throwable $e) { error_log('budget.store_diag boss: ' . $e->getMessage()); }
     if (!function_exists('cm_chart') || !function_exists('budget_store_calc')) json_response(['error' => 'The commission engine is not available on this server.'], 500);
     try { $r = budget_store_calc($pdo, $from, $to); } catch (Throwable $e) { json_response(['ok' => true, 'lines' => ['The store bills could not be read: ' . $e->getMessage()], 'people' => (object)[], 'days' => (object)[], 'total' => 0]); }
-    json_response(budget_store_diag_lines($r, cm_chart($pdo), function_exists('cm_offers') ? cm_offers($pdo) : [], (int)setting_get($pdo, 'store_head', 0), $from, $to));
+    json_response(budget_store_diag_lines($r, cm_chart($pdo), function_exists('st_offers_all') ? st_offers_all($pdo) : (function_exists('cm_offers') ? cm_offers($pdo) : []), (int)setting_get($pdo, 'store_head', 0), $from, $to));
 }
 if ($__bg === 'budget.store_head') {
     // The store head: the whole one-team store commission goes to him; the fixed salaries of the others in the team are taken out of it (Total Budgeting). 0 = nobody (everybody is paid his own commission).
