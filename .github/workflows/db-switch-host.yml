@@ -1,0 +1,75 @@
+# The database move (owner's request, 2-3 Dec): points the HRMS at the NEW database server, or back at the old one.
+#   check    = changes NOTHING: shows, for the three files that hold the database address, whether they are found / writable and which address they have now,
+#              and lists any other PHP file on the site that still names a local database address.
+#   to_new   = in those three files the database address 127.0.0.1 / localhost becomes 189.31.42.95 (the new database server). Run ONLY while the HRMS is stopped
+#              and after the owner wrote the agreed words. A copy of each file is kept outside the web folder first.
+#   back_old = the reverse (189.31.42.95 becomes 127.0.0.1).
+# Passwords and file contents are never printed. The files are written in place by the site's own user, so owner and permissions stay as they are.
+name: "Database move: switch the database address (by hand)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "check, to_new or back_old"
+        required: true
+        type: choice
+        options: [check, to_new, back_old]
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          case "$WHAT" in check|to_new|back_old) ;; *) echo "bad input"; exit 1;; esac
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
+          P="$1"; W="$2"
+          cat > /tmp/dbswitch.php <<'PHP'
+          <?php
+          $root = rtrim($argv[1], "/") . "/"; $what = in_array($argv[2], ["to_new", "back_old"], true) ? $argv[2] : "check"; $NEW = "189.31.42.95"; $LOCAL = ["127.0.0.1", "localhost"];
+          $files = ["empmanagment/config.php", "analytics/config.php", "reward/api.php"];
+          $res = ["/(define\\(\\s*['\"]DB_HOST['\"]\\s*,\\s*['\"])([^'\"]*)()/", "/(mysql:host=)([A-Za-z0-9_.\\-]+)()/"];
+          $bak = dirname(rtrim($root, "/"), 2) . "/hrms_move_bak"; $fpm = trim((string)@shell_exec("pgrep -c -f 'php-fpm: pool' 2>/dev/null"));
+          echo "what: " . $what . " · site folder found: " . (is_dir($root . "empmanagment") ? "yes" : "NO") . " · php-fpm workers running: " . ($fpm === "" ? "?" : $fpm) . "\n";
+          foreach ($files as $rel) {
+            $f = $root . $rel; if (!is_file($f)) { echo $rel . ": NOT FOUND\n"; continue; }
+            $s = (string)file_get_contents($f); $hosts = []; foreach ($res as $re) { if (preg_match_all($re, $s, $m)) foreach ($m[2] as $h) $hosts[] = $h; }
+            echo $rel . ": writable " . (is_writable($f) ? "yes" : "NO") . " · database address now: " . ($hosts ? implode(", ", $hosts) : "(not found in this file)") . "\n";
+            if ($what === "check") continue;
+            $from = $what === "to_new" ? $LOCAL : [$NEW]; $to = $what === "to_new" ? $NEW : "127.0.0.1"; $n = 0; $s2 = $s;
+            foreach ($res as $re) $s2 = preg_replace_callback($re, function ($x) use ($from, $to, &$n) { if (in_array($x[2], $from, true)) { $n++; return $x[1] . $to; } return $x[0]; }, $s2);
+            if ($n === 0) { echo "  nothing to change here\n"; continue; }
+            if (!is_dir($bak)) @mkdir($bak, 0700, true); $bf = $bak . "/" . str_replace("/", "__", $rel) . "." . date("Ymd-His"); $bok = is_dir($bak) && @copy($f, $bf); if ($bok) @chmod($bf, 0600);
+            if (file_put_contents($f, $s2) === false) { echo "  COULD NOT WRITE — nothing changed in this file\n"; continue; }
+            $lint = (string)@shell_exec("php -l " . escapeshellarg($f) . " 2>&1");
+            if (strpos($lint, "No syntax errors") === false) { file_put_contents($f, $s); echo "  syntax check failed — put back as it was\n"; continue; }
+            if (function_exists("opcache_invalidate")) @opcache_invalidate($f, true);
+            echo "  CHANGED " . $n . " place(s): database address is now " . $to . " · copy of the old file kept: " . ($bok ? "yes (outside the web folder)" : "NO") . "\n";
+          }
+          // any other PHP file that still names a local database address (names only)
+          $out = (string)@shell_exec("grep -rlE \"mysql:host=(127\\.0\\.0\\.1|localhost)|DB_HOST['\\\"] *, *['\\\"](127\\.0\\.0\\.1|localhost)\" --include=*.php " . escapeshellarg(rtrim($root, "/")) . " 2>/dev/null | head -30");
+          $left = array_values(array_filter(array_map(fn($l) => str_replace($root, "", trim($l)), explode("\n", $out)))); echo "PHP files that name a LOCAL database address now: " . ($left ? implode(" · ", $left) : "none") . "\n";
+          // can the app's own settings reach a database, and which server answers?
+          try { require $root . "empmanagment/config.php"; $h = defined("DB_HOST") ? DB_HOST : "127.0.0.1"; $d = new PDO("mysql:host=" . $h . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $r = $d->query("SELECT @@hostname h, (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()) t")->fetch(PDO::FETCH_ASSOC); $m = $d->query("SELECT id, ts FROM wa_messages ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_NUM);
+            echo "login test with the app's settings: address " . $h . " -> server " . $r["h"] . " · tables " . $r["t"] . " · newest message " . $m[0] . " at " . $m[1] . "\n";
+          } catch (Throwable $e) { echo "login test with the app's settings: FAILED — " . substr($e->getMessage(), 0, 160) . "\n"; }
+          PHP
+          php /tmp/dbswitch.php "$P" "$W"; rm -f /tmp/dbswitch.php
+          REMOTE
