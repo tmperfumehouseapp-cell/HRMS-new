@@ -239,6 +239,20 @@ function wab_live_extra(PDO $pdo, string $day, string $today, string $sa, string
 }
 }
 
+/** 💸 Keeps the Live page's cost count warm (owner 2 Dec 2026): called by the template/offer round every ~75 s; when the 5-minute copy has run out it is counted here, in the background, so the page never has to wait for it. */
+if (!function_exists('wab_warm')) {
+function wab_warm(PDO $pdo): void
+{
+    try { if ((string)setting_get($pdo, 'wab_warm', '1') === '0' || !function_exists('hrms_memo') || !function_exists('wab_live_spend')) return;
+        $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
+        if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+        [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $today) : [$today . ' 10:00:00', date('Y-m-d', strtotime($today . ' +1 day')) . ' 10:00:00'];
+        $r = hrms_memo('wab_live4_' . $today, 300, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); });
+        if (is_array($r) && function_exists('wab_live_extra')) hrms_memo('wab_extra_' . $today, 120, function () use ($pdo, $today, $sa, $sb, $r) { return wab_live_extra($pdo, $today, $today, $sa, $sb, (array)$r); });
+    } catch (Throwable $e) { error_log('wab_warm: ' . $e->getMessage()); }
+}
+}
+
 $__wab = (string)($action ?? ($_GET['action'] ?? ''));
 if ($__wab === 'wa.bill') {
     $auth = require_auth();
@@ -257,6 +271,7 @@ if ($__wab === 'wa.bill') {
 }
 // 💸 Live page (owner, 2 Dec 2026): the spend of a sales day, every module apart — asked by the page on its own (it takes up to half a minute to count), kept 5 minutes for everybody
 if ($__wab === 'wa.live_spend') {
+    ignore_user_abort(true); @set_time_limit(120);   /* owner 2 Dec 2026: the cost vanished again from the Campaign tile - the count takes 11-13 s (more under load) and the page gave up before it ended, so the answer was never kept and every try started again. The count now finishes and is kept for 5 minutes even if the page has gone; the next ask is instant. */
     $auth = require_auth();
     $ok = function_exists('ct_admin_ok') ? ct_admin_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true);
     if (!$ok) json_response(['error' => 'Not allowed.'], 403);
