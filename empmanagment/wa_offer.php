@@ -86,7 +86,7 @@ if (!function_exists('wof_run')) {
     function wof_send(PDO $pdo, array $c, string $body, string $kind = 'offer'): array
     {
         if ((string)setting_get($pdo, 'wo_buttons', '1') !== '0' && function_exists('wa_send_buttons')) {
-            $btn = $kind === 'follow' ? ['Haan, order karo', 'Baad mein'] : ['Haan, order karo', 'Dusra size dikhao'];
+            $btn = ['I want to order', 'Show perfume list'];   // owner 2 Dec 2026: only these two under every offer and its reminder (no 'Dusra size dikhao', no 'Baad mein'); 20 characters at most per button
             $__img = 0; try { if ((string)setting_get($pdo, 'wo_photo', '1') !== '0' && $kind !== 'follow') $__img = wof_photo($pdo, $body); } catch (Throwable $e) { }
             try { $r = wa_send_buttons($pdo, $c, $body, $btn, 'offer', 0, $__img); if (!empty($r[0])) return $r; } catch (Throwable $e) { }
         }

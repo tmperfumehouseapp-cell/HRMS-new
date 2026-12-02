@@ -24,7 +24,7 @@ if (!function_exists('wclr_day')) {
     {
         $t = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $t)));
         if (preg_match('/^(order now|haan,? order karo|yes,? order|book my combo|i want to order|order karna (hai|he)|order|haan|yes)$/u', $t)) return 'order';
-        if (preg_match('/^(send details|dusra size dikhao|send the list|yes,? share it|show more combos|20 ?ml|50 ?ml|100 ?ml|list|price)$/u', $t)) return 'details';
+        if (preg_match('/^(send details|dusra size dikhao|show perfume list|show me your perfume list|perfume list|send the list|yes,? share it|show more combos|20 ?ml|50 ?ml|100 ?ml|list|price)$/u', $t)) return 'details';
         if (preg_match('/\bstop\b|unsubscribe|not now|no thanks|nahi chahiye|mat bhejo|band karo/u', $t)) return 'stop';
         return 'other';
     }
