@@ -14,6 +14,9 @@ if (!function_exists('wa_aft_days')) {
     function wa_aft_step(int $k): array
     {
         static $off = ['combo', 'reorder', 'valued', 'gift', 'best', 'newsim', 'also']; static $con = [['trust', 'long'], ['testimonial', 'loved'], ['new', 'newsim'], ['size', 'small'], ['season', 'valued']];
+        /* owner 2 Dec 2026: "week 1, week 2, week 3 - make them aggressive, selling messages that bring orders": days 7 / 14 / 21 are now OFFERS (the reorder / combo / value messages with a price, one chart step lower each time) instead of soft check-ins; day 28 stays the care message. Off: wa_aft_aggr = 0 (the old care steps). */
+        static $__aggr = null; if ($__aggr === null) { $__aggr = true; try { global $pdo; if ($pdo instanceof PDO && (string)setting_get($pdo, 'wa_aft_aggr', '1') === '0') $__aggr = false; } catch (Throwable $e) { } }
+        if ($__aggr && $k <= 3) return [[7, 'reorder', 'dyn:offer'], [14, 'combo', 'dyn:offer'], [21, 'valued', 'dyn:offer']][$k - 1];
         if ($k <= 4) return [[7, 'enjoy', 'care1'], [14, 'doubt', 'care2'], [21, 'checkin', 'care3'], [28, 'enjoy', 'care4']][max(0, $k - 1)];
         $day = 28 + (int)round(($k - 4) * 329 / 196); $i = $k - 5;   // owner 21 Nov: of every 200 messages 100 are OFFERS (the chart's prices), the other 100 are trust / customers' ratings / new arrivals / small sizes / the season
         if ($i % 2 === 0) return [$day, $off[intdiv($i, 2) % count($off)], 'dyn:offer'];
@@ -122,6 +125,13 @@ if (!function_exists('wa_aft_days')) {
         $phrase = ['sirf', 'bas', 'special value:', 'is hafte ka option:']; $szs = []; foreach ($combos as $cc) $szs[$cc[1]] = 1; $psz = (int)wa_aft_pick($pdo, 'sz', array_keys($szs), $step * 37 + $h); $sub = array_values(array_filter($combos, function ($cc) use ($psz) { return $cc[1] === $psz; })); if (!$sub) $sub = $combos; $c = $sub[($step * 5 + $h) % count($sub)];
         if (!empty($b['ml']) && ($step + $h) % 3 !== 0) { $up = null; foreach ($combos as $cc) { $tm = $cc[0] * $cc[1]; if ($tm > (int)$b['ml'] && $tm <= (int)$b['ml'] * 2 && ($up === null || $tm < $up[0] * $up[1] || ($tm === $up[0] * $up[1] && ($step + $h) % 2 === 0))) $up = $cc; } if ($up) $c = $up; }   // 🧭 two of three offers: the NEXT size above what he bought last (his own order's ml)
         if (!empty($b['aov']) && (int)$b['aov'] >= 2700 && ($step + $h) % 4 === 1) { $big = null; foreach ($combos as $cc) if ($cc[2] >= (int)$b['aov'] && ($big === null || $cc[2] < $big[2])) $big = $cc; if ($big) $c = $big; }   // a big-ticket customer sees a combo at least as big as his usual order $GLOBALS['wa_aft_last'] = ['kind' => 'offer', 'sz' => (int)$c[1]];
+        /* owner 2 Dec 2026: the price of an After-Order offer follows the customer's own ladder: the first offer is the 6% column, every later one goes one chart step (0.5%) lower than the deepest price already in his chat or the offers already sent to him here; never below the 2.8% floor. Off: wo_half_steps = 0. */
+        try { if ((string)setting_get($pdo, 'wo_half_steps', '1') !== '0') { if (!function_exists('wof_chart') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php';
+            $ch2 = function_exists('wof_chart') ? wof_chart($pdo) : null; $tm2 = $c[0] * $c[1];
+            if ($ch2 && isset($ch2['rows'][$tm2]) && count($ch2['rows'][$tm2]) === count($ch2['cols'])) { $c2 = $ch2['cols']; $i6 = 0; $bd6 = 1e9; foreach ($c2 as $ii => $cv) { $dd = abs($cv - 6.0); if ($dd < $bd6) { $bd6 = $dd; $i6 = $ii; } }
+                $kq = $pdo->prepare("SELECT COUNT(*) FROM wa_aft_plan WHERE phone = ? AND status = 'sent' AND kind = 'offer'"); $kq->execute([$phone]); $k2 = (int)$kq->fetchColumn(); $ix2 = $i6 + $k2;
+                $lv2 = function_exists('wof_level') ? wof_level($pdo, $phone, $ch2) : null; if ($lv2 !== null) foreach ($c2 as $ii => $cv) if (abs($cv - $lv2) < 0.01) $ix2 = max($ix2, $ii + 1);
+                $ix2 = min(count($c2) - 1, $ix2); $pp2 = (int)($ch2['rows'][$tm2][$ix2] ?? 0); if ($pp2 > 0) $c[2] = $pp2; } } } catch (Throwable $e) { }
         $GLOBALS['wa_aft_last'] = ['kind' => 'offer', 'sz' => (int)$c[1]];
         if (!empty($b['reorder']) && (int)($b['since'] ?? 0) > 0) return 'Pichle order ko ' . (int)$b['since'] . ' din ho gaye - perfume khatam hone wala hoga ? ' . $c[0] . ' x ' . $c[1] . ' ml sirf Rs ' . $c[2] . ' 🔥 Wahi khushbu bhejein ya is baar kuch naya ?';   // 🧭 his own reorder cycle
         $ask = ['Kaunsi khushbu chahiye ?', 'Apne liye chahiye ya gift ke liye ?', 'Wahi khushbu ya is baar kuch naya ?', 'Order bana dein ?'];
