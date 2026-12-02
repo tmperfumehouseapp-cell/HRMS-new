@@ -134,15 +134,16 @@ function dw_day_flow(PDO $pdo, string $from, string $to): ?array
         $q = $pdo->prepare("SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN q.emp_id > 0 THEN 0 ELSE 1 END), 0) w FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id
             WHERE q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community')");
         $q->execute([$from, $to]); $r = $q->fetch(PDO::FETCH_ASSOC); $o['fresh'] = (int)($r['n'] ?? 0); $o['fresh_wait'] = (int)($r['w'] ?? 0);
-        $q = $pdo->prepare("SELECT CASE WHEN q.emp_id <= 0 THEN 'wait'
-                WHEN r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0) THEN 'real'
-                WHEN r.cls = 'buy' THEN 'self' ELSE r.cls END k, COUNT(*) n
+        /* owner 2 Dec 2026: "everything that is not a useless reply must count" - a reply nobody holds yet was put in 'waiting' whatever it said (278 of 600). Now the same rule as the given ones: a useless reply (feedback, not now, only ok, order status) is left out even when nobody holds it, every other reply counts as a query, and 'wait' only says how many of the counted ones are still waiting for a person. */
+        $q = $pdo->prepare("SELECT CASE WHEN r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0) THEN 'real'
+                WHEN r.cls = 'buy' THEN 'self' ELSE r.cls END k, COUNT(*) n,
+                COALESCE(SUM(CASE WHEN q.emp_id <= 0 AND (r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0)) THEN 1 ELSE 0 END), 0) w
             FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') LEFT JOIN wq_real r ON r.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id
             WHERE q.opened_at >= ? AND q.opened_at < ? GROUP BY k");
         $q->execute([$from, $to]);
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $k = (string)$r['k']; $n = (int)$r['n']; $o['replies'] += $n;
-            if ($k === 'real') $o['counted'] += $n; elseif ($k === 'wait') $o['wait'] += $n;
+            if ($k === 'real') { $o['counted'] += $n; $o['wait'] += (int)($r['w'] ?? 0); }
             else { $o['out'] += $n; $o['why'][isset($o['why'][$k]) && $k !== 'auto' ? $k : 'ack'] += $n; }      // a reply with no words at all sits with "only ok / hi"
         }
     } catch (Throwable $e) { error_log('dw_day_flow: ' . $e->getMessage()); return null; }
