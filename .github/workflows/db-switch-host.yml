@@ -40,7 +40,7 @@ jobs:
           case "$WHAT" in check|to_new|back_old) ;; *) echo "bad input"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
           P="$1"; W="$2"
-          cat > /tmp/dbswitch.php <<'PHP'
+          cat > /tmp/hrms_dbswitch.php <<'PHP'
           <?php
           $root = rtrim($argv[1], "/") . "/"; $what = in_array($argv[2], ["to_new", "back_old"], true) ? $argv[2] : "check"; $NEW = "189.31.42.95"; $LOCAL = ["127.0.0.1", "localhost"];
           $files = ["empmanagment/config.php", "analytics/config.php", "reward/api.php", "reward/app/config.php"];
@@ -64,6 +64,25 @@ jobs:
             if (function_exists("opcache_invalidate")) @opcache_invalidate($f, true);
             echo "  CHANGED " . $n . " place(s): database address is now " . $to . " · copy of the old file kept: " . ($bok ? "yes (outside the web folder)" : "NO") . "\n";
           }
+          // does each file's own database login work on the OLD and on the NEW server? (names and passwords are never printed)
+          $main = null;
+          foreach ($files as $rel) {
+            $f = $root . $rel; if (!is_file($f)) continue; $s = (string)file_get_contents($f);
+            $def = function (array $names) use ($s) { foreach ($names as $n) if (preg_match("/define\\(\\s*['\"]" . $n . "['\"]\\s*,\\s*(['\"])(.*?)\\1\\s*\\)/i", $s, $m)) return $m[2]; return null; };
+            $u = $def(["DB_USER", "DB_USERNAME"]); $pw = $def(["DB_PASS", "DB_PASSWORD", "DB_PWD"]); $nm = $def(["DB_NAME", "DB_DATABASE"]);
+            if ($u === null && preg_match("/(?:\\$\\w*user\\w*|['\"]user(?:name)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $u = $m[2];
+            if ($pw === null && preg_match("/(?:\\$\\w*pass\\w*|['\"]pass(?:word)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $pw = $m[2];
+            if ($nm === null && preg_match("/dbname=([A-Za-z0-9_]+)/", $s, $m)) $nm = $m[1];
+            if ($nm === null && preg_match("/(?:\\$\\w*(?:dbname|database|db_name)\\w*|['\"](?:dbname|database)['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $nm = $m[2];
+            if ($main === null) $main = [$u, $pw];
+            echo "login of " . $rel . ": user found " . ($u !== null ? "yes" : "NO") . " · password found " . ($pw !== null ? "yes" : "NO") . " · database " . ($nm !== null ? $nm : "?") . " · same login as the main file: " . ([$u, $pw] === $main ? "yes" : "no (user " . ($u === $main[0] ? "same" : "different") . ")");
+            if ($u !== null && $pw !== null) foreach (["OLD" => "127.0.0.1", "NEW" => $NEW] as $lab => $h) {
+              try { $x = new PDO("mysql:host=" . $h . ($nm !== null ? ";dbname=" . $nm : "") . ";charset=utf8mb4", $u, $pw, [PDO::ATTR_TIMEOUT => 6, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); echo " · " . $lab . " ok (" . $x->query("SELECT @@hostname")->fetchColumn() . ")"; $x = null; }
+              catch (Throwable $e) { echo " · " . $lab . " FAILED (code " . $e->getCode() . ")"; }
+            }
+            echo "\n";
+            if ($u === null || $pw === null) { $k = 0; foreach (explode("\n", $s) as $ln) { if ($k >= 10) break; if (!preg_match("/DB_|mysql:|PDO|user|pass|host/i", $ln)) continue; $k++; echo "    shape: " . substr(preg_replace("/((?:,|=>|=)\\s*)(['\"])(?:(?!\\2).)*\\2/", "\$1'..'", trim($ln)), 0, 150) . "\n"; } }
+          }
           // any other PHP file that still names a local database address (names only)
           $out = (string)@shell_exec("grep -rlE \"mysql:host=(127\\.0\\.0\\.1|localhost)|DB_HOST['\\\"] *, *['\\\"](127\\.0\\.0\\.1|localhost)\" --include=*.php " . escapeshellarg(rtrim($root, "/")) . " 2>/dev/null | head -30");
           $left = array_values(array_filter(array_map(fn($l) => str_replace($root, "", trim($l)), explode("\n", $out)))); echo "PHP files that name a LOCAL database address now: " . ($left ? implode(" · ", $left) : "none") . "\n";
@@ -73,5 +92,5 @@ jobs:
             echo "login test with the app's settings: address " . $h . " -> server " . $r["h"] . " · tables " . $r["t"] . " · newest message " . $m[0] . " at " . $m[1] . "\n";
           } catch (Throwable $e) { echo "login test with the app's settings: FAILED — " . substr($e->getMessage(), 0, 160) . "\n"; }
           PHP
-          php /tmp/dbswitch.php "$P" "$W"; rm -f /tmp/dbswitch.php
+          chmod 644 /tmp/hrms_dbswitch.php; php /tmp/hrms_dbswitch.php "$P" "$W"
           REMOTE
