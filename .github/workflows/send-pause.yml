@@ -3,6 +3,7 @@
 #            and every campaign that is RUNNING is set to 'paused' exactly as the Pause button does. Nothing is deleted or dropped: planned rows and queued people stay.
 #   resume = the Lineup goes back to the mode it had, and ONLY the campaigns this workflow paused (and that are still paused) run again.
 #   campaigns = ONLY the campaigns this workflow paused run again; the Lineup stays off.
+#   lineup = ONLY the Lineup goes back to the mode it had; the campaigns this workflow paused stay paused (a later "campaigns" or "resume" puts them back).
 #   (pause also holds the campaigns that are SCHEDULED; resume / campaigns put them back to 'scheduled'.)
 #   followups_off = the three follow-up senders are switched off with their own switches: recovery of failed campaign messages (wa_rec_on), utility follow-up Module B (wa_ru_on), Module C (wa_rc_on).
 #   followups_on  = those three go back to the value they had.
@@ -16,7 +17,7 @@ on:
         description: "pause or resume"
         required: true
         type: choice
-        options: [pause, resume, campaigns, followups_off, followups_on]
+        options: [pause, resume, campaigns, lineup, followups_off, followups_on]
 
 jobs:
   run:
@@ -39,12 +40,12 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
           WHAT: ${{ inputs.what }}
         run: |
-          case "$WHAT" in pause|resume|campaigns|followups_off|followups_on) ;; *) echo "bad input"; exit 1;; esac
+          case "$WHAT" in pause|resume|campaigns|lineup|followups_off|followups_on) ;; *) echo "bad input"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
           P="$1"; W="$2"
           cat > /tmp/sendpause.php <<'PHP'
           <?php
-          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["resume", "campaigns", "followups_off", "followups_on"], true) ? $argv[2] : "pause";
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["resume", "campaigns", "lineup", "followups_off", "followups_on"], true) ? $argv[2] : "pause";
           try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
           $d->exec("SET SESSION innodb_lock_wait_timeout = 20");
           $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
@@ -82,6 +83,12 @@ jobs:
               $n = 0; if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'paused', note = 'Paused by you' WHERE status = 'running' AND id IN (" . implode(",", $ids) . ")");
               echo "PAUSED: lineup mode " . $mode . " -> off · campaigns paused: " . $n . " (ids " . implode(",", $ids) . ")\n";
             }
+          } elseif ($what === "lineup") {
+            // only the Lineup goes back to the mode it had; the remembered campaigns stay paused and stay remembered
+            if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
+            elseif ($mode !== "off") { echo "the Lineup is not off (mode " . $mode . ") — nothing done\n"; }
+            elseif ((string)($st["mode"] ?? "") === "off") { echo "the Lineup was already off before this workflow paused it — nothing done\n"; }
+            else { $back = in_array((string)($st["mode"] ?? ""), ["manual", "auto"], true) ? (string)$st["mode"] : "auto"; $cfg["mode"] = $back; $put("wl_cfg", json_encode($cfg, JSON_UNESCAPED_UNICODE)); $st["lineup_back_at"] = date("Y-m-d H:i:s"); $put("wa_load_pause", json_encode($st)); echo "LINEUP BACK: mode off -> " . $back . " · campaigns stay paused (remembered: " . count((array)($st["ids"] ?? [])) . ")\n"; }
           } elseif ($what === "campaigns") {
             $sch = json_decode($get("wa_load_pause_sched"), true); $sch = is_array($sch) ? array_values(array_filter(array_map("intval", $sch))) : [];
             if ($sch) { $ns = (int)$d->exec("UPDATE wa_campaigns SET status = 'scheduled', note = '' WHERE status = 'paused' AND id IN (" . implode(",", $sch) . ")"); $put("wa_load_pause_sched", "[]"); echo "SCHEDULED BACK: " . $ns . " of " . count($sch) . "\n"; }
