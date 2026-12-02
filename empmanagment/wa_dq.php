@@ -456,7 +456,12 @@ function wa_dq_why_text(array $d): string
 function wa_dq_hours(PDO $pdo, int $maxAge = 900): array
 {   // served from the database cache; the engine rebuilds it in the background every 2 minutes, so the page never waits for the heavy count
     $hit = wa_cpc_get($pdo, 'dq_hours'); if ($hit && $hit['age'] < $maxAge) return $hit['v'];
-    $o = wa_dq_hours_build($pdo); wa_cpc_put($pdo, 'dq_hours', $o); return $o;
+    // ONE rebuild at a time on the whole server (2 Dec: three copies of today's hourly count were running together, 66-396 s each, on the overloaded server: every caller that found the copy too old started its own).
+    // Whoever does not get the named lock uses the copy there is; with no copy at all it counts as before.
+    $__lk = 1; try { $__lk = (int)$pdo->query("SELECT GET_LOCK('hrms_dq_hours', 0)")->fetchColumn(); } catch (Throwable $e) { $__lk = 1; }
+    if ($__lk !== 1 && $hit) return $hit['v'];
+    try { $o = wa_dq_hours_build($pdo); wa_cpc_put($pdo, 'dq_hours', $o); return $o; }
+    finally { if ($__lk === 1) { try { $pdo->query("SELECT RELEASE_LOCK('hrms_dq_hours')"); } catch (Throwable $e) { } } }
 }
 function wa_dq_precompute(PDO $pdo): void
 {
