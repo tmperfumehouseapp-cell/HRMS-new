@@ -109,9 +109,9 @@ $ev('9000000901', "2026-11-09 23:00:00");                                // the 
 $ev('9000000902', "$F 15:00:00", '↪ Given to Asha by Admin');            // another kind of event
 $fl = dw_day_flow($pdo, $fa, $fb);
 ok($fl['fresh'] === 3 && $fl['fresh_wait'] === 1, 'new queries: 3 came (one has no type yet), 1 still waits for a person');
-ok($fl['replies'] === 10 && $fl['counted'] === 3 && $fl['wait'] === 1 && $fl['out'] === 6, 'campaign replies: 10 came = 3 count + 1 waiting + 6 left out');
+ok($fl['replies'] === 10 && $fl['counted'] === 4 && $fl['wait'] === 1 && $fl['out'] === 6, 'campaign replies: 10 came = 4 count (one of them still waiting for a person) + 6 left out');
 ok($fl['why'] === ['fb' => 1, 'no' => 1, 'ack' => 1, 'after' => 1, 'self' => 1, 'auto' => 1], 'left out, one of each: feedback, not now, only ok, order status, came back by himself, feedback tap closed by the system');
-ok($fl['counted'] + $fl['wait'] + $fl['out'] === $fl['replies'], 'the three parts add up to the replies');
-$rc = dw_real_counts($pdo, $fa, $fb); ok($rc[5][1] === $fl['counted'], 'the same count as the buttons use (dw_real_counts)');
+ok($fl['counted'] + $fl['out'] === $fl['replies'], 'counted + left out add up to the replies (waiting is a part of the counted)');
+$rc = dw_real_counts($pdo, $fa, $fb); ok($rc[5][1] === $fl['counted'] - $fl['wait'], 'the counted ones that are given to a person equal the buttons (dw_real_counts)');
 $z = dw_day_flow($pdo, '2026-10-01 10:00:00', '2026-10-02 10:00:00'); ok($z['fresh'] === 0 && $z['replies'] === 0 && $z['out'] === 0 && $z['fresh_wait'] === 0, 'an empty day gives zeros, not blanks');
 echo ($bad ? "$bad of $n FAILED\n" : "all $n passed\n"); exit($bad ? 1 : 0);
