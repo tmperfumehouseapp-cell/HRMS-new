@@ -219,7 +219,10 @@ if (!function_exists('wa_ordpack_defs')) {
         $r = []; foreach ($o as $k => $v) $r[$k] = ['body' => $v[0], 'buttons' => $v[1]]; return $r;
     }
     /* 🔘 owner 28 Nov 2026 ("the two buttons are great - put them in all the new order-pattern messages and send them to Meta"): the buttons of the new marketing messages are "Haan, order karo" / "Dusra size dikhao" (the same two as under the offers). Off: wa_btn_new = 0 (new messages keep their own buttons), wa_btn_twins = 0 (no twins of the existing ones). */
-    function wa_btn_texts(): array { return ['Haan, order karo', 'Dusra size dikhao']; }
+    /* owner 2 Dec 2026 ("take the 'Dusra size dikhao' button out everywhere: only 'I want to order' and 'Show me your perfume list'"): the two buttons are now these. A quick-reply button under a FREE message may be 20 characters long
+       at most (Meta), so the list button is 'Show perfume list' everywhere (one wording for the free offers and the templates). Messages Meta already approved keep the buttons they were approved with until they are made again. */
+    function wa_btn_texts(): array { return ['I want to order', 'Show perfume list']; }
+    function wa_btn_texts_all(): array { return ['I want to order', 'Show perfume list', 'Haan, order karo', 'Dusra size dikhao']; }   // every generation of the two buttons (to recognise a message that already carries them)
     function wa_btn_two(): array { return array_map(function ($t) { return ['type' => 'QUICK_REPLY', 'text' => $t]; }, wa_btn_texts()); }
     function wa_btn_new_on(PDO $pdo): bool { return (string)setting_get($pdo, 'wa_btn_new', '1') !== '0'; }
     /** Two-button twins (name + '_bt') of the existing order-pattern MARKETING messages (the Cold pack tmph_cp_ / bf_ / oc_, the daily new_ and style_ messages): same body and photo, the two buttons instead. They go to Meta on every account; the Cold funnel / After-Order pick them up by their names and the learning compares them with the original. 4 a round, at most wa_btn_max (80) in all. Returns how many were made. */
@@ -243,7 +246,7 @@ if (!function_exists('wa_ordpack_defs')) {
             if (!isset($named[$id]) && count(function_exists('wa_tpl_vars') ? wa_tpl_vars((string)$row['body']) : [1]) !== 1) { $done[$id] = -1; continue; }   // the name is the only blank (the owner's Module A messages may have more blanks: he fills them in his campaign, the twin keeps the same blanks and examples)
             if (preg_match('/black friday/iu', (string)$row['body'])) { $done[$id] = -1; if (isset($named[$id])) $why[$name] = 'Black Friday text (week over on 30 Nov)'; continue; }   // no twins of Black Friday messages
             $bt = (array)($row['buttons'] ?? []); $only = true; $txt = []; foreach ($bt as $b) { if (strtoupper((string)($b['type'] ?? '')) !== 'QUICK_REPLY') $only = false; $txt[] = mb_strtolower((string)($b['text'] ?? '')); }
-            if (!$only || array_intersect($txt, array_map('mb_strtolower', wa_btn_texts()))) { $done[$id] = -1; if (isset($named[$id])) $why[$name] = !$only ? 'has a link / call button' : 'already has the two buttons'; continue; }
+            if (!$only || array_intersect($txt, array_map('mb_strtolower', wa_btn_texts_all()))) { $done[$id] = -1; if (isset($named[$id])) $why[$name] = !$only ? 'has a link / call button' : 'already has the two buttons'; continue; }
             $d = $row; $d['examples'] = $row['examples'] ?? []; $d['buttons'] = wa_btn_two(); $d['name'] = $tn; $d['category'] = 'MARKETING'; unset($d['id']);
             [$cd, $err] = wa_tpl_clean($d); if ($err === '') $err = wa_tpl_media_check($pdo, $cd); if ($err !== '') { $done[$id] = -1; if (isset($named[$id])) $why[$name] = mb_substr($err, 0, 80); continue; }
             $cd['extra'] = array_merge(is_array($cd['extra']) ? $cd['extra'] : [], ['btn_of' => $id]);

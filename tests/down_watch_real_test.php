@@ -17,7 +17,7 @@ function call($act, $get = []) { global $pdo; $_GET = $get; $action = $act; try 
 
 // ---- the word rules, on the replies really seen on campaigns (26–30 Nov)
 $want = [
-    'buy' => ['Size ki details', '20ml', '100ml', 'I want to order', 'View combo details', 'Show my surprise', 'Share 20ml combo', 'Need 100ml offers', 'I want this offer', 'Haan dikhao', 'Send list', 'Haan order karo', 'Dusra size dikhao', 'Men',
+    'buy' => ['Size ki details', '20ml', '100ml', 'I want to order', 'View combo details', 'Show my surprise', 'Share 20ml combo', 'Need 100ml offers', 'I want this offer', 'Haan dikhao', 'Send list', 'Haan order karo', 'Dusra size dikhao', 'Show perfume list', 'Show me your perfume list', 'Men',
         'Select fragrances', 'Popular dekhna hai', 'Book my combo', 'Reveal offer', 'Yes i want it', 'Price chart dekho', 'Call me', 'Black friday', 'price?', 'kitna hai', 'Mujhe 50ml chahiye', 'Ok i want to order', 'COD available?', 'Rose wala hai kya'],
     'fb' => ['Share feedback', 'Very good', 'Could be better', '3 ya kam', 'Theek thaak', '5 star', 'Bahut badhiya', 'Share experience', '1 kharab', 'Bahut achha', '5 bahut achha', 'Achha nahi', '4 star', 'All good', '3 theek', 'Sab badhiya', 'Ek dikkat thi', '5', 'good'],
     'no' => ['Not now', 'Stop', 'No', 'Baad me', 'Not interested', 'nahi', 'Nahi chahiye', "don't message", 'No need'],
