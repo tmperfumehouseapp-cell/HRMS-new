@@ -43,14 +43,16 @@ jobs:
           cat > /tmp/dbswitch.php <<'PHP'
           <?php
           $root = rtrim($argv[1], "/") . "/"; $what = in_array($argv[2], ["to_new", "back_old"], true) ? $argv[2] : "check"; $NEW = "189.31.42.95"; $LOCAL = ["127.0.0.1", "localhost"];
-          $files = ["empmanagment/config.php", "analytics/config.php", "reward/api.php"];
+          $files = ["empmanagment/config.php", "analytics/config.php", "reward/api.php", "reward/app/config.php"];
           $res = ["/(define\\(\\s*['\"]DB_HOST['\"]\\s*,\\s*['\"])([^'\"]*)()/", "/(mysql:host=)([A-Za-z0-9_.\\-]+)()/"];
           $bak = dirname(rtrim($root, "/"), 2) . "/hrms_move_bak"; $fpm = trim((string)@shell_exec("pgrep -c -f 'php-fpm: pool' 2>/dev/null"));
+          echo "running as: " . trim((string)@shell_exec("id -un 2>/dev/null")) . " · who else includes reward/app/config.php: " . (int)trim((string)@shell_exec("grep -rlE \"app/config\\.php|/config\\.php\" --include=*.php " . escapeshellarg($root . "reward") . " 2>/dev/null | wc -l")) . " file(s) in reward/\n";
           echo "what: " . $what . " · site folder found: " . (is_dir($root . "empmanagment") ? "yes" : "NO") . " · php-fpm workers running: " . ($fpm === "" ? "?" : $fpm) . "\n";
           foreach ($files as $rel) {
             $f = $root . $rel; if (!is_file($f)) { echo $rel . ": NOT FOUND\n"; continue; }
             $s = (string)file_get_contents($f); $hosts = []; foreach ($res as $re) { if (preg_match_all($re, $s, $m)) foreach ($m[2] as $h) $hosts[] = $h; }
-            echo $rel . ": writable " . (is_writable($f) ? "yes" : "NO") . " · database address now: " . ($hosts ? implode(", ", $hosts) : "(not found in this file)") . "\n";
+            $ow = function_exists("posix_getpwuid") ? (posix_getpwuid((int)fileowner($f))["name"] ?? fileowner($f)) : fileowner($f); $attr = trim((string)@shell_exec("lsattr -d " . escapeshellarg($f) . " 2>/dev/null | cut -d' ' -f1"));
+            echo $rel . ": writable " . (is_writable($f) ? "yes" : "NO") . " · owner " . $ow . " · mode " . substr(sprintf("%o", fileperms($f)), -4) . " · folder writable " . (is_writable(dirname($f)) ? "yes" : "NO") . " · attr " . ($attr === "" ? "?" : $attr) . " · changed " . date("Y-m-d", (int)filemtime($f)) . " · database address now: " . ($hosts ? implode(", ", $hosts) : "(not found in this file)") . "\n";
             if ($what === "check") continue;
             $from = $what === "to_new" ? $LOCAL : [$NEW]; $to = $what === "to_new" ? $NEW : "127.0.0.1"; $n = 0; $s2 = $s;
             foreach ($res as $re) $s2 = preg_replace_callback($re, function ($x) use ($from, $to, &$n) { if (in_array($x[2], $from, true)) { $n++; return $x[1] . $to; } return $x[0]; }, $s2);
