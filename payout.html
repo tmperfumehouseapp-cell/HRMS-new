@@ -92,6 +92,7 @@
 </div>
 <script src="assets/js/config.js?v=1"></script>
 <script src="assets/js/api.js?v=14"></script>
+<script src="assets/js/bank_verify.js?v=1"></script>
 <script src="assets/js/layout.js?v=44"></script>
 <script>
   guardPage();
@@ -228,13 +229,14 @@
       + '<div id="bfE" style="color:#b42318;font-size:12.5px;margin-top:8px"></div>'
       + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn secondary" id="bfC" style="width:auto">Cancel</button><button class="btn" id="bfS" style="width:auto">Save</button></div></div>';
     document.body.appendChild(bg); $('bfH').focus();
+    const bv = window.bvSetup ? bvSetup({ a: 'bfA', a2: 'bfA2', ifsc: 'bfI', bank: 'bfB' }) : null;
     const close = () => bg.remove(); $('bfX').onclick = close; $('bfC').onclick = close; bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
     $('bfS').onclick = async () => {
       const g = (i) => $(i).value.trim(), a = g('bfA').replace(/\s+/g, ''), a2 = g('bfA2').replace(/\s+/g, '');
-      if (!/^\d{6,20}$/.test(a)) { $('bfE').textContent = 'The account number has only digits (6 to 20).'; return; }
-      if (a !== a2) { $('bfE').textContent = 'The two account numbers are not the same.'; return; }
+      if (!g('bfH')) { $('bfE').textContent = 'Type the account holder name.'; return; }
+      const bad = bv ? bv.ok() : (!/^\d{6,20}$/.test(a) ? 'The account number has only digits (6 to 20).' : a !== a2 ? 'The two account numbers are not the same.' : ''); if (bad) { $('bfE').textContent = bad; return; }
       $('bfS').disabled = true;
-      try { const x = await api.post('po.bank_set', { pkey: r.pkey, name: r.name, holder: g('bfH'), account: a, ifsc: g('bfI').toUpperCase(), bank_name: g('bfB') }); close(); say(x.message + ' (' + r.name + ')'); load(); }
+      try { const x = await api.post('po.bank_set', { pkey: r.pkey, name: r.name, holder: g('bfH'), account: a, account2: a2, ifsc: g('bfI').toUpperCase(), bank_name: g('bfB') }); close(); say(x.message + ' (' + r.name + ')'); load(); }
       catch (x) { $('bfE').textContent = x.message; $('bfS').disabled = false; }
     };
   }
