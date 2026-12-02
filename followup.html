@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <title>Follow-up — HRMS</title>
 <link rel="stylesheet" href="assets/css/style.css?v=4">
-<link rel="stylesheet" href="assets/css/boss.css?v=2">
+<link rel="stylesheet" href="assets/css/boss.css?v=3">
 <style>
   .fu{max-width:1500px;margin:0 auto;padding-bottom:40px;}
   .fu *{box-sizing:border-box;}
@@ -129,13 +129,30 @@
     .fu-ticks{max-height:260px;} .fu-tk input{flex:none;}
   }
   @media (max-width:820px){ .fu-wrap,.fu-sw{display:none !important;} .fu-m{display:block;} .fu-card{padding:14px;} .fu-row2{grid-template-columns:1fr;} }
+  /* owner 2 Dec: the top block, tidier — the missed deadlines as a red strip, the not-filled topics in an amber panel with two columns of cards */
+  .fu-agrid{display:flex !important;flex-direction:column;gap:12px;}
+  .fu-acol{border-radius:14px;padding:12px 14px;border:1px solid #eef0f3;}
+  .fu-acol.red{background:#fff5f5;border-color:#f7d4d2;} .fu-acol.amb{background:#fffaf0;border-color:#f3e2bf;}
+  .fu-acol .fu-ah{display:flex;align-items:center;gap:8px;font-size:13.5px;margin-bottom:8px;} .fu-acol .fu-ah b{font-size:20px;}
+  .fu-alist{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;}
+  .fu-acol .fu-arow{border:1px solid #eceef2;border-radius:10px;padding:9px 12px;background:#fff;transition:box-shadow .15s,border-color .15s;}
+  .fu-acol .fu-arow:hover{background:#fff;border-color:#d5d9e0;box-shadow:0 2px 8px rgba(17,24,39,.06);}
+  .fu-acol.red .fu-arow{border-left:3px solid #d9423b;} .fu-acol.amb .fu-arow{border-left:3px solid #e0a43a;}
+  .fu-acol .fu-more{display:inline-block;margin-top:8px;font-size:12.5px;font-weight:700;color:#6b7280;}
+  .fu-att .fu-who{border-top:1px solid #f0f1f3;border-radius:0;}
+  .fu-aic{width:28px;height:28px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;font-size:15px;background:#fff;border:1px solid #eceef2;}
+  .fu-acol .fu-arow .t{font-size:13.5px;line-height:1.35;} .fu-acol .fu-arow .d{padding:3px 9px;border-radius:99px;font-size:11.5px;}
+  .fu-acol.red .fu-arow .d{background:#fde8e8;} .fu-acol.amb .fu-arow .d{background:#fdf0d5;}
+  .fu-att{border-radius:16px;box-shadow:0 1px 3px rgba(17,24,39,.04);}
+  .fu-att .fu-who:hover{background:#fafbfc;}
+  @media (max-width:820px){ .fu-alist{grid-template-columns:1fr;} }
 </style>
 </head>
 <body>
 <div class="app">
   <div id="sidebar"></div>
   <main class="main">
-    <div class="topbar"><div><h1>Follow-up</h1><div class="sub" style="font-size:12.5px;color:var(--muted);margin-top:2px">Every section, its topics, and one update a day on each — checked by Claude.</div></div></div>
+    <div class="topbar"><div><h1>Follow-up</h1></div></div>
     <div class="content"><div class="fu" id="root"><div class="bd-empty">Loading…</div></div></div>
   </main>
 </div>
@@ -165,14 +182,24 @@ guardPage(); renderSidebar('followup');
   // the extra numbers of a row (a day-wise sales topic has ten): label on the left, the number on the right
   const extras = (u) => { const ks = u && u.vals ? Object.keys(u.vals) : []; return ks.length ? '<div class="fu-vals">' + ks.map((k) => { const so = srcOf(k); return so ? '<span>' + esc(short(so.label)) + '</span><b>' + fmt(u.vals[k], so.unit) + '</b>' : ''; }).join('') + '</div>' : ''; };
   const numTxtOld = (t, u) => (u && u.val != null ? '<div class="fu-num">' + (t.unit === '₹' ? inr(u.val) : Number(u.val).toLocaleString('en-IN') + (t.unit ? ' ' + esc(t.unit) : '')) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' : '');
-  const numTxt = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
+  // 📈 running total (community, numbers saved, Google reviews): "50 till yesterday + 6 today = 56 total"
+  const cumTxt = (t, d) => { const c = t.cum && t.cum.days && t.cum.days[d]; if (!c) return ''; const n = (x) => Number(x).toLocaleString('en-IN'), td = d === D.today;
+    return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
+      + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
+      + (t.cum.google ? '<br><small style="color:#6b7280">total from Google itself</small>' : '')
+      + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumtot="' + c.total + '" style="color:#6b7280;font-size:11px">✎ set total</a>' : '') + '</div>'; };
+  const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
+  const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
     return '<div class="fu-num">' + (many && so ? '<small style="font-size:11px;display:block">' + esc(short(so.label)) + '</small>' : '') + fmt(u.val, t.unit) + (u.auto ? ' <small>from the system</small>' : '') + '</div>' + extras(u); };
   const canDay = (t, d) => t.can_write && t.status !== 'done' && (D.manager || d >= D.days[t.lag ? 2 : 1] || d === D.today);
   const isUp = (ty) => ty === 'file' || ty === 'photo' || ty === 'video';   // fields that take an upload
   const fset = (v) => (v && typeof v === 'object' ? !!v.f : String(v == null ? '' : v).trim() !== '');
   const missing = (t, u) => t.fields.filter((f) => f.req && !fset(u && u.f ? u.f[f.k] : null));
-  const covered = (t, d) => { const u = t.updates[d]; if (!u) return false; if (t.fields.some((f) => f.req)) return !missing(t, u).length && !u.q && (!t.need_text || !!u.text);
-    return !!((u.text && !u.q) || (!t.need_text && t.source && u.val != null)); };
+  // Claude's check NEVER takes a saved update back: what the person saved counts as filled, whatever Claude thinks of it (his note is for the owner only)
+  // 🌴 Sunday is the weekly holiday: nothing is asked for it (an update can still be written, optional)
+  const offDay = (d) => { try { return new Date(d + 'T00:00:00').getDay() === 0; } catch (e) { return false; } };
+  const covered = (t, d) => { const u = t.updates[d]; if (!u) return false; if (t.fields.some((f) => f.req)) return !missing(t, u).length && (!t.need_text || !!u.text);
+    return !!(u.text || (!t.need_text && t.source && u.val != null)); };
   const fileUrl = (t, d, k, i) => api.buildUrl('fup.file', { topic_id: t.id, day: d, key: k, i: i || 0, token: api.token() });
   const filesOf = (v) => (v && Array.isArray(v.list) && v.list.length ? v.list : (v && v.f ? [{ f: v.f, n: v.n || 'file' }] : []));
   const upIcon = (ty) => (ty === 'photo' ? '📷' : ty === 'video' ? '🎥' : '📎');
@@ -242,22 +269,39 @@ guardPage(); renderSidebar('followup');
   }
   // Claude's check of this one update: a question that is still open, a remark, or a small tick
   function aiLine(u) {
-    if (u.q) return '<div class="fu-ai q">Claude asked: ' + esc(u.q) + ' <b>Not answered.</b></div>';
+    if (!D || !D.manager) return '';      // the staff never see Claude's check: nothing to answer, nothing to worry about
     if (u.ai === 'clear') return '<div class="fu-ai ok">✓ Claude: clear</div>';
     if (u.ai && u.ai_note) return '<div class="fu-ai ' + (u.ai === 'mismatch' ? 'q' : 'w') + '">Claude: ' + esc(u.ai_note) + '</div>';
     return '';
   }
+  // 🌴 leave: the person owes no update that day (marked here, or an approved leave in the HRMS)
+  const onLeave = (t, d) => (t.leave && t.leave[d]) || null;
+  const canMarkLeave = () => !!(D && (D.manager || (typeof sec === 'function' && sec() && sec().own)));
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest && e.target.closest('[data-lvmark],[data-lvdel]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    if (a.dataset.lvmark) { const [emp, day] = a.dataset.lvmark.split('|'); const note = prompt('🌴 ' + (a.dataset.lvname || 'This person') + ' was on leave on ' + new Date(day + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' }) + '.\n\nReason (optional, like Sick, Family function):', ''); if (note === null) return;
+      try { const r = await api.post('fup.leave_set', { emp_id: +emp, day, note: note.trim() }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } return; }
+    const [emp, day] = a.dataset.lvdel.split('|'); if (!confirm('Remove the leave mark?')) return;
+    try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
+  }, true);
   function cell(t, d) {
     const u = t.updates[d], w = canDay(t, d);
-    let h = numTxt(t, u) + fvals(t, d, u);
+    let h = numTxt(t, u, d) + fvals(t, d, u);
     if (u && u.pct != null) h += '<div class="fu-bar"><i style="width:' + u.pct + '%"></i></div><div class="fu-by">' + u.pct + '% done</div>';
+    const lv = onLeave(t, d), mk = canMarkLeave() && t.assignee_emp > 0;
+    if (lv && !(u && u.text)) h += '<div class="fu-lv" style="background:#fff7e6;color:#8a5300;border-radius:8px;padding:6px 8px;font-weight:700;font-size:13px">🌴 ' + esc(t.assignee || 'The person') + ' was on leave'
+      + (lv.note ? '<div style="font-weight:500;font-size:12px">' + esc(lv.note) + '</div>' : '') + (lv.by ? '<div style="font-weight:500;font-size:11px;opacity:.8">marked by ' + esc(lv.by) + '</div>' : '')
+      + (mk && !lv.auto ? ' <a href="#" data-lvdel="' + t.assignee_emp + '|' + d + '" style="font-size:11px;color:#b42318;font-weight:600">× remove</a>' : '') + '</div>';
     if (u && u.text) h += '<div class="fu-txt">' + esc(u.text) + '</div><div class="fu-by">' + esc(u.by || '') + '</div>' + aiLine(u);
-    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : 'yesterday') + '’s update' : 'No update yet') + '</div>';
+    else if (lv) { /* on leave: nothing is missing */ }
+    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d) && (offDay(d) || offDay(D.today))) h += '<div class="fu-sub" style="color:#0f766e;font-weight:700">🌴 Sunday holiday · optional' + (w ? ' — write only if you want' : '') + '</div>';
+    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : (d === D.days[1] ? 'yesterday' : new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long' }))) + '’s update' : 'No update yet') + '</div>';
     else if (w && d === t.due_day && t.status !== 'done') h += '<div class="fu-by">+ add a note</div>';
     else if (!h) h = '<span class="fu-none">—</span>';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && h.indexOf('fu-miss') < 0 && !t.fields.some((f) => f.req) && false) h += '';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '+ Write the summary' : 'No summary yet') + '</div>';
     if (t.source === 'store_pantry_photos') h += '<div class="fu-ph" data-phday="' + d + '"></div>';
+    if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h += '<div><a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" style="font-size:11.5px;color:#8a5300;font-weight:600">🌴 Mark leave</a></div>';
     return h;
   }
 
@@ -275,7 +319,7 @@ guardPage(); renderSidebar('followup');
     if (JV && JD) { $('root').innerHTML = h + jView(); bind(); return; }
     if (ALL && s) { $('root').innerHTML = h + allView(); bind(); return; }
     if (!s) { $('root').innerHTML = h + '<div class="bd-empty"><b>Nothing here for you yet</b>' + (D.manager ? 'Make the first section with “＋ New section”.' : 'When a topic or a section is given to you, it shows here and on My Day.') + '</div>'; bind(); return; }
-    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created).length, red = D.checks.filter((c) => c.level === 'red').length;
+    const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day)).length, red = D.checks.filter((c) => c.level === 'red').length;
     h += '<div class="fu-card"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
@@ -325,7 +369,7 @@ guardPage(); renderSidebar('followup');
     if (!OV.late.length && !OV.empty.length) return '<div class="fu-card fu-att ok"><b>✓ All clear.</b> No deadline is missed and every topic has today’s update, in every section.</div>';
     const many = D.sections.length > 1;
     const row = (r, txt) => '<button type="button" class="fu-arow" data-go="' + r.section_id + '"><span class="t">' + esc(r.topic) + '</span><span class="m">' + (many ? esc(r.section) + ' · ' : '') + (r.who ? esc(r.who) : (person(r.emp) ? 'no person · boss: ' + esc(person(r.emp).name) : 'not given to anyone')) + '</span><span class="d">' + txt + '</span></button>';
-    const col = (cls, title, rows, f, none) => '<div class="fu-acol ' + cls + '"><div class="fu-ah"><b>' + rows.length + '</b> ' + title + '</div>' + (rows.length ? rows.slice(0, 8).map((r) => row(r, f(r))).join('') + (rows.length > 8 ? '<div class="fu-sub" style="padding:6px 2px">+ ' + (rows.length - 8) + ' more — open the section</div>' : '') : '<div class="fu-sub" style="padding:6px 2px">' + none + '</div>') + '</div>';
+    const col = (cls, title, rows, f, none) => (rows.length ? '<div class="fu-acol ' + cls + '"><div class="fu-ah"><span class="fu-aic">' + (cls === 'red' ? '⏰' : '📝') + '</span><b>' + rows.length + '</b> ' + title + '</div><div class="fu-alist">' + rows.slice(0, cls === 'red' ? 12 : 10).map((r) => row(r, f(r))).join('') + '</div>' + (rows.length > (cls === 'red' ? 12 : 10) ? '<span class="fu-more">+ ' + (rows.length - (cls === 'red' ? 12 : 10)) + ' more — open the section</span>' : '') + '</div>' : '<div class="fu-acol ' + cls + '" style="padding:10px 14px"><span class="fu-sub">✓ ' + none + '</span></div>');
     // by person: who has how much open, with the buttons to call (a topic given to nobody counts for the boss of its section)
     const by = {}; [['late', OV.late], ['empty', OV.empty]].forEach(([k, rows]) => rows.forEach((r) => { const e = r.emp || 0; if (!by[e]) by[e] = { emp: e, late: 0, empty: 0, secs: {} }; by[e][k]++; by[e].secs[r.section] = 1; }));
     const ppl = Object.values(by).sort((a, b) => (b.late * 100 + b.empty) - (a.late * 100 + a.empty));
@@ -344,7 +388,7 @@ guardPage(); renderSidebar('followup');
     let h = '<div style="display:flex;justify-content:flex-end;margin:0 0 8px"><select class="bd-in" id="daysAll" style="width:auto;padding:7px 10px;font-size:13px">' + [3, 7, 14].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + (DAYS !== 3 && DAYS !== 7 && DAYS !== 14 ? '<option selected value="' + DAYS + '">Last ' + DAYS + ' days</option>' : '') + '</select></div>';
     D.all.forEach((a) => {
       const sc = D.sections.find((x) => x.id === a.id); if (!sc) return; OWN_NOW = !!sc.own;
-      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created)).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
+      const open = a.topics.filter((t) => t.status !== 'done'), left = open.filter((t) => !(covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day))).length, bp = sc.owner_emp ? person(sc.owner_emp) : null;
       const boss = bp ? '<span class="fu-bossline">Boss: <b>' + esc(bp.name) + '</b>' + (bp.title ? ' · ' + esc(bp.title) : '') + '</span>' + callBtns(sc.owner_emp)
         : (sc.owner_dept ? '<span class="fu-bossline">Given to: <b>' + esc(sc.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>');
       h += '<div class="fu-card fu-sec"><div class="fu-head"><div><h2><a href="#" data-jump="' + a.id + '||" style="color:inherit;text-decoration:none">' + esc(sc.name) + '</a></h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + boss + '</div></div><span class="sp"></span>'
@@ -393,9 +437,11 @@ guardPage(); renderSidebar('followup');
         : '<div class="hint" style="margin-top:-4px">After you save, ' + esc(flName()) + ' writes his update under it from his own login.</div>')
       + '<div class="acts fu-stk"><button class="bd-btn" id="jX">Cancel</button><button class="bd-btn go" id="jOk">Save</button></div>', { sticky: true });
     const q = (i) => m.querySelector(i); q('#jT').focus(); q('#jX').onclick = () => BD.close();
+    const jk = 'fup_jd_' + sid + '_' + day; try { const v = localStorage.getItem(jk); if (v && v.trim() && v.trim() !== q('#jT').value.trim()) { q('#jT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#jT').addEventListener('input', () => { try { if (q('#jT').value.trim()) localStorage.setItem(jk, q('#jT').value); else localStorage.removeItem(jk); } catch (e) { /* fine */ } });
     q('#jC').onclick = () => BD.close();
     if (q('#jRh')) q('#jRh').onclick = () => { BD.close(); replyForm(sid, day, name, cur); };
-    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); BD.close(); toast('Saved.'); await load(true); });
+    q('#jOk').onclick = () => run(q('#jOk'), async () => { await api.post('fup.jaimin_save', { section_id: sid, day, text: q('#jT').value }); try { localStorage.removeItem('fup_jd_' + sid + '_' + day); } catch (e) { /* fine */ } BD.close(); toast('Saved.'); await load(true); });
   }
 
   // the follow-up person (Rahul): Jaimin's words on top, his own update under it
@@ -426,6 +472,8 @@ guardPage(); renderSidebar('followup');
     m.querySelectorAll('[data-etop]').forEach((b) => { b.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); const p = b.dataset.etop.split('|'); if (!(await leave())) return; BD.close(); OPEN_EDIT = Number(p[0]); SID = Number(p[1]); JV = false; ALL = false; try { localStorage.setItem('fup_all', '0'); } catch (x) { /* private mode */ } load(); }; });
     wire(); q('#rAdd').onclick = () => { q('#rN').insertAdjacentHTML('beforeend', ntRow()); wire(); };
     q('#rT').focus(); q('#rX').onclick = () => BD.close(); q('#rC').onclick = () => BD.close();
+    const rk = 'fup_rd_' + sid + '_' + day; try { const v = localStorage.getItem(rk); if (v && v.trim() && v.trim() !== q('#rT').value.trim()) { q('#rT').value = v; toast('Your unsaved writing is back — press Save.'); } } catch (e) { /* fine */ }
+    q('#rT').addEventListener('input', () => { try { if (q('#rT').value.trim()) localStorage.setItem(rk, q('#rT').value); else localStorage.removeItem(rk); } catch (e) { /* fine */ } });
     const err = (t, el) => { const e = q('#rE'); e.textContent = t; e.style.display = t ? 'block' : 'none'; if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); el.style.borderColor = '#d9423b'; } };
     q('#rOk').onclick = () => run(q('#rOk'), async () => {
       const nts = [...m.querySelectorAll('.fu-nt')].map((r) => ({ section_id: Number(r.querySelector('.nS').value), title: r.querySelector('.nT').value.trim(), assignee_emp: Number(r.querySelector('.nE').value) })).filter((r) => r.title);
@@ -433,6 +481,7 @@ guardPage(); renderSidebar('followup');
       if (nts.some((r) => !r.section_id)) { err('Choose the section of each new topic.', m.querySelector('.fu-nt .nS')); return; }
       if (!q('#rT').value.trim()) { err('Write the whole update at the top first (what was done on this decision), then Save.', q('#rT')); return; }
       try { await api.post('fup.jaimin_reply', { section_id: sid, day, text: q('#rT').value, new_topics: nts, check: [...m.querySelectorAll('.fu-ck2 input.cS:checked')].map((c) => Number(c.value)), strict: [...m.querySelectorAll('.fu-ck2 input.cT:checked')].map((c) => Number(c.value)) }); } catch (e) { err('Not saved: ' + (e.message || 'try again')); return; }
+      try { localStorage.removeItem('fup_rd_' + sid + '_' + day); } catch (e) { /* fine */ }
       BD.close(); toast(nts.length ? 'Update saved, ' + nts.length + ' topic' + (nts.length === 1 ? '' : 's') + ' added.' : 'Update saved.'); await load(true);
     });
   }
@@ -494,7 +543,17 @@ guardPage(); renderSidebar('followup');
     if ($('addAny')) $('addAny').onclick = () => writeUp(0, '');
     if ($('flip')) $('flip').onclick = () => { SIDE = !SIDE; PREF = SIDE ? '1' : '0'; try { localStorage.setItem('fup_side', PREF); } catch (e) { /* private mode */ } render(); };
   }
-  const run = async (btn, fn) => { if (busy) return; busy = true; if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) btn.disabled = false; };
+  // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
+  let busyAt = 0;
+  // ✎ start no.: the members / reviews there were before the HRMS (Admin) — the running total starts from it
+  document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumbase]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    const v = prompt('How many are there IN TOTAL right now (today)?\nFor example: numbers saved in the phone = 375. The days before and after are worked out from it.', a.dataset.cumtot || ''); if (v === null || String(v).trim() === '') return;
+    try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, total_now: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
+  function savedBar(msg) {      // a big green "Saved" that cannot be missed (the small toast was easy to miss on phones)
+    let b = document.getElementById('fuSaved'); if (!b) { b = document.createElement('div'); b.id = 'fuSaved'; b.setAttribute('role', 'status'); b.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2500;background:#16945a;color:#fff;font-weight:800;font-size:15px;padding:12px 18px;border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-width:92vw;text-align:center'; document.body.appendChild(b); }
+    b.textContent = msg; b.style.display = ''; clearTimeout(savedBar.t); savedBar.t = setTimeout(() => { b.style.display = 'none'; }, 6000);
+  }
+  const run = async (btn, fn) => { if (busy && Date.now() - busyAt < 40000) { toast('Still saving — wait a second and press again.', true); return; } busy = true; busyAt = Date.now(); const bt = btn ? btn.textContent : ''; if (btn) btn.disabled = true; try { await fn(); } catch (e) { toast(e.message || 'Could not save.'); } busy = false; if (btn) { btn.disabled = false; btn.textContent = bt; } };
 
   /* ---------------- one day's update of one topic. id = 0: choose the topic too (the "＋ Add update / number" button). The date can be chosen:
      the Admin / HR any earlier date, everybody else today or yesterday. ---------------- */
@@ -508,6 +567,7 @@ guardPage(); renderSidebar('followup');
       + '<div class="fu-row2"><div class="bd-f"><label id="uVl">Number</label><input class="bd-in" id="uV" inputmode="decimal"><div class="hint" id="uVh"></div></div>'
       + '<div class="bd-f"><label>% done</label><input class="bd-in" id="uP" inputmode="numeric" placeholder="0 – 100, if it fits"></div></div>'
       + '<div id="uNums"></div><div id="uF"></div><div class="bd-f"><label id="uTl">Update</label><textarea class="bd-in" id="uT" maxlength="2000" rows="4" placeholder="What happened on this topic?"></textarea><div class="hint" id="uWc"></div></div>'
+      + '<div id="uErr" role="alert" style="display:none;margin-top:12px;background:#fdecea;color:#b3261e;border-radius:12px;padding:10px 12px;font-size:14px;font-weight:700;line-height:1.4"></div>'
       + '<div class="acts"><button class="bd-btn" id="uX">Cancel</button><button class="bd-btn go" id="uOk">Save</button></div>', { sticky: true });
     const q = (i) => m.querySelector(i); let SUMONLY = false;
     const fill = () => {   // show what is already saved for this topic and date
@@ -529,6 +589,32 @@ guardPage(); renderSidebar('followup');
         const calc = () => { if (!auto) return; const c = val(E(col)), b = val(E(buy)); if (c == null || b == null) return; E(pro).value = (c - b).toLocaleString('en-IN'); };
         E(col).addEventListener('input', calc); E(buy).addEventListener('input', calc); E(pro).addEventListener('input', () => { auto = false; hint.textContent = 'Changed by hand. Clear the box to fill it by itself again.'; hint.style.color = '#b45309'; if (E(pro).value.trim() === '') { auto = true; hint.textContent = '✓ Fills itself: collection − buying. You can change it.'; hint.style.color = '#16945a'; calc(); } });
         if (val(E(pro)) == null) calc(); })();
+      // 🏷 ORDER IDs as chips: type an ID and press Enter / space / comma (or paste "56.57.58" or "56, 57, 58") — each becomes its own chip, a repeat or a non-number is
+      // refused at once, and the "Total order(s)" box counts them by itself. What is saved is plain text "56, 57, 58" in the same box (nothing changes on the server).
+      t.fields.filter((f) => f.type === 'text' && /order\s*_?-?\s*(id|no|number)s?\b/i.test(f.label)).forEach((f) => {
+        const ta = q('#uf_' + f.k); if (!ta || ta.dataset.chips) return; ta.dataset.chips = '1';
+        const totF = t.fields.find((x) => x.k !== f.k && /total\s*orders?\b/i.test(x.label) && !isUp(x.type)), tot = totF ? q('#uf_' + totF.k) : null;
+        let ids = [], totAuto = true;
+        const wrap = document.createElement('div'); wrap.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1.5px solid #d6d9de;border-radius:12px;padding:6px 8px;min-height:44px;background:#fff';
+        const inp = document.createElement('input'); inp.type = 'text'; inp.inputMode = 'numeric'; inp.placeholder = 'Type an order ID, then Enter'; inp.style.cssText = 'border:none;outline:none;flex:1;min-width:140px;height:30px;font-size:15px;background:transparent';
+        const msg = document.createElement('div'); msg.className = 'fu-sub'; msg.style.cssText = 'margin:3px 0 8px;font-weight:700;min-height:16px';
+        const sync = () => {
+          ta.value = ids.join(', '); ta.dispatchEvent(new Event('input', { bubbles: true }));
+          if (tot && totAuto) { tot.value = ids.length ? String(ids.length) : ''; }
+          msg.style.color = '#16945a'; msg.textContent = ids.length ? '✓ ' + ids.length + ' order' + (ids.length === 1 ? '' : 's') + (tot ? ' · Total order fills itself' : '') : '';
+        };
+        const draw = () => { wrap.querySelectorAll('.fu-chip').forEach((c) => c.remove()); ids.forEach((x) => { const c = document.createElement('span'); c.className = 'fu-chip'; c.style.cssText = 'background:#e8f0fe;color:#1a4fb0;border-radius:10px;padding:4px 8px;font-size:14px;font-weight:700;display:inline-flex;gap:6px;align-items:center';
+          c.textContent = '#' + x; const b = document.createElement('button'); b.type = 'button'; b.textContent = '×'; b.setAttribute('aria-label', 'Remove ' + x); b.style.cssText = 'border:none;background:none;color:inherit;font-size:16px;padding:0 2px;cursor:pointer'; b.onclick = () => { ids = ids.filter((y) => y !== x); draw(); }; c.appendChild(b); wrap.insertBefore(c, inp); }); sync(); };
+        const add = (raw) => { let bad = ''; String(raw || '').split(/[\s,.;\/|]+/).forEach((x) => { x = x.replace(/^#/, '').trim(); if (!x) return; if (!/^[A-Za-z]{0,6}-?\d{1,10}$/.test(x)) { bad = '“' + x + '” is not an order ID.'; return; } if (ids.includes(x)) { bad = '#' + x + ' is already there.'; return; } ids.push(x); }); draw(); if (bad) { msg.style.color = '#b3261e'; msg.textContent = bad; } };
+        inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === ',' || e.key === 'Tab' && inp.value.trim()) { e.preventDefault(); add(inp.value); inp.value = ''; } else if (e.key === 'Backspace' && !inp.value && ids.length) { ids.pop(); draw(); } });
+        inp.addEventListener('input', () => { if (/[\s,;\/|]/.test(inp.value)) { add(inp.value); inp.value = ''; } });      // phone keyboards (no Enter key event): a typed comma or space makes the chip; dots ("56.57.58") on Enter / leaving the box
+        inp.addEventListener('paste', (e) => { const tx = (e.clipboardData || window.clipboardData).getData('text'); if (tx) { e.preventDefault(); add(tx); } });
+        inp.addEventListener('blur', () => { if (inp.value.trim()) { add(inp.value); inp.value = ''; } });      // what was typed last is not lost when Save is pressed
+        if (tot) tot.addEventListener('input', (e) => { if (e.isTrusted) totAuto = tot.value.trim() === ''; });
+        ta.style.display = 'none'; ta.insertAdjacentElement('afterend', msg); ta.insertAdjacentElement('afterend', wrap); wrap.appendChild(inp); wrap.addEventListener('click', (e) => { if (e.target === wrap) inp.focus(); });
+        const had = ta.value.trim(); if (had) add(had); else draw();
+        if (tot && had && tot.value.trim() && tot.value.trim() !== String(ids.length)) totAuto = false;      // a Total typed by hand earlier is kept
+      });
       q('#uNote').textContent = t.note || ''; q('#uVl').textContent = 'Number' + (t.unit ? ' (' + t.unit + ')' : '');
       q('#uV').placeholder = t.source ? 'Comes by itself' + (u.val != null ? ': ' + u.val : '') : 'Type the number of this day'; q('#uV').value = u.val != null && !u.auto ? u.val : '';
       const many = t.metrics.length > 1; q('#uNums').innerHTML = many && (u.val != null || (u.vals && Object.keys(u.vals).length)) ? '<div class="fu-lb" style="margin-bottom:2px">Numbers of this day · from the HRMS</div>' + numTxt(t, u) + '<div style="height:10px"></div>' : (many ? '<div class="fu-sub" style="margin-bottom:10px">The numbers of this day are not in the HRMS yet.</div>' : '');
@@ -541,32 +627,68 @@ guardPage(); renderSidebar('followup');
     const wc = (x) => (String(x).trim() ? String(x).trim().split(/\s+/).length : 0);
     const wcShow = () => { const n = wc(q('#uT').value), mw = t.min_words || 0, el = q('#uWc'); if (!mw) { el.textContent = ''; return; } el.textContent = n + ' / ' + mw + ' words' + (n >= mw ? ' ✓' : ' — write it in detail, at least ' + mw + ' words'); el.style.color = n >= mw ? '#16945a' : '#b45309'; el.style.fontWeight = '700'; };
     q('#uT').addEventListener('input', wcShow);
-    fill(); wcShow(); q('#uTop').onchange = () => { fill(); wcShow(); }; q('#uD').onchange = () => { fill(); wcShow(); };
-    q('#uX').onclick = () => BD.close();
+    // ✍ what is typed is kept on this phone / computer until it is saved (a closed box, a lost connection or a sign-out does not lose it)
+    const dk = () => 'fup_draft_' + q('#uTop').value + '_' + q('#uD').value;
+    q('#uT').addEventListener('input', () => { try { const v = q('#uT').value; if (v.trim()) localStorage.setItem(dk(), v); else localStorage.removeItem(dk()); } catch (e) { /* fine */ } });
+    // ✍ 30 Nov: every OTHER box too (Order IDs, numbers, text fields, %): kept as it is typed, put back when the box opens again — nothing typed is lost before Save
+    const dk2 = () => 'fup_draft2_' + q('#uTop').value + '_' + q('#uD').value;
+    const boxes = () => [...m.querySelectorAll('#uF [id^="uf_"], #uV, #uP')].filter((x) => x.type !== 'file' && x.type !== 'checkbox');
+    const keep2 = () => { try { const o = {}; boxes().forEach((x) => { if (String(x.value).trim()) o[x.id] = x.value; }); if (Object.keys(o).length) localStorage.setItem(dk2(), JSON.stringify(o)); else localStorage.removeItem(dk2()); } catch (e) { /* fine */ } };
+    m.addEventListener('input', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); }); m.addEventListener('change', (e) => { if (e.target.closest && e.target.closest('#uF, #uV, #uP')) keep2(); });
+    const draftBack2 = () => { let n = 0; try { const o = JSON.parse(localStorage.getItem(dk2()) || '{}'); Object.keys(o).forEach((id) => { const x = m.querySelector('#' + id); if (!x || String(x.value).trim() || !String(o[id]).trim()) return;
+        if (x.dataset.chips) { const w = x.nextElementSibling; const inp = w && w.querySelector('input'); if (inp) { inp.value = o[id]; inp.dispatchEvent(new Event('blur')); n++; } return; }
+        x.value = o[id]; x.dispatchEvent(new Event('input', { bubbles: true })); n++; }); } catch (e) { /* fine */ } return n; };
+    const draftBack = () => { let back = 0; try { const v = localStorage.getItem(dk()); if (v && v.trim() && v.trim() !== q('#uT').value.trim() && v.length > q('#uT').value.length) { q('#uT').value = v; wcShow(); back++; } } catch (e) { /* fine */ }
+      back += draftBack2(); if (back) toast('Your unsaved writing is back — press Save.'); };
+    fill(); wcShow(); draftBack(); q('#uTop').onchange = () => { fill(); wcShow(); draftBack(); }; q('#uD').onchange = () => { fill(); wcShow(); draftBack(); };
+    q('#uX').onclick = () => { const any = q('#uT').value.trim() || boxes().some((x) => String(x.value).trim()); if (any && !window.confirm('Close without saving?\n\nWhat you wrote is kept on this phone/computer and comes back when you open this topic again. Press Save to send it.')) return; BD.close(); };
     q('#uF').addEventListener('click', async (e) => {      // ✕ on an attached file: take that one off, keep the others
       const b = e.target.closest('[data-fdel]'); if (!b) return; e.preventDefault(); const [k, i] = b.dataset.fdel.split('|'), f = t.fields.find((x) => x.k === k); if (!f) return;
       if (!confirm('Remove this file?')) return; b.disabled = true;
       try { const r = await api.post('fup.file_del', { topic_id: t.id, day: q('#uD').value, key: k, i: Number(i) }); const u2 = t.updates[q('#uD').value] || (t.updates[q('#uD').value] = {}); u2.f = u2.f || {}; if (r.files && r.files.length) u2.f[k] = { f: r.files[0].f, n: r.files[0].n, list: r.files }; else delete u2.f[k]; q('#uf_' + k + '_l').innerHTML = attList(t, q('#uD').value, f, u2.f[k]); toast('Removed.'); }
       catch (x) { b.disabled = false; toast(x.message || 'Could not remove.', true); }
     });
-    q('#uOk').onclick = () => run(q('#uOk'), async () => {
+    // ⚠ every message of this Save is shown IN the box, right above Save (the small black message at the bottom of the screen used to sit BEHIND the box on phones,
+    // so a Save that was refused — a word in a number box, a required box empty — looked like "nothing happened, not saved")
+    const uSay = (msg, bad) => { const e = q('#uErr'); if (e) { e.textContent = msg; e.style.display = msg ? '' : 'none'; try { e.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (x) { /* fine */ } } toast(msg, bad); };
+    // ✅ ONE press of Save saves (owner 30 Nov): a lost answer (weak internet, the server slow) is checked by reading the row back, and Save is tried once more by itself.
+    //    A real refusal (a box empty, a word in a number box) is shown at once, as before.
+    const saveSure = async (body) => {
+      const t0 = Math.floor(Date.now() / 1000), same = (row) => row && (body.text === '' || String(row.txt || '').trim() === body.text.trim());
+      const check = async () => { try { const x = await api.get('fup.update_one', { topic_id: body.topic_id, day: body.day }); if (x.row && x.row.ts >= Math.min(t0, x.now) - 5 && same(x.row)) return { ok: true, saved: { day: body.day, at: String(x.row.at).slice(11, 16) } }; } catch (e) { /* fine */ } return null; };
+      for (let i = 0; i < 2; i++) {
+        let r = null, er = null;
+        try { r = await api.post('fup.update_save', body); } catch (e) { er = e; }
+        if (r && r.ok && r.saved) return r;
+        if (er && er.data && er.data.error && !er.data.retry) { uSay(er.message, true); return null; }      // the server said no and why: tell it
+        q('#uOk').textContent = 'Checking…'; await new Promise((ok) => setTimeout(ok, 1200));
+        const c = await check(); if (c) return c;
+        q('#uOk').textContent = 'Saving again…';
+      }
+      uSay('Not saved — the internet or the server did not answer. Your writing is still here: press Save again.', true); return null;
+    };
+    q('#uOk').onclick = () => run(q('#uOk'), async () => { q('#uErr').style.display = 'none'; try {
       const d = q('#uD').value, text = q('#uT').value.trim(), v = q('#uV').value.trim(), p = q('#uP').value.trim();
-      if (!d) { toast('Choose the date.'); return; }
+      if (!d) { uSay('Choose the date.'); return; }
       const fv = {}, files = []; t.fields.forEach((f) => { const el = q('#uf_' + f.k); if (!el) return; if (isUp(f.type)) { if (el.files) for (let n = 0; n < el.files.length; n++) files.push([f.k, el.files[n]]); } else fv[f.k] = el.type === 'checkbox' ? (el.checked ? 'yes' : 'no') : el.value.trim(); });
+      for (const f of t.fields) if (f.type === 'num' && fv[f.k] !== undefined && fv[f.k] !== '') { const n = String(fv[f.k]).replace(/[,₹\s]/g, ''); if (!/^-?\d+(\.\d+)?$/.test(n)) { uSay('“' + f.label + '” takes ONE number only (you wrote “' + fv[f.k] + '”). Write the words in a text box.', true); try { q('#uf_' + f.k).focus(); } catch (e) { /* fine */ } return; } fv[f.k] = n; }
       const anyF = files.length || Object.keys(fv).some((k) => fv[k] !== '');
-      if (!text && v === '' && p === '' && !anyF) { toast(t.fields.length ? 'Fill the fields or write the update.' : (SUMONLY ? 'Write the summary.' : 'Type the number or write the update.')); return; }
+      if (!text && v === '' && p === '' && !anyF) { uSay(t.fields.length ? 'Fill the fields or write the update.' : (SUMONLY ? 'Write the summary.' : 'Type the number or write the update.')); return; }
       // a required box left empty is told at once (it used to save only the words, and the day stayed "not filled" with no word about why)
       const u1 = t.updates[d] || {}, need = t.fields.filter((f) => f.req && !isUp(f.type) && String(fv[f.k] == null ? '' : fv[f.k]) === '' && !(u1.f && fset(u1.f[f.k])));
       const short = t.fields.find((f) => f.type === 'text' && f.min && String(fv[f.k] || '').trim() && wc(fv[f.k]) < f.min);
-      if (short) { toast('“' + short.label + '”: write at least ' + short.min + ' words. Now ' + wc(fv[short.k]) + '.', true); try { q('#uf_' + short.k).focus(); } catch (e) { /* fine */ } return; }
-      if ((t.min_words || 0) > 0 && wc(text) < t.min_words) { toast('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wc(text) + '.', true); q('#uT').focus(); return; }
-      if (need.length) { toast('Fill ' + need.map((f) => f.label).join(', ') + (need.some((f) => f.type === 'num') ? ' (write 0 if there is none)' : '') + ' — then Save.'); return; }
+      if (short) { uSay('“' + short.label + '”: write at least ' + short.min + ' words. Now ' + wc(fv[short.k]) + '.', true); try { q('#uf_' + short.k).focus(); } catch (e) { /* fine */ } return; }
+      if ((t.min_words || 0) > 0 && wc(text) < t.min_words) { uSay('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wc(text) + '.', true); q('#uT').focus(); return; }
+      if (need.length) { uSay('Fill ' + need.map((f) => f.label).join(', ') + (need.some((f) => f.type === 'num') ? ' (write 0 if there is none)' : '') + ' — then Save.'); return; }
       const body = { topic_id: t.id, day: d, text: text, pct: p }; if (v !== '' || !t.source) body.value = v; if (t.fields.length) body.fields = fv;
-      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) r = await api.post('fup.update_save', body);
+      let r = null; if (text || v !== '' || p !== '' || Object.keys(fv).length) { r = await saveSure(body); if (!r) return; }
       let sent = 0; for (const [k, file] of files) { sent++; q('#uOk').textContent = 'Sending file ' + sent + ' of ' + files.length + '…'; const fd = new FormData(); fd.append('topic_id', t.id); fd.append('day', d); fd.append('key', k); fd.append('file', file); await api.upload('fup.file_put', fd); }
-      BD.close(); toast('Saved.'); await load(true);
+      try { localStorage.removeItem('fup_draft_' + t.id + '_' + d); localStorage.removeItem('fup_draft2_' + t.id + '_' + d); } catch (e) { /* fine */ }
+      BD.close(); await load(true);
+      savedBar('✅ Saved · ' + t.title + ' · ' + dayName(d, D.today) + (r && r.saved ? ' · ' + r.saved.at : '') + ' — the owner sees it.');
       if (d !== D.today) toast('Saved for ' + dayName(d, D.today) + ' — today is still empty.');
       else if (D.days.indexOf(d) < 0) toast('Saved for ' + d + '. Choose more days at the top to see it.');
+    } catch (er) { uSay(er.message || 'Could not save. Check the internet and press Save again.', true); }
     });
     setTimeout(() => { try { (t.source || SUMONLY || q('#uV').value ? q('#uT') : q('#uV')).focus(); } catch (e) { /* fine */ } }, 50);
   }

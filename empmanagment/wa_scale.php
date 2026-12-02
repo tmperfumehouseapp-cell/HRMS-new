@@ -124,20 +124,35 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
     if (!$force && wa_cust_age($pdo) < $maxAge) return true;
     try { $got = (int)$pdo->query("SELECT GET_LOCK('wa_cust_refresh', 0)")->fetchColumn(); } catch (Throwable $e) { return false; }
     if ($got !== 1) return false;
+    // 🔓 the rebuild only READS the live tables (INSERT … SELECT from wa_contacts / wa_ctags / wa_messages into the _new tables). Under the default REPEATABLE READ those reads lock every row they pass
+    //    until the statement ends (up to 111 s, 30 Nov), so every incoming message's UPDATE wa_contacts and every tag write waited behind it (16-51 s, some until the 50 s limit).
+    //    READ COMMITTED reads without those locks. The engine's own run already works this way (wa.cron); this covers the rebuild a PAGE starts (wa_cust_ready). Put back when done.
+    $__iso = ''; try { $__iso = (string)$pdo->query('SELECT @@SESSION.transaction_isolation')->fetchColumn(); if ($__iso === 'REPEATABLE-READ' && strtoupper((string)$pdo->query('SELECT @@GLOBAL.binlog_format')->fetchColumn()) !== 'STATEMENT') $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED'); else $__iso = ''; } catch (Throwable $e) { $__iso = ''; }
+    $__isoBack = function () use ($pdo, $__iso) { if ($__iso === 'REPEATABLE-READ') { try { $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ'); } catch (Throwable $e) { } } };
     $mark = time();   // changes from this moment on belong to the NEXT light update
     // ⚡ light update: between two full rebuilds (one an hour) only the customers who changed are recomputed — the full rebuild of every customer took ~90 s of each engine round
-    if (!$force && (int)setting_get($pdo, 'wa_cust_full_at', '0') > time() - 3600) {
+    // 🛡 owner, 2 Dec 00:55: "Whole WhatsApp is not working". On a loaded server the full rebuild ran over 4 minutes and every incoming message's UPDATE wa_contacts waited 30 s+ behind it.
+    //    While the server is busy (hrms_busy) the light update goes on for up to 6 hours, and a full rebuild is not started at all (below).
+    $__busy = !$force && function_exists('hrms_busy') && hrms_busy();
+    if (!$force && (int)setting_get($pdo, 'wa_cust_full_at', '0') > time() - ($__busy ? 86400 : 3600)) {
         $n = null; $t0 = microtime(true);
         try { $n = wa_cust_patch($pdo, (int)setting_get($pdo, 'wa_cust_mark', '0')); } catch (Throwable $e) { if (function_exists('wag_log')) wag_log($pdo, 'engine', false, 'Customer light update failed (full rebuild instead): ' . mb_substr($e->getMessage(), 0, 160)); }
         if ($n !== null) {
             setting_set($pdo, 'wa_cust_mark', (string)$mark); setting_set($pdo, 'wa_cust_at', date('Y-m-d H:i:s'));
             if (function_exists('wag_log')) wag_log($pdo, 'engine', true, 'Customer summary: light update of ' . $n . ' customer(s) in ' . round(microtime(true) - $t0, 1) . ' s.');
-            try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+            $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
             return true;
         }
     }
+    $__tried = wa_cust_age($pdo) < 999999 && (int)setting_get($pdo, 'wa_cust_try_at', '0') > time() - 1800;      // a full rebuild was started in the last 30 minutes (it may still run, or it failed): not again yet
+    if (($__busy || (!$force && $__tried)) && wa_cust_age($pdo) < 999999) {      // 🛡 a summary exists and the server is busy: keep it, try the full rebuild when the server is calm
+        if (function_exists('wag_log') && (int)setting_get($pdo, 'wa_cust_busy_log', '0') < time() - 900) { setting_set($pdo, 'wa_cust_busy_log', (string)time()); wag_log($pdo, 'engine', true, 'Customer summary: the server is busy, the full rebuild waits (the last summary stays).'); }
+        $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+        return true;
+    }
     try {
         ignore_user_abort(true); @set_time_limit(300); $t0 = microtime(true);
+        try { setting_set($pdo, 'wa_cust_try_at', (string)time()); } catch (Throwable $e) { }      // 🛡 one full-rebuild attempt every 30 minutes at most (see wa_cust_ready)
         $cfg = function_exists('wag_cfg') ? wag_cfg($pdo) : ['vip_orders' => 5, 'vip_ltv' => 15000]; $now = date('Y-m-d H:i:s');
         $pdo->exec("DROP TABLE IF EXISTS wa_cust_new"); $pdo->exec("DROP TABLE IF EXISTS wa_tagidx_new");
         // the new tables take the collation of wa_contacts: a server default (utf8mb4_0900_ai_ci) different from it made every join fail ("Illegal mix of collations")
@@ -180,7 +195,7 @@ function wa_cust_refresh(PDO $pdo, int $maxAge = 600, bool $force = false): bool
         if (function_exists('wag_log')) wag_log($pdo, 'engine', true, 'Customer summary rebuilt in ' . round(microtime(true) - $t0, 1) . ' s.');
         $ok = true;
     } catch (Throwable $e) { if (function_exists('wag_log')) wag_log($pdo, 'engine', false, 'Customer summary failed: ' . $e->getMessage()); $ok = false; }
-    try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
+    $__isoBack(); try { $pdo->query("SELECT RELEASE_LOCK('wa_cust_refresh')"); } catch (Throwable $e) { }
     return $ok;
 }
 /** The phone number of an order as the summary keeps it (last 10 digits). */
@@ -252,7 +267,12 @@ function wa_cust_ready(PDO $pdo): void
     static $chk = false; if ($chk) return; $chk = true;
     if (!wa_cust_tables($pdo)) return;
     wa_scale_indexes($pdo); wa_scale_indexes2($pdo);
-    $age = wa_cust_age($pdo); if ($age > 3600) wa_cust_refresh($pdo, 0, true);   // never built (or the cron has been off for an hour)
+    $age = wa_cust_age($pdo);   // never built (or the cron has been off for an hour)
+    // 🛡 2 Dec 01:30 (owner: "Whole WhatsApp is not working"): the summary was 2 hours old, so EVERY page forced a full rebuild here. On the loaded server each one ran 7 minutes,
+    //    saved nothing, and incoming messages waited behind it (row locks on wa_contacts) — then the next page started the next one. A summary that exists is now rebuilt from here
+    //    only on a calm server, and at most one attempt every 30 minutes (wa_cust_try_at). Never built = built at once, as before.
+    if ($age >= 999999) { wa_cust_refresh($pdo, 0, true); return; }
+    if ($age > 3600 && !(function_exists('hrms_busy') && hrms_busy()) && (int)setting_get($pdo, 'wa_cust_try_at', '0') < time() - 1800) wa_cust_refresh($pdo, 0, true);
 }
 
 /** A read-only "array" that loads rows from the database only when asked, and many at once with prefetch(). Behaves like the old full maps for $map[$key] and isset/??. */

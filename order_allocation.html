@@ -398,7 +398,7 @@
 <script src="assets/js/layout.js?v=33"></script>
 <script src="assets/js/addon_proof.js?v=1"></script>
 <script src="assets/js/side_chat.js?v=2"></script>
-<script src="assets/js/ml_slab.js?v=261120c"></script>
+<script src="assets/js/ml_slab.js?v=0112b"></script>
 <script>window.FO_SIZE = 'slim'; if (window.HRMS_EMBED) window.FO_HIDE = true;</script>
 <script src="assets/js/wmo_edit.js?v=1"></script>
 <script>function wmUpdate(no) { if (window.WmoEdit) WmoEdit.open(no, { onSaved: function () { try { if (typeof load === "function") load(); else location.reload(); } catch (e) { location.reload(); } } }); }</script>
@@ -995,8 +995,8 @@
   const addonSum = (o) => adGroups(o).reduce((t, x) => t + x.price, 0);
   // ML column: "180 ml +10 ml extra = 190 ml" and the ML price slab % · ₹ (before the daily-target check — the Commission page
   // caps it at the slab's limit on a day the target is not complete). MySales orders have no product sizes: "—".
-  let ML_CHART = null, CM_OFFERS = [], CM_WIN = 110;
-  api.get('ml_slab.get').then((d) => { ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (ML_CHART && orders && orders.length) try { render(); } catch (e) {} }).catch(() => {});
+  let ML_CHART = null, CM_OFFERS = [], CM_WIN = 110, TB_OFF = '';
+  api.get('ml_slab.get').then((d) => { TB_OFF = (d && d.tb_off_from) || ''; if (d && d.offer_min_from && window.MLSLAB && MLSLAB.setMinFrom) MLSLAB.setMinFrom(d.offer_min_from); ML_CHART = d && d.chart ? d.chart : null; CM_OFFERS = (d && d.offers) || []; CM_WIN = d && d.offer_window ? Number(d.offer_window) : 110; if (ML_CHART && orders && orders.length) try { render(); } catch (e) {} }).catch(() => {});
   const MLSLAB_ok = (o) => !!(window.MLSLAB && MLSLAB.parts(o));
   function mlCell(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
@@ -1005,7 +1005,7 @@
     if (!ML_CHART || !m.total) return top;
     const r = MLSLAB.offerCom(CM_OFFERS, CM_WIN, ML_CHART, { ml: m.total, extra: m.extra, day: o.biz_date || '', amt: Number(o.total || 0), pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }) || MLSLAB.orderCom(MLSLAB.preview(ML_CHART), { ml: m.total, day: o.biz_date || '', emp: o.employee_id, amt: Number(o.total || 0), pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }, null);      // daily target not known here: chart % only (+ bonus on the Commission page when achieved)
     if (!r) return top + `<div class="mln">${!MLSLAB.activeOn(ML_CHART, o.biz_date) ? 'ML slab not active on this date' : m.total + ' ml not in chart'} · normal commission</div>`;
-    const tip = r.steps.join(' · ') + (MLSLAB.on(ML_CHART) ? '' : ' · (ML price slab is OFF — preview only)') + (Number(r.bonusPct) > 0 ? ' · daily target achieved → +' + r.bonusPct + '% bonus on the Commission page' : '') + (r.special ? ' · 📅 special day: ' + r.special.join(', ') : '');
+    const tip = r.steps.join(' · ') + (MLSLAB.on(ML_CHART) ? '' : ' · (ML price slab is OFF — preview only)') + (Number(r.bonusPct) > 0 && !(TB_OFF && new Date().toISOString().slice(0, 10) >= TB_OFF) ? ' · daily target achieved → +' + r.bonusPct + '% bonus on the Commission page' : '') + (r.special ? ' · 📅 special day: ' + r.special.join(', ') : '');
     return top + `<div><span class="mlp ${r.pct < 2 ? 'lo' : r.pct >= 6 ? 'hi' : ''}" title="${esc(tip)}">${Math.round(r.pct * 100) / 100}% · ${inr(Math.round(r.v))}</span></div>` + mlXLine(o);
   }
   // Extra ML by price: chart price ÷ ML = price of 1 ml; price paid ÷ that = ML paid for; the rest of the box was given extra.
@@ -1013,7 +1013,7 @@
   function mlXLine(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
     if (!m || !m.total || !ML_CHART) return '';
-    const pre = MLSLAB.isPre(o.financial_status), x = MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre);
+    const pre = MLSLAB.isPre(o.financial_status), x = MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre, o.biz_date || '');
     if (!x) return '';
     if (effType(o, pending[key(o)] || {}) === 'campaign') return '<div class="mlz mlxl" title="Campaign price is the set price — extra ML not counted">0 ml extra · campaign</div>';
     const r1 = (v) => Math.round(v * 10) / 10;

@@ -1,0 +1,48 @@
+# READ-ONLY: the daily targets typed by hand for a day (names, panel, amount) and the last PHP error lines that mention targets / fatal errors, to see why saving a target
+# on the Orders page answers "Failed to fetch". Changes nothing.
+name: Daily target save check (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Day YYYY-MM-DD'
+        required: true
+        default: '2026-12-01'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAY: ${{ github.event.inputs.day }}
+        run: |
+          D=$(printf '%s' "$DAY" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/ts.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          echo "now " . date("Y-m-d H:i:s") . "\n--- daily_targets typed for " . $argv[2] . " ---\n";
+          try { $q = $d->prepare("SELECT t.employee_id, e.full_name, t.group_key, t.amount FROM daily_targets t LEFT JOIN employees e ON e.employee_id = t.employee_id WHERE t.target_date = ? ORDER BY e.full_name"); $q->execute([$argv[2]]); foreach ($q->fetchAll() as $r) echo "  " . $r["full_name"] . " | panel '" . $r["group_key"] . "' | " . $r["amount"] . "\n"; } catch (Throwable $e) { echo "  n/a: " . $e->getMessage() . "\n"; }
+          try { $st = $d->query("SHOW STATUS LIKE 'Threads_running'")->fetch(); echo "Threads_running " . $st["Value"] . "\n"; } catch (Throwable $e) { }
+          echo "load: " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+          PHP
+          php /tmp/ts.php "$P" "$D"; rm -f /tmp/ts.php
+          echo "--- PHP error logs (last lines with fatal / targets / memory / timeout) ---"
+          for f in "$P"empmanagment/error_log "$P"error_log "$P"empmanagment/php_errors.log "$HOME"/logs/*error* /var/log/php*fpm*.log; do [ -r "$f" ] && { echo "== $f"; grep -iE "fatal|targets|memory|timed out|Maximum execution" "$f" | tail -n 15 | cut -c1-300; }; done
+          REMOTE

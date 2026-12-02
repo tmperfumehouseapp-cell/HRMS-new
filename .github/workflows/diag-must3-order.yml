@@ -1,0 +1,87 @@
+# READ-ONLY (owner, 2 Dec 2026: "why does this order still show the code message as pending?"): for one customer number, the 4 must-send check of his
+# orders exactly as the server reads it (the live must3_* matchers of api.php), the phone reminder that went to the salesperson (must3_push), and for TODAY's
+# orders every one where the code message shows as NOT sent although the chat holds a message with our number 9909238261 / "save … number" (a miss of the matcher).
+# Prints only the last 4 digits of numbers. Changes nothing.
+name: Diag - must-send check of an order (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      phone:
+        description: 'Customer number (10 digits)'
+        required: false
+        default: '9871245300'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          PHONE: ${{ github.event.inputs.phone }}
+        run: |
+          PH=$(printf '%s' "$PHONE" | tr -cd '0-9' | tail -c 10)
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$PH" <<'REMOTE' || true
+          P="$1"; PH="$2"
+          echo "server api.php changed: $(date -r "${P}empmanagment/api.php" '+%Y-%m-%d %H:%M:%S %Z') · save-number rule there: $(grep -c -F 'original\s*perfumes' "${P}empmanagment/api.php")"
+          cat > /tmp/m3o.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          // the live matchers, taken from the server's own api.php (brace-matched), so the check is exactly what the board uses
+          $src = file_get_contents($argv[1] . "empmanagment/api.php");
+          foreach (['must3_code_msg', 'must3_cod_charge', 'must3_extra100', 'must3_prepaid_word'] as $fn) { $a = strpos($src, "function $fn("); if ($a === false) { echo "missing $fn\n"; continue; } $b = strpos($src, '{', $a); $d = 0; $i = $b;
+            for (; $i < strlen($src); $i++) { if ($src[$i] === '{') $d++; elseif ($src[$i] === '}') { $d--; if ($d === 0) break; } } eval(substr($src, $a, $i - $a + 1)); }
+          $ph = (string)($argv[2] ?? ''); $cl = function ($t, $n) { return str_replace(['|', "\n", "\r"], ['/', ' ', ' '], mb_substr(trim((string)$t), 0, $n)); };
+          $names = []; try { foreach ($pdo->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $names[(int)$e['employee_id']] = $e['full_name']; } catch (Throwable $e) { }
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '' : $v; };
+          $ds = substr((string)$g('day_start'), 0, 5); if (!preg_match('/^\d\d:\d\d$/', $ds)) $ds = '10:00';
+          $day = date('Y-m-d', time() - (int)substr($ds, 0, 2) * 3600); $from = "$day $ds:00"; $to = date('Y-m-d H:i:s', strtotime($from) + 86400);
+          echo "now " . date('Y-m-d H:i:s') . " · business day $day ($from → $to)\n";
+          $rxA = '/recheck your delivery address|change address\s*\/\s*add new address/i'; $rxC = '/chain_index|jewell?ery item from this catalogue|chain or any other jewell?ery/i'; $rxCW = '/\b(chains?|necklaces?|pendants?|bracelets?|lockets?|jewell?ery|jewelry|mala|kada)\b/iu';
+          $scan = function (string $k, int $t) use ($pdo, $rxA, $rxC, $rxCW) {
+            $q = $pdo->prepare("SELECT id, dir, mtype, body, ts, who, emp_id FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? ORDER BY id ASC LIMIT 700");
+            $q->execute([$k, date('Y-m-d H:i:s', $t - 3 * 86400), date('Y-m-d H:i:s', min(time(), $t + 48 * 3600))]); $f = ['a' => null, 'c' => null, 'p' => null, 'k' => null]; $pc = null; $pw = null; $ms = $q->fetchAll();
+            foreach ($ms as $m) { if ($m['dir'] !== 'out') continue; $b = (string)$m['body']; $by = (in_array((string)$m['who'], ['emp', 'phone'], true) || (int)$m['emp_id'] > 0) ? 'S' : 'A'; $mk = substr($m['ts'], 11, 5) . $by;
+              if (!$f['a'] && preg_match($rxA, $b)) $f['a'] = $mk; if (!$f['k'] && must3_code_msg($b)) $f['k'] = $mk; if (!$f['c'] && (preg_match($rxC, $b) || preg_match($rxCW, $b))) $f['c'] = $mk;
+              if (!$f['p'] && $b !== '' && $by === 'S') { if ($pc === null && (must3_cod_charge($b) || must3_extra100($b))) $pc = $mk; if ($pw === null && must3_prepaid_word($b)) $pw = $mk; if ($pc !== null && $pw !== null) $f['p'] = $mk; } }
+            return [$f, count($ms)]; };
+          // 1) the one customer
+          if (strlen($ph) === 10) {
+            echo "\n=== NUMBER ..." . substr($ph, -4) . " ===\n";
+            $os = [];
+            $q = $pdo->prepare("SELECT manual_order_id id, order_no, mp_no, channel, order_date at, employee_id, total, created_by FROM manual_orders WHERE phone LIKE ? AND order_date >= ? ORDER BY order_date DESC LIMIT 5"); $q->execute(['%' . $ph, date('Y-m-d H:i:s', time() - 10 * 86400)]);
+            foreach ($q->fetchAll() as $o) $os[] = ['name' => ($o['channel'] === 'TM Store' && $o['mp_no'] !== '') ? $o['mp_no'] : '#' . $o['order_no'], 'at' => $o['at'], 'emp' => (int)$o['employee_id'], 'total' => $o['total'], 'by' => $o['created_by'], 'kind' => 'manual ' . $o['channel']];
+            $q = $pdo->prepare("SELECT o.order_name, o.created_at at, o.total, o.store_key, a.employee_id FROM shop_orders o LEFT JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.phone LIKE ? AND o.created_at >= ? ORDER BY o.created_at DESC LIMIT 5"); $q->execute(['%' . substr($ph, -5), date('Y-m-d H:i:s', time() - 10 * 86400)]);
+            foreach ($q->fetchAll() as $o) $os[] = ['name' => $o['order_name'], 'at' => $o['at'], 'emp' => (int)$o['employee_id'], 'total' => $o['total'], 'by' => '', 'kind' => 'shop ' . $o['store_key']];
+            foreach ($os as $o) { [$f, $nm] = $scan($ph, strtotime($o['at'])); echo "order " . $o['name'] . " (" . $o['kind'] . ") at " . $o['at'] . " ₹" . round($o['total']) . " · salesperson " . ($names[$o['emp']] ?? $o['emp']) . " · by " . $o['by'] . "\n   check now (messages read $nm): " . json_encode($f) . "\n";
+              try { $q = $pdo->prepare("SELECT * FROM must3_push WHERE order_name = ?"); $q->execute([$o['name']]); $r = $q->fetch(); echo "   phone reminder: " . ($r ? $r['at'] . ' → ' . ($names[(int)$r['employee_id']] ?? $r['employee_id']) . ' · missing: ' . $r['missing'] : 'none') . "\n"; } catch (Throwable $e) { echo "   must3_push: " . $e->getMessage() . "\n"; } }
+            $q = $pdo->prepare("SELECT ts, who, emp_id, body FROM wa_messages WHERE phone = ? AND dir = 'out' AND (body LIKE '%9909238261%' OR body LIKE '%ave our%' OR body LIKE '%number save%') ORDER BY id"); $q->execute([$ph]);
+            foreach ($q->fetchAll() as $m) echo "   code-like message " . $m['ts'] . " " . $m['who'] . " → matcher " . (must3_code_msg((string)$m['body']) ? 'YES' : 'NO') . " | " . $cl($m['body'], 160) . "\n";
+          }
+          // 2) today's orders: the code message counted? and the misses (a message with our number / save-our-number in the chat that the matcher did not take)
+          echo "\n=== TODAY: code message per order ===\n";
+          $rows = [];
+          $q = $pdo->prepare("SELECT o.order_name name, o.created_at at, o.phone, a.employee_id emp FROM shop_orders o JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at >= ? AND o.created_at < ? AND a.employee_id > 0 AND o.total > 0 AND (o.tags IS NULL OR o.tags NOT LIKE '%cancel%')"); $q->execute([$from, $to]); $rows = $q->fetchAll();
+          $q = $pdo->prepare("SELECT IF(channel = 'TM Store' AND mp_no <> '', mp_no, CONCAT('#', order_no)) name, order_date at, phone, employee_id emp FROM manual_orders WHERE order_date >= ? AND order_date < ? AND employee_id > 0 AND total > 0 AND phone <> ''"); $q->execute([$from, $to]); $rows = array_merge($rows, $q->fetchAll());
+          $lk = $pdo->prepare("SELECT ts, body FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts >= ? AND (body LIKE '%9909238261%' OR body LIKE '%ave our%' OR body LIKE '%ave this number%' OR body LIKE '%number save%' OR body LIKE '%screenshot%' OR body LIKE '%screen shot%' OR body LIKE '%code%') ORDER BY id DESC LIMIT 6");
+          $n = 0; $nk = 0; $miss = [];
+          foreach ($rows as $o) { $k = substr(preg_replace('/\D+/', '', (string)$o['phone']), -10); if (strlen($k) !== 10) continue; $n++; [$f] = $scan($k, strtotime($o['at'])); if ($f['k']) { $nk++; continue; }
+            $lk->execute([$k, date('Y-m-d H:i:s', strtotime($o['at']) - 60 * 86400)]); $c = $lk->fetchAll(); $miss[] = [$o, $k, $c]; }
+          echo "orders $n · code message counted $nk · not counted " . count($miss) . "\n";
+          foreach ($miss as [$o, $k, $c]) { echo "  " . $o['name'] . " " . substr($o['at'], 11, 5) . " ..." . substr($k, -4) . " " . ($names[(int)$o['emp']] ?? $o['emp']) . ($c ? '' : ' · nothing code-like in the chat') . "\n"; foreach ($c as $m) echo "      " . substr($m['ts'], 5, 11) . " | " . $cl($m['body'], 170) . "\n"; }
+          PHP
+          php /tmp/m3o.php "$P" "$PH"; rm -f /tmp/m3o.php
+          REMOTE

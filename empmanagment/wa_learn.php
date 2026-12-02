@@ -38,9 +38,10 @@ function wa_learn_norm(string $s): string { $s = mb_strtolower($s); $s = preg_re
 /** The chat as lib_bot_reply wants it: [{who: customer|bot, text}] oldest first. */
 function wa_learn_msgs(PDO $pdo, string $key, int $n = 25): array
 {
-    $st = $pdo->prepare("SELECT dir, body, mtype FROM wa_messages WHERE phone = ? AND dir != 'sys' ORDER BY id DESC LIMIT " . (int)$n); $st->execute([$key]); $out = [];
+    $st = $pdo->prepare("SELECT id, dir, body, mtype FROM wa_messages WHERE phone = ? AND dir != 'sys' ORDER BY id DESC LIMIT " . (int)$n); $st->execute([$key]); $out = [];
     foreach (array_reverse($st->fetchAll()) as $r) {
         $t = trim((string)$r['body']); if ($t === '') $t = '[' . ((string)$r['mtype'] !== '' ? $r['mtype'] : 'attachment') . ']';
+        if ((string)$r['dir'] === 'in' && in_array((string)$r['mtype'], ['image', 'sticker', 'audio'], true) && function_exists('wag_meta_get')) { $__mn = wag_meta_get($pdo, 'mnote:' . (int)$r['id'], ''); if ($__mn !== '' && $__mn[0] !== '-') $t = ((string)$r['mtype'] === 'audio' ? '[voice note] ' : '[photo] ') . $__mn; }   // 📷🎤 what the AI read in his photo / voice note (sales lane, wa_simple.php)
         $out[] = ['who' => $r['dir'] === 'in' ? 'customer' : 'bot', 'text' => mb_substr($t, 0, 600)];
     }
     return $out;

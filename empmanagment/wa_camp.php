@@ -888,8 +888,40 @@ function wa_camp_start_due(PDO $pdo): void
     } catch (Throwable $e) { }
 }
 /** One sending round. The lock is freed the moment the round ends, so the next round (cron, an open page or ⚡ Send fast) starts at once instead of waiting out the lock. */
+/** 🚨 FINAL STOCK CLEARANCE in Module A (owner 30 Nov 2026: "today ONLY the stock clearance, in every module, Module A too"). On the clearance day (wa_clr_max) every RUNNING or SCHEDULED campaign
+ *  whose first blank is the customer's name is switched to the clearance message approved on the most accounts (the people still waiting get it; the sent ones are not touched).
+ *  The campaign's own message is kept in wa_clr_camp_orig; when the owner stops the clearance (wa_clr_on = 0) those campaigns get their own message back. Every 2 minutes at most. */
+function wa_clr_camps(PDO $pdo): void
+{
+    try {
+        if (!function_exists('wa_clr_on') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (!function_exists('wa_clr_on')) return;
+        if ((int)setting_get($pdo, 'wa_clr_camp_at', '0') > time() - 120) return; setting_set($pdo, 'wa_clr_camp_at', (string)time());
+        $orig = json_decode((string)setting_get($pdo, 'wa_clr_camp_orig', '{}'), true); if (!is_array($orig)) $orig = [];
+        $clr = []; foreach ($pdo->query("SELECT id FROM wa_templates WHERE name LIKE 'tmph\\_clr\\_%' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN) as $i) $clr[(int)$i] = 1;
+        if (!wa_clr_on($pdo)) {   // stopped: the campaigns get their own message back
+            if (!$orig) return; $n = 0;
+            foreach ($orig as $cid => $old) { $c = wa_camp_row($pdo, (int)$cid); if ($c && in_array((string)$c['status'], ['running', 'scheduled', 'paused'], true) && isset($clr[(int)$c['tpl_id']])) { $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([(int)$old, (int)$cid]); $n++; } }
+            setting_set($pdo, 'wa_clr_camp_orig', '{}'); if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance stopped: ' . $n . ' campaigns got their own message back'); return;
+        }
+        if (!function_exists('wa_clr_max') || !wa_clr_max($pdo) || !$clr) return;
+        $best = 0; $bn = 0; foreach (array_keys($clr) as $id) { $t = wa_camp_tpl($pdo, $id, true, 0); if ($t && (int)$t['nvars'] === 1 && count($t['ok_wabas']) > $bn) { $bn = count($t['ok_wabas']); $best = $id; } }
+        if (!$best) return;
+        $n = 0; $names = [];
+        foreach ($pdo->query("SELECT id FROM wa_campaigns WHERE status IN ('running', 'scheduled')")->fetchAll(PDO::FETCH_COLUMN) as $cid) {
+            $c = wa_camp_row($pdo, (int)$cid); if (!$c || isset($clr[(int)$c['tpl_id']])) continue;
+            $ot = wa_camp_tpl($pdo, (int)$c['tpl_id'], true, (int)($c['media_lib_id'] ?? 0)); $on = $ot ? count($ot['ok_wabas']) : 0;
+            if ($bn < min(3, max(1, $on))) continue;   // the clearance is approved on too few accounts yet to carry this campaign: it waits for the next check
+            $sp = wa_camp_vars_norm($c['vars'] ?? [], 1); if ((string)($sp[0]['src'] ?? 'name') !== 'name') continue;   // its first blank is not the name: "Hello {{1}}" would read wrong
+            if (!isset($orig[(string)$cid])) $orig[(string)$cid] = (int)$c['tpl_id'];
+            $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ? WHERE id = ?")->execute([$best, (int)$cid]); $n++; $names[] = (string)($c['name'] ?? ('#' . $cid));
+        }
+        setting_set($pdo, 'wa_clr_camp_orig', json_encode($orig));
+        if ($n && function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'Stock clearance day: ' . $n . ' running / scheduled campaigns now send the clearance message (' . implode(', ', array_slice($names, 0, 8)) . ')');
+    } catch (Throwable $e) { error_log('wa_clr_camps: ' . $e->getMessage()); }
+}
 function wa_camp_tick(PDO $pdo, int $only = 0): array   // $only > 0: the ⚡ Send fast worker — it sends THAT campaign only, under its own lock, beside the normal running pool
 {
+    if ($only === 0) wa_clr_camps($pdo);   // 🚨 the stock clearance day (owner 30 Nov 2026)
     $r = wa_camp_tick_run($pdo, $only);
     if (empty($r['skipped'])) { try { setting_set($pdo, $only ? 'wa_lock_campfast' . $only : 'wa_lock_camp', '0'); } catch (Throwable $e) { } }
     return $r;
@@ -1422,7 +1454,7 @@ function wa_camp_ideal_cfg(PDO $pdo): array
 /** 🎯 Ideal vs actual for one business day: the cumulative spend / replies (queries typed Campaign) / Campaign orders at each checkpoint, a status, a plain-words analysis and the day-end projection. Remembered 3 minutes. */
 function wa_camp_ideal(PDO $pdo, string $day): array
 {
-    $ck = 'camp_ideal13_' . $day; $hit = wa_cpc_get($pdo, $ck); if ($hit && $hit['age'] < 25) return $hit['v'];
+    $ck = 'camp_ideal14_' . $day; $hit = wa_cpc_get($pdo, $ck); if ($hit && $hit['age'] < 25) return $hit['v'];
     $cfg = wa_camp_ideal_cfg($pdo); $t0 = null; $t1 = null;
     try { if (function_exists('wq_day_start') && function_exists('wq_day_add')) { $t0 = (int)wq_day_start($pdo, $day); $t1 = (int)wq_day_start($pdo, wq_day_add($day, 1)); } } catch (Throwable $e) { }
     // the ideal day runs 12 noon → 12 noon (setting camp_ideal_start, default 12:00) — not the 10 AM business day of the other boxes
@@ -1444,6 +1476,14 @@ function wa_camp_ideal(PDO $pdo, string $day): array
             foreach ($q->fetchAll() as $r) { $h = (string)$r['h']; if (!isset($H[$h])) continue; $H[$h]['dl'] += (int)$r['dl']; $dripDl += (int)$r['dl']; $u = (int)$r['u']; $H[$h]['spend'] += max(0, (int)$r['dl'] - $u - (int)$r['sv']) * (float)$R['marketing'] + $u * (float)$R['utility']; }
         }
     } catch (Throwable $e) { error_log('camp_ideal drip: ' . $e->getMessage()); }
+    $bulkDl = 0;
+    try {   // 📨 owner (28 Nov 2026): the bulk sends from Chats → Select chats (wa_bulk_log) delivered in the same hour: added to Delivered and Spend too (they are paid messages like a campaign)
+        $q = $pdo->prepare("SELECT wamid FROM wa_bulk_log WHERE at >= ? AND at < ?"); $q->execute([date('Y-m-d H:i:s', $t0 - 7200), date('Y-m-d H:i:s', $t1 + 7200)]); $ids = $q->fetchAll(PDO::FETCH_COLUMN);
+        foreach (array_chunk($ids, 800) as $ch) {
+            $q = $pdo->prepare("SELECT DATE_FORMAT(ts, '%Y-%m-%d %H') h, COUNT(*) dl, SUM(bill_cat IN ('utility','authentication')) u, SUM(bill_cat = 'service') sv FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ") AND status IN ('delivered', 'read') AND ts >= ? AND ts < ? GROUP BY h"); $q->execute(array_merge($ch, [$a, $b]));
+            foreach ($q->fetchAll() as $r) { $h = (string)$r['h']; if (!isset($H[$h])) continue; $H[$h]['dl'] += (int)$r['dl']; $bulkDl += (int)$r['dl']; $u = (int)$r['u']; $H[$h]['spend'] += max(0, (int)$r['dl'] - $u - (int)$r['sv']) * (float)$R['marketing'] + $u * (float)$R['utility']; }
+        }
+    } catch (Throwable $e) { /* no bulk send yet: the table is made by the first one */ }
     try {   // replies = queries typed Campaign on the live board, by the hour they opened
         $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(12000) */ DATE_FORMAT(q.opened_at, '%Y-%m-%d %H') h, COUNT(*) n FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type = 'campaign' WHERE q.opened_at >= ? AND q.opened_at < ? GROUP BY h"); $q->execute([$a, $b]);
         foreach ($q->fetchAll() as $r) { $h = (string)$r['h']; if (isset($H[$h])) $H[$h]['replies'] = (int)$r['n']; }
@@ -1493,7 +1533,7 @@ function wa_camp_ideal(PDO $pdo, string $day): array
         if ($hw && $hb && $hw['h'] !== $hb['h']) $an[] = ['k' => 'warn', 'text' => 'Most expensive hour: ' . $hl($hw['h']) . ' — ₹' . $hw['c'] . ' per reply (₹' . number_format($hw['spend']) . ' for ' . $hw['replies'] . ' replies). Cut or change the message in that slot.'];
         try { $wc = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE status = 'open' AND optout = 0 AND assigned_emp > 0 AND last_in_at >= '" . date('Y-m-d H:i:s', $now - 6 * 3600) . "' AND last_in_at <= '" . date('Y-m-d H:i:s', $now - 600) . "' AND (last_out_at IS NULL OR last_out_at < last_in_at)")->fetchColumn(); if ($wc > 0) $an[] = ['k' => 'warn', 'text' => $wc . ' chat' . ($wc === 1 ? ' is' : 's are') . ' waiting for a reply for more than 10 minutes — each one is a possible order lost.']; } catch (Throwable $e) { }
     }
-    $o = ['day' => $day, 'cfg' => $cfg, 'points' => $pts, 'hourly' => $hourly, 'so_far' => ['ideal' => $so, 'actual' => $act, 'dev' => $dev], 'drip_delivered' => $dripDl, 'projection' => $proj, 'need_per_hour' => $need, 'analysis' => $an, 'hours' => array_map(fn($h, $x) => ['h' => $h, 'spend' => round($x['spend']), 'sent' => $x['sent'], 'replies' => $x['replies'], 'orders' => $x['orders']], array_keys($H), array_values($H)), 'from' => $a, 'to' => $b, 'now' => date('Y-m-d H:i:s', $now), 'at' => date('Y-m-d H:i:s')];
+    $o = ['day' => $day, 'cfg' => $cfg, 'points' => $pts, 'hourly' => $hourly, 'so_far' => ['ideal' => $so, 'actual' => $act, 'dev' => $dev], 'drip_delivered' => $dripDl, 'bulk_delivered' => $bulkDl, 'projection' => $proj, 'need_per_hour' => $need, 'analysis' => $an, 'hours' => array_map(fn($h, $x) => ['h' => $h, 'spend' => round($x['spend']), 'sent' => $x['sent'], 'replies' => $x['replies'], 'orders' => $x['orders']], array_keys($H), array_values($H)), 'from' => $a, 'to' => $b, 'now' => date('Y-m-d H:i:s', $now), 'at' => date('Y-m-d H:i:s')];
     wa_cpc_put($pdo, $ck, $o); return $o;
 }
 /** 👥 The customer numbers in one small card: how many we have, how many got our campaign messages, how many failed, how many ordered, how many are new, how many replied.
@@ -1616,7 +1656,7 @@ function wa_camp_spend_today(PDO $pdo, bool $fresh = false): array
     try { $q = $pdo->prepare("SELECT COUNT(DISTINCT m.phone) FROM wa_messages m WHERE m.dir = 'out' AND m.mtype = 'template' AND m.who = 'campaign' AND m.status IN ('delivered','read') AND m.ts >= ? AND m.ts < ?
             AND EXISTS (SELECT 1 FROM wa_messages i WHERE i.phone = m.phone AND i.dir = 'in' AND i.ts > m.ts AND i.ts <= ?)"); $q->execute([$from, $to, $now]); $o['replied'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
     try { $rr = wa_rec_range($pdo, $from, $to); $o['retried'] = $rr['tried']; $o['recovered'] = $rr['recovered']; } catch (Throwable $e) { }
-    try { if (function_exists('wl_summary')) { $ls = wl_summary($pdo, (int)strtotime($from)); $o['lineup'] = ['sent' => (int)$ls['sent'], 'delivered' => (int)$ls['delivered'], 'read' => (int)$ls['read'], 'failed' => (int)$ls['failed'], 'replied' => (int)$ls['replied'], 'utility' => (int)$ls['utility'], 'plain' => (int)$ls['plain'], 'cost' => (float)$ls['cost'], 'cost_utility' => (float)$ls['cost_utility'], 'cost_plain' => (float)$ls['cost_plain'], 'orders' => (int)$ls['orders'], 'revenue' => (int)$ls['revenue']]; } } catch (Throwable $e) { }   // 🧵 the 30-Day Lineup is its own module: its numbers are added to the "all three together" line on the screen
+    try { if (function_exists('wl_summary')) { $ls = wl_summary($pdo, (int)strtotime($from)); $o['lineup'] = ['sent' => (int)$ls['sent'], 'delivered' => (int)$ls['delivered'], 'read' => (int)$ls['read'], 'failed' => (int)$ls['failed'], 'replied' => (int)$ls['replied'], 'utility' => (int)$ls['utility'], 'plain' => (int)$ls['plain'], 'cost' => (float)$ls['cost'], 'cost_utility' => (float)$ls['cost_utility'], 'cost_plain' => (float)$ls['cost_plain'], 'orders' => (int)$ls['orders'], 'revenue' => (int)$ls['revenue']]; } } catch (Throwable $e) { }   // 🧵 the 60-Day Follow-up is its own module: its numbers are added to the "all three together" line on the screen
     try { $o['meta'] = wa_meta_spend_cached($pdo); } catch (Throwable $e) { }   // 🏦 Meta's own spend (prepared in the background)
     try { setting_set($pdo, 'wa_camp_spend4', json_encode($o)); } catch (Throwable $e) { }
     return $o;
@@ -2161,7 +2201,7 @@ if (in_array($__wk, ['wa.msg_rank', 'wa.aud_types', 'wa.aud_check', 'wa.aud_sugg
             $from = (string)($_GET['from'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || strtotime($from) === false) $from = date('Y-m-d', strtotime($to . ' -6 day'));
             if ($from > $to) [$from, $to] = [$to, $from];
             if ((strtotime($to) - strtotime($from)) / 86400 > 91) $from = date('Y-m-d', strtotime($to . ' -91 day'));   // one query over at most ~3 months
-            $ck = 'newd:' . $from . ':' . $to; $hit = wa_cpc_get($pdo, $ck);
+            $ck = 'newd2:' . $from . ':' . $to; $hit = wa_cpc_get($pdo, $ck);
             if ($hit && empty($_GET['fresh']) && $hit['age'] < ($to >= date('Y-m-d') ? 300 : 3600)) json_response($hit['v']);   // today in the range: counted again after 5 min, older days after an hour
             // one customer = one row of wa_contacts, counted on the day of first_seen, under ONE place:
             //   source 'query' = came from a Meta ad · 'community' = community link · 'campaign' = first wrote by replying to a campaign (an imported number) or no source but the number came in a CSV / Excel file = CSV / Excel · anything else = Other (wrote to us directly, added by hand)
@@ -2174,6 +2214,17 @@ if (in_array($__wk, ['wa.msg_rank', 'wa.aud_types', 'wa.aud_check', 'wa.aud_sugg
                 foreach ($q->fetchAll() as $r) { $k = (string)$r['d']; if (!isset($days[$k])) continue; $n = (int)$r['n']; $qq = (int)$r['q']; $cm = (int)$r['cm']; $cs = (int)$r['cs'];
                     $days[$k] = ['day' => $k, 'all' => $n, 'query' => $qq, 'community' => $cm, 'csv' => $cs, 'other' => max(0, $n - $qq - $cm - $cs)]; }
             } catch (Throwable $e) { json_response(['error' => 'The count took too long. Try a shorter date range.'], 503); }
+            // 📁 owner (28 Nov 2026): numbers that came from a Campaign Planner / campaign FILE (the customer row is made when the campaign message goes, with no import mark) are CSV / Excel too, not Other
+            try {
+                $q = $pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(25000) */ c.phone, DATE(c.first_seen) d FROM wa_contacts c WHERE c.first_seen >= ? AND c.first_seen < ? AND c.source NOT IN ('query', 'community', 'campaign')
+                        AND NOT EXISTS (SELECT 1 FROM wa_ctags t WHERE t.phone = c.phone AND t.src = 'import')");
+                $q->execute([$from . ' 00:00:00', date('Y-m-d', strtotime($to . ' +1 day')) . ' 00:00:00']); $oth = [];
+                foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $oth[(string)$r[0]] = (string)$r[1];
+                foreach (array_chunk(array_keys($oth), 1000) as $ch) {
+                    $iq = $pdo->prepare("SELECT DISTINCT phone FROM wa_camp_items WHERE phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $iq->execute($ch);
+                    foreach ($iq->fetchAll(PDO::FETCH_COLUMN) as $ph) { $k = $oth[(string)$ph] ?? ''; if ($k !== '' && isset($days[$k]) && $days[$k]['other'] > 0) { $days[$k]['csv']++; $days[$k]['other']--; } }
+                }
+            } catch (Throwable $e) { error_log('newdays planner: ' . $e->getMessage()); }
             $o = ['ok' => true, 'from' => $from, 'to' => $to, 'today' => date('Y-m-d'), 'days' => array_values(array_reverse($days)), 'at' => date('Y-m-d H:i:s')];
             wa_cpc_put($pdo, $ck, $o); json_response($o);
         }

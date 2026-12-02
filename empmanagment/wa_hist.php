@@ -102,11 +102,17 @@ function learn_limit_violations(PDO $pdo, string $reply): array
 {
     if (!function_exists('teach_limits_active')) return []; $A = teach_limits_active($pdo); if (!$A['rows'] && !$A['gen']) return [];
     $out = []; $amts = learn_amounts($reply); $low = mb_strtolower($reply);
+    $__lane = !empty($GLOBALS['wsimp_lane_deep']) && function_exists('wsimp_lane_price_pairs'); $__pairs = $__lane ? wsimp_lane_price_pairs($reply) : [];   // 🤖 sales lane: each combo price against the limit of ITS total ml (not every amount against every size the reply names)
     foreach ($A['rows'] as $r) {
         $re = learn_label_re((string)$r['label']); $hit = $re && preg_match($re, $reply);
         if (!empty($r['never']) && $hit) { $out[] = 'offers ' . $r['label'] . ' which you said to never sell'; continue; }
+        if ($__lane) { $__lw = $r['lowest'] ?? null; if ($__lw !== null && preg_match('/^\s*(\d{2,3})\s*ml\b/i', (string)$r['label'], $__lk)) { $__fp = function_exists('wsimp_floor_price') ? wsimp_floor_price($pdo, (int)$__lk[1]) : 0; if ($__fp) $__lw = min((float)$__lw, (float)$__fp); if ((int)$__lk[1] === 200 && function_exists('wa_clr_on') && wa_clr_on($pdo)) $__lw = min((float)$__lw, 1999.0);   // 🚨 the stock clearance (owner 30 Nov: Rs 1,999 for the 200 ml deals)
+                foreach ($__pairs as $__p) if ($__p[0] === (int)$__lk[1] && $__p[1] >= 20 && $__p[1] < (float)$__lw) $out[] = 'quotes Rs ' . rtrim(rtrim(number_format($__p[1], 2, '.', ''), '0'), '.') . ' for ' . $r['label'] . ', below your lowest price Rs ' . rtrim(rtrim(number_format((float)$__lw, 2, '.', ''), '0'), '.'); }
+            continue; }
         if (!$hit) continue;
-        if (($r['lowest'] ?? null) !== null) foreach ($amts as $a) if ($a >= 20 && $a < (float)$r['lowest']) { $out[] = 'quotes Rs ' . rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.') . ' for ' . $r['label'] . ', below your lowest price Rs ' . rtrim(rtrim(number_format((float)$r['lowest'], 2, '.', ''), '0'), '.'); }
+        $__clrA = (function_exists('wa_clr_amounts')) ? wa_clr_amounts($reply, $pdo) : [];   // 🚨 a clearance deal's own amount ("4 × 50 ml = ₹1,999") is the owner's price (30 Nov)
+        $__low = $r['lowest'] ?? null; if ($__low !== null && !empty($GLOBALS['wsimp_lane_deep']) && function_exists('wsimp_floor_price') && preg_match('/^\s*(\d{2,3})\s*ml\s*$/i', (string)$r['label'], $__lm)) { $__fp = wsimp_floor_price($pdo, (int)$__lm[1]); if ($__fp) $__low = min((float)$__low, (float)$__fp); }   // 🤖 sales lane: the owner's 2.8% floor (29 Nov)
+        if ($__low !== null) foreach ($amts as $a) if ($a >= 20 && $a < (float)$__low && !isset($__clrA[(int)$a])) { $out[] = 'quotes Rs ' . rtrim(rtrim(number_format($a, 2, '.', ''), '0'), '.') . ' for ' . $r['label'] . ', below your lowest price Rs ' . rtrim(rtrim(number_format((float)$__low, 2, '.', ''), '0'), '.'); }
     }
     $maxPct = null; foreach ($A['rows'] as $r) if (($r['max_pct'] ?? null) !== null) $maxPct = $maxPct === null ? (float)$r['max_pct'] : max($maxPct, (float)$r['max_pct']);
     if ($maxPct !== null && preg_match_all('/(\d+(?:\.\d+)?)\s*%/u', $reply, $m)) foreach ($m[1] as $p) if ((float)$p > $maxPct) $out[] = 'promises ' . $p . '% off, above your maximum ' . rtrim(rtrim(number_format($maxPct, 2, '.', ''), '0'), '.') . '%';

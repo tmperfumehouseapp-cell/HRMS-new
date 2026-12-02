@@ -122,6 +122,84 @@ function st_code_for(int $bottleId): string
 }
 
 /** Digits only, the way a scanner or a typed code arrives. */
+/** 🧴 Shower gel / attar pieces on a store bill (billing is in store_pos.php; these are here so the commission pages see them too). */
+if (!function_exists('st_xpcs')) {
+function st_xpcs($v): int { return max(0, min(50, (int)$v)); }
+function st_pc_load(): bool { if (!function_exists('pc_prices') && is_file(__DIR__ . '/price_charts.php')) require_once __DIR__ . '/price_charts.php'; return function_exists('pc_prices') && function_exists('pc_mix_prices'); }
+/** The 4 bill columns for gel / attar (made once, before any transaction). */
+function st_x_cols(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true;
+    $flag = sys_get_temp_dir() . '/hrms_st_xcols_v3'; if (is_file($flag)) return;
+    try {
+        foreach (['gel_pcs' => 'INT NOT NULL DEFAULT 0', 'attar_pcs' => 'INT NOT NULL DEFAULT 0', 'x_all' => 'TINYINT NOT NULL DEFAULT 0', 'x_gel_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'x_attar_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0'] as $c => $def)
+            if (!$pdo->query("SHOW COLUMNS FROM st_bills LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE st_bills ADD COLUMN $c $def");
+        // 🏷 shower gel / attar WITH barcodes: the items (name, gel or attar, photo) and one barcode per piece (8 digits from 40000001, like the chains)
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_xitems (item_id INT AUTO_INCREMENT PRIMARY KEY, seg VARCHAR(8) NOT NULL, name VARCHAR(120) NOT NULL, photo MEDIUMTEXT NULL,
+            active TINYINT NOT NULL DEFAULT 1, created_at DATETIME NOT NULL, created_by VARCHAR(80) NOT NULL DEFAULT '') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_xpieces (piece_id INT AUTO_INCREMENT PRIMARY KEY, item_id INT NOT NULL, code VARCHAR(12) NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'generated',
+            batch VARCHAR(20) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, printed_at DATETIME NULL, print_count INT NOT NULL DEFAULT 0, stocked_at DATETIME NULL, sold_at DATETIME NULL, bill_id INT NULL,
+            UNIQUE KEY uq_st_xp_code (code), KEY idx_st_xp_item (item_id, status), KEY idx_st_xp_bill (bill_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        if (!$pdo->query("SHOW COLUMNS FROM st_xitems LIKE 'product_id'")->fetch()) $pdo->exec("ALTER TABLE st_xitems ADD COLUMN product_id INT NOT NULL DEFAULT 0, ADD KEY idx_st_xi_prod (product_id)");
+        @touch($flag);
+    } catch (Throwable $e) { error_log('st_x_cols: ' . $e->getMessage()); }
+}
+/** Is this Shopify product a shower gel or an attar? (the same words the commission uses for online orders) '' = a perfume. */
+function st_x_seg_of(string $title): string
+{
+    $t = mb_strtolower($title);
+    if (preg_match('/\battar|\bittar|\boud oil|\broll[- ]?on\b/u', $t)) return 'attar';
+    if (preg_match('/shower ?gel|body ?wash|\bgel\b/u', $t)) return 'gel';
+    return '';
+}
+/** 🔄 The shower gel / attar list is made by itself from the products already synced from Shopify (nothing to add by hand): a new one appears,
+ *  one gone from Shopify is hidden (only when it has nothing in stock or waiting). */
+function st_xi_autosync(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true; st_x_cols($pdo);
+    try {
+        $have = []; foreach ($pdo->query("SELECT item_id, product_id, active FROM st_xitems WHERE product_id > 0")->fetchAll() as $r) $have[(int)$r['product_id']] = $r;
+        $seen = []; $ins = $pdo->prepare("INSERT INTO st_xitems (seg, name, photo, active, created_at, created_by, product_id) VALUES (?,?,?,1,?,'shopify',?)");
+        $upd = $pdo->prepare("UPDATE st_xitems SET seg = ?, name = ?, photo = ?, active = 1 WHERE item_id = ?");
+        foreach ($pdo->query("SELECT product_id, title, image FROM st_products WHERE active = 1")->fetchAll() as $p) {
+            $seg = st_x_seg_of((string)$p['title']); if ($seg === '') continue; $pid = (int)$p['product_id']; $seen[$pid] = 1;
+            if (isset($have[$pid])) $upd->execute([$seg, mb_substr((string)$p['title'], 0, 120), (string)$p['image'], (int)$have[$pid]['item_id']]);
+            else $ins->execute([$seg, mb_substr((string)$p['title'], 0, 120), (string)$p['image'], date('Y-m-d H:i:s'), $pid]);
+        }
+        foreach ($have as $pid => $r) if (!isset($seen[$pid]) && (int)$r['active'] === 1) {
+            $n = $pdo->prepare("SELECT COUNT(*) FROM st_xpieces WHERE item_id = ? AND status IN ('generated','stock')"); $n->execute([(int)$r['item_id']]);
+            if (!(int)$n->fetchColumn()) $pdo->prepare("UPDATE st_xitems SET active = 0 WHERE item_id = ?")->execute([(int)$r['item_id']]);
+        }
+    } catch (Throwable $e) { error_log('st_xi_autosync: ' . $e->getMessage()); }
+}
+if (!defined('ST_X_CODE_BASE')) define('ST_X_CODE_BASE', 40000000);      // gel / attar label = piece_id + 40000000 (8 digits: CODE128C needs an even number of digits; chains are 20000000+, bottles 6 digits)
+/** Gel / attar pieces by code: [code => row with seg, name]. */
+function st_find_xpieces(PDO $pdo, array $codes, bool $lock = false): array
+{
+    $codes = array_values(array_unique(array_filter(array_map('st_clean_code', $codes), function ($c) { return strlen($c) === 8 && $c[0] === '4'; })));
+    if (!$codes) return []; st_x_cols($pdo); $in = implode(',', array_fill(0, count($codes), '?'));
+    try { $q = $pdo->prepare("SELECT p.piece_id, p.code, p.status, p.item_id, i.seg, i.name FROM st_xpieces p JOIN st_xitems i ON i.item_id = p.item_id WHERE p.code IN ($in)" . ($lock ? ' FOR UPDATE' : '')); $q->execute($codes); }
+    catch (Throwable $e) { return []; }
+    $o = []; foreach ($q->fetchAll() as $r) $o[(string)$r['code']] = $r; return $o;
+}
+/** The commission of a bill with gel / attar: [pct of the whole bill, rule, commission]. */
+function st_x_com(PDO $pdo, array $ch, int $ml, int $gel, int $attar, float $gross, bool $all, float $xg, float $xa): array
+{
+    if (!st_pc_load() || $gross <= 0) return [null, 'gel / attar: no chart', 0.0];
+    if ($all) {
+        if (pc_mix_kinds($ml, $gel, $attar, 0) >= 2) { $pc = pc_mix_pct($pdo, $ml, $gel, $attar, 0, $gross); return $pc === null ? [null, 'combo price missing', 0.0] : [round($pc, 2), 'combo', $gross * $pc / 100]; }
+        $sg = $gel > 0 ? 'gel' : 'attar'; $pc = pc_pct($pdo, $sg, (float)($gel > 0 ? $gel : $attar), $gross);
+        return $pc === null ? [null, ($sg === 'gel' ? 'shower gel' : 'attar') . ': no price row', 0.0] : [round($pc, 2), $sg === 'gel' ? 'shower gel' : 'attar', $gross * $pc / 100];
+    }
+    $com = 0.0; $perf = max(0.0, $gross - $xg - $xa);
+    if ($ml > 0 && $perf > 0 && function_exists('cm_pct')) { $pc = cm_pct($ch, $ml, $perf); if ($pc !== null) $com += $perf * $pc / 100; }
+    if ($gel > 0 && $xg > 0) { $pc = pc_pct($pdo, 'gel', (float)$gel, $xg); if ($pc !== null) $com += $xg * $pc / 100; }
+    if ($attar > 0 && $xa > 0) { $pc = pc_pct($pdo, 'attar', (float)$attar, $xa); if ($pc !== null) $com += $xa * $pc / 100; }
+    return [round($com / $gross * 100, 2), 'parts (perfume + gel / attar)', $com];
+}
+
+}
+
 function st_clean_code($c): string
 {
     return preg_replace('/\D/', '', (string)$c);
@@ -1095,10 +1173,62 @@ function st_proof_map(PDO $pdo, array $ids): array
     try { $q = $pdo->query("SELECT bill_id, kind, by_name, created_at FROM st_bill_proofs WHERE bill_id IN (" . implode(',', $ids) . ")"); foreach ($q->fetchAll() as $r) $out[(int)$r['bill_id']][(string)$r['kind']] = ['by' => (string)$r['by_name'], 'at' => (string)$r['created_at']]; } catch (Throwable $e) { }
     return $out;
 }
-/** bills that have BOTH screenshots (read-only: never creates the table) */
+/** ⭐ Owner 1 Dec: from this business day a bill also needs a THIRD screenshot — the customer's Google review — before it is counted in the commission.
+ *  Bills of earlier days stay as they were (number saved + community = counted). Setting st_review_req_from, default 2026-12-02. */
+function st_review_from(PDO $pdo): string
+{
+    $v = ''; try { if (function_exists('setting_get')) $v = (string)setting_get($pdo, 'st_review_req_from', ''); } catch (Throwable $e) { }
+    if ($v === 'off') return '';
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : '2026-12-02';
+}
+/** bills that have ALL the screenshots they need: number saved + community, and (from st_review_from) the Google review too (read-only: never creates the table) */
 function st_proof_done_ids(PDO $pdo): array
 {
-    try { if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return []; return array_map('intval', $pdo->query("SELECT bill_id FROM st_bill_proofs GROUP BY bill_id HAVING COUNT(DISTINCT kind) >= 2")->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { return []; }
+    try {
+        if (!$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch()) return [];
+        $rf = st_review_from($pdo); $out = [];
+        $q = $pdo->query("SELECT p.bill_id, b.biz_date, SUM(p.kind = 'contact') c, SUM(p.kind = 'community') m, SUM(p.kind = 'review') r FROM st_bill_proofs p LEFT JOIN st_bills b ON b.bill_id = p.bill_id GROUP BY p.bill_id, b.biz_date");
+        foreach ($q->fetchAll() as $x) if ((int)$x['c'] > 0 && (int)$x['m'] > 0 && ((int)$x['r'] > 0 || $rf === '' || (string)$x['biz_date'] < $rf)) $out[] = (int)$x['bill_id'];
+        return $out;
+    } catch (Throwable $e) { return []; }
+}
+/** ↺ RETURNING CUSTOMER (owner 29 Nov): a customer whose number was already saved AND who was already added to the community on an EARLIER bill (that bill has both
+ *  screenshots) does not need them again — the new bill is counted in the commission by itself. [bill_id => first earlier bill that proved it] */
+function st_returning_ok(PDO $pdo): array
+{
+    /* Fix 30 Nov: before, only an earlier bill WITH both screenshots counted. A customer whose earlier visit was in the OLD POS, or on a new bill made BEFORE the
+     * screenshot rule started (nobody attached screenshots then), was shown as "returning" at billing but his new bill still waited for screenshots.
+     * Now an earlier visit counts when: (a) that bill has both screenshots, or (b) it was made before the screenshot rule started, or (c) the number is an old-POS customer.
+     * [bill_id => the earlier bill that proved it, or -1 = old POS] */
+    static $memo = null; if ($memo !== null) return $memo; $memo = [];
+    try {
+        $done = array_flip(st_proof_done_ids($pdo)); $fFrom = st_follow_from($pdo);
+        $ph = []; $day = [];      // bill_id => [10-digit phones], bill_id => biz_date
+        foreach ($pdo->query("SELECT bill_id, biz_date, customer_phone FROM st_bills WHERE status = 'ok'")->fetchAll() as $r) { $bid = (int)$r['bill_id']; $day[$bid] = (string)$r['biz_date']; $p = substr(preg_replace('/\D/', '', (string)$r['customer_phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; }
+        try { foreach ($pdo->query("SELECT bill_id, phone FROM st_bill_people WHERE phone <> '' AND COALESCE(declined, 0) = 0")->fetchAll() as $r) { $bid = (int)$r['bill_id']; if (!isset($day[$bid])) continue; $p = substr(preg_replace('/\D/', '', (string)$r['phone']), -10); if (strlen($p) === 10) $ph[$bid][$p] = 1; } } catch (Throwable $e) { }
+        $pos = [];      // old POS customers who bought there
+        try { foreach ($pdo->query("SELECT c.phone FROM pos_customers c WHERE c.phone <> '' AND EXISTS (SELECT 1 FROM pos_orders o WHERE o.customer_id = c.id)")->fetchAll(PDO::FETCH_COLUMN) as $x) { $p = substr(preg_replace('/\D/', '', (string)$x), -10); if (strlen($p) === 10) $pos[$p] = 1; } } catch (Throwable $e) { /* no old POS tables */ }
+        $first = [];      // phone => the first bill that proves him (screenshots, or before the rule)
+        ksort($ph);
+        foreach ($ph as $bid => $ps) { $proves = isset($done[$bid]) || ($fFrom === '' || ($day[$bid] ?? '') < $fFrom); if ($proves) foreach ($ps as $p => $_) if (!isset($first[$p])) $first[$p] = $bid; }
+        foreach ($ph as $bid => $ps) foreach ($ps as $p => $_) {
+            if (isset($first[$p]) && $first[$p] < $bid) { $memo[$bid] = $first[$p]; break; }
+            if (isset($pos[$p])) { $memo[$bid] = -1; break; }
+        }
+    } catch (Throwable $e) { error_log('st_returning_ok: ' . $e->getMessage()); }
+    return $memo;
+}
+/** ↩ The refund / cancel details on a bill + the list of returns (made once, before any transaction). */
+function st_ret_cols(PDO $pdo): void
+{
+    static $ran = false; if ($ran) return; $ran = true; $flag = sys_get_temp_dir() . '/hrms_st_ret_v1'; if (is_file($flag)) return;
+    try {
+        foreach (['refund_amt' => 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'refund_mode' => "VARCHAR(8) NOT NULL DEFAULT ''", 'cancel_reason' => "VARCHAR(160) NOT NULL DEFAULT ''", 'cancel_by' => "VARCHAR(120) NOT NULL DEFAULT ''", 'cancel_at' => 'DATETIME NULL'] as $c => $d)
+            if (!$pdo->query("SHOW COLUMNS FROM st_bills LIKE '$c'")->fetch()) $pdo->exec("ALTER TABLE st_bills ADD COLUMN $c $d");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS st_bill_returns (id INT AUTO_INCREMENT PRIMARY KEY, bill_id INT NOT NULL, kind VARCHAR(8) NOT NULL, bottle_id INT NOT NULL DEFAULT 0, ml INT NOT NULL DEFAULT 0,
+            refund DECIMAL(10,2) NOT NULL DEFAULT 0, mode VARCHAR(8) NOT NULL DEFAULT '', cond VARCHAR(12) NOT NULL DEFAULT '', reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, KEY idx_st_ret_bill (bill_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        @touch($flag);
+    } catch (Throwable $e) { error_log('st_ret_cols: ' . $e->getMessage()); }
 }
 function st_vcf_esc(string $t): string { return str_replace(["\\", ",", ";", "\r", "\n"], ["\\\\", "\\,", "\\;", '', "\\n"], $t); }
 
@@ -1619,6 +1749,8 @@ function st_bday_run(PDO $pdo, bool $send = true, ?int $now = null): array
         if ($ins->rowCount()) $out['made']++;
     }
     if ($send && $cfg['auto_wa']) {
+        // a code that FAILED (e.g. the photo was missing, or Meta had not approved yet) is tried again by itself, at most once an hour, while it is still valid
+        $pdo->prepare("UPDATE st_bday_vouchers SET wa_status = 'pending' WHERE status = 'active' AND wa_status = 'failed' AND valid_to >= CURDATE() AND (wa_at IS NULL OR wa_at < ?) AND wa_note NOT LIKE '%opted out%' AND wa_note NOT LIKE '%not an Indian mobile%'")->execute([date('Y-m-d H:i:s', time() - 3600)]);
         foreach ($pdo->query("SELECT * FROM st_bday_vouchers WHERE status = 'active' AND wa_status IN ('pending') AND valid_to >= CURDATE() ORDER BY voucher_id LIMIT 40")->fetchAll() as $v) {
             if (!isset($online[(string)$v['phone']])) {   // a STORE customer: the shop's own birthday template goes out by itself (nobody has to send it); until Meta approves it the code waits (and the cashier can still send by hand)
                 [$ok, $why] = st_bday_send($pdo, $v);
@@ -1659,9 +1791,21 @@ function st_bday_send(PDO $pdo, array $v): array
     try {
         if (!st_wa_load() || !wa_tpl_tables($pdo)) return $note(false, 'WhatsApp is not available on this server', 'pending');
         $key = wa_key((string)$v['phone']); if ($key === '' || strlen($key) !== 10) return $note(false, 'not an Indian mobile number', 'failed');
-        $t = st_wa_tpl($pdo, 'tmph_store_bday_v2') ?: st_wa_tpl($pdo, 'tmph_store_bday'); if (!$t) return $note(false, 'birthday template not approved yet', 'pending');
-        [$num, $own, $why] = st_wa_number_for($pdo, $t);
-        if (!$num) return $note(false, $why, 'pending');
+        // the birthday message that can go NOW: the photo version first, else the plain one — the first approved on the number it goes from (the Store's own number when one is set).
+        // A photo version with no photo chosen yet gets the Store's birthday picture (Store → Messages) — before, it could not go at all and stayed in "To send today".
+        $t = null; $num = null; $own = false; $why = 'birthday template not approved yet';
+        foreach (['tmph_store_bday_v2', 'tmph_store_bday'] as $nm) {
+            $c2 = st_wa_tpl($pdo, $nm); if (!$c2) continue;
+            if (strtoupper((string)($c2['header_format'] ?? '')) === 'IMAGE' && (int)($c2['header_lib_id'] ?? 0) <= 0) {
+                try { if (!function_exists('swt_photo_from_store') && is_file(__DIR__ . '/store_wa_tpl.php')) require_once __DIR__ . '/store_wa_tpl.php';
+                    if (function_exists('swt_photo_from_store')) { [$lib] = swt_photo_from_store($pdo, 'bday', 0); if ((int)$lib > 0) { $pdo->prepare("UPDATE wa_templates SET header_lib_id = ? WHERE id = ? AND COALESCE(header_lib_id, 0) <= 0")->execute([(int)$lib, (int)$c2['id']]); $c2['header_lib_id'] = (int)$lib; } } }
+                catch (Throwable $e) { error_log('st_bday_send photo: ' . $e->getMessage()); }
+                if ((int)($c2['header_lib_id'] ?? 0) <= 0) { $why = 'the birthday message has a photo on top but no photo is saved (Store → Messages → birthday picture)'; continue; }
+            }
+            [$n2, $o2, $w2] = st_wa_number_for($pdo, $c2); if (!$n2) { $why = $w2 . ' (' . $nm . ')'; continue; }
+            $t = $c2; $num = $n2; $own = $o2; break;
+        }
+        if (!$t || !$num) return $note(false, $why, 'pending');
         $c = null; try { $q = $pdo->prepare("SELECT * FROM wa_contacts WHERE phone = ?"); $q->execute([$key]); $c = $q->fetch() ?: null; } catch (Throwable $e) { }
         if ($c && (int)($c['optout'] ?? 0) === 1) return $note(false, 'customer opted out of WhatsApp', 'failed');
         if (!$c && !$own) { $pdo->prepare("INSERT INTO wa_contacts (phone, wa_id, name, first_seen, state, status, source) VALUES (?, ?, ?, ?, 'unassigned', 'open', '')")->execute([$key, '91' . $key, mb_substr((string)$v['name'], 0, 120), date('Y-m-d H:i:s')]); }
@@ -1854,14 +1998,15 @@ if (!function_exists('budget_store_calc')) {
         $ch = cm_chart($pdo); $offers = cm_offers($pdo); $rows = []; $groups = []; $noMl = 0; $unpriced = 0; $pool = array_flip(st_pool_ids($pdo));
         $flashList = []; try { if (function_exists('cm_is_live') && !cm_is_live($pdo) && function_exists('flash_offer_list_get')) $flashList = flash_offer_list_get($pdo); } catch (Throwable $e) { }     // a Flash Offer only counts while the old engine pays (the new engine has no flash offers)
         if (function_exists('ensure_st_tables')) ensure_st_tables($pdo);
-        $q = $pdo->prepare("SELECT b.bill_id, b.bill_no, b.biz_date, b.created_at, b.emp_id, b.emp_name, b.order_code, b.total_ml, b.total, e.employee_id AS real_id
+        $xc = function_exists('st_x_cols'); if ($xc) st_x_cols($pdo);      // 🧴 shower gel / attar pieces of a bill (store_pos.php)
+        $q = $pdo->prepare("SELECT b.bill_id, b.bill_no, b.biz_date, b.created_at, b.emp_id, b.emp_name, b.order_code, b.total_ml, b.total" . ($xc ? ", b.gel_pcs, b.attar_pcs, b.x_all, b.x_gel_amt, b.x_attar_amt" : '') . ", e.employee_id AS real_id
             FROM st_bills b LEFT JOIN employees e ON e.employee_id = b.emp_id AND e.status != 'ex' WHERE b.status = 'ok' AND b.biz_date BETWEEN ? AND ? ORDER BY b.bill_id");
         $q->execute([$from, $to]);
         $all = $q->fetchAll(); $newFrom = st_newpos_from($pdo);
         $newDays = []; foreach ($all as $b) if ((string)$b['biz_date'] >= $newFrom) $newDays[(string)$b['biz_date']] = 1;      // before the new billing really started, a day takes the bills of BOTH: the old POS and whatever was already made in the new billing; from that day on, a day with a new bill is read from the new billing only
         foreach (budget_oldpos_rows($pdo, $from, $to, $newDays) as $b) $all[] = $b;     // days with no bill in the new POS come from the old POS
         $fFrom = st_follow_from($pdo);      // the owner's rule: a bill pays the salesperson only after BOTH screenshots (number saved + community) are attached; only bills of the new billing from that day on
-        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }
+        if ($fFrom !== '') { $fDone = array_flip(st_proof_done_ids($pdo)); $fRet = st_returning_ok($pdo); foreach ($all as $i => $b) if ((string)($b['src'] ?? 'new_pos') !== 'old_pos' && (int)$b['bill_id'] > 0 && (string)$b['biz_date'] >= $fFrom && !isset($fDone[(int)$b['bill_id']]) && !isset($fRet[(int)$b['bill_id']])) $all[$i]['follow_wait'] = 1; }      // ↺ a returning customer already saved + in the community: no screenshots needed
         foreach ($all as $i => $b) { $rows[$i] = $b; $eid = (int)$b['emp_id']; $gk = isset($pool[$eid]) ? 'pool' : ($eid > 0 ? (string)$eid : 'n:' . $b['emp_name']); $groups[$gk . '|' . $b['biz_date']][] = $i; }
         $out = [];
         foreach ($groups as $k => $idx) {
@@ -1871,9 +2016,11 @@ if (!function_exists('budget_store_calc')) {
             foreach ($idx as $i) {
                 $b = $rows[$i]; $day = (string)$b['biz_date']; $gross = (float)$b['total']; $ml = (int)$b['total_ml']; $hasCode = trim((string)$b['order_code']) !== '';
                 $f = ($hasCode || $codeOk) ? 1.0 : $nocodeF; $com = 0.0; $pct = null; $rule = '';
-                $of = $ml ? cm_offer_match($offers, $ml, $gross, $day, (float)$ch['window']) : null;
-                $fl = (!$of && $flashList && $ml) ? flash_offer_pct_for($flashList, $ml, $gross, (int)strtotime((string)$b['created_at'])) : null;
-                if ($of) { $pct = (float)$of['pct']; $rule = 'offer'; $com = $gross * $pct / 100 * $f; }
+                $xg = (int)($b['gel_pcs'] ?? 0); $xa = (int)($b['attar_pcs'] ?? 0); $hasX = ($xg > 0 || $xa > 0) && function_exists('st_x_com');
+                $of = (!$hasX && $ml) ? cm_offer_match($offers, $ml, $gross, $day, (float)$ch['window']) : null;
+                $fl = (!$hasX && !$of && $flashList && $ml) ? flash_offer_pct_for($flashList, $ml, $gross, (int)strtotime((string)$b['created_at'])) : null;
+                if ($hasX) { [$pct, $rule, $com] = st_x_com($pdo, $ch, $ml, $xg, $xa, $gross, !empty($b['x_all']), (float)($b['x_gel_amt'] ?? 0), (float)($b['x_attar_amt'] ?? 0)); if ($pct === null) $unpriced++; }
+                elseif ($of) { $pct = (float)$of['pct']; $rule = 'offer'; $com = $gross * $pct / 100 * $f; }
                 elseif ($fl !== null) { $pct = (float)$fl['pct']; $rule = 'flash offer'; $com = $gross * $pct / 100; }
                 elseif (!$ml) { $noMl++; $rule = 'no ML'; }
                 else {

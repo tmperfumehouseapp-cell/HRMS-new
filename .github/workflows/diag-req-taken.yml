@@ -1,0 +1,65 @@
+# READ-ONLY: who took queries straight from Requests (wa_assign_log how = 'request') since a time, per person, with the other ways chats were taken
+# (grab = a free person after a late reply, takeover = from someone else, take). Names and counts only. Changes nothing.
+name: Taken from Requests (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'From (IST) YYYY-MM-DDTHH:MM; empty = today 10:00'
+        required: false
+        default: ''
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Count (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          S=$(printf '%s' "$SINCE" | tr -cd '0-9T:-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "${S:-x}" <<'REMOTE' || true
+          P="$1"; S="$2"
+          cat > /tmp/rq.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $since = preg_match("/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/", $argv[2]) ? str_replace("T", " ", $argv[2]) . ":00" : (date("G") >= 10 ? date("Y-m-d 10:00:00") : date("Y-m-d 10:00:00", time() - 86400));
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name, employee_code FROM employees") as $r) $nm[(int)$r["employee_id"]] = $r["full_name"] . " (" . $r["employee_code"] . ")";
+          echo "since $since · now " . date("Y-m-d H:i") . "\n\n";
+          $q = $d->prepare("SELECT how, COUNT(*) n, COUNT(DISTINCT phone) c, COUNT(DISTINCT to_emp) p FROM wa_assign_log WHERE at >= ? GROUP BY how ORDER BY n DESC"); $q->execute([$since]);
+          echo "--- every way a chat changed hands since then ---\n"; foreach ($q->fetchAll() as $r) echo "  " . str_pad($r["how"], 10) . " " . $r["n"] . " times · " . $r["c"] . " chats · " . $r["p"] . " people\n";
+          $q = $d->prepare("SELECT l.to_emp e, COUNT(*) n, COUNT(DISTINCT l.phone) c, MIN(l.at) f, MAX(l.at) t, SUM(CASE WHEN c.source = 'campaign' OR c.source = 'community' THEN 1 ELSE 0 END) camp FROM wa_assign_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.how = 'request' AND l.at >= ? GROUP BY l.to_emp ORDER BY n DESC"); $q->execute([$since]); $rows = $q->fetchAll();
+          $tot = 0; $chats = 0; foreach ($rows as $r) { $tot += (int)$r["n"]; }
+          $q2 = $d->prepare("SELECT COUNT(DISTINCT phone) FROM wa_assign_log WHERE how = 'request' AND at >= ?"); $q2->execute([$since]); $chats = (int)$q2->fetchColumn();
+          echo "\n--- TAKEN STRAIGHT FROM REQUESTS: " . count($rows) . " people · $tot takes · $chats different chats ---\n";
+          $i = 0; foreach ($rows as $r) { $i++; echo "  " . str_pad((string)$i, 3) . str_pad($nm[(int)$r["e"]] ?? ("#" . $r["e"]), 36) . str_pad((string)$r["n"], 5) . " (campaign / community " . (int)$r["camp"] . ") · first " . substr($r["f"], 11, 5) . " · last " . substr($r["t"], 11, 5) . "\n"; }
+          echo "\n--- FRESH vs CAMPAIGN (the type the query had when it was taken: wq_qtype; none = the chat's source) ---\n";
+          $lab = ["new" => "Fresh", "campaign" => "Campaign", "regenerated" => "Regenerated", "unclear" => "Unclear"];
+          $qt = $d->prepare("SELECT type, opened_at FROM wq_qtype WHERE phone = ? AND opened_at <= ? ORDER BY opened_at DESC LIMIT 1");
+          $L = $d->prepare("SELECT l.phone, l.to_emp, l.at, COALESCE(c.source, '') src FROM wa_assign_log l LEFT JOIN wa_contacts c ON c.phone = l.phone WHERE l.how = 'request' AND l.at >= ?"); $L->execute([$since]);
+          $per = []; $all = []; $cols = [];
+          foreach ($L->fetchAll() as $r) { $qt->execute([$r["phone"], date("Y-m-d H:i:s", strtotime($r["at"]) + 60)]); $t = $qt->fetch();
+            $k = $t ? ($lab[$t["type"]] ?? ucfirst($t["type"])) : (in_array($r["src"], ["campaign"], true) ? "Campaign" : ($r["src"] === "community" ? "Community" : ($r["src"] === "query" ? "Fresh" : "Unknown")));
+            $e = (int)$r["to_emp"]; $per[$e][$k] = ($per[$e][$k] ?? 0) + 1; $per[$e]["_"] = ($per[$e]["_"] ?? 0) + 1; $all[$k] = ($all[$k] ?? 0) + 1; $cols[$k] = 1; }
+          $order = array_values(array_unique(array_merge(["Fresh", "Campaign"], array_keys($cols)))); $order = array_values(array_filter($order, function ($k) use ($cols) { return isset($cols[$k]); }));
+          echo "  TOTAL: "; foreach ($order as $k) echo "$k " . ($all[$k] ?? 0) . " · "; echo "\n\n  " . str_pad("NAME", 36) . implode("", array_map(function ($k) { return str_pad($k, 12); }, $order)) . "TOTAL\n";
+          uasort($per, function ($a, $b) { return ($b["Fresh"] ?? 0) <=> ($a["Fresh"] ?? 0) ?: $b["_"] <=> $a["_"]; });
+          foreach ($per as $e => $x) { echo "  " . str_pad($nm[$e] ?? ("#" . $e), 36); foreach ($order as $k) echo str_pad((string)($x[$k] ?? 0), 12); echo $x["_"] . "\n"; }
+          echo "\n--- per hour (taken from Requests) ---\n"; $q = $d->prepare("SELECT DATE_FORMAT(at, '%d %H:00') h, COUNT(*) n, COUNT(DISTINCT to_emp) p FROM wa_assign_log WHERE how = 'request' AND at >= ? GROUP BY h ORDER BY h"); $q->execute([$since]); foreach ($q->fetchAll() as $r) echo "  " . $r["h"] . "  " . str_pad($r["n"], 5) . " by " . $r["p"] . " people\n";
+          PHP
+          php /tmp/rq.php "$P" "$S"; rm -f /tmp/rq.php
+          REMOTE

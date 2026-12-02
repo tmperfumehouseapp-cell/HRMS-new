@@ -386,6 +386,12 @@ function cx_move(PDO $pdo, array $r, $desk, $note, $emp) {
     cx_notify($pdo, $owner ? [$owner] : cx_desk_people($pdo, $desk), cx_code($id) . ' → ' . $D[$desk][0], ($r['cust_name'] ?: '+91 ' . $r['phone']) . ($note !== '' ? ' — ' . $note : ''), $id, $emp);
     return [true, 'Moved to ' . $D[$desk][0] . '.'];
 }
+/** ✅ May resolve a complaint from the chat (owner, 1 Dec 2026): Admin / HR, the "sales head" role, or a WhatsApp admin. */
+function cx_chat_resolver(PDO $pdo, array $auth): bool
+{
+    $ro = strtolower(trim((string)($auth['role'] ?? ''))); if (in_array($ro, ['admin', 'hr', 'sales head'], true)) return true;
+    return function_exists('wa_is_admin') && wa_is_admin($pdo, $auth);
+}
 function cx_close_alerts($id) { if (function_exists('b2_alert_close')) { global $pdo; foreach (['late', 'reply', 'refund', 'stage'] as $k) b2_alert_close($pdo, 'cx:' . $k . ':' . (int)$id); } }
 function cx_resolve(PDO $pdo, array $r, array $in, $emp) {
     $res = (string)($in['resolution'] ?? ''); if (!isset(cx_resolutions()[$res])) return [false, 'Choose how it was solved.', 422];
@@ -407,7 +413,7 @@ function cx_resolve(PDO $pdo, array $r, array $in, $emp) {
     cx_close_alerts($id);
     cx_notify($pdo, [(int)$r['raised_by']], 'Complaint solved: ' . cx_code($id), ($r['cust_name'] ?: '+91 ' . $r['phone']) . ' — ' . cx_resolutions()[$res], $id, $emp);
     cx_lesson($pdo, $r2);
-    if (function_exists('cx3_send')) { try { cx3_send($pdo, $r2, 'resolved'); } catch (Throwable $e) { } }   // 🎫 "your ticket C-0112 is resolved"
+    if (function_exists('cx3_send') && empty($in['no_msg'])) { try { cx3_send($pdo, $r2, 'resolved'); } catch (Throwable $e) { } }   // no_msg: resolved from the chat with "send the customer the message" unticked   // 🎫 "your ticket C-0112 is resolved"
     return [true, 'Marked solved.' . ($sent ? ' “Are you happy?” was sent.' : '')];
 }
 /** a solved case becomes a lesson DRAFT for the bot (never live until the boss presses "Teach the bot"). */
@@ -547,6 +553,19 @@ function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $
         json_response(['show' => $role['team'] || $role['mgr'], 'team' => $role['team'], 'mgr' => $role['mgr'], 'admin' => $role['admin'], 'desks' => $role['desks'], 'mine' => $mine, 'open' => $openN, 'late' => $late, 'my_open' => $my, 'has_mine' => $mine > 0]);
     }
 
+    case 'bd.cx_chat_resolve': {   // ✅ owner, 1 Dec 2026: Admin / Sales Head press "Resolve" on the complaint strip of a chat: the ticket is solved (how = required), the customer gets the "resolved" message (unless unticked) and the chat is back with its salesperson
+        $post(); if (!cx_chat_resolver($pdo, $auth)) json_response(['error' => 'Only Admin or the Sales Head can resolve a complaint from the chat.'], 403);
+        $r = cx_row($pdo, (int)($in['id'] ?? 0)); if (!$r) json_response(['error' => 'Complaint not found.'], 404);
+        if (!in_array($r['status'], ['open', 'reopened'], true)) json_response(['error' => 'It is already solved.'], 422);
+        $res = (string)($in['resolution'] ?? ''); if (!isset(cx_resolutions()[$res])) json_response(['error' => 'Choose what happened (it is required).'], 422);
+        $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 300)); if ($res === 'other' && $note === '') json_response(['error' => 'Write what happened (for "Other").'], 422);
+        $hold = 0; try { if (function_exists('wa_contact')) { $hc = wa_contact($pdo, (string)$r['phone']); $hold = $hc ? (int)$hc['assigned_emp'] : 0; } } catch (Throwable $e) { }
+        $rr = cx_resolve($pdo, $r, ['resolution' => $res, 'note' => trim(($note !== '' ? $note . ' · ' : '') . 'resolved from the chat by ' . $meName), 'send_happy' => 0, 'no_msg' => empty($in['send_msg']) ? 1 : 0], $me);
+        if (!$rr[0]) json_response(['error' => $rr[1]], $rr[2] ?? 422);
+        if ($r['phone'] !== '') cx_chat_event($pdo, $r['phone'], '✅ Complaint ' . cx_code($r['id']) . ' resolved by ' . $meName . ' from the chat (' . cx_resolutions()[$res] . ')' . ($hold > 0 ? ' · the chat is back with ' . cx_name($pdo, $hold) : ''));
+        if ($hold > 0) cx_notify($pdo, [$hold], 'Complaint solved: ' . cx_code($r['id']), ($r['cust_name'] ?: '+91 ' . $r['phone']) . ' — the chat is back with you', (int)$r['id'], $me);
+        json_response(['ok' => true, 'message' => 'Complaint ' . cx_code($r['id']) . ' resolved.' . ($hold > 0 ? ' The chat is back with ' . cx_name($pdo, $hold) . '.' : ''), 'holder' => $hold > 0 ? cx_name($pdo, $hold) : '', 'code' => cx_code($r['id'])]);
+    }
     case 'bd.cx_chat_state': {   // the chat screens (phone app and admin console) ask this when a chat is opened
         $key = function_exists('wa_key') ? wa_key($_GET['phone'] ?? '') : ''; $c = $key !== '' && function_exists('wa_contact') ? wa_contact($pdo, $key) : null;
         if (!$c) json_response(['can_raise' => false, 'case' => null]);
@@ -554,7 +573,10 @@ function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $
         $st = $pdo->prepare("SELECT * FROM cx_cases WHERE phone = ? AND status IN ('open','reopened') ORDER BY id DESC LIMIT 1"); $st->execute([$key]); $r = $st->fetch(); $case = $r ? cx_views($pdo, [$r])[0] : null;
         $ord = cx_orders($pdo, $key); $hint = (!$r && $can) ? cx_looks_like($pdo, $key) : null;
         $cnt = $pdo->prepare("SELECT COUNT(*) FROM cx_cases WHERE phone = ? AND raised_at >= ?"); $cnt->execute([$key, date('Y-m-d', strtotime('-90 days'))]);
-        json_response(['can_raise' => $can, 'team' => $role['team'], 'case' => $case, 'name' => (string)$c['name'], 'order' => $ord ? $ord[0] : null, 'orders' => $ord, 'hint' => $hint, 'earlier' => (int)$cnt->fetchColumn(), 'mine' => $r && $me && (int)$r['owner_emp'] === $me,
+        $__rv = cx_chat_resolver($pdo, $auth); $__oc = [];   // ✅ owner, 1 Dec 2026: Admin / Sales Head resolve the complaint from the chat itself; the chat then goes back to its salesperson
+        if ($__rv) { try { $oq = $pdo->prepare("SELECT * FROM cx_cases WHERE phone = ? AND status IN ('open','reopened') ORDER BY id LIMIT 5"); $oq->execute([$key]); foreach ($oq->fetchAll() as $orow) { $h = max(0, (int)floor((time() - (int)strtotime((string)$orow['raised_at'])) / 3600)); $__oc[] = ['id' => (int)$orow['id'], 'code' => cx_code($orow['id']), 'problem_label' => (cx_problems()[$orow['problem']][0] ?? 'Complaint'), 'owner_name' => cx_name($pdo, $orow['owner_emp']), 'open_for' => $h >= 48 ? floor($h / 24) . ' days' : $h . ' h']; } } catch (Throwable $e) { } }
+        json_response(['phone' => $key, 'can_resolve' => $__rv && $__oc ? 1 : 0, 'open_cases' => $__oc, 'holder' => (int)($c['assigned_emp'] ?? 0) > 0 ? cx_name($pdo, (int)$c['assigned_emp']) : '', 'resolutions' => $__rv ? cx_resolutions() : [],
+            'can_raise' => $can, 'team' => $role['team'], 'case' => $case, 'name' => (string)$c['name'], 'order' => $ord ? $ord[0] : null, 'orders' => $ord, 'hint' => $hint, 'earlier' => (int)$cnt->fetchColumn(), 'mine' => $r && $me && (int)$r['owner_emp'] === $me,
             'problems' => array_map(function ($k, $p) { return ['k' => $k, 'label' => $p[0], 'icon' => $p[1], 'serious' => function_exists('cx3_serious') && cx3_serious($k), 'dept' => $p[2] === 'tracking' ? 'tracking' : 'complaint']; }, array_keys(cx_problems()), cx_problems())]);
     }
 

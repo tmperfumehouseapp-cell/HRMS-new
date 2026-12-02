@@ -244,6 +244,7 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
     let inner = '';
     if (m.media_id && ['image', 'video', 'audio', 'document', 'sticker'].indexOf(m.mtype) > -1) inner += `<div class="mm" data-media="${esc(m.media_id)}" data-kind="${esc(m.mtype)}"><span style="color:#667781">${m.mtype === 'image' ? '📷 Photo' : m.mtype === 'video' ? '🎥 Video' : m.mtype === 'audio' ? '🎙 Voice note' : '📄 ' + esc(m.body || 'Document')} · loading…</span></div>`;
     if (m.body && !(m.mtype === 'document' && !m.media_id)) inner += esc(m.body); else if (m.body && m.mtype === 'document') inner += esc(m.body);
+    if (m.dir === 'in' && m.mtype === 'image') inner += `<br><button type="button" class="rvg" data-rvg="${esc(m.wamid || '')}" style="margin-top:6px;border:0;border-radius:16px;padding:6px 12px;background:#fff4d6;color:#7a4b00;font-weight:700;font-size:12.5px;cursor:pointer">⭐ Google review gift → FREE 10 ml code</button>`;
     const out = m.dir === 'out'; const auto = out && m.who === 'store'; const tk = m.status === 'read' ? '<span class="tk r">✓✓</span>' : m.status === 'delivered' ? '<span class="tk">✓✓</span>' : m.status === 'failed' ? '<span class="tk f" title="'+esc(m.err||'')+'">failed</span>' : '<span class="tk">✓</span>';
     return day + `<div class="bub ${out ? 'out' : 'in'}">${auto ? '<span class="tag">sent automatically</span><br>' : (out && m.emp_name ? `<span class="by">${esc(m.emp_name)}</span>` : '')}${m.mtype === 'template' && !auto ? '<span class="tag">template</span><br>' : ''}${inner}<span class="tm">${esc(hm(m.ts))} ${out ? tk : ''}</span></div>`;
   }
@@ -875,6 +876,13 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
     if (S.tab === 'tpl' && await tplClick(e)) return;
     let x = g('[data-tab]'); if (x) { S.tab = x.dataset.tab; if (S.tab === 'chats') { await loadCfg(); } return render(); }
     x = g('[data-f]'); if (x) { S.filt = x.dataset.f; await loadChats(); return render(); }
+    x = g('[data-rvg]'); if (x) {      // ⭐ this photo is the customer's Google review → a code for FREE 10 ml, sent to him on WhatsApp
+      if (!confirm('Is this photo the Google review screenshot?\n\nA FREE 10 ml code is made and sent to the customer on WhatsApp. One per number.')) return;
+      x.disabled = true; try { const r = await api.post('st_wa.review_gift', { phone: S.cur, wamid: x.dataset.rvg });
+        if (r.already) alert('This number already has its review code: ' + r.code + (r.status === 'used' ? ' (already used)' : ' (not used yet)') + ' — made ' + r.when + '. One per number.');
+        else { toast('⭐ Code ' + r.code + (r.sent ? ' sent to the customer on WhatsApp ✓' : ' made — ' + (r.send_error || 'not sent') + '. Tell the code at the counter.')); await openChat(S.cur); } }
+      catch (er) { toast(er.message); } x.disabled = false; return;
+    }
     x = g('[data-c]'); if (x) return openChat(x.dataset.c);
     if (g('#back')) { S.cur = ''; S.chat = null; S.info = false; return render(); }
     if (g('#ibtn') || g('#nm')) { S.info = !S.info; return render(); } if (g('#ix')) { S.info = false; return render(); }

@@ -538,6 +538,7 @@ if (strpos((string)$action, 'dp.sh_') === 0) {
         $city = (string)$shop['city']; dp_sh_need_city($pdo, $auth, $city);
         if (!dp_live($pdo, 'shops')) json_response(['error' => dp_sh_not_live_msg(), 'not_live' => true], 409);
         $emp = (int)($w['emp'] ?? 0);
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, $shopId); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 the Routes order of today
         $st = $pdo->prepare("SELECT id FROM dp_sh_visit WHERE shop_id = ? AND visit_day = ? AND status = 'ok' LIMIT 1"); $st->execute([$shopId, $today]); if ($st->fetchColumn()) json_response(['error' => 'This display was already visited today.'], 409);
         if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0 || (int)($_FILES['photo']['size'] ?? 0) <= 0) json_response(['error' => 'Take a photo of the display to finish the visit.'], 422);
         $hasB = (isset($_POST['b20']) && $_POST['b20'] !== '') || (isset($_POST['b50']) && $_POST['b50'] !== '');

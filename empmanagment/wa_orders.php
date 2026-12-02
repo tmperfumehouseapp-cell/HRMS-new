@@ -289,8 +289,48 @@ function wa_ord_for(PDO $pdo, $phone): array
     $rows = array_slice($rows, 0, 12, true); $pids = []; foreach ($rows as $r) if ($r['p']) $pids[] = (int)$r['p']['id'];
     $sent = wo_sent_for($pdo, $pids);
     foreach ($rows as $r) $out['orders'][] = wo_view($pdo, $r['p'], $r['s'], $r['match'], $sent);
+    /* 🛍 owner 30 Nov 2026 ("the Orders button of the chat used to show the customer's order with all its details from time to time; now it does not"): since 24 Nov the website is the NEW shop (TM Store);
+       its orders are not in shop_orders / dp_dsp_parcels any more, so the panel found nothing. They are added here from the shop itself (the shared 9-day read) and from the HRMS rows (manual_orders). */
+    try { $tv = function_exists('hrms_memo') ? (array)hrms_memo('wo_tms:' . $key, 60, function () use ($pdo, $key) { return wo_tms_views($pdo, $key); }) : wo_tms_views($pdo, $key); if ($tv) { $out['orders'] = array_merge($out['orders'], $tv); usort($out['orders'], function ($a, $b) { return strcmp((string)$b['placed_at'], (string)$a['placed_at']); }); $out['orders'] = array_slice($out['orders'], 0, 12); } } catch (Throwable $e) { error_log('wo_tms_views: ' . $e->getMessage()); }
     $out['none'] = !$out['orders'];
     return $out;
+}
+/** The customer's orders of the NEW website (TM Store) in the shape of wo_view(): live status / courier / AWB from the shop (orders of the last 9 days), older ones from the HRMS rows. */
+function wo_tms_views(PDO $pdo, string $key): array
+{
+    if (strlen($key) !== 10 || (string)setting_get($pdo, 'wo_tms_orders', '1') === '0') return [];
+    $live = [];
+    try { if (!function_exists('tms_orders_shared') && is_file(__DIR__ . '/store_orders.php')) require_once __DIR__ . '/store_orders.php';
+        if (function_exists('tms_orders_shared') && function_exists('tms_cfg') && tms_cfg($pdo)['key'] !== '') { $sh = tms_orders_shared($pdo); foreach ((array)($sh['rows'] ?? []) as $r) if ((string)($r['phone'] ?? '') === $key && empty($r['temp']) && (string)($r['number'] ?? '') !== '') $live[(string)$r['number']] = $r; } } catch (Throwable $e) { }
+    $db = [];
+    try { $q = $pdo->prepare("SELECT manual_order_id, mp_no, order_date, total, payment_status, outstanding, fulfillment_status, remarks, customer_name FROM manual_orders WHERE channel = 'TM Store' AND mp_no <> '' AND RIGHT(REPLACE(REPLACE(REPLACE(phone, '+', ''), ' ', ''), '-', ''), 10) = ? ORDER BY order_date DESC LIMIT 12"); $q->execute([$key]); foreach ($q->fetchAll() as $r) $db[(string)$r['mp_no']] = $r; } catch (Throwable $e) { }
+    if (!$live && !$db) return [];
+    $canc = function_exists('order_cancels_map') ? order_cancels_map($pdo) : []; $o = [];
+    foreach (array_unique(array_merge(array_keys($live), array_keys($db))) as $no) {
+        $L = $live[$no] ?? null; $D = $db[$no] ?? null;
+        $ship = strtolower((string)($L ? ($L['ship_status'] ?? '') : '')); $cancel = ($L && !empty($L['cancelled'])) || ($D && isset($canc['manual|' . (int)$D['manual_order_id']]));
+        if ($cancel || preg_match('/cancel/', $ship)) $cls = 'cancelled';
+        elseif ($ship === '' || preg_match('/^un/', $ship)) $cls = ($L && (string)($L['awb'] ?? '') !== '') ? 'packed' : 'placed';   // the shop says unfulfilled / nothing yet: ordered (packed once it has an AWB)
+        elseif (preg_match('/rto|return/', $ship)) $cls = 'rto';
+        elseif (preg_match('/out.?for/', $ship)) $cls = 'ofd';
+        elseif (preg_match('/deliver/', $ship) || (!$L && $D && strtolower((string)$D['fulfillment_status']) === 'fulfilled')) $cls = 'delivered';
+        elseif (preg_match('/ship|transit|dispatch|picked/', $ship)) $cls = 'shipped';
+        elseif (preg_match('/fulfil|pack|ready|label|manifest/', $ship) || ($L && (string)($L['awb'] ?? '') !== '')) $cls = 'packed';
+        else $cls = 'placed';
+        $ps = strtolower((string)($L ? ($L['pay_status'] ?? '') : ($D['payment_status'] ?? ''))); $total = (float)($L ? ($L['total'] ?? 0) : ($D['total'] ?? 0)); $due = $L ? (float)($L['due'] ?? 0) : (float)($D['outstanding'] ?? 0);
+        $pay = preg_match('/^paid/', $ps) ? 'Paid' : (preg_match('/partial/', $ps) ? 'Part paid · ₹' . number_format($due) . ' on delivery' : ($ps !== '' ? 'Pay on delivery / pending' : ''));
+        $co = (string)($L['courier'] ?? ''); $awb = (string)($L['awb'] ?? ''); $link = ''; if ($awb !== '' && function_exists('dp_dsp_link_for')) { try { $link = (string)@dp_dsp_link_for($pdo, $co, $awb); } catch (Throwable $e) { } }
+        $items = $L ? (string)($L['items'] ?? '') : (string)preg_replace('/^Website order \S+ · /u', '', (string)($D['remarks'] ?? ''));
+        $txt = wo_status_text($cls, ['courier' => $co, 'sr_status' => '', 'etd' => null, 'delivered_at' => null]);
+        if (!$L && $D && !in_array($cls, ['delivered', 'cancelled'], true)) $txt .= ' (the website gives the live status for the last 9 days only)';
+        if ($ship !== '' && !in_array($cls, ['placed', 'cancelled'], true)) $txt .= ' · website: ' . str_replace('_', ' ', $ship);
+        if ($items !== '') $txt .= "\n🧴 " . mb_substr($items, 0, 300);
+        $o[] = ['order_name' => $no, 'store' => 'TM Store', 'placed_at' => (string)($L ? ($L['placed_at'] ?? '') : ($D['order_date'] ?? '')), 'total' => $total, 'payment' => $pay, 'fin' => $ps,
+            'courier' => $co, 'tracking_no' => $awb, 'track_link' => $link, 'status' => $cls, 'status_label' => wo_class_label($cls), 'status_text' => $txt, 'sr_status' => '', 'etd' => null, 'etd_text' => '',
+            'delivered_at' => null, 'last_scan' => null, 'timeline' => [], 'match' => 'phone', 'update_sent' => [], 'parcel_id' => 0, 'customer' => (string)($L ? ($L['customer'] ?? '') : ($D['customer_name'] ?? '')),
+            'live_at' => null, 'tracked_at' => null, 'transit_at' => null, 'ofd_at' => null, 'due' => $due > 0 ? $due : null, 'web' => 1];
+    }
+    return $o;
 }
 
 // ------------------------------------------------------------------------------------------------------------------ the Boss engine / Complaints / Dispatch helpers (lazy: the WhatsApp requests do not load them)
@@ -553,6 +593,34 @@ function wa_ord_bot_answer(PDO $pdo, $phone, string $text): ?array
         }
         return ['text' => implode("\n", $lines), 'handover' => $hand];
     } catch (Throwable $e) { return $none; }
+}
+/**
+ * Pure: owner (28 Nov 2026) "where is my parcel" is a TRACKING question, not a complaint. True when this number (own phone match only) has an order
+ * still on its way and EVERY such order is moving normally: shipped / out for delivery (the courier date has not passed: that is 'delayed'),
+ * or received / packed in the last 3 days. False (= a real complaint, a person must look) when an order is delayed, failed, returning, lost, damaged,
+ * still not dispatched after 3 days, or there is no order on the way (a "delivered" order the customer says did not come is a real complaint).
+ */
+function wo_track_only(array $orders, int $now): bool
+{
+    $mine = array_values(array_filter($orders, function ($o) { return ($o['match'] ?? '') === 'phone'; })); if (!$mine) return false;
+    $active = array_values(array_filter($mine, function ($o) { return !in_array((string)$o['status'], ['delivered', 'cancelled'], true); })); if (!$active) return false;
+    foreach ($active as $o) {
+        $s = (string)$o['status'];
+        if (in_array($s, ['shipped', 'ofd'], true)) continue;
+        if (in_array($s, ['placed', 'fulfilled', 'packed'], true) && !empty($o['placed_at']) && strtotime((string)$o['placed_at']) >= $now - 3 * 86400) continue;
+        return false;
+    }
+    return true;
+}
+/** The bot's order-status text when the customer's question is only a tracking question (wo_track_only), else null (then a complaint / a person is right). */
+function wa_ord_track_reply(PDO $pdo, $phone): ?string
+{
+    try {
+        $key = wo_key($phone); if ($key === '') return null;
+        if (!wo_track_only(wa_ord_for($pdo, $key)['orders'], wo_now())) return null;
+        $a = wa_ord_bot_answer($pdo, $key, 'order status'); if (!$a || !empty($a['handover']) || trim((string)$a['text']) === '') return null;
+        return (string)$a['text'];
+    } catch (Throwable $e) { return null; }
 }
 /** Hands the chat to a person with the existing HOT helper (wa_hand.php). Returns true when the chat was newly flagged. */
 function wa_ord_bot_handover(PDO $pdo, $phone, string $why = 'order question — a person must check'): bool

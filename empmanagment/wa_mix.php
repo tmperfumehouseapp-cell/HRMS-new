@@ -429,7 +429,9 @@ function wa_mix_decorate(PDO $pdo, array $list): array
 function wa_tpl_budget(PDO $pdo, string $waba): array
 {
     wa_mix_tables($pdo); $now = wa_mix_now(); $hc = wa_mix_cfg($pdo, 'wa_tpl_hour_cap', 100000); $dc = wa_mix_cfg($pdo, 'wa_tpl_day_cap', 100000); $tc = wa_mix_cfg($pdo, 'wa_tpl_total_cap', 100000);
-    $q = $pdo->prepare("SELECT COUNT(*) FROM wa_tpl_subs WHERE waba_id = ? AND at >= ?"); $q->execute([$waba, date('Y-m-d H:i:s', $now - 3600)]); $h = (int)$q->fetchColumn(); $q->execute([$waba, date('Y-m-d H:i:s', $now - 86400)]); $d = (int)$q->fetchColumn();
+    $q = $pdo->prepare("SELECT COUNT(*) FROM wa_tpl_subs WHERE waba_id = ? AND at >= ?"); $q->execute([$waba, date('Y-m-d H:i:s', $now - 3600)]); $h = (int)$q->fetchColumn();
+    $__dfn = function () use ($q, $waba, $now) { $q->execute([$waba, date('Y-m-d H:i:s', $now - 86400)]); return (int)$q->fetchColumn(); };
+    $d = function_exists('hrms_memo') ? (int)hrms_memo('wa_tpl_day:' . $waba, 60, $__dfn) : $__dfn();   // ⚡ the 24-hour count (the big one) is counted once a minute; the hour count stays live
     $cnt = function () use ($pdo, $waba) { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_tpl_waba WHERE waba_id = ? AND meta_id <> ''"); $q->execute([$waba]); return (int)$q->fetchColumn(); };
     $t = function_exists('hrms_memo') ? (int)hrms_memo('wa_tpl_total:' . $waba, 120, $cnt) : $cnt();      // ⚡ the total number of templates of an account: counted once in 2 minutes (was counted on every look, 4.4% of the database work); it only guards the total cap
     $why = $h >= $hc ? 'hourly limit reached (' . $hc . ' templates an hour per account)' : ($d >= $dc ? 'daily limit reached (' . $dc . ' a day per account)' : ($t >= $tc ? 'this WhatsApp account already has ' . $t . ' templates - clean up old rejected versions' : ''));
@@ -499,8 +501,9 @@ function wa_tpl_autosubmit_tick(PDO $pdo, bool $force = false): array
             $id = (int)$r['id']; $have = $by[$id] ?? []; if (!wa_tpl_live($pdo, $r, $have)) continue; $okAny = false; foreach ($have as $w) if (strtoupper((string)$w['status']) === 'APPROVED') $okAny = true;
             foreach ($wabas as $wb) {
                 $w = $have[$wb] ?? null;
-                if (!$w) $todo[] = [$okAny ? 0 : 1, $r, $wb, false];
-                elseif (strtoupper((string)$w['status']) === 'ERROR' && (int)($w['tries'] ?? 0) < 6 && ($w['next_try'] === null || strtotime((string)$w['next_try']) <= $now)) $todo[] = [$okAny ? 0 : 1, $r, $wb, true];
+                $__pri = preg_match('/^tmph_(fu_open_clr|clr_)/', (string)($r['name'] ?? '')) ? -2 : ((strpos((string)($r['extra'] ?? ''), 'restyle_of') !== false || strpos((string)($r['extra'] ?? ''), 'btn_of') !== false || strpos((string)($r['extra'] ?? ''), 'daily_new') !== false) ? -1 : ($okAny ? 0 : 1));   /* owner 29 Nov: the new-style twins / two-button twins / daily messages go first: 4,400 older templates waiting for an account kept the new ones back for hours */
+                if (!$w) $todo[] = [$__pri, $r, $wb, false];
+                elseif (strtoupper((string)$w['status']) === 'ERROR' && (int)($w['tries'] ?? 0) < 6 && ($w['next_try'] === null || strtotime((string)$w['next_try']) <= $now)) $todo[] = [$__pri, $r, $wb, true];
             }
         }
         usort($todo, fn($a, $b) => $a[0] <=> $b[0]);

@@ -1410,10 +1410,10 @@ function wa_prod_try(PDO $pdo, string $customer, string $reply = ''): array
     $o['why'] = $why ? 'The customer ' . implode(' and ', $why) . '.' : 'Nothing in this message asks for a photo.'; return $o;
 }
 /** Server bot only: after its text went out, the same pictures follow. Called from wag_bot_scan (one guarded line). Returns the number of photos sent. */
-function wa_prod_bot_after(PDO $pdo, array $c, string $botText = ''): int
+function wa_prod_bot_after(PDO $pdo, array $c, string $botText = '', bool $lane = false): int
 {
     try {
-        if (function_exists('wa_photo_gate') && !wa_photo_gate($pdo)) return 0;   // 🧠 the learning says photos do not help right now
+        if (!$lane && function_exists('wa_photo_gate') && !wa_photo_gate($pdo)) return 0;   // 🧠 the learning says photos do not help right now (not for the 🤖 sales lane: owner, 30 Nov 02:00 - "photos and the list in every chat"; chats with our list / photos ordered 14 % vs 3.5 % without, 10 days)
         // 🚫 the combo-ad customer (owner, 21 Nov: "why a photo here?"): he writes "I'd like to build my own 5 x 50ml combo for Rs 2750" — he has not named a perfume and our answer names none either: a single catalogue picture (Happy Orange) helps nobody, the bot asks which 5 perfumes he wants. No picture then.
         try { $li0 = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $li0->execute([(string)$c['phone']]); $cm0 = mb_strtolower((string)$li0->fetchColumn()); if ((preg_match('/build (my|your) own/u', $cm0) || (preg_match('/(?<![\d.])\d{1,2}\s*[x×*]\s*\d{2,3}\s*ml/u', $cm0) && preg_match('/combo|₹|\brs\b/u', $cm0))) && !wa_prod_find_named($pdo, $botText . ' ' . $cm0, 1)) return 0;   /* owner, 24 Nov: the Post-Diwali combo ad ('5 x 50ml combo for Rs 2750') got a Happy Orange picture: no picture while no perfume is named */ } catch (Throwable $e) { }
         $c = wa_contact($pdo, (string)$c['phone']) ?: $c; $a = wa_prod_attached($pdo, $c, ['room' => 6, 'fresh' => true]); $ids = []; $libs = []; $why = [];

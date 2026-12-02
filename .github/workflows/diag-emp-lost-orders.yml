@@ -1,0 +1,83 @@
+# READ-ONLY: did a salesperson lose an order since a time (taken away / given to someone else / cancelled / allocation removed)?
+# Uses every trace the HRMS keeps: the automatic "allocated to" notes in the chats, the website-order bell (tms_ring), the order rows,
+# order_allocations, order_cancels and the Allocation-page log. Changes nothing.
+name: Did a salesperson lose orders (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: 'One word of the salesperson name, e.g. Irfan'
+        required: true
+        default: 'Irfan'
+      since:
+        description: 'From (IST), e.g. 2026-11-28T10:00'
+        required: true
+        default: '2026-11-28T10:00'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Lost orders (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          NM: ${{ github.event.inputs.name }}
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          N=$(printf '%s' "$NM" | tr -cd 'A-Za-z'); S=$(printf '%s' "$SINCE" | tr -cd '0-9T:-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$N" "$S" <<'REMOTE' || true
+          P="$1"; N="$2"; S="$3"
+          cat > /tmp/lo_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $since = date("Y-m-d H:i:s", strtotime(str_replace("T", " ", $argv[3]))); $nm = $argv[2];
+          $emp = []; foreach ($d->query("SELECT employee_id, full_name, employee_code FROM employees") as $r) $emp[(int)$r["employee_id"]] = $r["full_name"] . " (" . $r["employee_code"] . ")";
+          $who = function ($id) use ($emp) { $id = (int)$id; return $id ? ($emp[$id] ?? "emp #$id") : "NOBODY (pending)"; };
+          $q = $d->prepare("SELECT employee_id, full_name, employee_code, status FROM employees WHERE full_name LIKE ?"); $q->execute(["%" . $nm . "%"]); $me = $q->fetchAll(PDO::FETCH_ASSOC);
+          echo "since $since · salesperson matches:\n"; foreach ($me as $r) echo "  #" . $r["employee_id"] . " " . $r["full_name"] . " " . $r["employee_code"] . " (" . $r["status"] . ")\n"; if (!$me) exit;
+          $ids = array_map(fn($r) => (int)$r["employee_id"], $me); $in = implode(",", $ids);
+          $cancels = []; try { foreach ($d->query("SELECT source, order_id, order_name, cancelled_by, cancelled_at FROM order_cancels") as $r) $cancels[$r["source"] . "|" . $r["order_id"]] = $r; } catch (Throwable $e) { }
+          // every order that was HIS at some moment since $since
+          $seen = [];   // key => [label, how he got it, when]
+          foreach ($me as $m) { $q = $d->prepare("SELECT body, ts FROM wa_messages WHERE dir = 'sys' AND ts >= ? AND body LIKE ? AND body LIKE ?"); $q->execute([$since, "%allocated to%", "%" . $m["full_name"] . "%"]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) if (preg_match("/Order (#?\S+)|Website order (\S+)/u", $r["body"], $x)) { $no = $x[2] ?? "" ?: $x[1]; $seen[$no] = ["auto note in chat: " . mb_substr($r["body"], 0, 90), $r["ts"]]; } }
+          try { $q = $d->prepare("SELECT number, emp_id, total, at FROM tms_ring WHERE emp_id IN ($in) AND at >= ?"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $seen[$r["number"]] = $seen[$r["number"]] ?? ["website-order bell rang for him (Rs " . round($r["total"]) . ")", $r["at"]]; } catch (Throwable $e) { }
+          try { $q = $d->prepare("SELECT l.*, m.mp_no, m.order_no FROM manual_alloc_log l LEFT JOIN manual_orders m ON m.manual_order_id = l.manual_order_id WHERE (l.from_emp IN ($in) OR l.emp_id IN ($in)) AND l.at >= ?"); $q->execute([$since]); $ml = $q->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) { $ml = []; }
+          // orders he holds NOW
+          $now = []; $q = $d->prepare("SELECT manual_order_id, order_no, mp_no, channel, total, order_type, created_by, order_date FROM manual_orders WHERE employee_id IN ($in) AND order_date >= ?"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $now["m" . $r["manual_order_id"]] = $r;
+          $sq = $d->prepare("SELECT o.store_key, o.shopify_id, o.order_name, o.total, o.created_at, a.order_type, a.allocated_by, a.allocated_at FROM order_allocations a JOIN shop_orders o ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE a.employee_id IN ($in) AND o.created_at >= ?"); try { $sq->execute([$since]); foreach ($sq->fetchAll(PDO::FETCH_ASSOC) as $r) $now["s" . $r["shopify_id"]] = $r; } catch (Throwable $e) { echo "shop n/a " . $e->getMessage() . "\n"; }
+          $sum = 0; foreach ($now as $r) $sum += (float)$r["total"]; echo "\nHE HOLDS NOW: " . count($now) . " orders since $since · Rs " . round($sum) . "\n";
+          echo "\n--- orders that were his at some moment since $since, and who has them now ---\n"; $lost = 0;
+          foreach ($seen as $no => $info) {
+            $cur = ""; $flag = "";
+            if (preg_match("/^TM/i", $no)) { $q = $d->prepare("SELECT manual_order_id, employee_id, is_direct, total, order_type FROM manual_orders WHERE mp_no = ? ORDER BY manual_order_id DESC LIMIT 1"); $q->execute([$no]); $r = $q->fetch(PDO::FETCH_ASSOC);
+              if (!$r) { $cur = "order row is GONE (deleted, e.g. payment not received)"; $flag = "LOST"; } else { $c = $cancels["manual|" . $r["manual_order_id"]] ?? null; $cur = "now: " . ($r["is_direct"] ? "Direct order" : $who($r["employee_id"])) . " · Rs " . round($r["total"]) . " · " . $r["order_type"] . ($c ? " · CANCELLED by " . $c["cancelled_by"] . " at " . $c["cancelled_at"] : ""); if ($c || !in_array((int)$r["employee_id"], $ids, true)) $flag = "LOST"; } }
+            else { $q = $d->prepare("SELECT store_key, shopify_id, total FROM shop_orders WHERE order_name IN (?, ?) ORDER BY created_at DESC LIMIT 1"); $q->execute([$no, "#" . ltrim($no, "#")]); $o = $q->fetch(PDO::FETCH_ASSOC);
+              if (!$o) $cur = "shop order not found"; else { $a = $d->prepare("SELECT employee_id, is_direct, allocated_by, allocated_at FROM order_allocations WHERE source = ? AND order_id = ?"); $a->execute([$o["store_key"], (string)$o["shopify_id"]]); $r = $a->fetch(PDO::FETCH_ASSOC); $c = $cancels[$o["store_key"] . "|" . $o["shopify_id"]] ?? null;
+                $cur = "now: " . (!$r ? "NOT ALLOCATED (allocation removed)" : (($r["is_direct"] ? "Direct order" : $who($r["employee_id"])) . " · set by " . $r["allocated_by"] . " at " . $r["allocated_at"])) . ($c ? " · CANCELLED by " . $c["cancelled_by"] . " at " . $c["cancelled_at"] : ""); if (!$r || $c || !in_array((int)$r["employee_id"], $ids, true)) $flag = "LOST"; } }
+            if ($flag) $lost++; echo "  " . ($flag ? "!! " : "ok ") . $no . " · got it " . $info[1] . " (" . $info[0] . ")\n       " . $cur . "\n";
+          }
+          if (!$seen) echo "  (no automatic hand-out to him found since then)\n";
+          echo "\nLOST (taken / removed / cancelled) among those: $lost\n";
+          echo "\n--- his current orders that are CANCELLED ---\n"; $nc = 0; foreach ($now as $k => $r) { $c = $k[0] === "m" ? ($cancels["manual|" . substr($k, 1)] ?? null) : ($cancels[$r["store_key"] . "|" . $r["shopify_id"]] ?? null); if ($c) { $nc++; echo "  " . ($r["mp_no"] ?? $r["order_name"] ?? $k) . " Rs " . round($r["total"]) . " cancelled by " . $c["cancelled_by"] . " at " . $c["cancelled_at"] . "\n"; } } if (!$nc) echo "  none\n";
+          echo "\n--- Allocation-page log (kept from 29 Nov ~00:05) involving him ---\n"; foreach ($ml as $r) echo "  " . $r["at"] . " " . ($r["mp_no"] ?: $r["order_no"]) . " " . $r["what"] . " from " . $who($r["from_emp"]) . " to " . $who($r["emp_id"]) . " by " . $r["by_user"] . "\n"; if (!$ml) echo "  none\n";
+          echo "\n--- orders since then whose customer's WhatsApp chat is HIS but the order is with someone else ---\n"; $nx = 0;
+          try { $q = $d->prepare("SELECT m.mp_no, m.order_no, m.employee_id, m.is_direct, m.total, m.created_by, m.order_date FROM manual_orders m JOIN wa_contacts c ON c.phone = RIGHT(m.phone, 10) WHERE m.order_date >= ? AND c.assigned_emp IN ($in) AND m.employee_id NOT IN ($in)"); $q->execute([$since]);
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $nx++; echo "  " . ($r["mp_no"] ?: $r["order_no"]) . " Rs " . round($r["total"]) . " · " . $r["order_date"] . " · now " . ($r["is_direct"] ? "Direct order" : $who($r["employee_id"])) . " · row made by " . $r["created_by"] . "\n"; } } catch (Throwable $e) { echo "  n/a: " . substr($e->getMessage(), 0, 120) . "\n"; }
+          if (!$nx) echo "  none\n";
+          PHP
+          php /tmp/lo_check.php "$P" "$N" "$S"; rm -f /tmp/lo_check.php
+          REMOTE

@@ -67,9 +67,9 @@
     // a new order since the last look: sound, vibration and confetti
     if (H.orders != null && m.orders > H.orders) celebrate('New order! ' + m.orders + ' today 🎉' + (C.tk && C.tk.orders >= 1 ? ' · ticket ' + rs(C.tk.ticket) + (C.tk.status === 'g' ? ' ✓' : ' · next ' + rs(C.tk.need_next)) : '')); H.orders = m.orders;
     const comNow = +m.com_today || 0, comUp = (H.com != null && comNow > H.com) ? comNow - H.com : 0; H.com = comNow;
-    $('hiSub').textContent = m.target > 0 ? (m.sales >= m.target ? 'Target done! Every extra order is a bonus 🏆' : ahead ? 'You are ahead of pace today' : 'Keep going, you can catch up') : 'No target set for today';
+    $('hiSub').textContent = m.target > 0 ? (m.sales >= m.target ? 'Target done! 🏆 Keep going' : ahead ? 'You are ahead of pace today' : 'Keep going, you can catch up') : 'No target set for today';
     if (m.streak > 0) { $('hiStreak').hidden = false; $('hiStreak').textContent = '🔥 ' + m.streak; } else $('hiStreak').hidden = true;
-    const next = (C.next && String(C.next)) || (C.goal && C.goal.mode === 'done' ? 'Target done — every order from here is extra' : (C.tips && C.tips[0] && C.tips[0].title) || 'Take the next chat 💬');
+    const next = (C.next && String(C.next)) || (C.goal && C.goal.mode === 'done' ? 'Target done — keep the ticket big 💪' : (C.tips && C.tips[0] && C.tips[0].title) || 'Take the next chat 💬');
     const Q = [];
     if (m.target > 0) Q.push({ ic: '🎯', t: 'Today\'s target', ok: m.pct >= 100, v: (m.pct == null ? 0 : m.pct) + '%', h: m.pct >= 100 ? 'Done' : (should != null ? 'should be ' + should + '%' : '') });
     if (m.code_pct != null) Q.push({ ic: '🔑', t: 'Order codes', ok: !!m.code_ok, v: m.code_pct + '%', h: m.code_ok ? 'Goal reached' : (m.code_left > 0 ? m.code_left + ' more with a code' : '') });

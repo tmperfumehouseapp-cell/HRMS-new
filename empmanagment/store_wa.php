@@ -82,6 +82,7 @@ function sw_in(PDO $pdo, array $m, string $name, int $numberId): string
     try {      // a little push to the Store team (never blocks)
         if (function_exists('ct_push') && $t !== 'reaction' && $t !== 'system') { $h = sw_cfg($pdo)['handlers']; if ($h) ct_push($pdo, $h, 'Store WhatsApp', ($name !== '' ? $name : '+' . $key) . ': ' . mb_substr($body !== '' ? $body : '[' . $t . ']', 0, 80), '/store_wa.html?phone=' . $key, 'sw-' . $key); }
     } catch (Throwable $e) { }
+    try { if (is_file(__DIR__ . '/store_flyer.php')) { require_once __DIR__ . '/store_flyer.php'; if (sfl_on_msg($pdo, $key, $t, $body, $name)) return $key; } } catch (Throwable $e) { error_log('sfl_on_msg: ' . $e->getMessage()); }      // 🎁 FREE20 from the flyer QR
     try { if (is_file(__DIR__ . '/store_wa_line.php')) { require_once __DIR__ . '/store_wa_line.php'; swl_on_reply($pdo, $key, $t, $body); } } catch (Throwable $e) { error_log('swl_on_reply: ' . $e->getMessage()); }      // Lineup button answers
     return $key;
 }
@@ -246,6 +247,11 @@ function sw_handle(PDO $pdo, string $action): void
         [$code, $d] = wa_api('POST', '/' . $num['phone_id'] . '/messages', ['messaging_product' => 'whatsapp', 'to' => sw_to($p), 'type' => 'text', 'text' => ['body' => $text, 'preview_url' => true]]); $wamid = (string)($d['messages'][0]['id'] ?? '');
         if ($code < 200 || $code >= 300 || $wamid === '') { $e = wa_err(is_array($d) ? $d : null); wa_log($pdo, 'send', false, 'store · ' . $p . ' · ' . $e); json_response(['error' => $e], 422); }
         sw_log_out($pdo, $wamid, $p, $nid, 'text', $text, '', '', $me); sw_chat_touch($pdo, $p, 'last_out_at', date('Y-m-d H:i:s')); json_response(['ok' => true, 'wamid' => $wamid]);
+    }
+    if ($action === 'st_wa.review_gift') {      // ⭐ the customer's Google review screenshot → a FREE 10 ml code, sent back to him on WhatsApp
+        if (!$post) json_response(['error' => 'Method not allowed.'], 405); $need(); $in = json_input(); $p = wa_key($in['phone'] ?? ''); if ($p === '') json_response(['error' => 'No customer.'], 422);
+        require_once __DIR__ . '/store_flyer.php'; $r = srv_give($pdo, $num, $p, (string)($in['wamid'] ?? ''), $me, (string)($auth['full_name'] ?? $auth['username'] ?? ''));
+        json_response($r, isset($r['error']) ? 422 : 200);
     }
     if ($action === 'st_wa.tpl_list') { $need(); json_response(['templates' => sw_tpl_rows($pdo, $num)]); }
     if ($action === 'st_wa.tpl_send') {

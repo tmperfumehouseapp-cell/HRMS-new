@@ -287,7 +287,7 @@ window.WaOrd = (function () {
   function orderHtml(o) {
     const bad = ['failed', 'rto', 'lost', 'damaged', 'delayed'].includes(o.status), good = o.status === 'delivered';
     let h = '<div class="wor-ord' + (bad ? ' bad' : good ? ' ok' : '') + '"><div class="wor-top"><span class="wor-nm">' + esc(o.order_name) + '</span><span class="wor-pill ' + esc(o.status) + '">' + esc(o.status_label) + '</span></div>';
-    h += '<div class="wor-tx">' + esc(o.status_text) + '</div>' + progressHtml(o) + '<div class="wor-mt">';
+    h += '<div class="wor-tx" style="white-space:pre-line">' + esc(o.status_text) + '</div>' + progressHtml(o) + '<div class="wor-mt">';
     if (o.courier) h += '<span class="wor-ch">🚚 ' + esc(o.courier) + '</span>';
     if (o.tracking_no) h += (o.track_link ? '<a class="wor-ch link" target="_blank" rel="noopener" href="' + esc(o.track_link) + '">AWB ' + esc(o.tracking_no) + ' ↗</a>' : '<span class="wor-ch" data-copy="' + esc(o.tracking_no) + '">AWB ' + esc(o.tracking_no) + '</span>');
     if (o.total != null) h += '<span class="wor-ch">' + esc(inr(o.total)) + (o.payment ? ' · ' + esc(o.payment) : '') + '</span>';
@@ -297,7 +297,7 @@ window.WaOrd = (function () {
     if (o.last_scan) h += '<div class="wor-sc">Last scan: <b>' + esc(o.last_scan.label) + '</b>' + (o.last_scan.place ? ' · ' + esc(o.last_scan.place) : '') + ' · ' + esc(fmt(o.last_scan.at)) + '</div>';
     (o.update_sent || []).forEach((u) => { h += '<div class="wor-mt"><span class="wor-ch sent">' + (u.state === 'sent' ? '✔ ' : '⏳ ') + esc(u.text) + '</span></div>'; });
     if ((o.timeline || []).length > 1) h += '<details class="wor-tl"><summary>Scan history (' + o.timeline.length + ')</summary><ol>' + o.timeline.map((e) => '<li><b>' + esc(e.label || e.activity) + '</b>' + (e.place ? ' · ' + esc(e.place) : '') + '<small>' + esc(fmt(e.at)) + (e.activity && e.label ? ' · ' + esc(e.activity) : '') + '</small></li>').join('') + '</ol></details>';
-    h += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="wor-btn sm" data-full="' + esc(o.order_name) + '" data-store="' + esc(o.store) + '">📋 Full details</button>' + (o.status === 'cancelled' ? '' : '<button class="wor-btn sm pri" data-send="' + esc(o.order_name) + '">📤 Send to customer</button>') + '</div>';
+    h += '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' + (o.web ? '' : '<button class="wor-btn sm" data-full="' + esc(o.order_name) + '" data-store="' + esc(o.store) + '">📋 Full details</button>') + (o.status === 'cancelled' ? '' : '<button class="wor-btn sm pri" data-send="' + esc(o.order_name) + '">📤 Send to customer</button>') + '</div>';
     if (o.match === 'linked') h += '<div class="wor-lk">🔗 Linked by hand (not under this number)<button data-unlink="' + esc(o.order_name) + '" data-store="' + esc(o.store) + '">Unlink</button></div>';
     return h + '</div>';
   }

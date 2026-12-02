@@ -1,4 +1,4 @@
-/* ✅ 4 must-send check: address re-check · chain selection · prepaid (COD costs Rs 100 extra, so full prepaid) · the code message (group join links) — per category, per salesperson, per order (data: ct.must3, plain text match, no AI). Used under the day-by-day chart of the Control Tower and on the Live page. */
+/* ✅ 4 must-send check: address re-check · chain selection · prepaid (COD costs Rs 100 extra, so full prepaid) · the code message (save our number 9909238261 + screenshot; the older group join links still count) — per category, per salesperson, per order (data: ct.must3, plain text match, no AI). Used under the day-by-day chart of the Control Tower and on the Live page. */
 (function () {
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');

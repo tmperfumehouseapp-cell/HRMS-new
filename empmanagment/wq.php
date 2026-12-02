@@ -305,6 +305,84 @@ function wq_qtype_set(PDO $pdo, array $q, array $d, int $setBy = 0, bool $auto =
         ->execute([$qid, (string)$q['phone'], $d['type'], mb_substr((string)$d['reason'], 0, 220), $auto ? 1 : 0, (int)($d['rule_id'] ?? 0), (int)($d['camp_id'] ?? 0), (int)($d['camp_emp'] ?? 0), $setBy, $now, (string)$q['opened_at'], $d['st'] ?? 'ok']);
     $pdo->prepare("INSERT INTO wq_tlog (query_id, type, reason, set_by, auto, at) VALUES (?,?,?,?,?,?)")->execute([$qid, $d['type'], mb_substr((string)$d['reason'], 0, 220), $setBy, $auto ? 1 : 0, $now]);
     if ($d['type'] !== 'unclear') wq_tags_apply($pdo, (string)$q['phone'], $d['type'], wq_ts($q['opened_at']));
+    wq_back_move($pdo, $qid, (string)$d['type']);
+}
+/**
+ * 🔁 owner (1 Dec 2026): a CAMPAIGN or COMMUNITY query counts only when it is the customer's FIRST reply ("campaigns went to him for 10-15 days and today he answers for the
+ * first time"). A customer who had already written to us (an earlier message of his, any time before) and answers a campaign / community message again is NOT a query:
+ * it is counted nowhere and shown nowhere. His orders still count. The chat works as before (it stays with its person; auto-assign reads the chat, not this row).
+ * How: when such a query gets its type it is MOVED out of the query ledger (wa_queries) into wa_queries_back, so every count, list and board leaves it out by itself.
+ * While the customer keeps writing (24 h), wag_q_touch continues that moved row instead of opening a new query. From the business day in setting wq_back_skip_from
+ * (default 2026-12-01; 'off' = old behaviour). Fresh (Meta ad / new) queries are not touched.
+ */
+function wq_back_from(PDO $pdo): string { $d = trim((string)wq_get($pdo, 'wq_back_skip_from', '2026-11-01'));   // owner (1 Dec 2026): the last 20 / 5 days of Today vs own line must follow the same rule — the past days are done too (wq_back_days)
+    return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : ''; }
+function wq_back_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_queries_back (id INT NOT NULL PRIMARY KEY, phone VARCHAR(12) NOT NULL, opened_at DATETIME NOT NULL, last_in_at DATETIME NULL, src VARCHAR(10) NOT NULL DEFAULT '', again TINYINT NOT NULL DEFAULT 0,
+        emp_id INT NOT NULL DEFAULT 0, first_emp INT NOT NULL DEFAULT 0, type VARCHAR(12) NOT NULL DEFAULT '', moved_at DATETIME NULL, KEY k_phone (phone, id), KEY k_open (opened_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); return $ok = true; }
+    catch (Throwable $e) { error_log('wq_back_table: ' . $e->getMessage()); return $ok = false; }
+}
+function wq_back_move(PDO $pdo, int $qid, string $type, bool $any = false): bool
+{
+    try {
+        if (!in_array($type, ['campaign', 'community'], true)) return false; $from = wq_back_from($pdo); if ($from === '') return false;
+        $q = wq_query_row($pdo, $qid); if (!$q) return false; $op = (string)$q['opened_at'];
+        if ($op < wq_dt(wq_day_start($pdo, $from)) || (!$any && wq_ts($op) < wq_now() - 3 * 86400)) return false;   // only new queries: an old one typed again by hand stays where it is
+        $m = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts < ? LIMIT 1"); $m->execute([(string)$q['phone'], wq_dt(wq_ts($op) - 180)]); if (!$m->fetchColumn()) return false;   // his first reply ever: a real query
+        if (!wq_back_table($pdo)) return false;
+        $pdo->prepare("INSERT IGNORE INTO wa_queries_back (id, phone, opened_at, last_in_at, src, again, emp_id, first_emp, type, moved_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            ->execute([$qid, (string)$q['phone'], $op, $q['last_in_at'], (string)$q['src'], (int)$q['again'], (int)$q['emp_id'], (int)$q['first_emp'], $type, wq_dt()]);
+        foreach (['wq_qtype', 'wq_qstat'] as $t) { try { $pdo->prepare("DELETE FROM $t WHERE query_id = ?")->execute([$qid]); } catch (Throwable $e) { } }
+        $pdo->prepare("DELETE FROM wa_queries WHERE id = ?")->execute([$qid]);
+        return true;
+    } catch (Throwable $e) { error_log('wq_back_move: ' . $e->getMessage()); return false; }
+}
+/**
+ * 🔁 The PAST days (owner, 1 Dec 2026: "do it for the last 20 days, so the last 5 / 20 days of Today vs own line are accurate"): day by day, from the start day (or the
+ * WhatsApp Sales cut-over, or 30 days back — the latest of the three) up to yesterday, the came-back campaign / community queries of that day leave the ledger in one go,
+ * and the saved day rows (setting cp_d_<day>: Team performance, Today vs own line, Follow-up) are counted again. A few days per round of wq_tick, remembered in wq_meta.
+ */
+function wq_back_days(PDO $pdo, float $deadline): array
+{
+    $out = []; $from = wq_back_from($pdo); if ($from === '' || !wq_back_table($pdo)) return $out;
+    $today = wq_day_of($pdo, wq_now()); $cut = wq_cutover_date($pdo); $start = max($from, $cut !== '' ? $cut : $from, wq_day_add($today, -30));
+    $done = wq_meta_get($pdo, 'back_days_done', ''); if (substr($done, 0, 10) !== '' && strpos($done, '|') !== false) { [$st0, $d0] = explode('|', $done, 2); if ($st0 !== $start) $done = ''; else $done = $d0; } else $done = '';
+    $d = $done !== '' ? wq_day_add($done, 1) : $start;
+    if ($d >= $today) return $out;
+    if (!function_exists('cp_day_rows') && is_file(__DIR__ . '/ct_people.php')) { $GLOBALS['cp_funcs_only'] = true; try { require_once __DIR__ . '/ct_people.php'; } catch (Throwable $e) { } unset($GLOBALS['cp_funcs_only']); }
+    while ($d < $today && microtime(true) < $deadline) {
+        $a = wq_dt(wq_day_start($pdo, $d)); $b = wq_dt(wq_day_start($pdo, wq_day_add($d, 1)));
+        try {
+            $ins = $pdo->prepare("INSERT IGNORE INTO wa_queries_back (id, phone, opened_at, last_in_at, src, again, emp_id, first_emp, type, moved_at)
+                SELECT q.id, q.phone, q.opened_at, q.last_in_at, q.src, q.again, q.emp_id, q.first_emp, t.type, ? FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community')
+                WHERE q.opened_at >= ? AND q.opened_at < ? AND EXISTS (SELECT 1 FROM wa_messages bm WHERE bm.phone = q.phone AND bm.dir = 'in' AND bm.ts < DATE_SUB(q.opened_at, INTERVAL 180 SECOND))");
+            $ins->execute([wq_dt(), $a, $b]); $n = $ins->rowCount();
+            foreach (['wq_qtype', 'wq_qstat'] as $t) $pdo->prepare("DELETE FROM $t WHERE query_id IN (SELECT id FROM wa_queries_back WHERE opened_at >= ? AND opened_at < ?)")->execute([$a, $b]);
+            $pdo->prepare("DELETE q FROM wa_queries q JOIN wa_queries_back k ON k.id = q.id WHERE k.opened_at >= ? AND k.opened_at < ?")->execute([$a, $b]);
+            if (function_exists('cp_day_rows') && function_exists('ct_snapshot') && function_exists('setting_set')) { $r = (array)cp_day_rows($pdo, $d); if ($r) setting_set($pdo, 'cp_d_' . $d, json_encode(['at' => time(), 'rows' => $r])); }   // the day's saved rows, counted again
+            elseif (function_exists('setting_set')) setting_set($pdo, 'cp_d_' . $d, '');   // (no engine here: the next page that needs the day counts it again)
+            $out[$d] = $n; wq_meta_put($pdo, 'back_days_done', $start . '|' . $d);
+        } catch (Throwable $e) { error_log('wq_back_days ' . $d . ': ' . $e->getMessage()); $out[$d] = 'error'; break; }
+        $d = wq_day_add($d, 1);
+    }
+    if ($d >= $today && $out && function_exists('hrms_memo_drop')) { foreach (['dw_avg5_', 'dw_avg6_', 'dw_avg7_'] as $k) hrms_memo_drop($k . $today); }   // Today vs own line reads the new lines at once
+    return $out;
+}
+/** once per start day: the came-back campaign / community queries typed before this rule came in (from the start day) are moved out the same way */
+function wq_back_fill(PDO $pdo, float $deadline): int
+{
+    $from = wq_back_from($pdo); if ($from === '' || wq_meta_get($pdo, 'back_fill_v1', '') === $from) return 0; $n = 0;
+    try {
+        $cur = (int)wq_meta_get($pdo, 'back_fill_id', '0');      // where the last round stopped (queries are read once each)
+        $st = $pdo->prepare("SELECT q.id, t.type FROM wa_queries q JOIN wq_qtype t ON t.query_id = q.id AND t.type IN ('campaign', 'community') WHERE q.opened_at >= ? AND q.id > ? ORDER BY q.id LIMIT 500"); $st->execute([wq_dt(wq_day_start($pdo, $from)), $cur]);
+        $rows = $st->fetchAll(PDO::FETCH_NUM);
+        foreach ($rows as $r) { if (microtime(true) > $deadline) break; if (wq_back_move($pdo, (int)$r[0], (string)$r[1])) $n++; $cur = (int)$r[0]; }
+        wq_meta_put($pdo, 'back_fill_id', (string)$cur);
+        if (count($rows) < 500 && ($rows === [] || $cur === (int)end($rows)[0])) wq_meta_put($pdo, 'back_fill_v1', $from);   // all read: done (new queries are handled when they are typed)
+    } catch (Throwable $e) { error_log('wq_back_fill: ' . $e->getMessage()); }
+    return $n;
 }
 /** Types one query (when it has no type yet or $redo). Never throws. Returns the decision or null. */
 function wq_type_query(PDO $pdo, int $qid, array $opt = []): ?array
@@ -1365,6 +1443,8 @@ function wq_tick(PDO $pdo, array $opt = []): array
             $GLOBALS['__wq_memo'] = []; wq_deps($pdo);
             $r['noans'] = wq_noans_scan($pdo, $deadline);
             $bf = wq_backfill_chunk($pdo, $deadline, !empty($opt['light']) ? 20 : 100); $r['typed'] = $bf['typed']; $r['untyped_left'] = $bf['left'];
+            if (microtime(true) < $deadline) $r['back_moved'] = wq_back_fill($pdo, $deadline);   // 🔁 once: today's came-back campaign / community queries leave the ledger
+            if (microtime(true) < $deadline) $r['back_days'] = wq_back_days($pdo, $deadline);   // 🔁 the past days (last 30, from the cut-over) the same way, a few days a round
             if (microtime(true) < $deadline) $r['reach_fix'] = wq_reach_fix($pdo, min($deadline, microtime(true) + 4));   // one-time: the last 4 days re-typed by the current rules (queries first, then the robot's orders). Here, also in the light round, and not with the heavy jobs below: those often use up the whole budget
             if (empty($opt['light'])) {
                 if (microtime(true) < $deadline) $r['orders'] = wq_ord_sync($pdo, $deadline);
@@ -1412,6 +1492,7 @@ function wq_grab_list(PDO $pdo, int $me, int $limit = 60): array
         catch (Throwable $e) { $st2 = $pdo->prepare("SELECT phone, name, assigned_emp, assigned_at, last_in_at, last_out_at, hot FROM wa_contacts WHERE status = 'open' AND optout = 0 AND last_in_at IS NOT NULL AND last_in_at >= ? AND last_in_at <= ? AND (last_out_at IS NULL OR last_out_at < last_in_at) ORDER BY last_in_at LIMIT " . (int)($limit * 2)); $st2->execute([wq_dt($now - 86400), wq_dt($now - $um * 60)]); return $st2->fetchAll(PDO::FETCH_ASSOC); }
     };
     $rows = (function_exists('hrms_memo') && !defined('WQ_NOW')) ? hrms_memo('wq_grab_rows', 5, $__rd) : $__rd();
+    if ((function_exists('wsimp_hidden_set') || (function_exists('wa_simple_ensure') && wa_simple_ensure()))) { $__kp = wsimp_hidden_set($pdo); if ($__kp) $rows = array_values(array_filter((array)$rows, fn($r) => !isset($__kp[(string)$r['phone']]))); }   // 🤖 chats the bot keeps (sales lane) cannot be grabbed
     // typing marks and last messages for ALL rows in 2 queries (it was 2 queries per row: 120+ per refresh)
     $phs = array_values(array_map(fn($r) => (string)$r['phone'], $rows)); $typing = []; $lastIn = [];
     if ($phs) {
@@ -1549,7 +1630,9 @@ function wq_needs(PDO $pdo, int $me, bool $waves = true): array
         try { $pdo->query("SELECT RELEASE_LOCK('wq_needs_build')"); } catch (Throwable $e) { }
     }
     $names = wq_names($pdo); $o = []; $rkT = ($waves && $me > 0) ? wq_rank_today($pdo) : ['rank' => []]; [$wsz, $wmin] = wq_wave_cfg($pdo);
+    $__kp = (function_exists('wsimp_hidden_set') || (function_exists('wa_simple_ensure') && wa_simple_ensure())) ? wsimp_hidden_set($pdo) : [];   // 🤖 chats the bot keeps (sales lane) are not offered to salespeople
     foreach ((array)$raw['items'] as $x) {
+        if (isset($__kp[(string)($x['phone'] ?? '')])) continue;
         $own = $me > 0 && (int)$x['emp'] === $me;
         if (!$own && $waves && $me > 0 && (int)($raw['backlog'][$me] ?? 0) > 0) continue;   // answers of theirs are still pending: no new red / orange for them
         if (!$own && $waves && $me > 0 && function_exists('wqm_hold') && wqm_hold($pdo, $me)) continue;   // 🧭 the admin approved "no new chats" for this person (only in apply mode)
@@ -1717,10 +1800,14 @@ function wq_req_list(PDO $pdo, int $me = 0, int $limit = 200): array
     $phs = array_values(array_map(fn($r) => (string)$r['phone'], $rows)); $lastIn = [];
     if ($phs) { try { foreach (wq_last_in_rows($pdo, $phs) as $t) $lastIn[(string)$t['phone']] = trim((string)$t['body']) !== '' ? (string)$t['body'] : '[' . (string)$t['mtype'] . ']'; } catch (Throwable $e) { } }
     $o = []; foreach ($rows as $r) { $ph = (string)$r['phone']; $in = wq_ts($r['last_in_at']); $o[] = ['phone' => $ph, 'name' => (string)$r['name'], 'mins' => max(0, (int)floor(($now - $in) / 60)), 'answered' => wq_ts($r['last_out_at'] ?? '') >= $in, 'last_in' => mb_substr((string)($lastIn[$ph] ?? ''), 0, 120), 'src' => (string)($r['source'] ?? ''), 'sec' => max(0, $now - $in), 'kind' => wq_req_kind((string)($r['source'] ?? ''), (string)($lastIn[$ph] ?? ''))]; }
-    if ($me > 0 && function_exists('wag_fair_state')) { try { $__fs = wag_fair_state($pdo, $me); if (!empty($__fs['hidden'])) { $__w = (int)$__fs['window']; $o = array_values(array_filter($o, fn($x) => in_array((string)($x['src'] ?? ''), ['campaign', 'community'], true) || (int)($x['sec'] ?? 9999) >= $__w)); } } catch (Throwable $e) { } }   // fair share: a person who took queries lately sees the NEW ones only after the first-chance window
+    // 🪜 Rank ladder (owner, 1 Dec): while it runs, a new chat is open to the best ratios first — and the fair-share wait below is not applied (wq_ladder.php)
+    $__lw = 0; $__lad = false; try { if (!function_exists('wql_wait') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php'; if (function_exists('wql_wait')) { $__lad = wql_active($pdo); $__lw = $me > 0 ? wql_wait($pdo, $me) : 0; } } catch (Throwable $e) { $__lw = 0; $__lad = false; }
+    if ($__lw > 0) $o = array_values(array_filter($o, fn($x) => (int)($x['sec'] ?? 9999) >= $__lw));
+    if (!$__lad && $me > 0 && function_exists('wag_fair_state')) { try { $__fs = wag_fair_state($pdo, $me); if (!empty($__fs['hidden'])) { $__w = (int)$__fs['window']; $o = array_values(array_filter($o, fn($x) => in_array((string)($x['src'] ?? ''), ['campaign', 'community'], true) || (int)($x['sec'] ?? 9999) >= $__w)); } } catch (Throwable $e) { } }   // fair share: a person who took queries lately sees the NEW ones only after the first-chance window
     // ⏱ pinned on top: customers waiting wq_grab_min (4) min+ with no reply from anyone — unassigned ones AND ones with a person who did not answer (taken with wq.grab)
     $late = []; try { $g = wq_grab_list($pdo, $me); foreach ($g['items'] as $x) if (empty($x['mine'])) $late[] = $x; } catch (Throwable $e) { }
     $lp = array_flip(array_column($late, 'phone')); $o = array_values(array_filter($o, fn($x) => !isset($lp[$x['phone']])));
+    if ((function_exists('wsimp_hidden_set') || (function_exists('wa_simple_ensure') && wa_simple_ensure()))) { $__kp = wsimp_hidden_set($pdo); if ($__kp) { $o = array_values(array_filter($o, fn($x) => !isset($__kp[(string)$x['phone']]))); $late = array_values(array_filter($late, fn($x) => !isset($__kp[(string)$x['phone']]))); } }   // 🔒 chats the bot keeps (Simple orders trial) are not in Requests
     // 🛍 a customer who already has an order is not a new request (after-sale questions: delivery, order id…) — they stay with their order's team, not in the open Requests list
     $all = array_values(array_unique(array_merge(array_column($o, 'phone'), array_column($late, 'phone'))));
     if ($all) { try {
@@ -1765,7 +1852,9 @@ function wq_req_take(PDO $pdo, string $phone, int $me): array
     $c = wq_contact($pdo, $phone); if (!$c) return ['error' => 'Chat not found.'];
     if ((int)$c['assigned_emp'] === $me) return ['ok' => true, 'already' => true];
     $__campQ = function_exists('wag_is_camp_chat') ? wag_is_camp_chat($pdo, $c) : in_array((string)($c['source'] ?? ''), ['campaign', 'community'], true);   // owner 23 Nov: campaign queries have no limit (no fair-share wait, no overnight cap, no lock)
-    if (!$__campQ && (int)$c['assigned_emp'] === 0 && function_exists('wag_fair_state')) { try { $__fs = wag_fair_state($pdo, $me); $__age = $c['last_in_at'] ? wq_now() - wq_ts($c['last_in_at']) : 9999; if (!empty($__fs['hidden']) && $__age < (int)$__fs['window']) return ['error' => '🎯 Fair share: a colleague who took fewer queries gets the first chance. This chat opens for you in ' . max(1, (int)$__fs['window'] - $__age) . ' s.']; } catch (Throwable $e) { } }
+    $__lad = false; if ((int)$c['assigned_emp'] === 0) { try { if (!function_exists('wql_block_msg') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';      // 🪜 Rank ladder: the best ratios of today go first (all new queries, campaign ones too)
+        if (function_exists('wql_block_msg')) { $__lad = wql_active($pdo); $__lm = wql_block_msg($pdo, $me, $c['last_in_at'] ? wq_now() - wq_ts($c['last_in_at']) : 9999); if ($__lm !== '') return ['error' => $__lm]; } } catch (Throwable $e) { $__lad = false; } }
+    if (!$__lad && !$__campQ && (int)$c['assigned_emp'] === 0 && function_exists('wag_fair_state')) { try { $__fs = wag_fair_state($pdo, $me); $__age = $c['last_in_at'] ? wq_now() - wq_ts($c['last_in_at']) : 9999; if (!empty($__fs['hidden']) && $__age < (int)$__fs['window']) return ['error' => '🎯 Fair share: a colleague who took fewer queries gets the first chance. This chat opens for you in ' . max(1, (int)$__fs['window'] - $__age) . ' s.']; } catch (Throwable $e) { } }
     // everyone who opens the chat app (every sales agent, managers and admin too) may take a request — owner's rule
     if ((int)($c['optout'] ?? 0) === 1) return ['error' => 'This customer opted out — nobody may message them.'];
     if ((int)($c['cx_id'] ?? 0) > 0 || (string)($c['tag'] ?? '') === 'complaint') return ['error' => 'This is a complaint chat — the complaint team handles it.'];
@@ -1852,7 +1941,11 @@ if (strpos($__wqa, 'wq.') === 0 && in_array($__wqa, ['wq.board', 'wq.mine', 'wq.
         case 'wq.board': { $needGet(); $needAdmin(); json_response(wq_board($pdo, $days(1))); }
         case 'wq.grab_list': { $needGet(); $g = wq_grab_list($pdo, $me); if (!$adm) foreach ($g['items'] as &$x0) $x0['last_in'] = ''; unset($x0); json_response($g); }   // 🔒 a salesperson sees the customer's words only after taking the chat (no picking and choosing)
         case 'wq.req_list': { $needGet(); try { if (function_exists('wa_status_flush')) wa_status_flush($pdo, false); } catch (Throwable $e) { } /* ⚡ any open salesperson screen applies a due block of delivery receipts (a stat of one file; a block only every 7 s) */ $rl = wq_req_list($pdo, $me); if (!function_exists('wq_rescue_is_member') && is_file(__DIR__ . '/wq_rescue.php')) require_once __DIR__ . '/wq_rescue.php';   /* this router runs while wq.php is being loaded, BEFORE wq_rescue.php: load it now */ if (function_exists('wq_rescue_req_cached') && $me > 0) { try { $rl = array_merge($rl, wq_rescue_req_cached($pdo, $me)); } catch (Throwable $e) { } } json_response($rl); }   // everyone reads the customer's last message here: these chats are with nobody (or nobody answered), so the team decides from the list
-        case 'wq.req_take': { $needPost(); $k = $phoneIn(); if ($k === '') json_response(['error' => 'Chat not found.'], 404); $r = wq_req_take($pdo, $k, $me); if (isset($r['error'])) json_response($r, 409); json_response($r); }
+        case 'wq.req_take': { $needPost(); $k = $phoneIn(); if ($k === '') json_response(['error' => 'Chat not found.'], 404);
+            /* 🔒 owner, 1 Dec 2026: "when the automatic system gives the queries to the salespeople, no salesperson may go to Requests and take a query". In Auto assign mode only an admin / Sales Head
+               (wa_is_admin) may take from Requests. Switch: wq_aa_req_take = 1 lets everybody take again. */
+            if (!$adm && function_exists('wa_query_mode') && wa_query_mode($pdo) === 'aa' && (string)setting_get($pdo, 'wq_aa_req_take', '0') !== '1' && !(function_exists('wa_is_open_chat') && wa_is_open_chat($pdo, $k))) json_response(['error' => '🔒 Auto assign is on: the system gives the queries one by one. Taking a NEW query from Requests is closed for salespeople (owner\'s rule) - only chats in OPEN (orange / red) can be picked up. Wait for your next query.'], 409);
+            $r = wq_req_take($pdo, $k, $me); if (isset($r['error'])) json_response($r, 409); json_response($r); }
         case 'wq.grab_board': { $needGet(); json_response(wq_grab_board($pdo, $days(7))); }
         case 'wq.need_peek': {   // 👀 the last messages of a chat that is in MY Needs-you-now list, read-only, so a person can see what was said before they take it
             $needGet(); $k = $phoneIn(); if ($k === '') json_response(['error' => 'Chat not found.'], 404); $okp = false;
@@ -1877,6 +1970,7 @@ if (strpos($__wqa, 'wq.') === 0 && in_array($__wqa, ['wq.board', 'wq.mine', 'wq.
         case 'wq.assign': {
             $needPost(); $needAdmin(); $k = $phoneIn(); $emp = max(0, (int)($in['emp_id'] ?? 0)); if ($k === '' || !wa_contact($pdo, $k)) json_response(['error' => 'Chat not found.'], 404);
             if ($emp > 0 && !isset($names[$emp])) json_response(['error' => 'That person was not found.'], 422);
+            if ($emp > 0 && (function_exists('wsimp_is_reserved') || (function_exists('wa_simple_ensure') && wa_simple_ensure())) && wsimp_is_reserved($pdo, $k)) json_response(['error' => '🤖 The bot is selling in this chat (Sales lane). It comes back to the team by itself the moment a person is needed.', 'bot_lane' => 1], 423);
             wa_assign_to($pdo, $k, $emp, $me, 'manual'); wq_clear_attention($pdo, $k, $me, 'Assigned by an admin'); json_response(['ok' => true, 'cleared' => true]);
         }
         case 'wq.on_duty': {

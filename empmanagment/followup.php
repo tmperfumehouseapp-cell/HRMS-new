@@ -208,6 +208,42 @@ function fup_tm4u_numbers_update(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_tm4u_numbers_update: ' . $e->getMessage()); }
 }
 /** Once: a NEW TM4U topic with the rest of the owner's Uploadings sheet (order IDs, prepaid, COD, buying, courier charges, total profit, Asti 15%); orders and collection are in Today's numbers. Hand-written. */
+/** Marketplaces (Flipkart, Myntra, Amazon, Meesho …) are NOT connected to the HRMS: their numbers are written by hand.
+ *  The "online" numbers (on_*) are the own website only — they must never sit on a marketplace topic (owner 1 Dec: Flipkart showed the website's sales and orders). */
+function fup_is_market(string $t): bool { return (bool)preg_match('/flip\s*kart|myntra|amazon|meesho|ajio|nykaa|jiomart|marketplace/i', $t); }
+function fup_market_manual(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_market_manual_v1', '') === '1') return;
+        $rows = $pdo->query("SELECT t.id, t.title, t.source, t.metrics, s.name AS sec FROM fu_topics t LEFT JOIN fu_sections s ON s.id = t.section_id")->fetchAll();
+        $u = $pdo->prepare("UPDATE fu_topics SET source = ?, metrics = ? WHERE id = ?");
+        foreach ($rows as $r) {
+            if (!fup_is_market((string)$r['title'] . ' ' . (string)$r['sec'])) continue;
+            $src = (string)$r['source']; $mx = array_values(array_filter(array_map('trim', explode(',', (string)$r['metrics'])), fn($k) => $k !== '' && strpos($k, 'on_') !== 0));
+            $src2 = strpos($src, 'on_') === 0 ? '' : $src; if ($src2 === $src && implode(',', $mx) === (string)$r['metrics']) continue;
+            $u->execute([$src2, implode(',', $mx), (int)$r['id']]);
+            if ($src2 === '' && strpos($src, 'on_') === 0) {      // the website's numbers the HRMS put on its days go; what people wrote stays
+                $pdo->prepare("DELETE FROM fu_updates WHERE topic_id = ? AND auto = 1 AND TRIM(COALESCE(txt, '')) = '' AND (fvals IS NULL OR fvals = '')")->execute([(int)$r['id']]);
+                $pdo->prepare("UPDATE fu_updates SET val = NULL, vals = NULL, auto = 0 WHERE topic_id = ? AND auto = 1")->execute([(int)$r['id']]);
+            } else { $pdo->prepare("UPDATE fu_updates SET vals = NULL WHERE topic_id = ?")->execute([(int)$r['id']]); }
+        }
+        setting_set($pdo, 'fup_market_manual_v1', '1');
+    } catch (Throwable $e) { error_log('fup_market_manual: ' . $e->getMessage()); }
+}
+/** Once: a box called "Order ID(s)" that was made as a NUMBER box takes words (several IDs like "56, 57, 58" are not one number: the Save was refused). */
+function fup_orderid_boxes_text(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_orderid_text_v1', '') === '1') return;
+        $u = $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?");
+        foreach ($pdo->query("SELECT id, `fields` FROM fu_topics WHERE `fields` LIKE '%rder%'")->fetchAll() as $r) {
+            $j = json_decode((string)$r['fields'], true); if (!is_array($j)) continue; $ch = false;
+            foreach ($j as &$f) if (is_array($f) && ($f['type'] ?? '') === 'num' && preg_match('/order\s*_?-?\s*(id|no|number)s?\b/i', (string)($f['label'] ?? ''))) { $f['type'] = 'text'; $ch = true; }
+            unset($f); if ($ch) $u->execute([json_encode($j, JSON_UNESCAPED_UNICODE), (int)$r['id']]);
+        }
+        setting_set($pdo, 'fup_orderid_text_v1', '1');
+    } catch (Throwable $e) { error_log('fup_orderid_boxes_text: ' . $e->getMessage()); }
+}
 function fup_tm4u_upload_topic(PDO $pdo): void
 {
     try {
@@ -274,6 +310,24 @@ function fup_seed_myntra_topics(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_myntra_topics: ' . $e->getMessage()); }
 }
 
+/** Once (owner 2 Dec): "Extra parcels sent today" (Feedback) gets a 📷 photo box for the review screenshots of the customers who got the free 10/20 ml —
+ *  as many photos as needed (the photo box already takes many, added to each other). Optional. Not added twice. */
+function fup_extra_parcels_shots(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_extra_parcels_shots_v1', '') === '1') return;
+        $q = $pdo->query("SELECT id, fields FROM fu_topics WHERE active = 1 AND LOWER(title) LIKE 'extra parcels%'"); $rows = $q->fetchAll(); $q->closeCursor();
+        $up = $pdo->prepare("UPDATE fu_topics SET fields = ? WHERE id = ?");
+        foreach ($rows as $r) {
+            $old = json_decode((string)$r['fields'], true); if (!is_array($old)) $old = [];
+            $has = false; foreach ($old as $f) if (is_array($f) && ($f['type'] ?? '') === 'photo') $has = true;
+            if ($has) continue;
+            $new = $old; $new[] = ['label' => 'Review screenshots (all platforms)', 'type' => 'photo', 'req' => 0];
+            $up->execute([json_encode(fup_fields_clean($new, $old), JSON_UNESCAPED_UNICODE), (int)$r['id']]);
+        }
+        setting_set($pdo, 'fup_extra_parcels_shots_v1', '1');
+    } catch (Throwable $e) { error_log('fup_extra_parcels_shots: ' . $e->getMessage()); }
+}
 /** Once: the owner's order "the whole Feedback section is Sanna Rathod's": she becomes the OWNER of the section, so every topic nobody else was given is hers (My Day) without assigning each one. Only if the section has no owner yet and exactly ONE working employee matches her name; otherwise nothing is changed (and it is tried again later). */
 function fup_feedback_owner(PDO $pdo): void
 {
@@ -603,9 +657,9 @@ function fup_seed_sachin_topics(PDO $pdo): void
 function fup_clear_questions(PDO $pdo): void
 {
     try {
-        if ((string)setting_get($pdo, 'fup_no_questions_v1', '') === '1') return;
+        if ((string)setting_get($pdo, 'fup_no_questions_v2', '') === '1') return;
         $pdo->exec("UPDATE fu_updates SET ai_q = '' WHERE ai_q <> ''");
-        setting_set($pdo, 'fup_no_questions_v1', '1');
+        setting_set($pdo, 'fup_no_questions_v2', '1');
     } catch (Throwable $e) { error_log('fup_clear_questions: ' . $e->getMessage()); }
 }
 
@@ -1010,6 +1064,37 @@ function fup_sources(): array
         'store_discount'   => ['Discount given (₹)', '₹', $one("SELECT SUM(discount) FROM st_bills WHERE biz_date = ? AND status = 'ok'"), $S, $sp, 'discount'],
     ];
 }
+/** 📈 RUNNING TOTALS (owner 30 Nov): for community adds, numbers saved and Google reviews the owner wants "50 till yesterday + 6 today = 56".
+ *  key => SQL that counts everything up to and including a day (?). A starting number (members / reviews from before the HRMS) can be set once per source. */
+function fup_cum_sources(): array
+{
+    return [
+        'store_community' => "SELECT COUNT(*) FROM st_bill_proofs WHERE kind = 'community' AND DATE(created_at) <= ?",
+        'store_numbers'   => "SELECT COUNT(*) FROM st_bill_proofs WHERE kind = 'contact' AND DATE(created_at) <= ?",
+        'store_reviews'   => "SELECT COUNT(*) FROM sx_items WHERE channel = 'review_google' AND DATE(first_in_at) <= ?",
+    ];
+}
+/** [day => ['total' => till the end of the day, 'before' => till the end of the day before, 'added' => that day]] for the given days, or null. */
+function fup_cum(PDO $pdo, string $source, array $days): ?array
+{
+    $all = fup_cum_sources(); if (!isset($all[$source]) || !$days) return null;
+    // once (owner 30 Nov): "numbers saved at the store = 375 today" — the part from before the HRMS is set from it, so today shows exactly 375
+    if ($source === 'store_numbers' && (string)setting_get($pdo, 'fup_cum_init_numbers_v1', '') !== '1') {
+        try { $st0 = $pdo->prepare($all[$source]); $st0->execute(['2026-11-30']); setting_set($pdo, 'fup_cum_base_store_numbers', (string)(375 - (int)$st0->fetchColumn())); setting_set($pdo, 'fup_cum_init_numbers_v1', '1'); } catch (Throwable $e) { error_log('fup_cum init: ' . $e->getMessage()); }
+    }
+    $base = (float)setting_get($pdo, 'fup_cum_base_' . $source, '0');
+    if ($source === 'store_reviews') {      // Google's own total of reviews (read with every sync), day by day — the HRMS only reads the 50 newest reviews, so counting them is wrong
+        $g = function (string $d) use ($pdo) { for ($i = 0; $i < 45; $i++) { $k = date('Y-m-d', strtotime($d . ' -' . $i . ' day')); $v = (string)setting_get($pdo, 'g_rev_total_' . $k, ''); if ($v !== '') return (float)$v; } return null; };
+        $out = []; $okAll = true;
+        foreach ($days as $d) { $tot = $g($d); $bef = $g(date('Y-m-d', strtotime($d . ' -1 day'))); if ($tot === null) { $okAll = false; break; } if ($bef === null) $bef = $tot; $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => max(0, $tot - $bef)]; }
+        if ($okAll && $out) return ['base' => 0, 'google' => 1, 'days' => $out];
+    }
+    try { $st = $pdo->prepare($all[$source]); $out = [];
+        foreach ($days as $d) { $st->execute([$d]); $tot = (float)$st->fetchColumn() + $base; $st->execute([date('Y-m-d', strtotime($d . ' -1 day'))]); $bef = (float)$st->fetchColumn() + $base;
+            $out[$d] = ['total' => $tot, 'before' => $bef, 'added' => $tot - $bef]; }
+        return ['base' => $base, 'days' => $out];
+    } catch (Throwable $e) { error_log('fup_cum: ' . $e->getMessage()); return null; }
+}
 /** The unit shown next to a topic's number: the connected source's own, else the one typed on the topic. */
 function fup_unit(array $t): string { $s = fup_sources(); return isset($s[(string)$t['source']]) ? (string)$s[(string)$t['source']][1] : (string)($t['unit'] ?? ''); }
 /** Every number this topic takes by itself, in order: its main number first, then the extra ones. */
@@ -1089,7 +1174,11 @@ function fup_days(string $today, int $n): array { $d = []; for ($i = 0; $i < $n;
 function fup_put(PDO $pdo, int $topic, string $day, array $f): void
 {
     $q = $pdo->prepare("SELECT id FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
-    if ($id <= 0) { $pdo->prepare("INSERT INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]); $id = (int)$pdo->lastInsertId(); }
+    if ($id <= 0) {      // INSERT IGNORE: two saves at the same moment (a double tap, Claude's check) no longer fail with "duplicate" — the second one just updates the same row
+        $pdo->prepare("INSERT IGNORE INTO fu_updates (topic_id, day, txt, auto, emp_id, emp_name, updated_at) VALUES (?, ?, '', 0, 0, '', ?)")->execute([$topic, $day, fup_now()]);
+        $q->execute([$topic, $day]); $id = (int)$q->fetchColumn();
+        if ($id <= 0) throw new RuntimeException('The update could not be written. Press Save again.');
+    }
     $set = []; $arg = [];
     foreach (['txt', 'val', 'pct', 'auto', 'emp_id', 'emp_name', 'updated_at', 'ai_verdict', 'ai_note', 'ai_q', 'vals', 'fvals'] as $k) if (array_key_exists($k, $f)) { $set[] = $k . ' = ?'; $arg[] = $f[$k]; }
     if ($set) { $arg[] = $id; $pdo->prepare("UPDATE fu_updates SET " . implode(', ', $set) . " WHERE id = ?")->execute($arg); }
@@ -1203,7 +1292,13 @@ function fup_jaimin_open(PDO $pdo, string $today): int
     try { $q = $pdo->prepare("SELECT COUNT(*) FROM fu_jaimin j LEFT JOIN fu_sections s ON s.id = j.section_id WHERE j.day BETWEEN ? AND ? AND TRIM(COALESCE(j.txt, '')) <> '' AND TRIM(COALESCE(j.r_txt, '')) = '' AND (j.section_id = 0 OR s.active = 1)"); $q->execute([date('Y-m-d', strtotime($today . ' -6 day')), $today]); return (int)$q->fetchColumn(); } catch (Throwable $e) { return 0; }
 }
 /** The day whose update is DUE for this topic right now: today, or (a topic "about the day before", like yesterday's sale, filled the next morning) yesterday. */
-function fup_due_day(array $t, string $today): string { return !empty($t['lag']) ? date('Y-m-d', strtotime($today . ' -1 day')) : $today; }
+/** 🌴 SUNDAY = the weekly holiday (owner 29 Nov): nothing is asked for a Sunday. An update can still be written for it (optional), but an empty Sunday is never "missing",
+ *  never red, never counted in "no update for N days", and never blocks the punch-out. */
+function fup_off_day(string $d): bool { $t = strtotime($d); return $t !== false && date('w', $t) === '0'; }
+/** Working days in (from, to] — the Sundays left out. */
+function fup_work_gap(string $from, string $to): int { $n = 0; $a = strtotime($from); $b = strtotime($to); if ($a === false || $b === false) return 0; for ($x = $a + 86400; $x <= $b && $n < 400; $x += 86400) if (date('w', $x) !== '0') $n++; return $n; }
+/** The day whose update is due: today, or (a topic filled the next day) the working day before — on Monday that is SATURDAY, not the Sunday off. */
+function fup_due_day(array $t, string $today): string { if (empty($t['lag'])) return $today; $d = date('Y-m-d', strtotime($today . ' -1 day')); if (fup_off_day($d)) $d = date('Y-m-d', strtotime($d . ' -1 day')); return $d; }
 /** The first day this topic can be asked for: the day it was made (a topic about the day before: the day before that, since yesterday is exactly what it is for). */
 function fup_start_day(array $t): string { $c = substr((string)$t['created_at'], 0, 10); return ($c !== '' && !empty($t['lag'])) ? date('Y-m-d', strtotime($c . ' -1 day')) : $c; }
 /* ============================== the owner's own fields on a topic ==============================
@@ -1280,6 +1375,30 @@ function fup_person_done(?array $u, array $t): bool
  * The checks that need no AI (always shown): no update today, silent for days, deadline close / late, the same words copied again.
  * Returns a list of [level red|amber, topic_id, text, type late|due|nobody|empty|copy|ai, who, days].
  */
+/** 🌴 LEAVE (owner 1 Dec): a person who was on leave that day owes no update. Marked by hand in the follow-up ("🌴 On leave") by the Admin / HR / the section's boss,
+ *  or taken by itself from an APPROVED leave in the HRMS. The owner sees "🌴 On leave" in that person's cells and no "not written" warning. */
+function fup_leave_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS fu_leave (id INT AUTO_INCREMENT PRIMARY KEY, emp_id INT NOT NULL, day DATE NOT NULL, note VARCHAR(200) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '',
+        created_at DATETIME NOT NULL, UNIQUE KEY uq_ful (emp_id, day)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $ok = true; } catch (Throwable $e) { error_log('fu_leave: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+/** [emp_id => [day => ['note', 'by', 'auto']]] for these people between two days; also kept in $GLOBALS['FUP_LEAVE'] for the warnings. */
+function fup_leave_load(PDO $pdo, array $emps, string $from, string $to): array
+{
+    $emps = array_values(array_unique(array_filter(array_map('intval', $emps)))); $out = [];
+    if ($emps && fup_leave_table($pdo)) {
+        $in = implode(',', $emps);
+        try { $q = $pdo->prepare("SELECT emp_id, day, note, by_name FROM fu_leave WHERE emp_id IN ($in) AND day BETWEEN ? AND ?"); $q->execute([$from, $to]);
+            foreach ($q->fetchAll() as $r) $out[(int)$r['emp_id']][(string)$r['day']] = ['note' => (string)$r['note'], 'by' => (string)$r['by_name'], 'auto' => 0, 'id' => 1]; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT employee_id, leave_type, date_from, date_to FROM leave_requests WHERE employee_id IN ($in) AND status = 'approved' AND date_to >= ? AND date_from <= ?"); $q->execute([$from, $to]);
+            foreach ($q->fetchAll() as $r) for ($d = max($from, (string)$r['date_from']); $d <= min($to, (string)$r['date_to']); $d = date('Y-m-d', strtotime($d . ' +1 day')))
+                if (!isset($out[(int)$r['employee_id']][$d])) $out[(int)$r['employee_id']][$d] = ['note' => (string)$r['leave_type'] === 'half_leave' ? 'Half-day leave (approved)' : 'Leave (approved in the HRMS)', 'by' => '', 'auto' => 1]; } catch (Throwable $e) { }
+    }
+    foreach ($out as $e => $m) foreach ($m as $d => $x) $GLOBALS['FUP_LEAVE'][$e][$d] = $x;
+    return $out;
+}
 function fup_checks(array $topics, array $ups, array $names, string $today): array
 {
     $out = [];
@@ -1293,8 +1412,10 @@ function fup_checks(array $topics, array $ups, array $names, string $today): arr
             elseif ($left <= 2) $out[] = ['amber', $id, $t['title'] . ': deadline ' . ($left === 0 ? 'is today' : 'in ' . $left . ' day' . ($left === 1 ? '' : 's')), 'due', $who, $left];
         }
         if ((int)$t['assignee_emp'] <= 0 && ((string)$t['source'] === '' || !empty($t['need_text']))) { $out[] = ['amber', $id, $t['title'] . ': not given to anyone yet', 'nobody', '', 0]; continue; }
-        $dd = fup_due_day($t, $today); $dn = $dd === $today ? 'today' : 'yesterday'; $created = fup_start_day($t);
+        $dd = fup_due_day($t, $today); $dn = $dd === $today ? 'today' : ($dd === date('Y-m-d', strtotime($today . ' -1 day')) ? 'yesterday' : date('l', strtotime($dd))); $created = fup_start_day($t);
         if ($created !== '' && $dd < $created) continue;   // the topic did not exist on the day that is due: nothing can be missing yet
+        if (fup_off_day($today) || fup_off_day($dd)) continue;      // 🌴 Sunday: nothing is due (an update written anyway is welcome)
+        if (isset($GLOBALS['FUP_LEAVE'][(int)$t['assignee_emp']][$dd])) continue;      // 🌴 on leave that day: nothing is missing
         $ut = $u[$dd] ?? null;
         if (fup_has_text($ut) && ($ut['q'] ?? '') !== '' && !fup_covered($ut, $t)) { $out[] = ['amber', $id, $t['title'] . ': the update is not clear and Claude\'s question is not answered (' . $who . ')', 'empty', $who, 1]; continue; }
         if (fup_has_text($ut) && in_array((string)($ut['ai'] ?? ''), ['vague', 'no_progress', 'mismatch'], true) && (string)($ut['ai_note'] ?? '') !== '') $out[] = [(string)$ut['ai'] === 'mismatch' ? 'red' : 'amber', $id, $t['title'] . ': Claude — ' . $ut['ai_note'] . ' (' . $who . ')', 'ai', $who, 0];
@@ -1302,7 +1423,7 @@ function fup_checks(array $topics, array $ups, array $names, string $today): arr
         if ($miss && (fup_has_text($ut) || array_filter((array)($ut['f'] ?? []), 'fup_fval_set'))) { $out[] = ['amber', $id, $t['title'] . ': not complete, still to fill: ' . implode(', ', array_slice($miss, 0, 4)) . ' (' . $who . ')', 'empty', $who, 1]; continue; }
         if (!fup_covered($ut, $t)) {
             $since = $last !== '' ? $last : ($created !== '' ? $created : $dd);
-            $gap = (int)round((strtotime($dd) - strtotime($since)) / 86400);
+            $gap = fup_work_gap($since, $dd);      // Sundays do not count
             if ($gap >= 2) $out[] = ['red', $id, $t['title'] . ': no update for ' . $gap . ' days (' . $who . ')', 'empty', $who, $gap];
             else $out[] = ['amber', $id, $t['title'] . ': no update for ' . $dn . ' yet (' . $who . ')', 'empty', $who, max(1, $gap)];
         } else {
@@ -1358,7 +1479,7 @@ function fup_mine(PDO $pdo, array $w): array
         $ups = fup_updates($pdo, array_column($rows, 'id'), date('Y-m-d', strtotime($today . ' -2 day')), $today); $src = fup_sources();
         foreach ($rows as $t) {
             $dd = fup_due_day($t, $today); $created = fup_start_day($t);
-            $u = $ups[(int)$t['id']][$dd] ?? null; $y = $ups[(int)$t['id']][date('Y-m-d', strtotime($dd . ' -1 day'))] ?? null; $done = fup_person_done($u, $t) || ($created !== '' && $dd < $created); if (!$done) $due++;
+            $u = $ups[(int)$t['id']][$dd] ?? null; $y = $ups[(int)$t['id']][date('Y-m-d', strtotime($dd . ' -1 day'))] ?? null; $done = fup_person_done($u, $t) || ($created !== '' && $dd < $created) || fup_off_day($today) || fup_off_day($dd); if (!$done) $due++;      // 🌴 Sunday: nothing due, no punch-out lock
             $out[] = ['id' => (int)$t['id'], 'section_id' => (int)$s['id'], 'section' => (string)$s['name'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                 'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                 'note' => (string)$t['note'], 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'today' => $u, 'yesterday' => $y, 'done_today' => $done, 'missing' => ($done && $u !== null && !fup_covered($u, $t)) ? array_slice(fup_fields_missing($t, ['f' => (array)($u['f'] ?? [])]), 0, 4) : [], 'day' => $dd, 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'nums' => fup_nums($t, $u), 'fields' => count(fup_fields($t)), 'missing' => fup_fields_missing($t, $u ?: ['f' => []])];
@@ -1448,7 +1569,7 @@ function fup_ai_check(PDO $pdo, array $t, array $sec, string $day, string $text,
     if (function_exists('ai_feat')) ai_feat((string)$old);
     if (!is_array($j) || !in_array((string)($j['verdict'] ?? ''), ['clear', 'vague', 'no_progress', 'mismatch'], true)) return ['', '', ''];
     // the owner's order: Claude never asks the staff a question (it kept asking one after another). He still reads the update and leaves his one-line note for the owner. Setting fup_ai_ask = 1 would bring the question back.
-    $v = (string)$j['verdict']; $q = ($v === 'vague' && !$final && (string)setting_get($pdo, 'fup_ai_ask', '0') === '1') ? trim(mb_substr((string)($j['question'] ?? ''), 0, 300)) : '';
+    $v = (string)$j['verdict']; $q = '';      // never a question to the staff (the old fup_ai_ask switch is gone): Claude's check can never make a saved update look unfilled
     return [$v, trim(mb_substr((string)($j['note'] ?? ''), 0, 300)), $q];
 }
 
@@ -1525,7 +1646,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_review_drive($pdo);
     fup_seed_tm4u_topics($pdo);
     fup_tm4u_numbers_update($pdo);
-    fup_tm4u_upload_topic($pdo);
+    fup_tm4u_upload_topic($pdo); fup_orderid_boxes_text($pdo); fup_market_manual($pdo);
     fup_seed_third_party_topics($pdo);
     fup_seed_website_topics($pdo);
     fup_seed_website_topics2($pdo);
@@ -1549,6 +1670,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_all_day_before($pdo);
     fup_dispatch_manual($pdo);
     fup_feedback_owner($pdo);
+    fup_extra_parcels_shots($pdo);
     $w = fup_who($pdo, $auth); $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
     $needMgr = function () use ($w, $isPost) { if (!$w['manager']) json_response(['error' => 'Only the Admin or HR can change this.'], 403); if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); };
     $topicRow = function (int $id) use ($pdo) { $q = $pdo->prepare("SELECT * FROM fu_topics WHERE id = ? AND active = 1"); $q->execute([$id]); $t = $q->fetch(); if (!$t) json_response(['error' => 'This topic is not there any more.'], 404); return $t; };
@@ -1609,12 +1731,14 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $tOut = []; $cOut = [];
                 $topics = fup_topics($pdo, $sec, $w); fup_autofetch($pdo, $topics, $today);
                 $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
+                $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
                 foreach ($topics as $t) {
                     $id = (int)$t['id']; $can = !empty($sec['own']) || (int)$t['assignee_emp'] === $w['emp'];
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? [])];
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? []),
+                        'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? [])];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
                 return [$tOut, $cOut];
@@ -1738,6 +1862,34 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             setting_set($pdo, 'fup_jaimin_follower', (string)$id); $GLOBALS['FUP_NOCACHE'] = 1;
             json_response(['ok' => true, 'follower' => fup_jaimin_follower($pdo)]);
         }
+        case 'fup.cum_base': {      // 📈 the starting number of a running total (members / reviews from before the HRMS) — Admin / HR
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); if (!$w['manager']) json_response(['error' => 'Only the Admin can set the starting number.'], 403);
+            $in = json_input(); $src = (string)($in['source'] ?? ''); if (!isset(fup_cum_sources()[$src])) json_response(['error' => 'This topic has no running total.'], 422);
+            // 30 Nov: the owner types the TOTAL there is right now (375 numbers saved) — not a number to add. The part from before the HRMS = that total − what the HRMS has counted so far.
+            $n = (int)round((float)($in['total_now'] ?? $in['base'] ?? 0)); if ($n < 0 || $n > 10000000) json_response(['error' => 'Type a number from 0.'], 422);
+            $counted = 0; try { $st = $pdo->prepare(fup_cum_sources()[$src]); $st->execute([fup_today($pdo)]); $counted = (int)$st->fetchColumn(); } catch (Throwable $e) { }
+            $base = isset($in['total_now']) ? $n - $counted : $n;
+            setting_set($pdo, 'fup_cum_base_' . $src, (string)$base); json_response(['ok' => true, 'message' => 'Saved: the total today is ' . $n . ' (' . $counted . ' counted by the HRMS + ' . $base . ' from before).']);
+        }
+
+        case 'fup.leave_set': case 'fup.leave_del': {      // 🌴 mark / un-mark a person's day as leave (Admin / HR / the section's boss)
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); $in = json_input(); $emp = (int)($in['emp_id'] ?? 0); $day = (string)($in['day'] ?? '');
+            if ($emp <= 0 || !fup_is_day($day)) json_response(['error' => 'Choose the person and the day.'], 422);
+            $mine = $w['manager']; if (!$mine) foreach (fup_my_sections($pdo, $w) as $s3) if (!empty($s3['own'])) { $mine = true; break; }
+            if (!$mine) json_response(['error' => 'Only the Admin, HR or the section\'s boss can mark a leave.'], 403);
+            if (!fup_leave_table($pdo)) json_response(['error' => 'Leave marks are not available on this server.'], 500);
+            if ($action === 'fup.leave_del') { $pdo->prepare("DELETE FROM fu_leave WHERE emp_id = ? AND day = ?")->execute([$emp, $day]); json_response(['ok' => true, 'message' => 'Leave mark removed.']); }
+            $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 200));
+            $pdo->prepare("INSERT INTO fu_leave (emp_id, day, note, by_name, created_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE note = VALUES(note), by_name = VALUES(by_name)")->execute([$emp, $day, $note, (string)($auth['full_name'] ?? $auth['username'] ?? ''), fup_now()]);
+            json_response(['ok' => true, 'message' => '🌴 Marked as leave.']);
+        }
+
+        case 'fup.update_one': {      // ✅ the follow-up page checks a save itself when the answer was lost on the way (weak internet)
+            $t = $topicRow((int)($_GET['topic_id'] ?? 0)); $day = (string)($_GET['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $q = $pdo->prepare("SELECT txt, fvals, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $r = $q->fetch();
+            json_response(['row' => $r ? ['txt' => (string)$r['txt'], 'fvals' => json_decode((string)$r['fvals'], true) ?: (object)[], 'at' => (string)$r['updated_at'], 'ts' => strtotime((string)$r['updated_at'])] : null, 'now' => time()]);
+        }
+
         case 'fup.update_save': {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
@@ -1755,7 +1907,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $k = $fd['k']; if (fup_is_upload((string)$fd['type']) || !is_array($in['fields'] ?? null) || !array_key_exists($k, $in['fields'])) continue;   // a file comes through fup.file_put
                     $v = trim((string)$in['fields'][$k]); $lb = '“' . $fd['label'] . '”';
                     if ($v !== '') {
-                        if ($fd['type'] === 'num') { if (!is_numeric($v)) json_response(['error' => $lb . ' must be a number.'], 422); $v = (string)round((float)$v, 2); }
+                        if ($fd['type'] === 'num') { $v = str_replace([',', '₹', ' '], '', $v); if (!is_numeric($v)) json_response(['error' => $lb . ' must be a number.'], 422); $v = (string)round((float)$v, 2); }
                         elseif ($fd['type'] === 'yesno') { $v = strtolower($v); if (!in_array($v, ['yes', 'no'], true)) json_response(['error' => 'Choose Yes or No for ' . $lb . '.'], 422); }
                         elseif ($fd['type'] === 'link') { if (!preg_match('#^https?://[^\s]+\.[^\s]+#i', $v)) json_response(['error' => $lb . ' must be a link that starts with https://'], 422); $v = mb_substr($v, 0, 500); }
                         elseif ($fd['type'] === 'choice') { if (!in_array($v, $fd['opts'], true)) json_response(['error' => 'Choose one of the list for ' . $lb . '.'], 422); }
@@ -1769,6 +1921,11 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $minW = (int)($t['min_words'] ?? 0); if ($minW > 0 && fup_words($text) < $minW) json_response(['error' => 'Write the update in detail: at least ' . $minW . ' words. You wrote ' . fup_words($text) . '.', 'min_words' => $minW], 422);
             $q0 = $pdo->prepare("SELECT txt, ai_verdict FROM fu_updates WHERE topic_id = ? AND day = ?"); $q0->execute([(int)$t['id'], $day]); $was = $q0->fetch();
             fup_put($pdo, (int)$t['id'], $day, $f);
+            // ✅ 30 Nov: read it BACK from the database before saying "Saved" — the person sees "Saved" only when the owner will really see it tomorrow
+            $chk = $pdo->prepare("SELECT txt, fvals, val, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $chk->execute([(int)$t['id'], $day]); $back = $chk->fetch();
+            // the row must be there with THIS save's time (comparing the words could differ by a space or an emoji and look "not saved" when it was)
+            if (!$back || abs(strtotime((string)$back['updated_at']) - strtotime((string)$f['updated_at'])) > 2) json_response(['error' => 'Not saved — the server did not keep it. Press Save again (your writing is still here).', 'retry' => 1], 500);
+            $savedInfo = ['day' => $day, 'at' => date('h:i A', strtotime((string)$back['updated_at']))];
             // Claude reads the update now. A vague one gets ONE question back to the person (never to the Admin editing somebody's row, never twice): the day counts as filled when it is answered.
             $ai = null;
             $fvText = $defs ? fup_fvals_text($t, ['f' => $fvNow]) : '';
@@ -1779,10 +1936,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     try { $r = fup_ai_check($pdo, $t, $sec, $day, $text, $f['val'] ?? null, $f['pct'] ?? null, $final, $fvText); fup_put($pdo, (int)$t['id'], $day, ['ai_verdict' => $r[0], 'ai_note' => $r[1], 'ai_q' => $r[2]]); return $r; }
                     catch (Throwable $e) { error_log('fup ai check: ' . $e->getMessage()); return null; }
                 };
-                if (!empty($GLOBALS['__jr_cap']) || !function_exists('fastcgi_finish_request')) { $r = $runAi(); if ($r) $ai = ['verdict' => $r[0], 'note' => $r[1], 'question' => $r[2]]; }   // where the answer cannot be sent early (and in the tests) Claude is read at once
-                else register_shutdown_function(function () use ($runAi) { ignore_user_abort(true); @fastcgi_finish_request(); $runAi(); });
+                // Hostinger runs LiteSpeed: there is no fastcgi_finish_request, only litespeed_finish_request. The old check missed it, so EVERY save waited for
+                // Claude (up to ~30 s) before "Saved" came back: people closed the box or pressed Save again (which did nothing while the first was still going).
+                $early = function_exists('hrms_release') || function_exists('litespeed_finish_request') || function_exists('fastcgi_finish_request');
+                if (!empty($GLOBALS['__jr_cap']) || !$early) { $r = $runAi(); if ($r) $ai = ['verdict' => $r[0], 'note' => $r[1], 'question' => $r[2]]; }   // in the tests Claude is read at once
+                else register_shutdown_function(function () use ($runAi) { ignore_user_abort(true); @set_time_limit(90);
+                    if (function_exists('hrms_release')) hrms_release(); elseif (function_exists('litespeed_finish_request')) @litespeed_finish_request(); else @fastcgi_finish_request();
+                    $runAi(); });
             }
-            json_response(['ok' => true, 'ai' => $ai]);
+            json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)
@@ -1843,6 +2005,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $sys = "You help the owner of a perfume company (online sales, a wholesale channel to shops, one store, a dispatch team, a complaints team, social media) set up ONE daily follow-up topic in his HRMS. "
                 . "A topic has: (a) NUMBERS the HRMS reads by itself every day (choose only from the catalogue given; never invent a key), (b) FIELDS the person fills by hand, each of type num (a number), text (a few words), yesno, link (a URL), choice (one of a short list: give opts) or file (a photo, PDF or sheet), "
                 . "(c) whether the person must ALSO write a summary in words, (d) whether the topic is about the day BEFORE (filled the next day, like yesterday's sale or yesterday's complaints). "
+                . "The catalogue's Online numbers are the company's OWN WEBSITE only: never use them for Flipkart, Myntra, Amazon, Meesho or any marketplace — those are not connected, make hand fields for them. "
                 . "Rules: prefer a number from the catalogue over a hand field whenever the catalogue has it. Make a hand field only for something the HRMS cannot know (a post link, review counts on Instagram / Google, 'website changed: yes/no', a reason, a screenshot). "
                 . "Keep it small: at most 8 fields, short plain-English labels (max 5 words). Mark req true only for the fields without which the day's update is useless. "
                 . "Answer with JSON: {\"metrics\": [catalogue keys], \"fields\": [{\"label\": \"...\", \"type\": \"...\", \"opts\": [\"...\"], \"req\": true|false}], \"need_text\": true|false, \"lag\": true|false, \"brief\": \"2-3 short sentences for the checker: what a good daily update of this topic must say\", \"why\": \"one short line for the owner on what you set up\"}.";
@@ -1850,7 +2013,9 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             try { $j = brain_ai_json('internal', 'followup', $sys, "SECTION: " . (string)($in['section'] ?? '') . "\nTOPIC: " . $title . "\nTHE OWNER'S OWN WORDS ABOUT IT: " . ($note !== '' ? $note : '(nothing written)') . "\n\nCATALOGUE OF NUMBERS THE HRMS CAN READ BY ITSELF:\n" . implode("\n", $cat), 1200, ['ctx' => false, 'rules' => false, 'timeout' => 45]); } catch (Throwable $e) { $j = null; }
             if (function_exists('ai_feat')) ai_feat((string)$old);
             if (!is_array($j)) json_response(['error' => function_exists('brain_last_error') && brain_last_error() !== '' ? brain_last_error() : 'Claude gave no answer. Try again in a minute.'], 502);
-            $mx = fup_topic_metrics(['source' => '', 'metrics' => implode(',', array_map('strval', (array)($j['metrics'] ?? [])))]);
+            $jm = array_map('strval', (array)($j['metrics'] ?? []));
+            if (fup_is_market($title . ' ' . (string)($in['section'] ?? '') . ' ' . $note)) $jm = array_values(array_filter($jm, fn($k) => strpos($k, 'on_') !== 0));      // a marketplace is written by hand: never the website's numbers
+            $mx = fup_topic_metrics(['source' => '', 'metrics' => implode(',', $jm)]);
             json_response(['ok' => true, 'metrics' => $mx, 'fields' => fup_fields_clean((array)($j['fields'] ?? [])), 'need_text' => !empty($j['need_text']), 'lag' => !empty($j['lag']), 'brief' => trim(mb_substr((string)($j['brief'] ?? ''), 0, 1000)), 'why' => trim(mb_substr((string)($j['why'] ?? ''), 0, 300))]);
         }
         case 'fup.claude': {

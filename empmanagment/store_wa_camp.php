@@ -86,8 +86,22 @@ function swc_aud_label(array $aud): string
 }
 
 /** Sends one item. Returns [ok, wamid or error]. */
+/** 📷 A Store message with a PHOTO on top that has no photo chosen yet could not go at all ("This message has a photo on top, but none is chosen yet" — every
+ *  customer failed). The Store's own picture (Store → Messages, the returning-customer one; else the new-customer one; else the default) is put on it, once, and kept. */
+function swc_photo_fix(PDO $pdo, array &$t, int $me = 0): void
+{
+    $hf = strtoupper((string)($t['header_format'] ?? '')); if (!in_array($hf, ['IMAGE'], true) || (int)($t['header_lib_id'] ?? 0) > 0) return;
+    try {
+        if (!function_exists('swt_photo_from_store') && is_file(__DIR__ . '/store_wa_tpl.php')) require_once __DIR__ . '/store_wa_tpl.php';
+        if (!function_exists('swt_photo_from_store')) return;
+        [$lib, $err] = swt_photo_from_store($pdo, 'back', $me); $lib = (int)$lib;
+        if ($lib > 0) { $pdo->prepare("UPDATE wa_templates SET header_lib_id = ? WHERE id = ? AND COALESCE(header_lib_id, 0) <= 0")->execute([$lib, (int)$t['id']]); $t['header_lib_id'] = $lib; }
+        else error_log('swc_photo_fix: ' . $err);
+    } catch (Throwable $e) { error_log('swc_photo_fix: ' . $e->getMessage()); }
+}
 function swc_send(PDO $pdo, array $t, array $num, string $phone, array $vals): array
 {
+    swc_photo_fix($pdo, $t);
     $b = wa_tpl_send_components($pdo, $t, $vals, (string)$num['phone_id'], []); if (empty($b['ok'])) return [false, (string)($b['error'] ?? 'could not build the message')];
     $pl = ['messaging_product' => 'whatsapp', 'to' => '91' . $phone, 'type' => 'template', 'template' => ['name' => $t['name'], 'language' => ['code' => $t['language']]]]; if (!empty($b['components'])) $pl['template']['components'] = $b['components'];
     [$code, $d] = wa_api('POST', '/' . $num['phone_id'] . '/messages', $pl); $wamid = (string)($d['messages'][0]['id'] ?? '');
@@ -178,7 +192,7 @@ function swc_handle(PDO $pdo, string $action, int $me, bool $post): void
         json_response(['camp' => ['id' => (int)$cp['id'], 'name' => (string)$cp['name'], 'tpl' => (string)$cp['tpl_name'], 'status' => (string)$cp['status'], 'total' => (int)$cp['total'], 'audience' => swc_aud_label(json_decode((string)$cp['audience'], true) ?: [])], 'stats' => swc_stats($pdo, $id), 'rows' => $rows]);
     }
     if (!$post) json_response(['error' => 'Method not allowed.'], 405); $in = json_input();
-    $tplOf = function (int $id) use ($pdo, $waba) { $all = swc_tpls($pdo, $waba); if (!isset($all[$id])) json_response(['error' => 'Choose an APPROVED Store template.'], 422); return $all[$id]; };
+    $tplOf = function (int $id) use ($pdo, $waba, $me) { $all = swc_tpls($pdo, $waba); if (!isset($all[$id])) json_response(['error' => 'Choose an APPROVED Store template.'], 422); $t = $all[$id]; swc_photo_fix($pdo, $t, $me); return $t; };
     $mapIn = function (array $t) use ($in) { $n = count(wa_tpl_vars((string)$t['body'])); $m = []; for ($i = 0; $i < $n; $i++) { $x = (array)(($in['vars'] ?? [])[$i] ?? []); $k = (string)($x['kind'] ?? ($i === 0 ? 'name' : 'perfume')); if (!isset(swc_kinds()[$k])) $k = 'name'; $m[] = ['kind' => $k, 'text' => mb_substr(trim((string)($x['text'] ?? '')), 0, 200)]; if ($k === 'fixed' && $m[$i]['text'] === '') json_response(['error' => 'Write the text for {{' . ($i + 1) . '}}.'], 422); } return $m; };
     $audIn = function () use ($in) { $a = (array)($in['audience'] ?? []); return ['seg' => (string)($a['seg'] ?? 'all'), 'tag' => mb_substr((string)($a['tag'] ?? ''), 0, 30), 'ex_tag' => mb_substr((string)($a['ex_tag'] ?? ''), 0, 30), 'q' => mb_substr((string)($a['q'] ?? ''), 0, 60), 'phones' => array_slice(array_values(array_filter(array_map(fn($p) => substr(preg_replace('/\D/', '', (string)$p), -10), (array)($a['phones'] ?? [])), fn($p) => strlen($p) === 10)), 0, 100000)]; };
     if ($action === 'st_wa.camp_preview') {

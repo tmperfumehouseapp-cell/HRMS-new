@@ -17,7 +17,16 @@ if (!function_exists('wof_run')) {
     {
         $j = json_decode((string)setting_get($pdo, 'ml_slab_chart', ''), true); if (!is_array($j) || empty($j['cols']) || empty($j['rows'])) return null;
         $cols = array_values(array_map('floatval', (array)$j['cols'])); $rows = []; foreach ((array)$j['rows'] as $r) { $ml = (int)($r['ml'] ?? 0); $p = array_map('intval', array_values((array)($r['p'] ?? []))); if ($ml > 0 && $p && $p[0] > 0) $rows[$ml] = $p; }
-        return $rows ? ['cols' => $cols, 'rows' => $rows] : null;
+        if (!$rows) return null;
+        /* owner 2 Dec 2026: "6% -> 5.5% -> 5% -> ... down to 2.8%": between two chart columns the offer goes down in steps of 0.5%, and below the last column to the floor (2.8%). The price of a step in between is the straight line between the two chart prices (rounded to Rs 10), below the last column the same slope goes on; nothing outside the chart's own price range is made up above, and the last column's price is never undercut by more than the floor's step. Off: wo_half_steps = 0. */
+        try { if ((string)setting_get($pdo, 'wo_half_steps', '1') !== '0' && count($cols) >= 2) {
+            $n = count($cols); $ok = true; foreach ($cols as $i => $cv) if ($i > 0 && $cv >= $cols[$i - 1] - 0.001) $ok = false;   // columns must go from high to low
+            if ($ok) { $floor = (float)($j['floor'] ?? 0); $nc = []; $nr = []; foreach ($rows as $ml => $pp) if (count($pp) === $n) $nr[$ml] = []; $nc = [];
+                for ($i = 0; $i < $n; $i++) { $nc[] = $cols[$i]; foreach ($nr as $ml => $_) $nr[$ml][] = $rows[$ml][$i];
+                    if ($i + 1 < $n) for ($c = $cols[$i] - 0.5; $c > $cols[$i + 1] + 0.001; $c -= 0.5) { $nc[] = round($c, 2); foreach ($nr as $ml => $_) { $p1 = $rows[$ml][$i]; $p2 = $rows[$ml][$i + 1]; $nr[$ml][] = (int)(round(($p1 - ($p1 - $p2) * (($cols[$i] - $c) / ($cols[$i] - $cols[$i + 1]))) / 10) * 10); } } }
+                if ($floor > 0.01 && $floor < $cols[$n - 1] - 0.001) { $nc[] = $floor; foreach ($nr as $ml => $_) { $pl = $rows[$ml][$n - 1]; $pq = $rows[$ml][$n - 2]; $pf = (int)(round(($pl - ($pq - $pl) * (($cols[$n - 1] - $floor) / ($cols[$n - 2] - $cols[$n - 1]))) / 10) * 10); $nr[$ml][] = $pf > 0 && $pf < $pl ? $pf : $pl; } }
+                if ($nr) return ['cols' => $nc, 'rows' => $nr]; } } } catch (Throwable $e) { }
+        return ['cols' => $cols, 'rows' => $rows];
     }
     /** The deepest chart column (percent) whose price OUR side already wrote in this chat (30 days); null = nothing quoted. */
     function wof_level(PDO $pdo, string $phone, array $ch): ?float
@@ -43,14 +52,18 @@ if (!function_exists('wof_run')) {
     {
         $why = ''; $cols = $ch['cols']; $lvl = wof_level($pdo, (string)$c['phone'], $ch);
         [$qty, $size] = wof_want($in, $out);
+        if (!function_exists('wa_clr_deal') && is_file(__DIR__ . '/wa_style.php')) { try { require_once __DIR__ . '/wa_style.php'; } catch (Throwable $e) { } }
+        $__cd = function_exists('wa_clr_deal') ? wa_clr_deal(in_array($size, [20, 50, 100], true) ? $size : 50, $pdo) : null;   // 🚨 owner 30 Nov 2026 14:45: while the stock clearance is on, the offer IS its deal of his size (else 50 ml): Rs 1,999
+        /* owner 2 Dec 2026: the clearance deal's Rs 1,999 is now a VARIABLE: the same 200 ml deal, at the price of the column this customer is on (the first offer 6%, then one column lower each time, down to the 2.8% floor); the chart's 200 ml row gives the price, and only if the chart has no 200 ml row the old fixed price stays */
         if ($lvl !== null && $lvl <= 6.0 + 0.001) {   // he has seen 6% or lower: the NEXT LOWER column (only for the one who asked; an offer that goes lower for nobody who asked is not made)
             /* owner 27 Nov 2026: EVERY customer who answers gets an offer. The one who did not ask for less, and the one who is at the last column already, get the price they saw ONCE MORE (kind 'again'); a lower price is still only for the one who asked */
             $same = -1; $sd0 = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - $lvl); if ($d < $sd0) { $sd0 = $d; $same = $i; } }
-            $tc = -1; $tp = -1.0; if ($asked) foreach ($cols as $i => $cv) if ($cv < $lvl - 0.001 && $cv > $tp) { $tp = $cv; $tc = $i; }
+            $tc = -1; $tp = -1.0; foreach ($cols as $i => $cv) if ($cv < $lvl - 0.001 && $cv > $tp) { $tp = $cv; $tc = $i; }   // owner 2 Dec 2026: a customer who answers AGAIN after a price (the follow-up offer within minutes, and the next within 24 h) gets ONE chart column lower every time, whether he asked or not; never below the last column, prices only from the chart
             if ($tc >= 0) $kind = 'lower'; else { if ($same < 0) { $why = $asked ? 'already at the last column' : 'seen 6% already, did not ask'; return []; } $tc = $same; $kind = 'again'; }
         } elseif ($lvl !== null && $asked) { $tc = -1; $tp = -1.0; foreach ($cols as $i => $cv) if ($cv < $lvl - 0.001 && $cv > $tp) { $tp = $cv; $tc = $i; } if ($tc < 0) { $why = 'no lower column'; return []; } $kind = 'lower'; }
         else { $tc = -1; $bd = 1e9; foreach ($cols as $i => $cv) { $d = abs($cv - 6.0); if ($d < $bd) { $bd = $d; $tc = $i; } } if ($tc < 0) { $why = 'no 6% column'; return []; } $kind = 'six'; }
         $pct = (float)$cols[$tc];
+        if ($__cd) { $__p = (int)($ch['rows'][$__cd['qty'] * $__cd['ml']][$tc] ?? 0); return ['kind' => 'clear', 'pct' => $pct, 'qty' => $__cd['qty'], 'ml' => $__cd['ml'], 'price' => $__p > 0 ? $__p : $__cd['price'], 'online' => ([20 => 499, 50 => 1199, 100 => 1810][$__cd['ml']] ?? 0) * $__cd['qty']]; }
         if ($qty < 1 || $size < 20) {   // nothing named: a combo of his size (else 50 ml) that reaches Rs 2,700+ at this price
             $sz = $size >= 20 ? $size : 50; $qty = 0;
             for ($q = 3; $q <= 12; $q++) { $t = $q * $sz; if (isset($ch['rows'][$t]) && (int)($ch['rows'][$t][$tc] ?? 0) >= 2700) { $qty = $q; break; } }
@@ -63,13 +76,31 @@ if (!function_exists('wof_run')) {
         $price = (int)$ch['rows'][$total][$tc]; $online = [20 => 499, 50 => 1199, 100 => 1810][$size] ?? 0; $onl = $online > 0 ? $online * $qty : 0;
         return ['kind' => $kind, 'pct' => $pct, 'qty' => $qty, 'ml' => $size, 'price' => $price, 'online' => $onl];
     }
+    /** owner 28 Nov 2026 ("why no button to select, 2 options below?"): every offer goes with TWO quick-reply buttons under it (inside the open 24-hour window, so it stays free): "Haan, order karo" / "Dusra size dikhao" (reminder: "Haan, order karo" / "Baad mein"). A tap comes back as his message and the chat bot / salesperson answers it. If the button message cannot be sent, the plain text goes as before. Off: wo_buttons = 0. */
+    /** owner 29 Nov 2026: "the offer goes with the photo": the uploaded photo that fits the combo in the offer text (5 x 50 / 3 x 50 / 160 ml / a size), from the "Needed photos" list; 0 = no photo uploaded for it. Off: wo_photo = 0. */
+    function wof_photo(PDO $pdo, string $body): int
+    {
+        $st = json_decode((string)setting_get($pdo, 'wa_needphoto', ''), true); if (!is_array($st)) return 0; $keys = []; if (preg_match('/(\d+)\s*x\s*(\d+)\s*ml\s*\((\d+)\s*ml\)/iu', $body, $m)) { $q = (int)$m[1]; $ml = (int)$m[2]; $tot = (int)$m[3]; if ($q === 5 && $ml === 50) $keys[] = 'combo5x50'; if ($q === 3 && $ml === 50) $keys[] = 'combo3x50'; if ($tot === 160) $keys[] = 'combo160'; }
+        $keys[] = 'combo160'; $keys[] = 'sizes'; foreach ($keys as $k) if (!empty($st[$k]['lib'])) return (int)$st[$k]['lib']; return 0;
+    }
+    function wof_send(PDO $pdo, array $c, string $body, string $kind = 'offer'): array
+    {
+        if ((string)setting_get($pdo, 'wo_buttons', '1') !== '0' && function_exists('wa_send_buttons')) {
+            $btn = $kind === 'follow' ? ['Haan, order karo', 'Baad mein'] : ['Haan, order karo', 'Dusra size dikhao'];
+            $__img = 0; try { if ((string)setting_get($pdo, 'wo_photo', '1') !== '0' && $kind !== 'follow') $__img = wof_photo($pdo, $body); } catch (Throwable $e) { }
+            try { $r = wa_send_buttons($pdo, $c, $body, $btn, 'offer', 0, $__img); if (!empty($r[0])) return $r; } catch (Throwable $e) { }
+        }
+        return wa_send_text($pdo, $c, $body, 'offer', 0);
+    }
     function wof_text(array $o): string
     {
+        try { if (!function_exists('wa_clr_max') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_clr_max') && wa_clr_max()) return wa_clr_text((string)($o['name'] ?? '')); } catch (Throwable $e) { }   /* 🚨 the clearance day: the free offer is the clearance (owner 30 Nov 2026) */
         $n = function (int $v) { return '₹' . number_format($v); }; $total = $o['qty'] * $o['ml']; $pb = (int)round($o['price'] / max(1, $o['qty']));
         $dt = (int)date('md'); $season = ($dt >= 1115 || $dt <= 228) ? 'Shaadi season special 💍' : 'Special offer 🎁'; if ($dt >= 1205 || $dt <= 115) $season = 'New Year special 🎊';
         /* owner 27 Nov 2026 (night): "Black Friday is on everywhere and our offer does not say so" - in Black Friday week the offer's heading says Black Friday (the price stays the chart's price) */
         try { if (!function_exists('wa_bf_on') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_bf_on') && wa_bf_on()) $season = 'Black Friday special 🖤🔥'; } catch (Throwable $e) { }
         try { if (!function_exists('wocc_active') && is_file(__DIR__ . '/wa_occasion.php')) require_once __DIR__ . '/wa_occasion.php'; if (function_exists('wocc_active')) { $__oc = wocc_active(); if ($__oc) { $__o1 = reset($__oc); $season = $__o1['t'] . ' special ' . $__o1['e']; } } } catch (Throwable $e) { }   /* 📅 the occasion of these days names the offer */
+        if (($o['kind'] ?? '') === 'clear' || (function_exists('wa_clr_on') && wa_clr_on())) $season = '🚨 Final Stock Clearance — no restock';   // owner 30 Nov 2026 14:45: the clearance names the offer (in place of Black Friday)
         /* owner 25 Nov 2026: a proper "crazy pricing" message, shaped by his size (20 / 50 / 100 ml): spacing, emojis, the price per bottle, what he saves against the online price, and the lock-in; prices come from the chart only */
         $ml = (int)$o['ml']; $hook = $ml >= 100 ? '100 ml ki shaan 👑' : ($ml >= 50 ? '50 ml ki asli value 🔥' : '20 ml ki pocket-size khushboo 🌸');
         $save = $o['online'] > $o['price'] ? "\n💰 Online price " . $n($o['online']) . " — aapko seedha " . $n($o['online'] - $o['price']) . " ki bachat!" : '';
@@ -94,6 +125,7 @@ if (!function_exists('wof_run')) {
     {
         try {
             if ((string)setting_get($pdo, 'wo_tap', '1') === '0' || (string)setting_get($pdo, 'wo_mode', 'live') !== 'live') return;
+            if (function_exists('wag_fb_on') && wag_fb_on($pdo, $key)) return;   // 💬 feedback mode: a tap on our feedback message gets the feedback answer, never a price offer
             $t = trim(preg_replace('/\s+/u', ' ', $text)); if ($t === '') return;
             if (preg_match('/(not now|\bno\b|nope|stop|unsubscribe|don.?t|nahi|nahin|abhi nahi|baad me|नहीं|ના)/iu', $t)) return;
             if (preg_match('/(parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|cancel|order status|पार्सल|પાર્સલ|રિફંડ)/iu', $t) || !preg_match('/[\p{L}\p{N}]/u', $t)) return;   // a parcel / return question or only an emoji: the bot (or a person) answers at once, no offer
@@ -124,7 +156,7 @@ if (!function_exists('wof_run')) {
             $emp->execute([$ph, $at]); if ($emp->fetchColumn()) { $ins->execute([$ph, $at, 0, 'a person of ours wrote after the offer', '', date('Y-m-d H:i:s')]); continue; }
             $k10 = substr(preg_replace('/\D+/', '', $ph), -10); $ord->execute([$k10, '91' . $k10, $at]); if ($ord->fetchColumn()) { $ins->execute([$ph, $at, 0, 'ordered', '', date('Y-m-d H:i:s')]); continue; }
             if (function_exists('wa_auto_muted') && wa_auto_muted($pdo, $ph)) { $ins->execute([$ph, $at, 0, 'muted (order / ticket)', '', date('Y-m-d H:i:s')]); continue; }
-            $body = $T[abs(crc32($ph)) % count($T)]; $s = wa_send_text($pdo, $c, $body, 'offer', 0);
+            $body = $T[abs(crc32($ph)) % count($T)]; $s = wof_send($pdo, $c, $body, 'follow');
             if (!empty($s[0])) { $n++; $ins->execute([$ph, $at, 2, 'follow-up sent', $body, date('Y-m-d H:i:s')]); } else $ins->execute([$ph, $at, 0, 'not sent: ' . mb_substr((string)($s[1] ?? ''), 0, 100), '', date('Y-m-d H:i:s')]); }
         return $n;
     }
@@ -147,9 +179,10 @@ if (!function_exists('wof_run')) {
         $st = $pdo->prepare("SELECT phone, last_in_at FROM wa_contacts WHERE last_in_at >= ? AND last_in_at <= ? AND optout = 0 AND camp_optout = 0 AND (cx_id IS NULL OR cx_id = 0) AND (tag IS NULL OR tag <> 'complaint')" . $__tw . ($only !== '' ? ' AND phone = ' . $pdo->quote($only) : '') . " ORDER BY last_in_at DESC LIMIT 1500");   /* owner 26 Nov: NEWEST replies first (it was the oldest first: with 30 a minute the fresh reply waited behind the whole queue, so the 1-3 minutes could not happen) */
         $st->execute([date('Y-m-d H:i:s', $now - $maxAge), date('Y-m-d H:i:s', $now - ($only !== '' ? -5 : $minAge))]); $cont = $st->fetchAll(PDO::FETCH_ASSOC); if (!$cont) return $res;
         $ordK = []; try { foreach ($pdo->query("SELECT phone, created_at FROM shop_orders WHERE created_at >= '" . date('Y-m-d H:i:s', $now - 2 * 86400) . "' AND phone IS NOT NULL AND phone <> ''")->fetchAll(PDO::FETCH_NUM) as $r) $ordK[substr(preg_replace('/\D+/', '', (string)$r[0]), -10)][] = (int)strtotime((string)$r[1]); } catch (Throwable $e) { }
+        /* 28 Nov 2026: since 24 Nov the orders are typed in the panel (manual_orders, ~285 a day) and no longer come from the website (3 a day) - this place read the website orders only, so it no longer saw who ordered. The panel orders are read too. */ try { foreach ($pdo->query("SELECT phone, order_date FROM manual_orders WHERE order_date >= '" . date('Y-m-d H:i:s', $now - 2 * 86400) . "' AND phone IS NOT NULL AND phone <> ''")->fetchAll(PDO::FETCH_NUM) as $r) $ordK[substr(preg_replace('/\D+/', '', (string)$r[0]), -10)][] = (int)strtotime((string)$r[1]); } catch (Throwable $e) { }
         $pr = '/(price|rate|kitn|kimat|cost|offer|discount|combo|\bml\b|size|chahiye|\d+\s*[x*]\s*\d+|कीमत|कितना|ભાવ|કિંમત)/iu'; $dc = '/(nahi|nahin|\bno\b|not interested|not now|abhi nahi|baad me|stop|band kar|mat bhej|unsubscribe|don.?t|bye|नहीं|मत)/iu';
         $triv = '/^\W*(ok+|okay|okk+|k|thanks?|thank you|thanku|thx|ty|done|got it|noted|fine|nice|good|great|cool|welcome|hmm+|theek( hai)?|thik( hai)?|shukriya|dhanyawad|धन्यवाद|शुक्रिया|ठीक( है)?|ओके)\W*$/iu';   /* owner 26 Nov: a plain yes / haan / ji / sure is an answer to our question, he gets the offer */
-        $svc = '/(parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|kab aa|nahi mila|nahi aaya|not received|wrong (item|product|perfume)|cancel|पार्सल|डिलीवरी|પાર્સલ|ડિલિવરી|રિફંડ)/iu';   /* he writes about a parcel / return / complaint: a person answers, a price offer would be the wrong reply */
+        $svc = '/(kharab|kharaab|ghatiya|bekar|bakwas|\bbad\b|worst|not good|not satisf|disappoint|could be better|thoda alag|aur behtar|parcel|courier|deliver|tracking|\btrack|return|refund|replace|damage|leak|complain|kab aa|nahi mila|nahi aaya|not received|wrong (item|product|perfume)|cancel|पार्सल|डिलीवरी|પાર્સલ|ડિલિવરી|રિફંડ)/iu';   /* he writes about a parcel / return / complaint: a person answers, a price offer would be the wrong reply; owner 29 Nov: a BAD answer to our experience question (kharab / could be better / thoda alag ...) is a complaint, no price offer goes to him */
         // who got a Lineup message after which he wrote: the LAST Lineup message of each customer must be older than his last message
         $lp = []; foreach (array_chunk(array_column($cont, 'phone'), 400) as $chk) { $x = $pdo->prepare("SELECT l.phone, MAX(l.sent_at) FROM wa_line_plan l JOIN wa_contacts cc ON cc.phone COLLATE utf8mb4_unicode_ci = l.phone COLLATE utf8mb4_unicode_ci WHERE l.status = 'sent' AND l.sent_at >= ? AND l.sent_at < cc.last_in_at AND l.phone IN (" . implode(',', array_fill(0, count($chk), '?')) . ") GROUP BY l.phone"); $x->execute(array_merge([date('Y-m-d H:i:s', $now - $maxAge - 2 * 86400)], $chk)); foreach ($x->fetchAll(PDO::FETCH_NUM) as $r) $lp[(string)$r[0]] = (string)$r[1]; }
         /* owner 22 Nov: a customer who answers a COLD-funnel message gets the same price offer (his reply came after one of our messages: the Cold funnel's counts as well as the Lineup's) */ try { foreach (array_chunk(array_column($cont, 'phone'), 400) as $chk) { $x = $pdo->prepare("SELECT l.phone, MAX(l.at) FROM wa_cold_log l JOIN wa_contacts cc ON cc.phone COLLATE utf8mb4_unicode_ci = l.phone COLLATE utf8mb4_unicode_ci WHERE l.ok = 1 AND l.at >= ? AND l.at < cc.last_in_at AND l.phone IN (" . implode(',', array_fill(0, count($chk), '?')) . ") GROUP BY l.phone"); $x->execute(array_merge([date('Y-m-d H:i:s', $now - $maxAge - 2 * 86400)], $chk)); foreach ($x->fetchAll(PDO::FETCH_NUM) as $r) if (!isset($lp[(string)$r[0]]) || (string)$r[1] > $lp[(string)$r[0]]) $lp[(string)$r[0]] = (string)$r[1]; } } catch (Throwable $e) { /* no cold table yet: nothing to add */ }
@@ -168,7 +201,8 @@ if (!function_exists('wof_run')) {
             foreach ($ms as $x) { if ($x['dir'] === 'sys' && strpos((string)$x['body'], 'Auto-reply from another business') === 0 && (string)$x['ts'] >= $lp[$ph]) $auto = true; if ($x['dir'] === 'in' && (string)$x['ts'] > $lp[$ph]) { if ($first === '') $first = trim(preg_replace('/\s+/u', ' ', (string)$x['body'])); $in[] = (string)$x['body']; } if ($x['dir'] === 'out') { $out[] = (string)$x['body']; if ($x['who'] === 'emp' && (string)$x['ts'] >= date('Y-m-d H:i:s', $now - 30 * 60)) $emp++; } }
             if (!$in && $only !== '' && trim((string)($GLOBALS['wo_only_text'] ?? '')) !== '') $in = [(string)$GLOBALS['wo_only_text']];   // his message is being stored right now: the text that just came in is used
             if ($auto) { $note('other business auto-reply'); continue; } /* owner 26 Nov: the offer is made after reading ALL he wrote since our message (not only his first line) */ $real = []; $decl = false; $serv = false; foreach ($in as $b) { $b1 = trim(preg_replace('/\s+/u', ' ', (string)$b)); if ($b1 === '') continue; if (preg_match($svc, $b1)) $serv = true; if (preg_match($dc, $b1)) $decl = true; if (mb_strlen($b1) > 1 && !preg_match($triv, $b1) && !preg_match('/^[\p{So}\p{Sk}\p{P}\s]+$/u', $b1)) $real[] = $b1; }
-            if ($serv) { $note('parcel / return / complaint: a person answers'); continue; } if ($decl || !$real) { $note('decline / thanks / empty'); continue; }
+            $__force = !empty($GLOBALS['wo_force']);   // 🌟 owner (1 Dec 2026): an opinion / a no to our message still gets ONE offer first (wag_fb_resolve) — parcel / complaint words never
+            if ($serv && !($__force && !preg_match('/(parcel|courier|deliver|tracking|track|return|refund|replace|damage|leak|complain|cancel|nahi mila|nahi aaya|not received|wrong)/iu', implode(' ', $in)))) { $note('parcel / return / complaint: a person answers'); continue; } if (($decl || !$real) && !$__force) { $note('decline / thanks / empty'); continue; }
             if ($emp > 0) { continue; } if (!$in) continue;   // a person talked to him in the last 30 minutes: not now (tried again next minute)
             $k10 = substr(preg_replace('/\D+/', '', $ph), -10); $t1 = (int)strtotime((string)$r['last_in_at']); foreach ($ordK[$k10] ?? [] as $ot) if ($ot >= $t1 - 6 * 3600) { $ordered = true; break; } if ($ordered) { $note('ordered'); continue; }
             if (function_exists('wa_auto_muted') && wa_auto_muted($pdo, $ph)) { $note('muted (order / ticket)'); continue; }
@@ -176,7 +210,7 @@ if (!function_exists('wof_run')) {
             $c = function_exists('wa_contact') ? wa_contact($pdo, $ph) : null; if (!$c) { $note('no contact'); continue; }
             $why = ''; $o = wof_make($pdo, $c, $ch, $in, $out, $asked, $why); if (!$o) { $note($why, 0, [], '', (int)$asked); continue; } $o['said'] = mb_strtolower(implode(' ', $real)); $o['asked'] = $asked; $body = wof_text($o); $res[1]++; $sk = 'made ' . $o['kind'] . ($asked ? ' asked' : ' not-asked'); $GLOBALS['wo_stat'][$sk] = ($GLOBALS['wo_stat'][$sk] ?? 0) + 1; $GLOBALS['wo_stat']['sum price'] = ($GLOBALS['wo_stat']['sum price'] ?? 0) + $o['price']; if ($samples !== null && count($samples) < 6) $samples[] = $o['kind'] . ' ' . $o['pct'] . '% ' . $o['qty'] . 'x' . $o['ml'] . ' ' . ($asked ? 'asked' : 'not-asked') . ' :: ' . str_replace("\n", ' / ', $body);
             if ($simulate || $mode !== 'live') continue;
-            $s = wa_send_text($pdo, $c, $body, 'offer', 0); if (!empty($s[0])) { $res[2]++; $note('sent ' . (string)($s[1] ?? ''), 1, $o, $body, (int)$asked); if (function_exists('wa_event')) { try { wa_event($pdo, $ph, '🎯 Price offer sent (' . $o['kind'] . ', ' . $o['pct'] . '% column, ' . $o['qty'] . ' x ' . $o['ml'] . ' ml)'); } catch (Throwable $e) { } } } else $note('not sent: ' . (string)($s[1] ?? ''), 0, $o, $body, (int)$asked);
+            $s = wof_send($pdo, $c, $body); if (!empty($s[0])) { $res[2]++; $note('sent ' . (string)($s[1] ?? ''), 1, $o, $body, (int)$asked); if (function_exists('wa_event')) { try { wa_event($pdo, $ph, '🎯 Price offer sent (' . $o['kind'] . ', ' . $o['pct'] . '% column, ' . $o['qty'] . ' x ' . $o['ml'] . ' ml)'); } catch (Throwable $e) { } } } else $note('not sent: ' . (string)($s[1] ?? ''), 0, $o, $body, (int)$asked);
         }
         if (!$simulate && $only === '' && $mode === 'live') { try { wof_follow($pdo, $now); } catch (Throwable $e) { } }
         if (!$simulate) { try { setting_set($pdo, 'wo_last_res', json_encode(['at' => date('Y-m-d H:i:s'), 'looked' => $res[0], 'made' => $res[1], 'sent' => $res[2]])); } catch (Throwable $e) { } }
