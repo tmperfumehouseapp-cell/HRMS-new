@@ -16,6 +16,12 @@ function po_tables(PDO $pdo): bool
         $pdo->exec("CREATE TABLE IF NOT EXISTS po_pay (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, pkey VARCHAR(80) NOT NULL, name VARCHAR(160) NOT NULL DEFAULT '',
             amount DECIMAL(12,2) NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'in_bank', batch_id INT NOT NULL DEFAULT 0, utr VARCHAR(60) NOT NULL DEFAULT '', paid_on DATE NULL, by_name VARCHAR(120) NOT NULL DEFAULT '',
             created_at DATETIME NOT NULL, UNIQUE KEY uq_pp (month, kind, pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // 💵 cash given by hand (owner 2 Dec): one line per payment; a person can get part in cash and the rest by bank. A removed line is kept (who, when).
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_cash (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, pkey VARCHAR(80) NOT NULL, name VARCHAR(160) NOT NULL DEFAULT '',
+            amount DECIMAL(12,2) NOT NULL, paid_on DATE NOT NULL, given_by VARCHAR(120) NOT NULL DEFAULT '', note VARCHAR(200) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL,
+            removed_at DATETIME NULL, removed_by VARCHAR(120) NOT NULL DEFAULT '', KEY k_pc (month, kind, pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // ☑ the ticks (and typed amounts) the Admin has made, kept so a refresh does not lose them
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_sel (month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, data MEDIUMTEXT NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (month, kind)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS po_batch (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, total DECIMAL(12,2) NOT NULL, n INT NOT NULL, csv MEDIUMTEXT NOT NULL,
             day DATE NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $ok = true;
@@ -81,6 +87,30 @@ function po_rank(string $desig, string $dept): int
 }
 function po_csv_cell(string $v): string { $v = str_replace('"', '""', $v); if (preg_match('/^[=+\-@]/', $v)) $v = "'" . $v; return '"' . $v . '"'; }
 
+/** PURE: what is still to go by bank, and the row's status. $full = the month's amount, $cash = cash already given, $bankAmt / $bankSt = the bank row (null / '' when there is none).
+ *  With a bank row its amount and status stand. Without one: the rest after the cash is pending; nothing left after cash = paid (in cash). */
+function po_split(float $full, float $cash, ?float $bankAmt, string $bankSt): array
+{
+    if ($bankAmt !== null) return [round($bankAmt, 2), $bankSt !== '' ? $bankSt : 'pending'];
+    $rest = max(0.0, round($full - $cash, 2));
+    return [$rest, ($cash > 0 && $rest < 0.5) ? 'paid' : 'pending'];
+}
+/** The cash given in a month: [pkey => ₹ total, the lines newest first] (removed lines are left out). */
+function po_cash_load(PDO $pdo, string $month, string $kind): array
+{
+    $by = []; $rows = [];
+    $q = $pdo->prepare("SELECT id, pkey, name, amount, paid_on, given_by, note, by_name, created_at FROM po_cash WHERE month = ? AND kind = ? AND removed_at IS NULL ORDER BY paid_on DESC, id DESC"); $q->execute([$month, $kind]);
+    foreach ($q->fetchAll() as $c) { $by[(string)$c['pkey']] = ($by[(string)$c['pkey']] ?? 0) + (float)$c['amount'];
+        $rows[] = ['id' => (int)$c['id'], 'pkey' => (string)$c['pkey'], 'name' => (string)$c['name'], 'amount' => (float)$c['amount'], 'paid_on' => (string)$c['paid_on'], 'given_by' => (string)$c['given_by'], 'note' => (string)$c['note'], 'by' => (string)$c['by_name'], 'at' => (string)$c['created_at']]; }
+    return [$by, $rows];
+}
+/** The saved ticks of a month: ['pkeys' => [...], 'amt' => [pkey => ₹ typed]]. */
+function po_sel_get(PDO $pdo, string $month, string $kind): array
+{
+    try { $q = $pdo->prepare("SELECT data FROM po_sel WHERE month = ? AND kind = ?"); $q->execute([$month, $kind]); $j = json_decode((string)$q->fetchColumn(), true); } catch (Throwable $e) { $j = null; }
+    return ['pkeys' => array_values(array_filter(array_map('strval', (array)($j['pkeys'] ?? [])))), 'amt' => (object)array_map('floatval', (array)($j['amt'] ?? []))];
+}
+
 function po_handle(PDO $pdo, string $action): void
 {
     if (!po_tables($pdo)) json_response(['error' => 'Payout is not available on this server.'], 500);
@@ -122,21 +152,23 @@ function po_handle(PDO $pdo, string $action): void
         $bank = []; foreach ($pdo->query("SELECT pkey, holder, account, ifsc, bank_name, upi, updated_at FROM po_bank")->fetchAll() as $b) $bank[(string)$b['pkey']] = $b;
         $pay = []; $q = $pdo->prepare("SELECT * FROM po_pay WHERE month = ? AND kind = ?"); $q->execute([$month, $kind]); foreach ($q->fetchAll() as $p) $pay[(string)$p['pkey']] = $p;
         $links = []; foreach ($pdo->query("SELECT pkey, MAX(created_at) AS at FROM po_link GROUP BY pkey")->fetchAll() as $l) $links[(string)$l['pkey']] = (string)$l['at'];
-        $out = []; $tot = 0; $paid = 0; $inb = 0; $nPaid = 0; $noBank = 0;
+        [$cashBy, $cashRows] = po_cash_load($pdo, $month, $kind);
+        $out = []; $tot = 0; $paid = 0; $inb = 0; $nPaid = 0; $noBank = 0; $cashTot = 0.0;
         foreach ($rows as $r) {
-            $b = $bank[$r['pkey']] ?? null; $p = $pay[$r['pkey']] ?? null; $amt = $p ? (float)$p['amount'] : $r['amount'];
-            $st = $p ? (string)$p['status'] : 'pending'; if (!empty($r['out']) && !$p) { $out[] = $r + ['bank' => null, 'status' => 'out', 'pay_amount' => $amt, 'utr' => '', 'paid_on' => '', 'batch_id' => 0, 'link_sent' => '']; continue; }
-            $tot += $amt; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b) $noBank++;
+            $b = $bank[$r['pkey']] ?? null; $p = $pay[$r['pkey']] ?? null; $cash = (float)($cashBy[$r['pkey']] ?? 0);
+            [$amt, $st] = po_split((float)$r['amount'], $cash, $p ? (float)$p['amount'] : null, $p ? (string)$p['status'] : '');
+            if (!empty($r['out']) && !$p && $cash <= 0) { $out[] = $r + ['bank' => null, 'status' => 'out', 'pay_amount' => $amt, 'utr' => '', 'paid_on' => '', 'batch_id' => 0, 'link_sent' => '', 'cash' => 0, 'bank_row' => 0]; continue; }
+            $tot += $amt + $cash; $paid += $cash; $cashTot += $cash; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b && !($st === 'paid' && !$p)) $noBank++;
             $out[] = $r + ['bank' => $b ? ['bank' => (string)$b['bank_name'], 'end' => po_mask((string)$b['account']), 'ifsc' => (string)$b['ifsc'], 'holder' => (string)$b['holder'], 'upi' => (string)$b['upi']] : null,
-                'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? ''];
+                'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? '', 'cash' => round($cash, 2), 'bank_row' => $p ? 1 : 0];
         }
-        $groups = []; foreach ($out as $o) { if ($o['status'] === 'out') continue; $g = $o['group'] !== '' ? $o['group'] : 'Other'; $groups[$g] = ($groups[$g] ?? ['n' => 0, 'amount' => 0.0, 'paid' => 0.0]); $groups[$g]['n']++; $groups[$g]['amount'] += $o['pay_amount']; if ($o['status'] === 'paid') $groups[$g]['paid'] += $o['pay_amount']; }
+        $groups = []; foreach ($out as $o) { if ($o['status'] === 'out') continue; $g = $o['group'] !== '' ? $o['group'] : 'Other'; $groups[$g] = ($groups[$g] ?? ['n' => 0, 'amount' => 0.0, 'paid' => 0.0]); $groups[$g]['n']++; $groups[$g]['amount'] += $o['pay_amount'] + $o['cash']; $groups[$g]['paid'] += $o['cash']; if ($o['status'] === 'paid') $groups[$g]['paid'] += $o['pay_amount']; }
         uasort($groups, fn($a, $b) => $b['amount'] <=> $a['amount']);
         [$bud, $used] = $budLeft();
         $bs = $pdo->prepare("SELECT id, kind, total, n, day, by_name, created_at FROM po_batch WHERE month = ? ORDER BY id DESC LIMIT 20"); $bs->execute([$month]);
         $tbi = json_decode((string)setting_get($pdo, 'po_tb_' . $month, ''), true); $src = $kind === 'salary' && is_array($tbi) && !empty($tbi['people']) ? ['from' => 'tb', 'at' => (string)($tbi['at'] ?? ''), 'upto' => (string)($tbi['upto'] ?? '')] : ['from' => $kind === 'salary' ? 'salary' : 'budget'];
         json_response(['source' => $src, 'month' => $month, 'kind' => $kind, 'admin' => $admin, 'rows' => $out, 'total' => round($tot, 2), 'paid' => round($paid, 2), 'in_bank' => round($inb, 2), 'left' => round($tot - $paid, 2), 'n_paid' => $nPaid, 'n' => count(array_filter($out, fn($o) => $o['status'] !== 'out')), 'no_bank' => $noBank, 'groups' => $groups,
-            'today' => $today, 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll()]);
+            'today' => $today, 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll(), 'cash_total' => round($cashTot, 2), 'cash_rows' => $cashRows, 'sel' => po_sel_get($pdo, $month, $kind)]);
     }
     if ($action === 'po.batch_csv') {
         if (!$admin) json_response(['error' => 'Only the Admin.'], 403);
@@ -164,12 +196,13 @@ function po_handle(PDO $pdo, string $action): void
         $items = (array)($in['items'] ?? []); if (!$items || count($items) > 300) json_response(['error' => 'Pick the people to pay.'], 422);
         $rows = []; foreach (po_rows($pdo, $month, $kind) as $r) $rows[$r['pkey']] = $r;
         $bk = $pdo->prepare("SELECT * FROM po_bank WHERE pkey = ?"); $pp = $pdo->prepare("SELECT status FROM po_pay WHERE month = ? AND kind = ? AND pkey = ?");
-        $lines = []; $tot = 0.0; $list = [];
+        $lines = []; $tot = 0.0; $list = []; [$cashBy] = po_cash_load($pdo, $month, $kind);
         foreach ($items as $it) {
             $pk = (string)($it['pkey'] ?? ''); $amt = round((float)($it['amount'] ?? 0), 2); if (!isset($rows[$pk])) json_response(['error' => 'Someone in the list is not in this month any more. Reload.'], 409);
             if ($amt <= 0) json_response(['error' => $rows[$pk]['name'] . ': the amount must be more than ₹0.'], 422);
             $bk->execute([$pk]); $b = $bk->fetch(); if (!$b) json_response(['error' => $rows[$pk]['name'] . ' has no bank details yet. Send the link first.'], 422);
             $pp->execute([$month, $kind, $pk]); $s = (string)$pp->fetchColumn(); if ($s === 'paid' || $s === 'in_bank') json_response(['error' => $rows[$pk]['name'] . ' is already ' . ($s === 'paid' ? 'paid' : 'in a bank file') . ' for this month.'], 409);
+            $cg = (float)($cashBy[$pk] ?? 0); if ($cg > 0 && $amt > max(0, (float)$rows[$pk]['amount'] - $cg) + 0.5) json_response(['error' => $rows[$pk]['name'] . ' already got ₹' . number_format($cg, 0) . ' in cash: at most ₹' . number_format(max(0, (float)$rows[$pk]['amount'] - $cg), 0) . ' is left for the bank.'], 422);
             $tot += $amt; $list[] = [$pk, $rows[$pk]['name'], $amt, $b];
         }
         [$bud, $used] = $budLeft(); if ($bud <= 0) json_response(['error' => 'Set today\'s budget first.'], 422);
@@ -185,6 +218,39 @@ function po_handle(PDO $pdo, string $action): void
             $pdo->commit();
         } catch (Throwable $e) { $pdo->rollBack(); json_response(['error' => 'Could not make the file: ' . $e->getMessage()], 500); }
         json_response(['ok' => true, 'batch_id' => $bid, 'name' => 'payout_' . $month . '_' . $kind . '_' . $bid . '.csv', 'csv' => $csv, 'message' => count($list) . ' people · ₹' . number_format($tot, 0) . ': upload the file in the bank, then press "Mark paid".']);
+    }
+    if ($action === 'po.sel_save') {      // ☑ keep the ticks and the typed amounts, so a refresh (or another device) shows them again
+        $pk = []; foreach ((array)($in['pkeys'] ?? []) as $x) { $x = (string)$x; if (preg_match('/^[ex]:[0-9a-f]{1,16}$/', $x)) $pk[$x] = 1; } if (count($pk) > 600) json_response(['error' => 'Too many.'], 422);
+        $am = []; foreach ((array)($in['amt'] ?? []) as $k => $v) { $k = (string)$k; if (preg_match('/^[ex]:[0-9a-f]{1,16}$/', $k) && (float)$v >= 0 && (float)$v <= 100000000 && count($am) < 600) $am[$k] = round((float)$v, 2); }
+        $pdo->prepare("INSERT INTO po_sel (month, kind, data, by_name, updated_at) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), by_name = VALUES(by_name), updated_at = VALUES(updated_at)")
+            ->execute([$month, $kind, json_encode(['pkeys' => array_keys($pk), 'amt' => (object)$am]), $by, date('Y-m-d H:i:s')]);
+        json_response(['ok' => true, 'n' => count($pk)]);
+    }
+    if ($action === 'po.cash_add') {      // 💵 paid in cash: the whole amount or a part (the rest stays for the bank)
+        $items = (array)($in['items'] ?? []); if (!$items || count($items) > 300) json_response(['error' => 'Tick who got cash.'], 422);
+        $on = (string)($in['paid_on'] ?? $today); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $on)) json_response(['error' => 'Choose the day the cash was given.'], 422);
+        if ($on > date('Y-m-d', strtotime('+1 day'))) json_response(['error' => 'The day cannot be in the future.'], 422);
+        $giver = trim(mb_substr((string)($in['given_by'] ?? ''), 0, 120)); if ($giver === '') json_response(['error' => 'Write who gave the cash.'], 422);
+        $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 200));
+        $rows = []; foreach (po_rows($pdo, $month, $kind) as $r) $rows[$r['pkey']] = $r;
+        $pp = $pdo->prepare("SELECT status FROM po_pay WHERE month = ? AND kind = ? AND pkey = ?"); $list = []; $tot = 0.0; $seen = [];
+        foreach ($items as $it) {
+            $pk = (string)($it['pkey'] ?? ''); $amt = round((float)($it['amount'] ?? 0), 2); if (!isset($rows[$pk])) json_response(['error' => 'Someone in the list is not in this month any more. Reload.'], 409);
+            if (isset($seen[$pk])) json_response(['error' => $rows[$pk]['name'] . ' is in the list twice.'], 422); $seen[$pk] = 1;
+            if ($amt <= 0 || $amt > 5000000) json_response(['error' => $rows[$pk]['name'] . ': type the cash amount.'], 422);
+            $pp->execute([$month, $kind, $pk]); $s = (string)$pp->fetchColumn(); if ($s === 'paid' || $s === 'in_bank') json_response(['error' => $rows[$pk]['name'] . ' is already ' . ($s === 'paid' ? 'paid by bank' : 'in a bank file') . ' for this month. Undo that first.'], 409);
+            $list[] = [$pk, (string)$rows[$pk]['name'], $amt]; $tot += $amt;
+        }
+        $pdo->beginTransaction();
+        try { $ins = $pdo->prepare("INSERT INTO po_cash (month, kind, pkey, name, amount, paid_on, given_by, note, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            foreach ($list as [$pk, $nm, $amt]) $ins->execute([$month, $kind, $pk, $nm, $amt, $on, $giver, $note, $by, date('Y-m-d H:i:s')]); $pdo->commit(); }
+        catch (Throwable $e) { $pdo->rollBack(); json_response(['error' => 'Could not save the cash: ' . $e->getMessage()], 500); }
+        json_response(['ok' => true, 'message' => '💵 Cash saved: ' . count($list) . ' ' . (count($list) === 1 ? 'person' : 'people') . ' · ₹' . number_format($tot, 0) . ' (given by ' . $giver . ').']);
+    }
+    if ($action === 'po.cash_remove') {      // a wrong cash line: taken off, but kept with who removed it and when
+        $u = $pdo->prepare("UPDATE po_cash SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL"); $u->execute([date('Y-m-d H:i:s'), $by, (int)($in['id'] ?? 0)]);
+        if (!$u->rowCount()) json_response(['error' => 'Not found (maybe already removed).'], 404);
+        json_response(['ok' => true, 'message' => 'Cash entry removed.']);
     }
     if ($action === 'po.mark') {      // after the bank: paid (with the UTR), or back to pending (the bank refused / a mistake)
         $ids = array_values(array_filter(array_map('strval', (array)($in['pkeys'] ?? [])))); $st = (string)($in['status'] ?? 'paid'); if (!$ids) json_response(['error' => 'Pick who.'], 422);
