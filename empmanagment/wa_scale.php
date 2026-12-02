@@ -321,6 +321,12 @@ function wa_aud_where(string $src, array $f, string $q = ''): array
         if (!empty($f['h_noresult'])) $w[] = 'NOT EXISTS (SELECT 1 FROM wa_outcomes ho WHERE ho.phone = c.phone)';
         if (!empty($f['h_days'])) { $w[] = 'c.last_in_at >= ?'; $p[] = $d(max(1, min(365, (int)$f['h_days']))); }
     }
+    // 🔄 7-Day Round (wa_round.php): one part of the customers (r7seg) x one day of the week (r7day, 1 = Monday … 7 = Sunday, fixed per phone number). An unknown part = nobody (never "everybody").
+    if (isset($f['r7seg']) && (string)$f['r7seg'] !== '') {
+        $x7 = function_exists('wr7_seg_sql') ? wr7_seg_sql((string)$f['r7seg'], wr7_day0($now)) : null;
+        if ($x7 === null) $w[] = '1 = 0'; else { $from .= " LEFT JOIN wa_cfun x7 ON x7.phone = $P"; $w[] = $x7; }
+    }
+    if (isset($f['r7day']) && (string)$f['r7day'] !== '') { $d7 = (int)$f['r7day']; if ($d7 >= 1 && $d7 <= 7) $w[] = "MOD(CRC32($P), 7) = " . ($d7 - 1); else $w[] = '1 = 0'; }
     $st = (string)($f['st'] ?? '');
     if ($st === 'waiting') $w[] = "(c.last_in_at IS NOT NULL AND c.last_in_at > COALESCE(c.last_out_at, '1970-01-01') AND c.optout = 0 AND c.status = 'open')";
     if ($st === 'noreply') $w[] = 'c.last_in_at IS NULL';

@@ -1,0 +1,56 @@
+# READ-ONLY: the state of the 7-Day Round (wa_round.php): on / off, how many customers each part has (the stored count), what was made today, the last report rows,
+# and whether the server-load pause holds campaigns. It reads settings and two plain table counts; it changes nothing and prints no phone number.
+# Run it by hand: Actions -> "7-Day Round state (read-only)" -> Run workflow.
+name: 7-Day Round state (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Round state
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/round7_state.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          date_default_timezone_set('Asia/Kolkata');
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 20000"); } catch (Throwable $e) { }
+          $set = function ($k, $def = '') use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } };
+          echo "time         " . date('Y-m-d H:i:s') . " IST · load " . trim((string)@file_get_contents('/proc/loadavg')) . "\n";
+          $cfg = json_decode($set('wa_r7_cfg'), true); if (!is_array($cfg)) $cfg = [];
+          $on = 0; $list = []; foreach ((array)($cfg['segs'] ?? []) as $k => $s) if (!empty($s['on']) && !empty($s['camps'])) { $on++; $list[] = $k . '@' . ($s['at'] ?? '') . '=#' . implode('/#', (array)$s['camps']); }
+          echo "round        " . (!empty($cfg['on']) ? 'ON' : 'off') . " · parts with a campaign: " . $on . " · " . implode('  ', $list) . "\n";
+          $ta = (int)$set('wa_r7_tick_at', '0'); echo "minute job   last ran " . ($ta ? date('Y-m-d H:i:s', $ta) : 'never') . "\n";
+          $lp = json_decode($set('wa_load_pause'), true); $ls = json_decode($set('wa_load_pause_sched'), true);
+          echo "load pause   campaigns held: " . (is_array($lp) && !empty($lp['on']) ? count((array)($lp['ids'] ?? [])) : 0) . " · scheduled held: " . (is_array($ls) ? count($ls) : 0) . "\n";
+          foreach (['wa_contacts', 'wa_cust', 'wa_cfun'] as $t) { try { echo "rows         " . $t . " " . (int)$d->query("SELECT COUNT(*) FROM " . $t)->fetchColumn() . "\n"; } catch (Throwable $e) { echo "rows         " . $t . " ? " . substr($e->getMessage(), 0, 80) . "\n"; } }
+          $c = json_decode($set('wa_r7_counts'), true);
+          if (!is_array($c)) echo "count        not done yet\n";
+          else { echo "count        " . date('Y-m-d H:i', (int)$c['at']) . " · took " . ($c['sec'] ?? '?') . " s · universe " . ($c['src'] ?? '') . " · total " . (int)$c['total'] . " · can be messaged " . (int)$c['ok'] . "\n";
+            foreach ((array)$c['segs'] as $k => $x) echo "  part " . str_pad($k, 10) . " " . str_pad((string)(int)$x['n'], 8, ' ', STR_PAD_LEFT) . " · can " . str_pad((string)(int)$x['ok'], 8, ' ', STR_PAD_LEFT) . " · per day " . implode(' ', array_map('intval', (array)$x['parts'])) . "\n"; }
+          echo "last error   " . $set('wa_r7_err', '-') . "\n";
+          echo "made today   " . $set('wa_r7_made', '-') . "\n";
+          $log = json_decode($set('wa_r7_log'), true); foreach (array_slice(is_array($log) ? $log : [], 0, 15) as $x) echo "  log " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n";
+          PHP
+          php /tmp/round7_state.php "$P" 2>&1 | head -120
+          rm -f /tmp/round7_state.php
+          REMOTE
