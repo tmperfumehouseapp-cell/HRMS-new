@@ -1908,12 +1908,15 @@ function wag_fb_resolve(PDO $pdo): array
         // 🎯 owner (1 Dec 2026, night): "in Requests — the offer went to them; when no message of theirs comes after it, resolve them all". An open chat that nobody holds, whose
         // customer got the funnel price offer AFTER his last message and wrote nothing since (a minute passed), and no person of ours wrote after him → resolved. He writes → opens again.
         $o['after_offer'] = 0;
-        $q2 = $pdo->prepare("SELECT c.phone, c.last_in_at FROM wa_contacts c WHERE c.status = 'open' AND c.assigned_emp = 0 AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') AND c.last_in_at >= ?
-            AND EXISTS (SELECT 1 FROM wa_offer f WHERE f.phone = c.phone AND f.ok = 1 AND f.mode = 'live' AND f.at > c.last_in_at AND f.at <= ?) ORDER BY c.last_in_at DESC LIMIT 500");
-        $q2->execute([date('Y-m-d H:i:s', time() - 3 * 86400), date('Y-m-d H:i:s', time() - 60)]);
+        // (wa_offer.phone and wa_contacts.phone have different collations: comparing the two columns in one statement failed every time — the offer is looked up by a bound value instead)
+        $q2 = $pdo->prepare("SELECT c.phone, c.last_in_at FROM wa_contacts c WHERE c.status = 'open' AND c.assigned_emp = 0 AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') AND c.last_in_at >= ? AND c.last_out_at > c.last_in_at ORDER BY c.last_in_at DESC LIMIT 800");
+        $q2->execute([date('Y-m-d H:i:s', time() - 3 * 86400)]);
+        $offL = $pdo->prepare("SELECT MAX(at) FROM wa_offer WHERE phone = ? AND ok = 1 AND mode = 'live'"); $lim = date('Y-m-d H:i:s', time() - 60);
         $per = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts > ? AND (who IN ('emp', 'phone') OR emp_id > 0) LIMIT 1");
+        $t2 = microtime(true);
         foreach ($q2->fetchAll(PDO::FETCH_ASSOC) as $c) {
-            if (microtime(true) - $t0 > 25) break; $k = (string)$c['phone'];
+            if (microtime(true) - $t2 > 25) break; $k = (string)$c['phone'];
+            $offL->execute([$k]); $fo = (string)$offL->fetchColumn(); if ($fo === '' || $fo <= (string)$c['last_in_at'] || $fo > $lim) continue;   // the offer went AFTER his last message, a minute ago or more
             $per->execute([$k, (string)$c['last_in_at']]); if ($per->fetchColumn()) continue;   // a person of ours is talking to him
             $cl->execute([date('Y-m-d H:i:s'), $k]); if ($cl->rowCount() < 1) continue; wag_fb_q_drop($pdo, $k, (string)$c['last_in_at']); $o['after_offer']++;
             if (function_exists('wa_event')) { try { wa_event($pdo, $k, '✅ Resolved automatically: the price offer went and the customer wrote nothing after it. It opens again when he writes.'); } catch (Throwable $e) { } }
