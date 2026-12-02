@@ -50,7 +50,13 @@ jobs:
           $st = json_decode($get("wa_load_pause"), true); if (!is_array($st)) $st = [];
           echo "before: lineup mode = " . $mode . " · campaigns: "; foreach ($d->query("SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running','scheduled','paused') GROUP BY status")->fetchAll(PDO::FETCH_NUM) as $r) echo $r[0] . " " . $r[1] . "  "; echo "\n";
           if ($what === "pause") {
-            if (!empty($st["on"])) { echo "already paused by this workflow at " . ($st["at"] ?? "?") . " (nothing done)\n"; }
+            if (!empty($st["on"])) {   // the Lineup is already off by this workflow: only the campaigns that run now are paused too, and added to the remembered list
+              $ids = array_map("intval", $d->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN)); $n = 0;
+              $st["ids"] = array_values(array_unique(array_merge(array_map("intval", (array)($st["ids"] ?? [])), $ids))); $st["camp_paused_at"] = date("Y-m-d H:i:s"); $put("wa_load_pause", json_encode($st));
+              if ($mode !== "off") { $cfg["mode"] = "off"; $put("wl_cfg", json_encode($cfg, JSON_UNESCAPED_UNICODE)); }
+              if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'paused', note = 'Paused by you' WHERE status = 'running' AND id IN (" . implode(",", $ids) . ")");
+              echo "PAUSED (again): lineup " . $mode . " -> off · campaigns paused now: " . $n . " · remembered: " . count($st["ids"]) . "\n";
+            }
             else {
               $ids = array_map("intval", $d->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN));
               $put("wa_load_pause", json_encode(["on" => 1, "at" => date("Y-m-d H:i:s"), "mode" => $mode, "ids" => $ids]));
