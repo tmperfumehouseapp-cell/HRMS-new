@@ -12179,7 +12179,7 @@ function ct_snapshot(PDO $pdo, string $day): array
     $team = ['orders' => $T['orders'], 'query_orders' => $T['qo'], 'community_orders' => $T['co'], 'campaign_orders' => $T['co'], 'sales' => round($T['sales']),
         'ticket' => $T['orders'] ? round($T['sales'] / $T['orders']) : 0, 'queries' => $T['queries'], 'exp' => round($exp, 3),
         'qsales' => round($T['qs']), 'csales' => round($T['cs']), 'sales_prev' => ct_prev_sales($pdo, $day),
-        'ungiven' => (function () use ($pdo, $day) { try { $q = $pdo->prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) a FROM manual_orders WHERE order_date >= ? AND order_date <= ? AND employee_id = 0 AND COALESCE(fulfillment_status, '') NOT LIKE '%cancel%'"); $q->execute(biz_window($pdo, $day, $day)); $r = $q->fetch(PDO::FETCH_ASSOC); return ['n' => (int)$r['n'], 'amt' => (int)round((float)$r['a'])]; } catch (Throwable $e) { return ['n' => 0, 'amt' => 0]; } })(),   // 🛍 orders of the day nobody has yet: the Orders page counts them, these tiles do not (owner 2 Dec: the two screens must tie)
+        'ungiven' => (function () use ($pdo, $day) { try { $q = $pdo->prepare("SELECT manual_order_id, total FROM manual_orders WHERE order_date >= ? AND order_date <= ? AND employee_id = 0 AND COALESCE(fulfillment_status, '') NOT LIKE '%cancel%'"); $q->execute(biz_window($pdo, $day, $day)); $cm = order_cancels_map($pdo); $n = 0; $a = 0.0; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cm['manual|' . (string)$r['manual_order_id']])) continue; $n++; $a += (float)$r['total']; } return ['n' => $n, 'amt' => (int)round($a)]; } catch (Throwable $e) { return ['n' => 0, 'amt' => 0]; } })(),   // 🛍 orders of the day nobody has yet (cancelled ones left out): the Orders page counts them, these tiles do not (owner 2 Dec: the two screens must tie)
         'q_goal_pct' => $qGoal, 'q_expected_now' => (int)$qNow, 'q_conv' => $T['queries'] > 0 ? round($T['qo'] / $T['queries'] * 100, 1) : null,
         'q_state' => $T['queries'] < 20 ? 'early' : ($T['qo'] >= $qNow * $cfg['q_warn_pct'] / 100 ? 'ok' : ($T['qo'] >= $qNow * $cfg['q_red_pct'] / 100 ? 'warn' : 'red')),
         'mix_pct' => $pieces ? round(($T['dg'] + $T['lg'] + $T['wh']) / $pieces * 100, 1) : null, 'pieces' => $pieces, 'dg' => $T['dg'], 'lg' => $T['lg'], 'wh' => $T['wh'], 'oth' => $T['oth'],
@@ -31812,8 +31812,11 @@ switch ($action) {
         // Cancelled on the Orders page (the page lists them under "Cancelled orders" and leaves them out of every total).
         $cancelMap = order_cancels_map($pdo);
         foreach ($allOrders as &$ao) {
-            $ck = (string)($ao['store_key'] ?? '') . '|' . (string)($ao['id'] ?? '');
-            $ao['cancelled'] = isset($ao['id']) && isset($cancelMap[$ck]) ? $cancelMap[$ck] : null;
+            // 🛍 owner (2 Dec 2026: "Orders says 171 given, Live says 167"): a website / HRMS order has no 'id', only 'manual_order_id' — so one cancelled on the Allocation page (order_cancels 'manual|<id>') was never marked
+            //    cancelled here and stayed in the Orders page boxes, while Sales › Live left it out. It is marked like a Shopify order now.
+            $__oid = isset($ao['id']) ? (string)$ao['id'] : ((string)($ao['store_key'] ?? '') === 'manual' && !empty($ao['manual_order_id']) ? (string)$ao['manual_order_id'] : '');
+            $ck = (string)($ao['store_key'] ?? '') . '|' . $__oid;
+            $ao['cancelled'] = $__oid !== '' && isset($cancelMap[$ck]) ? $cancelMap[$ck] : null;
         }
         unset($ao);
         // Community = Yes (Order Allocation page), for the Orders page's Employee sheet.
