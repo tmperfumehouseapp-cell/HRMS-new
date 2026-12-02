@@ -107,9 +107,13 @@
   const n0 = new Date(), m0 = new Date(n0.getFullYear(), n0.getMonth() - (n0.getDate() <= 15 ? 1 : 0), 1);
   $('monthPick').value = m0.getFullYear() + '-' + String(m0.getMonth() + 1).padStart(2, '0');
 
-  async function load() {
-    await selFlush();
-    try { D = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
+  if (api.swrAdd) api.swrAdd('po.list', 0);      // money: the list is always read fresh, never shown from this browser's memory
+  async function load(tries) {
+    await selFlush(); let d = null;
+    try { d = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
+    // an answer that is not the list (the server hiccuped): ask again twice, then say so instead of staying on "Loading…"
+    if (!d || !Array.isArray(d.rows)) { if ((tries || 0) < 2) { setTimeout(() => load((tries || 0) + 1), 700); return; } $('list').innerHTML = '<div style="padding:14px"><div class="alert error">Could not read the list. Please reload the page.</div></div>'; return; }
+    D = d;
     restore(); G = ''; draw(); autoCount();
   }
   // ☑ the ticks and typed amounts are kept on the server: a refresh (or another device) shows them again. Only people who can still be ticked come back.
