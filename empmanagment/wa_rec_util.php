@@ -130,6 +130,17 @@ function wa_ru_mkt_where(): string
     return "t.category = 'MARKETING' AND (t.family_id IS NULL OR t.family_id = 0 OR t.family_id = t.id) AND (t.extra IS NULL OR (t.extra NOT LIKE '%utility_for%' AND t.extra NOT LIKE '%\\\"alt_of\\\"%'))
       AND (EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') OR (t.created_at >= ? AND NOT EXISTS (SELECT 1 FROM wa_tpl_waba w2 WHERE w2.tpl_id = t.id AND w2.status = 'REJECTED')))";
 }
+/** ⚡ Server load (2 Dec 2026): how many utility versions every marketing message has — [id => [have (still usable), total (ever made)]] for the messages of wa_ru_mkt_where().
+ *  Three plain reads (the marketing messages, and two counts grouped by family) instead of counting wa_templates again for EVERY marketing message
+ *  (that one query ran 60-90 s, every minute). Same numbers: for these messages the family is always the message's own id. Throws on a database error (the callers then use the old query). */
+function wa_ru_fam_counts(PDO $pdo, string $since14): array
+{
+    $q = $pdo->prepare("SELECT t.id FROM wa_templates t WHERE " . wa_ru_mkt_where()); $q->execute([$since14]); $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+    $tot = []; foreach ($pdo->query("SELECT u2.family_id AS f, COUNT(*) AS n FROM wa_templates u2 WHERE u2.category = 'UTILITY' GROUP BY u2.family_id")->fetchAll() as $r) $tot[(int)$r['f']] = (int)$r['n'];
+    $have = []; foreach ($pdo->query("SELECT u.family_id AS f, COUNT(*) AS n FROM wa_templates u WHERE u.category = 'UTILITY' AND u.relabelled_at IS NULL AND (NOT EXISTS (SELECT 1 FROM wa_tpl_waba x WHERE x.tpl_id = u.id) OR EXISTS (SELECT 1 FROM wa_tpl_waba x2 WHERE x2.tpl_id = u.id AND x2.status IN ('APPROVED', 'PENDING', 'IN_APPEAL', 'ERROR'))) GROUP BY u.family_id")->fetchAll() as $r) $have[(int)$r['f']] = (int)$r['n'];
+    $o = []; foreach ($ids as $id) $o[$id] = [$have[$id] ?? 0, $tot[$id] ?? 0];
+    return $o;
+}
 /** How many utility versions every marketing message should have (setting wa_ru_make_n, 2-12, default 10) — one place for the sender, the maker and the screens. */
 function wa_ru_want(PDO $pdo): int { return max(2, min(12, (int)setting_get($pdo, 'wa_ru_make_n', '10'))); }
 /** 🛠 Utility versions of EVERY marketing message are made and sent to Meta for approval by themselves (owner, 17 Nov 2026):
@@ -188,12 +199,18 @@ function wa_ru_make_tick(PDO $pdo): array
         }
         $want = wa_ru_want($pdo); $from = function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('Y-m-d 10:00:00');
         $fail = json_decode((string)setting_get($pdo, 'wa_ru_fail', ''), true); $fail = is_array($fail) ? array_filter($fail, fn($t) => (int)$t > $now - 1800) : [];
+        $__rows = null;   // ⚡ the same 12 messages (most used today first, then the newest), from plain grouped counts — see wa_ru_fam_counts()
+        try { $__fc = wa_ru_fam_counts($pdo, date('Y-m-d H:i:s', $now - 14 * 86400)); $__td = []; $q = $pdo->prepare("SELECT c.tpl_id AS t, COUNT(*) AS n FROM wa_campaigns c WHERE COALESCE(c.started_at, c.created_at) >= ? GROUP BY c.tpl_id"); $q->execute([$from]); foreach ($q->fetchAll() as $r) $__td[(int)$r['t']] = (int)$r['n'];
+            $__rows = []; foreach ($__fc as $__id => $__x) if ($__x[0] < $want && $__x[1] < $want * 2) $__rows[] = ['id' => $__id, 'have' => $__x[0], 'today' => $__td[$__id] ?? 0];
+            usort($__rows, fn($a, $b) => ($b['today'] <=> $a['today']) ?: ($b['id'] <=> $a['id'])); $__rows = array_slice($__rows, 0, 12);
+        } catch (Throwable $e) { $__rows = null; }
+        if ($__rows === null) {   // any database error above: the old query, as before
         $q = $pdo->prepare("SELECT t.id, (SELECT COUNT(*) FROM wa_templates u WHERE u.category = 'UTILITY' AND u.relabelled_at IS NULL AND u.family_id = COALESCE(NULLIF(t.family_id, 0), t.id) AND (NOT EXISTS (SELECT 1 FROM wa_tpl_waba x WHERE x.tpl_id = u.id) OR EXISTS (SELECT 1 FROM wa_tpl_waba x2 WHERE x2.tpl_id = u.id AND x2.status IN ('APPROVED', 'PENDING', 'IN_APPEAL', 'ERROR')))) AS have, (SELECT COUNT(*) FROM wa_templates u2 WHERE u2.category = 'UTILITY' AND u2.family_id = COALESCE(NULLIF(t.family_id, 0), t.id)) AS total_made,
               (SELECT COUNT(*) FROM wa_campaigns c WHERE c.tpl_id = t.id AND COALESCE(c.started_at, c.created_at) >= ?) AS today
             FROM wa_templates t WHERE " . wa_ru_mkt_where() . "
             HAVING have < ? AND total_made < ? ORDER BY today DESC, t.id DESC LIMIT 12");   // rejected / moved / paused versions do not count: they are replaced by new ones, but never more than twice the target in all (Meta's template allowance)
-        $q->execute([$from, date('Y-m-d H:i:s', $now - 14 * 86400), $want, $want * 2]);
-        foreach ($q->fetchAll() as $r) {
+        $q->execute([$from, date('Y-m-d H:i:s', $now - 14 * 86400), $want, $want * 2]); $__rows = $q->fetchAll(); }
+        foreach ($__rows as $r) {
             if ($o['made'] >= 3 * 2 || microtime(true) - $t0 > 22) break;
             $tid = (int)$r['id']; if (isset($fail[$tid])) continue;
             $res = wa_util_make($pdo, $tid, min(6, $want - (int)$r['have']), 0, true);   // made AND sent to Meta in the same step
@@ -210,6 +227,8 @@ function wa_ru_backfill_counts(PDO $pdo): array
 {
     $c = json_decode((string)setting_get($pdo, 'wa_ru_bf', ''), true); if (is_array($c) && (int)($c['at'] ?? 0) > time() - 120) return $c;
     $want = wa_ru_want($pdo); $o = ['done' => 0, 'total' => 0, 'want' => $want, 'at' => time()];
+    try { $__d = 0; $__fc = wa_ru_fam_counts($pdo, date('Y-m-d H:i:s', time() - 14 * 86400)); foreach ($__fc as $__x) if ($__x[0] >= $want || $__x[1] >= $want * 2) $__d++; $o['total'] = count($__fc); $o['done'] = $__d;   // ⚡ same two numbers from grouped counts
+        try { setting_set($pdo, 'wa_ru_bf', json_encode($o)); } catch (Throwable $e) { } return $o; } catch (Throwable $e) { }   // a database error: the old query below
     try {
         $q = $pdo->prepare("SELECT COUNT(*) AS n, SUM(x.have >= ? OR x.total_made >= ?) AS d FROM (SELECT (SELECT COUNT(*) FROM wa_templates u WHERE u.category = 'UTILITY' AND u.relabelled_at IS NULL AND u.family_id = COALESCE(NULLIF(t.family_id, 0), t.id) AND (NOT EXISTS (SELECT 1 FROM wa_tpl_waba x WHERE x.tpl_id = u.id) OR EXISTS (SELECT 1 FROM wa_tpl_waba x2 WHERE x2.tpl_id = u.id AND x2.status IN ('APPROVED', 'PENDING', 'IN_APPEAL', 'ERROR')))) AS have, (SELECT COUNT(*) FROM wa_templates u2 WHERE u2.category = 'UTILITY' AND u2.family_id = COALESCE(NULLIF(t.family_id, 0), t.id)) AS total_made FROM wa_templates t
             WHERE " . wa_ru_mkt_where() . ") x");
