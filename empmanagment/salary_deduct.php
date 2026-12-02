@@ -5,7 +5,7 @@
  *   - PF (Provident Fund): only for the people who have it; a ₹ amount a month, set per person.
  *   - Advance / anything else typed by hand, with the day and a note: cut from the salary of that day's month.
  * Final pay = earned − penalties + extra pay − PT − PF − advances (never below ₹0). PT and PF start from the month in the setting
- * salary_deduct_from (2026-12) and are cut only in a month the person earned something.
+ * salary_deduct_from (2026-11) and are cut only in a month the person earned something.
  */
 function sd_tables(PDO $pdo): bool
 {
@@ -22,16 +22,16 @@ function sd_tables(PDO $pdo): bool
 /** The shared settings: ['pt' => ₹ a month for everybody, 'from' => first month (YYYY-MM) PT / PF are cut]. */
 function sd_cfg(PDO $pdo): array
 {
-    $pt = 200.0; $from = '2026-12';
+    $pt = 200.0; $from = '2026-11';
     try { $pt = max(0.0, round((float)setting_get($pdo, 'salary_pt_amount', '200'), 2)); } catch (Throwable $e) { }
-    try { $f = trim((string)setting_get($pdo, 'salary_deduct_from', '2026-12')); if (preg_match('/^\d{4}-\d{2}$/', $f)) $from = $f; } catch (Throwable $e) { }
+    try { $f = trim((string)setting_get($pdo, 'salary_deduct_from', '2026-11')); if (preg_match('/^\d{4}-\d{2}$/', $f)) $from = $f; } catch (Throwable $e) { }
     return ['pt' => $pt, 'from' => $from];
 }
 /** PURE: the deduction lines of one person for one month. $rule = ['pt_off' => 0/1, 'pf' => ₹], $rows = the hand-typed deductions of that month. */
 function sd_calc(array $cfg, array $rule, array $rows, string $month, float $earned): array
 {
     $out = [];
-    if ($earned > 0 && $month >= (string)($cfg['from'] ?? '2026-12')) {
+    if ($earned > 0 && $month >= (string)($cfg['from'] ?? '2026-11')) {
         $pt = (float)($cfg['pt'] ?? 0); $pf = (float)($rule['pf'] ?? 0);
         if ($pt > 0 && empty($rule['pt_off'])) $out[] = ['id' => 0, 'kind' => 'pt', 'label' => 'Professional Tax (PT)', 'date' => '', 'amount' => round($pt, 2)];
         if ($pf > 0) $out[] = ['id' => 0, 'kind' => 'pf', 'label' => 'Provident Fund (PF)', 'date' => '', 'amount' => round($pf, 2)];
