@@ -11924,6 +11924,11 @@ function must3_code_msg(string $body): bool
     // Your confirmation code will be shared after verification". It counts too: the verification title, the confirmation code line, or broadcast / community / group together with the screenshot.
     if (preg_match('/order\s+verification|(confirmation|verification)\s+code|\bog\s*code\b/iu', $body)) return true;
     if (preg_match('/broadcast|community|whatsapp\s+group/iu', $body) && preg_match('/screen\s*shot/iu', $body)) return true;
+    // owner (2 Dec 2026, "this code message was sent — count it"): the SAVE-OUR-NUMBER way of the same message — "✅ Step 1: Save our WhatsApp number as Original Perfumes: +91 9909238261",
+    // "number save kr ke screenshot bhejo" — saving our number (with our name / that number / a screenshot / step 1 / the code), or our code number with save / screenshot / code
+    if (preg_match('/save\s+(our|this|the|is|ye|yeh|hamara|humara|hamare)?\s*(whats\s*app\s+)?(number|no\b|contact)/iu', $body) && preg_match('/original\s*perfumes?|9909238261|screen\s*s?h?r?ot|step\s*1|\bcode\b/iu', $body)) return true;
+    if (strpos((string)preg_replace('/\D+/', '', $body), '9909238261') !== false && preg_match('/save|screen\s*s?h?r?ot|\bcode\b|step/iu', $body)) return true;
+    if (preg_match('/number\s+save\s*(kr|kar|karo|kare|krke|karke|kar\s*ke|kr\s*ke|kar\s*lo|kr\s*lo|kijiye)/iu', $body) && preg_match('/screen\s*s?h?r?ot|\bss\b|\bcode\b/iu', $body)) return true;
     // owner (25 Nov 2026, TM10498: "Bas 99… par Order id WhatsApp karke Code le lijiye aur humein share kar dijiye" — "look for the others like this yourself"). The lines the team really sends (read on the server, 4 days,
     // 3+ chats each): "… par WhatsApp karke (coupon / dispatch) code le lijiye", "ye number pe order id send krdije, aapko code mile to muje send krdije", "us number par msg kar dijiye … waha se code milega",
     // "save this number and send screenshot in same number and get code". So: the word CODE (not pin / qr / zip code, not the perfume "… The Code") with GETTING it (le lijiye / leke / mile / milega / ayga / get code)
