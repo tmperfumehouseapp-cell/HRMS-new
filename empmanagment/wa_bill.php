@@ -247,7 +247,7 @@ function wab_warm(PDO $pdo): void
         $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
         if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
         [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $today) : [$today . ' 10:00:00', date('Y-m-d', strtotime($today . ' +1 day')) . ' 10:00:00'];
-        $r = hrms_memo('wab_live4_' . $today, 300, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); });
+        $r = hrms_memo('wab_live4_' . $today, 600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); });
         if (is_array($r) && function_exists('wab_live_extra')) hrms_memo('wab_extra_' . $today, 120, function () use ($pdo, $today, $sa, $sb, $r) { return wab_live_extra($pdo, $today, $today, $sa, $sb, (array)$r); });
     } catch (Throwable $e) { error_log('wab_warm: ' . $e->getMessage()); }
 }
@@ -278,7 +278,7 @@ if ($__wab === 'wa.live_spend') {
     $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
     if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
     [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
-    $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 300 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
+    $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 600 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
     $__x = ['offers' => null, 'est' => null];
     try { $__rr = (array)$r; $__t0 = microtime(true); $__fx = function () use ($pdo, $day, $today, $sa, $sb, $__rr) { return wab_live_extra($pdo, $day, $today, $sa, $sb, $__rr); };
         $__x = function_exists('hrms_memo') ? hrms_memo('wab_extra_' . $day, 120, $__fx) : $__fx(); if (!is_array($__x)) $__x = ['offers' => null, 'est' => null]; } catch (Throwable $e) { error_log('wab_live_extra: ' . $e->getMessage()); }   // owner 2 Dec 2026: the extras (offers, estimate) can never hold the cost back
