@@ -125,6 +125,134 @@ function wab_report(PDO $pdo, string $from, string $to, string $by = 'day', stri
 
 }   // function_exists guard
 
+if (!function_exists('wab_live_spend')) {
+/** Meta's own cost of the window [$a, $b) (India time), every WhatsApp account, in half-hour steps: marketing / utility / service volume and ₹. null = Meta gave nothing. */
+function wab_meta_window(PDO $pdo, string $a, string $b): ?array
+{
+    $tok = defined('WA_TOKEN') ? trim((string)WA_TOKEN) : ''; if ($tok === '' || stripos($tok, 'paste-') === 0) return null;
+    $gv = defined('WA_GRAPH') && trim((string)WA_GRAPH) !== '' ? trim((string)WA_GRAPH) : 'v21.0';
+    $w = []; if (function_exists('wa_wabas')) { try { $w = array_flip((array)wa_wabas($pdo)); } catch (Throwable $e) { $w = []; } }
+    if (!$w) { if (defined('WA_WABA_ID') && trim((string)WA_WABA_ID) !== '') $w[trim((string)WA_WABA_ID)] = 1; try { foreach ($pdo->query("SELECT DISTINCT waba_id FROM wa_numbers WHERE waba_id <> ''")->fetchAll() as $r) $w[trim((string)$r['waba_id'])] = 1; } catch (Throwable $e) { } }
+    if (!$w) return null;
+    $s0 = strtotime($a); $s0 -= $s0 % 1800; $e0 = min(time(), strtotime($b)) + 1800; $o = ['m_v' => 0, 'm_c' => 0.0, 'u_v' => 0, 'u_c' => 0.0, 's_v' => 0, 's_c' => 0.0, 'all_c' => 0.0]; $got = false; $dl = microtime(true) + 25;
+    foreach (array_keys($w) as $id) {
+        if (microtime(true) > $dl) break;
+        $f = 'pricing_analytics.start(' . $s0 . ').end(' . $e0 . ').granularity(HALF_HOUR).dimensions(["PRICING_CATEGORY"])';
+        $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => 'Authorization: Bearer ' . $tok, 'timeout' => 8, 'ignore_errors' => true]]);
+        $j = json_decode((string)@file_get_contents('https://graph.facebook.com/' . $gv . '/' . rawurlencode((string)$id) . '?fields=' . rawurlencode($f), false, $ctx), true);
+        if (!is_array($j) || isset($j['error'])) continue;
+        foreach ((array)($j['pricing_analytics']['data'] ?? []) as $blk) foreach ((array)($blk['data_points'] ?? []) as $p) {
+            $t = (int)($p['start'] ?? 0); if ($t < $s0 || $t >= strtotime($b)) continue;
+            $k = strtolower((string)($p['pricing_category'] ?? '')); $k = strpos($k, 'marketing') === 0 ? 'm' : (in_array($k, ['utility', 'authentication', 'authentication_international'], true) ? 'u' : 's');
+            $o[$k . '_v'] += (int)($p['volume'] ?? 0); $o[$k . '_c'] += (float)($p['cost'] ?? 0); $o['all_c'] += (float)($p['cost'] ?? 0); $got = true;
+        }
+    }
+    if (!$got) return null;
+    foreach (['m_c', 'u_c', 's_c', 'all_c'] as $k) $o[$k] = round($o[$k], 2);
+    return $o;
+}
+/**
+ * 💸 Live page (owner, 1–2 Dec 2026): what WhatsApp cost in a sales-day window [$a, $b), EVERY module apart:
+ *   A = campaigns · Chats = templates salespeople send (mostly Chats → Select chats bulk) · B = re-send utility · C · After-Order · 60-Day Follow-up · Cold funnel · Follow-ups · Recover (other) · Order updates · Other.
+ *   paid = delivered / read and not marked free (Meta bills a template when it is DELIVERED) · wait = not delivered yet (paid only if delivered later) · fail = failed (not paid).
+ *   The module of a message = the module log that holds its message id (B, C, After-Order, Lineup, Cold), else its sender (campaign → A, emp → Chats, …).
+ *   Category = Meta's own (from the status webhook) when it is there, else the template's category; ₹ at Meta's own price of the window when Meta gives one, else the HRMS rates.
+ *   meta = Meta's own bill of ALL messages of every account in the same window (exact, lags up to an hour). The page adds 18% GST.
+ */
+function wab_live_spend(PDO $pdo, string $a, string $b): array
+{
+    @set_time_limit(120); $R = wab_rates($pdo); $hasCols = wab_cols($pdo); $meta = null;
+    try { $meta = wab_meta_window($pdo, $a, $b); } catch (Throwable $e) { error_log('wab_meta_window: ' . $e->getMessage()); }
+    $rm = $meta && $meta['m_v'] > 0 ? $meta['m_c'] / $meta['m_v'] : (float)$R['marketing']; $ru = $meta && $meta['u_v'] > 0 ? $meta['u_c'] / $meta['u_v'] : (float)$R['utility'];
+    $cat = []; try { foreach ($pdo->query("SELECT id, category FROM wa_templates")->fetchAll(PDO::FETCH_NUM) as $r) $cat[(int)$r[0]] = in_array(strtolower((string)$r[1]), ['utility', 'authentication'], true) ? 'u' : 'm'; } catch (Throwable $e) { }
+    $from = date('Y-m-d H:i:s', strtotime($a) - 1800); $K = [];      // message id → module letter + category letter (only what the sender alone cannot tell)
+    $newest = function (string $tb, int $back) use ($pdo) { try { return max(0, (int)$pdo->query("SELECT MAX(id) FROM $tb")->fetchColumn() - $back); } catch (Throwable $e) { return 0; } };
+    $logs = [['C', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind = 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
+             ['B', "SELECT wamid, tpl_id FROM wa_ru_log WHERE id > ? AND at >= ? AND at < ? AND kind <> 'cnev' AND wamid <> ''", 'wa_ru_log', 120000],
+             // After-Order and Lineup rows are written days BEFORE they are sent (a plan), so they are not looked up by their newest ids: After-Order by its send time,
+             // the big Lineup plan through its (status, due_at) index — a row is sent at or after its due time, so due in the 3 days before is enough
+             ['F', "SELECT wamid, tpl_id FROM wa_aft_plan WHERE 0 < ? AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],
+             ['L', "SELECT wamid, tpl_id FROM wa_line_plan WHERE 0 < ? AND status = 'sent' AND due_at >= DATE_SUB(?, INTERVAL 3 DAY) AND due_at < ? AND wamid <> ''", '', 0],
+             ['K', "SELECT wamid, tpl_id FROM wa_cold_log WHERE id > ? AND at >= ? AND at < ? AND wamid <> ''", 'wa_cold_log', 400000],
+             ['a', "SELECT wamid, 0 FROM wa_arsc WHERE 0 < ? AND at >= ? AND at < ? AND ok = 1 AND wamid <> ''", '', 0],      // Module A's rescue utility
+             ['A', "SELECT wamid, 0 FROM wa_camp_items WHERE 0 < ? AND variant = 'U' AND sent_at >= ? AND sent_at < ? AND wamid <> ''", '', 0],      // (its variant index)      // Module A's utility twins
+             ['H', "SELECT wamid, tpl_id FROM wa_bulk_log WHERE 0 < ? AND at >= ? AND at < ? AND wamid <> ''", '', 0]];      // Chats → Select chats (only the utility ones need remembering)
+    $recent = strtotime($a) > time() - 3 * 86400;
+    foreach ($logs as $L) {
+        try { $q = $pdo->prepare($L[1]); $q->execute([$L[2] !== '' && $recent ? $newest($L[2], $L[3]) : 1, $from, $b]);
+            while ($r = $q->fetch(PDO::FETCH_NUM)) { $w = (string)$r[0]; if (isset($K[$w])) continue; $c = in_array($L[0], ['a', 'A'], true) ? 'u' : ($cat[(int)$r[1]] ?? '');
+                if ($L[0] === 'H') { if ($c === 'u') $K[$w] = 'Hu'; continue; } if ($L[0] === 'A' || $L[0] === 'a') { $K[$w] = 'Au'; continue; } $K[$w] = $L[0] . $c; } }
+        catch (Throwable $e) { error_log('wab_live_spend ' . $L[0] . ': ' . $e->getMessage()); }
+    }
+    $byWho = ['campaign' => 'A', 'emp' => 'H', 'bulk' => 'H', 'recover' => 'R', 'followup' => 'U', 'order' => 'O', 'flow' => 'W'];
+    $mods = []; foreach (['A', 'H', 'B', 'C', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
+    $sel = $hasCols ? 'bill_cat, billable' : "'' AS bill_cat, NULL AS billable";
+    // one pass over the day's templates, read row by row (about 150,000 a day: never all held in memory)
+    $buf = null; try { $buf = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY); $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false); } catch (Throwable $e) { $buf = null; }
+    try { $q = $pdo->prepare("SELECT wamid, who, status, $sel FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? AND ts < ?"); $q->execute([$a, $b]);
+        while ($r = $q->fetch(PDO::FETCH_NUM)) {
+            $k = $K[(string)$r[0]] ?? ''; $md = $k !== '' && $k[0] !== 'H' ? ($k[0] === 'a' ? 'A' : $k[0]) : ($byWho[(string)$r[1]] ?? 'X'); if ($k !== '' && $k[0] === 'H') $md = 'H';
+            $st = (string)$r[2]; if ($st === 'failed') { $mods[$md]['fail']++; continue; }
+            if ($r[4] !== null && (int)$r[4] === 0) continue;      // Meta marked it free
+            $c = strtolower(trim((string)$r[3])); $u = $c !== '' ? in_array($c, ['utility', 'authentication'], true) : (strlen($k) > 1 ? $k[1] === 'u' : $md === 'O');
+            if (in_array($st, ['delivered', 'read'], true)) $mods[$md][$u ? 'u' : 'm']++; else $mods[$md]['wait']++;
+        }
+        $q->closeCursor();
+    } catch (Throwable $e) { error_log('wab_live_spend pass: ' . $e->getMessage()); }
+    if ($buf !== null) { try { $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buf); } catch (Throwable $e) { } }
+    $names = ['A' => 'A · Campaign', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
+    $out = []; $all = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0, 'rs' => 0.0];
+    foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
+    $all['rs'] = round($all['rs'], 2);
+    return ['from' => $a, 'to' => $b, 'camp' => $mods['A'] + ['rs' => round($mods['A']['m'] * $rm + $mods['A']['u'] * $ru, 2)], 'mods' => $out, 'all' => $all,
+        'rate' => ['m' => round($rm, 4), 'u' => round($ru, 4), 'meta' => $meta !== null], 'meta' => $meta, 'gst' => 18, 'at' => date('H:i')];
+}
+}
+
+/** 💸 Live page extras (owner 2 Dec 2026): the offers of the sales day and the estimated rupees still to be spent until 10 AM tomorrow. Returns ['offers' => [...], 'est' => [...]|null]. */
+if (!function_exists('wab_live_extra')) {
+function wab_live_extra(PDO $pdo, string $day, string $today, string $sa, string $sb, array $r): array
+{
+    /* owner 2 Dec 2026: the offers of this sales day next to the money - how many went within 10 minutes of the customer's reply, how many later (still inside his 24 hours), the free 21st-hour offer of the Lineup, and the light reminders */
+    $off = function () use ($pdo, $sa, $sb) {
+        $o = ['all' => 0, 'min10' => 0, 'later' => 0, 'free21' => 0, 'follow' => 0];
+        try { $q = $pdo->prepare("SELECT COUNT(*), COALESCE(SUM(TIMESTAMPDIFF(MINUTE, reply_at, at) <= 10), 0) FROM wa_offer WHERE mode = 'live' AND ok = 1 AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $x = $q->fetch(PDO::FETCH_NUM); $o['all'] = (int)$x[0]; $o['min10'] = (int)$x[1]; $o['later'] = $o['all'] - $o['min10']; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_offer WHERE mode = 'live' AND ok = 2 AND kind = 'follow' AND at >= ? AND at < ?"); $q->execute([$sa, $sb]); $o['follow'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_plan WHERE status = 'sent' AND due_at >= DATE_SUB(?, INTERVAL 3 DAY) AND due_at < ? AND why LIKE 'free text%' AND sent_at >= ? AND sent_at < ?"); $q->execute([$sa, $sb, $sa, $sb]); $o['free21'] = (int)$q->fetchColumn();   /* the (status, due_at) index: a row is sent at or after its due time (the same trick as the cost counter) - the old query read the whole plan table */ } catch (Throwable $e) { }
+        return $o;
+    };
+    $offers = function_exists('hrms_memo') ? hrms_memo('wab_offers_' . $day, 120, $off) : $off();
+    /* owner 2 Dec 2026: "put the estimated cost there: what will still be spent until 10 AM tomorrow" - a plain count: for each module, today's rupees so far x (active hours still to come / active hours already gone), Cold only inside its 09:00-23:00 window, the others except the 03:00-09:00 quiet hours; Module A only what is queued in its RUNNING campaigns (a campaign nobody starts costs nothing). Only for the running day. */
+    $est = null;
+    if ($day === $today) { try {
+        $t0 = strtotime($sa); $t1 = strtotime($sb); $now = time();
+        $act = function (int $from, int $to, bool $cold) { $h = 0.0; for ($t = $from; $t < $to; $t += 300) { $hr = (int)date('G', $t); $ok = $cold ? ($hr >= 9 && $hr < 23) : !($hr >= 3 && $hr < 9); if ($ok) $h += 300 / 3600; } return $h; };
+        $items = []; $tot = 0.0;
+        foreach ((array)($r['mods'] ?? []) as $x) { $k = (string)($x['k'] ?? ''); if (!in_array($k, ['K', 'L', 'F', 'B', 'C'], true)) continue; $cold = $k === 'K';
+            $so = $act($t0, $now, $cold); $re = $act($now, $t1, $cold); $rs = (float)($x['rs'] ?? 0); $v = $so > 0.25 ? $rs * $re / $so : 0.0; $tot += $v; $items[] = ['k' => $k, 'name' => (string)$x['name'], 'rs' => round($v, 0)]; }
+        $q = 0; try { $ids = array_map('intval', $pdo->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN)); if ($ids) { $qq = $pdo->query("SELECT COUNT(*) FROM wa_camp_items WHERE camp_id IN (" . implode(',', $ids) . ") AND status IN ('queued', 'retry')"); $q = (int)$qq->fetchColumn(); } } catch (Throwable $e) { }
+        $am = null; foreach ((array)($r['mods'] ?? []) as $x) if (($x['k'] ?? '') === 'A') $am = $x;
+        $avg = $am && ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) > 100 ? (float)$am['rs'] / ($am['m'] + $am['u'] + $am['wait'] + $am['fail']) : 0.4; $va = $q * $avg; $tot += $va; $items[] = ['k' => 'A', 'name' => 'A · Campaign (' . $q . ' queued)', 'rs' => round($va, 0)];
+        $est = ['rs' => round($tot, 0), 'items' => $items, 'until' => date('H:i', $t1)];
+    } catch (Throwable $e) { $est = null; } }
+    return ['offers' => $offers, 'est' => $est];
+}
+}
+
+/** 💸 Keeps the Live page's cost count warm (owner 2 Dec 2026): called by the template/offer round every ~75 s; when the 5-minute copy has run out it is counted here, in the background, so the page never has to wait for it. */
+if (!function_exists('wab_warm')) {
+function wab_warm(PDO $pdo): void
+{
+    try { if ((string)setting_get($pdo, 'wab_warm', '1') === '0' || !function_exists('hrms_memo') || !function_exists('wab_live_spend')) return;
+        $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
+        if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+        [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $today) : [$today . ' 10:00:00', date('Y-m-d', strtotime($today . ' +1 day')) . ' 10:00:00'];
+        $r = hrms_memo('wab_live4_' . $today, 600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); });
+        if (is_array($r) && function_exists('wab_live_extra')) hrms_memo('wab_extra_' . $today, 120, function () use ($pdo, $today, $sa, $sb, $r) { return wab_live_extra($pdo, $today, $today, $sa, $sb, (array)$r); });
+    } catch (Throwable $e) { error_log('wab_warm: ' . $e->getMessage()); }
+}
+}
+
 $__wab = (string)($action ?? ($_GET['action'] ?? ''));
 if ($__wab === 'wa.bill') {
     $auth = require_auth();
@@ -140,4 +268,20 @@ if ($__wab === 'wa.bill') {
     $r = wab_report($pdo, $from, $to, (string)($_GET['by'] ?? 'day'), $src);
     if (!empty($_GET['meta'])) { $m = wab_meta($pdo, $from, $to); $r['meta'] = ['error' => $m['error'], 'total' => round(array_sum($m['days']), 2), 'days' => $m['days']]; }
     json_response($r);
+}
+// 💸 Live page (owner, 2 Dec 2026): the spend of a sales day, every module apart — asked by the page on its own (it takes up to half a minute to count), kept 5 minutes for everybody
+if ($__wab === 'wa.live_spend') {
+    ignore_user_abort(true); @set_time_limit(120);   /* owner 2 Dec 2026: the cost vanished again from the Campaign tile - the count takes 11-13 s (more under load) and the page gave up before it ended, so the answer was never kept and every try started again. The count now finishes and is kept for 5 minutes even if the page has gone; the next ask is instant. */
+    $auth = require_auth();
+    $ok = function_exists('ct_admin_ok') ? ct_admin_ok($pdo, $auth) : in_array(($auth['role'] ?? ''), ['Admin', 'HR'], true);
+    if (!$ok) json_response(['error' => 'Not allowed.'], 403);
+    $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today; if ($day > $today) $day = $today;
+    if (!function_exists('dw_day_window') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+    [$sa, $sb] = function_exists('dw_day_window') ? dw_day_window($pdo, $day) : [$day . ' 10:00:00', date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00'];
+    $r = function_exists('hrms_memo') ? hrms_memo('wab_live4_' . $day, $day === $today ? 600 : 3600, function () use ($pdo, $sa, $sb) { return wab_live_spend($pdo, $sa, $sb); }) : wab_live_spend($pdo, $sa, $sb);
+    $__x = ['offers' => null, 'est' => null];
+    try { $__rr = (array)$r; $__t0 = microtime(true); $__fx = function () use ($pdo, $day, $today, $sa, $sb, $__rr) { return wab_live_extra($pdo, $day, $today, $sa, $sb, $__rr); };
+        $__x = function_exists('hrms_memo') ? hrms_memo('wab_extra_' . $day, 120, $__fx) : $__fx(); if (!is_array($__x)) $__x = ['offers' => null, 'est' => null]; } catch (Throwable $e) { error_log('wab_live_extra: ' . $e->getMessage()); }   // owner 2 Dec 2026: the extras (offers, estimate) can never hold the cost back
+    $offers = $__x['offers'] ?? null; $est = $__x['est'] ?? null;
+    json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est] + (array)$r);
 }

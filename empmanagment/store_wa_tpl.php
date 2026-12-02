@@ -398,11 +398,23 @@ function swt_lineup_defs(): array
         ['day' => 120, 'name' => 'tmph_store_ln120_last_gu', 'category' => 'MARKETING', 'title' => 'Lineup · Day 120 · છેલ્લું reminder', 'body' => "નમસ્તે {{1}}, TM Perfume House તરફથી એક friendly reminder.\n\nજ્યારે પણ નવી fragrance કે refill જોઈએ, અમે Vesu માં રોજ સવારે 11 થી રાત્રે 11 સુધી છીએ. તમારી રાહ જોઈશું!", 'footer' => 'સંદેશા બંધ કરવા STOP લખો', 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'હું આવીશ'], ['type' => 'QUICK_REPLY', 'text' => 'હવે message નહીં']], 'examples' => ['body' => ['Rahul'], 'labels' => ['Name']]],
     ];
 }
+
+/** 🧵 The owner's 5-step Follow-up ladder (Day 1, 5, 15, 30, 45): first-day feeling, dry-down tip, dry-down feedback, 30-day favourite, finished? same again or new. */
+function swt_lineup2_defs(): array
+{
+    return [
+        ['day' => 1, 'name' => 'tmph_store_ln01_first_gu', 'category' => 'UTILITY', 'title' => 'Follow-up · Day 1 · પહેલા દિવસે કેવું લાગ્યું', 'body' => "નમસ્તે {{1}}, ગઈકાલે TM Perfume House પરથી તમે *{{2}}* લઈ ગયા, એ માટે thank you!\n\nપહેલા દિવસે એની fragrance કેવી લાગી? એક line માં reply કરીને જરૂર જણાવજો.", 'footer' => 'TM Perfume House', 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'ખૂબ ગમી'], ['type' => 'QUICK_REPLY', 'text' => 'મદદ જોઈએ છે']], 'examples' => ['body' => ['Rahul', 'Oud Royal 50 ml'], 'labels' => ['Name', 'Perfume']]],
+        ['day' => 5, 'name' => 'tmph_store_ln05_drydown_gu', 'category' => 'UTILITY', 'title' => 'Follow-up · Day 5 · Dry down tip', 'body' => "નમસ્તે {{1}}, તમારા *{{2}}* માટે એક small tip.\n\nSpray કર્યા પછી perfume ને થોડો time dry down થવા દો. 10-15 મિનિટ પછી એની અસલી fragrance ખુલે છે, અને આખો દિવસ વધારે સારું result મળે છે.\n\nકોઈ પણ સવાલ હોય તો નીચેના Call button થી call કરજો.", 'footer' => 'TM Perfume House', 'buttons' => [['type' => 'PHONE_NUMBER', 'text' => 'Call', 'phone' => '918469312467'], ['type' => 'QUICK_REPLY', 'text' => 'સમજાઈ ગયું']], 'examples' => ['body' => ['Rahul', 'Oud Royal 50 ml'], 'labels' => ['Name', 'Perfume']]],
+        ['day' => 15, 'name' => 'tmph_store_ln15_feel_gu', 'category' => 'UTILITY', 'title' => 'Follow-up · Day 15 · Dry down પછી feedback', 'body' => "કેમ છો {{1}}? તમારા *{{2}}* ને 15 દિવસ થઈ ગયા.\n\nહવે dry down પછી તમને કેવી fragrance આવે છે? Long-lasting લાગે છે? એક નાનો feedback reply માં જણાવજો.", 'footer' => 'TM Perfume House', 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'બહુ સરસ છે'], ['type' => 'QUICK_REPLY', 'text' => 'જલ્દી ઊડી જાય છે']], 'examples' => ['body' => ['Rahul', 'Oud Royal 50 ml'], 'labels' => ['Name', 'Perfume']]],
+        ['day' => 30, 'name' => 'tmph_store_ln30_fav_gu', 'category' => 'UTILITY', 'title' => 'Follow-up · Day 30 · 30 દિવસનો feedback', 'body' => "નમસ્તે {{1}}, તમારા *{{2}}* ને 30 દિવસ થઈ ગયા.\n\nઅત્યાર સુધીમાં તો એની fragrance તમારી favourite બની ગઈ હશે. તમારો experience કેવો રહ્યો, reply કરીને જરૂર જણાવજો.", 'footer' => 'TM Perfume House', 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'Favourite છે'], ['type' => 'QUICK_REPLY', 'text' => 'ઠીક છે']], 'examples' => ['body' => ['Rahul', 'Oud Royal 50 ml'], 'labels' => ['Name', 'Perfume']]],
+        ['day' => 45, 'name' => 'tmph_store_ln45_again_gu', 'category' => 'MARKETING', 'title' => 'Follow-up · Day 45 · એ જ ફરી કે નવી', 'body' => "કેમ છો {{1}}? તમારું *{{2}}* હવે કદાચ પૂરું થવા આવ્યું હશે.\n\nફરી એ જ fragrance લેવી છે કે કોઈ નવી try કરવી છે? નીચેથી એક option પસંદ કરો, અમે તમારા માટે તૈયાર રાખીશું 😊", 'footer' => 'સંદેશા બંધ કરવા STOP લખો', 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'એ જ ફરી જોઈએ'], ['type' => 'QUICK_REPLY', 'text' => 'નવી try કરવી છે']], 'examples' => ['body' => ['Rahul', 'Oud Royal 50 ml'], 'labels' => ['Name', 'Perfume']]],
+    ];
+}
 /** Makes the Lineup drafts that are missing (nothing goes to Meta). Returns [made, skipped]. */
-function swt_lineup_seed(PDO $pdo, int $me): array
+function swt_lineup_seed(PDO $pdo, int $me, ?array $defs = null): array
 {
     $made = []; $skip = [];
-    foreach (swt_lineup_defs() as $d) {
+    foreach ($defs ?? array_merge(swt_lineup2_defs(), swt_lineup_defs()) as $d) {
         $q = $pdo->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'gu'"); $q->execute([$d['name']]); if ($q->fetchColumn()) { $skip[] = $d['name']; continue; }
         $dr = ['name' => $d['name'], 'language' => 'gu', 'category' => $d['category'], 'header_format' => '', 'header_text' => '', 'header_lib_id' => 0, 'body' => $d['body'], 'footer' => $d['footer'], 'buttons' => $d['buttons'], 'examples' => $d['examples'], 'folder' => 'Store Lineup'];
         [$t, $err] = wa_tpl_clean($dr, true); if ($err !== '') { $skip[] = $d['name'] . ' (' . $err . ')'; continue; } $t['name'] = $d['name']; $id = wa_tpl_insert($pdo, $t, $me, $d['title'], 'Store Lineup');
@@ -413,7 +425,7 @@ function swt_lineup_seed(PDO $pdo, int $me): array
 /** Sends the Lineup drafts (and refused ones) to Meta: Marketing all, Utility in the order Day 2, 7, 15, 25, then the rest - stops sending Utility when Meta says the weekly Utility limit is reached. */
 function swt_lineup_submit(PDO $pdo, string $waba): array
 {
-    $prio = [2 => 0, 7 => 1, 15 => 2, 25 => 3]; $defs = swt_lineup_defs(); usort($defs, fn($a, $b) => ($a['category'] === 'MARKETING' ? 0 : 1) <=> ($b['category'] === 'MARKETING' ? 0 : 1) ?: (($prio[$a['day']] ?? 10 + $a['day']) <=> ($prio[$b['day']] ?? 10 + $b['day'])));
+    $prio = [1 => 0, 5 => 1, 15 => 2, 30 => 3]; $two = array_map(fn($d) => $d + ['two' => 1], swt_lineup2_defs()); $defs = array_merge($two, swt_lineup_defs()); usort($defs, fn($a, $b) => ($a['category'] === 'MARKETING' ? 0 : 1) <=> ($b['category'] === 'MARKETING' ? 0 : 1) ?: (empty($b['two']) <=> empty($a['two'])) * -1 ?: (($prio[$a['day']] ?? 10 + $a['day']) <=> ($prio[$b['day']] ?? 10 + $b['day'])));
     $sent = []; $fail = []; $wait = []; $utilStop = false;
     foreach ($defs as $d) {
         $q = $pdo->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'gu'"); $q->execute([$d['name']]); $id = (int)$q->fetchColumn(); if (!$id) continue;

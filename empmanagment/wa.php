@@ -1384,7 +1384,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 if (isset($_GET['bt'])) {   // 📅 the new Select-chats filter (18 Nov): All / Query / Campaign (+ Community = the same kind of customer) and, for the last two, a day: Today / Yesterday / Last 7 days / a custom date or range
                     $bt = (string)$_GET['bt'];
                     if ($bt === 'query') $w[] = "c.source = 'query'"; elseif ($bt === 'camp') $w[] = "c.source IN ('campaign', 'community')";
-                    if ($bt !== '') {
+                    {   // 📅 owner (1 Dec 2026): Today / Yesterday / Last 7 days / a date work with All too (the customer wrote that day), not only with Query / Campaign
                         if ($bd === 'today') { $w[] = 'c.last_in_at >= ?'; $p[] = $bs; }
                         elseif ($bd === 'yesterday') { $w[] = 'c.last_in_at >= ?'; $p[] = date('Y-m-d H:i:s', strtotime($bs) - 86400); $w[] = 'c.last_in_at < ?'; $p[] = $bs; }
                         elseif ($bd === '7d') { $w[] = 'c.last_in_at >= ?'; $p[] = date('Y-m-d H:i:s', time() - 7 * 86400); }
@@ -1670,6 +1670,10 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             $in = json_input(); $key = wa_key($in['phone'] ?? ''); $emp = max(0, (int)($in['emp_id'] ?? 0)); $c0 = $key ? wa_contact($pdo, $key) : null;
             if (!$c0) json_response(['error' => 'Chat not found.'], 404);
             if ($emp > 0 && (int)$c0['assigned_emp'] <= 0 && wa_simple_ensure() && wsimp_is_reserved($pdo, $key)) json_response(['error' => '🤖 The bot is selling in this chat (Sales lane). It comes back to the team by itself the moment a person is needed.', 'bot_lane' => 1], 423);
+            // 🪜 Rank ladder (owner, 1 Dec): a salesperson taking a NEW unassigned chat for himself waits for his turn (best ratios of today first). Giving a chat to somebody else by hand is not touched.
+            if (!wa_is_admin($pdo, $auth) && $emp > 0 && $emp === (int)($auth['employee_id'] ?? 0) && (int)$c0['assigned_emp'] <= 0) { try { if (!function_exists('wql_block_msg') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
+                $__lm = function_exists('wql_block_msg') ? wql_block_msg($pdo, $emp, !empty($c0['last_in_at']) ? time() - (int)strtotime((string)$c0['last_in_at']) : 9999) : ''; } catch (Throwable $e) { $__lm = ''; }
+                if ($__lm !== '') json_response(['error' => $__lm, 'ladder' => 1], 409); }
             if (!wa_is_admin($pdo, $auth) && $emp > 0 && wa_can_assign($pdo, $auth) && !((int)($c0['cx_id'] ?? 0) > 0)) { if (!isset(employee_names_by_id($pdo)[$emp])) json_response(['error' => 'That person was not found.'], 422); wa_assign_to($pdo, $key, $emp, (int)($auth['employee_id'] ?? 0), 'manual'); json_response(['ok' => true]); }   // 👤 the people who may ASSIGN give any chat to anybody (no Take over needed)
             if (!wa_is_admin($pdo, $auth)) {   // a salesperson may only take an unassigned chat for themselves ("Take it")
                 $me = (int)($auth['employee_id'] ?? 0);

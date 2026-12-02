@@ -184,6 +184,8 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
 .lx-chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.lx-bar{display:flex;align-items:center;gap:6px}.lx-bar i{display:block;height:8px;border-radius:6px;min-width:2px}.lx-bar span{font-size:12px;color:#4b5563}
 .lx-in{border:1.5px solid #e6e8ec;border-radius:10px;padding:8px 12px;font:inherit}.lx-cust{margin-top:10px;font-size:14px}.lx-ladder{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.lx-ladder>div{border:1px solid #e6e8ec;border-radius:12px;padding:8px 10px;min-width:92px;display:flex;flex-direction:column;gap:2px;font-size:12.5px}.lx-ladder .done{background:#e7f6ee;border-color:#9fdcb7}.lx-ladder .bad{background:#fff1f0;border-color:#f3b4ad}.lx-ladder .skip{opacity:.5}.lx-ladder small{color:#667781;font-size:11px}
 @media (max-width:900px){.lx-kpi{grid-template-columns:repeat(2,1fr)}.lx-rb{grid-template-columns:1fr}}
+.lx-day input{width:44px;border:0;background:transparent;text-align:center;font:inherit;font-size:20px;font-weight:600;color:#b45309;padding:0;-moz-appearance:textfield}.lx-day input::-webkit-inner-spin-button{opacity:.4}
+.lx-five{display:flex;gap:14px;align-items:center;background:linear-gradient(90deg,#eefbf4,#f6fffa);border:1px solid #9fdcb7;border-radius:14px;padding:12px 14px;flex-wrap:wrap}.lx-five>div{flex:1;min-width:260px;display:grid;gap:2px}.lx-five b{font-size:15px}.lx-five span{font-size:13px;color:#0f7a4d}.lx-five small{font-size:12px;color:#667781}
 </style>
 </head>
 <body>
@@ -773,9 +775,11 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
     let body = '';
     if (LNP.tab === 'steps') {
       const LS = { APPROVED: ['g', '✓'], PENDING: ['w', '⏳'], REJECTED: ['r', '✗'], ERROR: ['r', '⏳ limit'], DRAFT: ['n', '✎'] };
-      body = `<div class="lx-note">A step goes only when its template is <b>Approved</b>. The customer's language first, else Gujarati. Take in customers of the last <input type="number" min="0" max="365" id="lnBack" value="${d.backfill}"> days.</div>
+      const five = ['tmph_store_ln01_first', 'tmph_store_ln05_drydown', 'tmph_store_ln15_feel', 'tmph_store_ln30_fav', 'tmph_store_ln45_again']; const fiveOn = five.every((f) => d.steps.some((st) => st.family === f && st.on));
+      body = `${fiveOn ? '' : `<div class="lx-five"><div><b>🧵 Your 5-step Follow-up</b><span>Day 1 first feeling · Day 5 dry-down tip · Day 15 dry-down feedback · Day 30 favourite? · Day 45 same again or new?</span><small>Makes the 5 drafts (Templates → 🧵 Lineup), turns these 5 steps ON and the other steps OFF (they stay in the list), and adds the answers for their buttons.</small></div><button class="sx2" id="lnFive">Use these 5 steps</button></div>`}
+      <div class="lx-note">A step goes only when its template is <b>Approved</b>. The customer's language first, else Gujarati. Take in customers of the last <input type="number" min="0" max="365" id="lnBack" value="${d.backfill}"> days.</div>
       <div class="lx-steps">${d.steps.map((st, i) => { const ok = ['gu', 'hi', 'en'].some((lg) => st.langs[lg] && st.langs[lg].status === 'APPROVED');
-        return `<div class="lx-step ${st.on ? '' : 'off'}"><div class="lx-day"><b>Day</b><span>${st.day}</span></div>
+        return `<div class="lx-step ${st.on ? '' : 'off'}"><div class="lx-day"><b>Day</b><input type="number" min="1" max="365" data-lnd="${i}" value="${st.day}" title="Change the day"></div>
           <div class="lx-sb"><div class="lx-sh"><b>${esc(st.family.replace('tmph_store_ln', '').replace(/^\d+_/, '').replace(/_/g, ' '))}</b>${st.category ? `<span class="kp ${st.category === 'UTILITY' ? 'b' : 'v'}">${st.category === 'UTILITY' ? 'Utility' : 'Marketing'}</span>` : ''}
             ${['gu', 'hi', 'en'].map((lg) => { const x = st.langs[lg]; if (!x) return ''; const k = LS[x.status] || ['n', x.status]; return `<span class="kp ${k[0]}">${lg.toUpperCase()} ${k[1]}</span>`; }).join('')}${ok ? '' : '<span class="lx-wait">waits for approval</span>'}</div>
             <div class="lx-prev">${st.preview ? esc(st.preview.replace(/\s+/g, ' ')).slice(0, 170) + '…' : '<i>No template yet - Templates → 🧵 Lineup → Make drafts</i>'}</div>
@@ -819,6 +823,8 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
     if (g('#lnOn')) { const on = !LNP.d.on; if (on && !confirm('Turn the Lineup ON?\n\nIt starts sending by itself to customers of the last ' + LNP.d.backfill + ' days, each at the step that fits their day (only steps whose template is Approved). Check "Today’s plan" first.')) return true; await lineSave({ on }); return true; }
     if (g('#lnSave')) { await lineSave(); return true; }
     if ((x = g('[data-lns]'))) { LNP.d.steps[+x.dataset.lns].on = x.checked; LNP.dirty = true; render(); return true; }
+    if (g('#lnFive')) { if (!confirm('Use the 5-step Follow-up (Day 1, 5, 15, 30, 45)?\n\nThe 5 drafts are made in Templates (send them to Meta there), these 5 steps go ON and the other steps OFF.')) return true;
+      try { const r = await api.post('st_wa.ln_pack2', {}); toast('Done ✓ ' + (r.made || []).length + ' drafts made - send them to Meta in Templates → 🧵 Lineup'); await loadLine(); render(); } catch (er) { toast(er.message); } return true; }
     if ((x = g('[data-lna]'))) { const [i, k] = x.dataset.lna.split(':'); LNP.d.replies[+i].action = k; LNP.dirty = true; render(); return true; }
     if ((x = g('[data-lnadd]'))) { LNP.d.replies.push({ match: x.dataset.lnadd, action: 'text', text: '', tag: '' }); LNP.dirty = true; render(); return true; }
     if (g('#lnUndo')) { await loadLine(); render(); return true; }
@@ -831,6 +837,7 @@ label.f2,div.f2>span{font-weight:600!important;font-size:12.5px!important;color:
   }
   document.addEventListener('change', (e) => { if (S.tab !== 'line' || !LNP.d) return; const t = e.target;
     if (t.dataset.lnv) { const [i, j] = t.dataset.lnv.split(':').map(Number); LNP.d.steps[i].vars[j] = t.value; LNP.dirty = true; render(); }
+    if (t.dataset.lnd != null) { const v = Math.max(1, Math.min(365, +t.value || 1)); LNP.d.steps[+t.dataset.lnd].day = v; LNP.d.steps.sort((a, b) => a.day - b.day); LNP.dirty = true; render(); }
     if (t.id === 'lnBack') { LNP.dirty = true; render(); }
     if (t.dataset.lnr) { const [i, k] = t.dataset.lnr.split(':'); LNP.d.replies[+i][k] = t.value; LNP.dirty = true; render(); } });
   function dgReport(title, r) {

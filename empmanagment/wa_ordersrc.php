@@ -94,7 +94,7 @@ if (!function_exists('wos_day')) {
         $kind = []; try { $qk = $pdo->prepare("SELECT manual_order_id, order_type FROM manual_orders WHERE order_date >= ? AND order_date <= ?"); $qk->execute([$from, $to]); foreach ($qk->fetchAll(PDO::FETCH_NUM) as $x) $kind['m' . $x[0]] = strtolower(trim((string)$x[1])); } catch (Throwable $e) { }
         try { $qa = $pdo->prepare("SELECT order_type FROM order_allocations WHERE source = ? AND order_id = ? LIMIT 1"); foreach ($rows as $x) { $ok = (string)$x[0]; if ($ok !== '' && $ok[0] === 'w' && preg_match('/^w(\d+)_(.+)$/', $ok, $mm)) { $qa->execute([$mm[2], $mm[1]]); $kind[$ok] = strtolower(trim((string)$qa->fetchColumn())); } } } catch (Throwable $e) { }
         $t0 = microtime(true); $age = function (int $d) { return $d <= 0 ? 'today' : ($d <= 3 ? 'd1_3' : ($d <= 10 ? 'd4_10' : ($d <= 30 ? 'd11_30' : 'd30p'))); };
-        $LM = ['A' => 'Module A campaign', 'A-rescue' => 'Rescue utility', 'B' => 'Module B / C', 'C' => 'Module B / C', 'B / C' => 'Module B / C', 'Cold' => 'Cold funnel', 'Lineup' => '30-Day Lineup', 'After' => 'After-Order', 'After-Order' => 'After-Order'];
+        $LM = ['A' => 'Module A campaign', 'A-rescue' => 'Rescue utility', 'B' => 'Module B / C', 'C' => 'Module B / C', 'B / C' => 'Module B / C', 'Cold' => 'Cold funnel', 'Lineup' => '60-Day Follow-up', 'After' => 'After-Order', 'After-Order' => 'After-Order'];
         foreach ($rows as $r) {
             if (microtime(true) - $t0 > 45) { $R['partial'] = 1; break; }
             $k = wos_k10($r[2]); $oa = (string)$r[3]; $tot = (int)round((float)$r[4]); $R['orders']++; $R['rev'] += $tot;

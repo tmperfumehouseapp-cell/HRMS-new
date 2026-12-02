@@ -556,7 +556,7 @@ try {
         case 'st_disp.ping': { require_once __DIR__ . '/store_display.php'; sd_ping($pdo); break; }      // PUBLIC: the TV's 2-second "any new bill?" (newest bill id only)
         case 'st_disp.pair': { require_once __DIR__ . '/store_display.php'; sd_pair_poll($pdo); break; }      // PUBLIC: a TV waiting to be linked (gets the key only for a code the owner typed)
         case 'st_wa.cfg': case 'st_wa.cfg_save': case 'st_wa.check': case 'st_wa.chats': case 'st_wa.chat': case 'st_wa.poll': case 'st_wa.send': case 'st_wa.tpl_list': case 'st_wa.tpl_send': case 'st_wa.send_media': case 'st_wa.media_link': case 'st_wa.review_gift':
-        case 'st_wa.note_add': case 'st_wa.tag_set': case 'st_wa.assign': case 'st_wa.status': case 'st_wa.quick_save': case 'st_wa.quick_del': case 'st_wa.tpl_all': case 'st_wa.tpl_seed': case 'st_wa.tpl_save': case 'st_wa.tpl_check': case 'st_wa.tpl_submit': case 'st_wa.tpl_sync': case 'st_wa.tpl_test': case 'st_wa.tpl_diag': case 'st_wa.tpl_ai': case 'st_wa.tpl_del': case 'st_wa.tpl_copy': case 'st_wa.tpl_fix': case 'st_wa.tpl_photo': case 'st_wa.tpl_nophoto': case 'st_wa.tpl_lineup': case 'st_wa.tpl_lineup_send': case 'st_wa.aud_list': case 'st_wa.aud_cfg_save': case 'st_wa.aud_tag': case 'st_wa.camp_list': case 'st_wa.camp_get': case 'st_wa.camp_opts': case 'st_wa.camp_preview': case 'st_wa.camp_save': case 'st_wa.camp_ctl': case 'st_wa.camp_retry': case 'st_wa.camp_test': case 'st_wa.camp_cfg_save': case 'st_wa.ln_get': case 'st_wa.ln_plan': case 'st_wa.ln_report': case 'st_wa.ln_cust': case 'st_wa.ln_save': case 'st_wa.ln_resume': case 'st_wa.photo_store': case 'st_wa.photo_upload': case 'st_wa.fu_list': case 'st_wa.fu_send': case 'st_wa.fu_lang': case 'st_wa.fu_cfg_save': case 'st_wa.fu_tpls': case 'st_wa.fu_tpl_seed': case 'st_wa.fu_tpl_submit': case 'st_wa.fu_tpl_sync': { require_once __DIR__ . '/store_wa.php'; sw_handle($pdo, $action); break; }      // Store → WhatsApp inbox (the Store's own number; only the Store team)
+        case 'st_wa.note_add': case 'st_wa.tag_set': case 'st_wa.assign': case 'st_wa.status': case 'st_wa.quick_save': case 'st_wa.quick_del': case 'st_wa.tpl_all': case 'st_wa.tpl_seed': case 'st_wa.tpl_save': case 'st_wa.tpl_check': case 'st_wa.tpl_submit': case 'st_wa.tpl_sync': case 'st_wa.tpl_test': case 'st_wa.tpl_diag': case 'st_wa.tpl_ai': case 'st_wa.tpl_del': case 'st_wa.tpl_copy': case 'st_wa.tpl_fix': case 'st_wa.tpl_photo': case 'st_wa.tpl_nophoto': case 'st_wa.tpl_lineup': case 'st_wa.tpl_lineup_send': case 'st_wa.aud_list': case 'st_wa.aud_cfg_save': case 'st_wa.aud_tag': case 'st_wa.camp_list': case 'st_wa.camp_get': case 'st_wa.camp_opts': case 'st_wa.camp_preview': case 'st_wa.camp_save': case 'st_wa.camp_ctl': case 'st_wa.camp_retry': case 'st_wa.camp_test': case 'st_wa.camp_cfg_save': case 'st_wa.ln_get': case 'st_wa.ln_plan': case 'st_wa.ln_report': case 'st_wa.ln_cust': case 'st_wa.ln_save': case 'st_wa.ln_resume': case 'st_wa.ln_pack2': case 'st_wa.photo_store': case 'st_wa.photo_upload': case 'st_wa.fu_list': case 'st_wa.fu_send': case 'st_wa.fu_lang': case 'st_wa.fu_cfg_save': case 'st_wa.fu_tpls': case 'st_wa.fu_tpl_seed': case 'st_wa.fu_tpl_submit': case 'st_wa.fu_tpl_sync': { require_once __DIR__ . '/store_wa.php'; sw_handle($pdo, $action); break; }      // Store → WhatsApp inbox (the Store's own number; only the Store team)
         case 'st_disp.get': case 'st_disp.save': case 'st_disp.newkey': case 'st_disp.link': { require_once __DIR__ . '/store_display.php'; sd_handle($pdo, $action); break; }
         case 'st_since.get': { require_once __DIR__ . '/store_since.php'; ss_handle($pdo); break; }      // Store → Since the start (orders, bottles, ml, ₹ by month)
         case 'st_rm.list': case 'st_rm.done': case 'st_rm.skip': case 'st_rm.stop': {          // Store → Messages → Customer reminders (sent by hand, nothing goes out by itself)
@@ -1429,7 +1429,7 @@ try {
             $pf = st_proof_map($pdo, array_map(fn($r) => $r['bill_id'], $rows)); $rt = st_returning_ok($pdo);
             foreach ($rows as &$r) { $r['proof'] = $pf[$r['bill_id']] ?? (object)[]; if (isset($rt[(int)$r['bill_id']])) $r['proof_returning'] = (int)$rt[(int)$r['bill_id']]; } unset($r);      // ↺ already saved + in the community on an earlier bill
             $ff = st_follow_from($pdo);
-            json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
+            json_response(['date' => $d, 'today' => st_day(), 'day_start' => ST_DAY_START_HOUR, 'follow_from' => $ff, 'review_from' => st_review_from($pdo), 'bills' => $rows, 'total' => round($sum, 2), 'total_ml' => $ml]);
             break;
         }
 
@@ -1637,7 +1637,7 @@ try {
         case 'st_bill.proof_save': {      // a screenshot for one bill: kind 'contact' (customer's number saved) or 'community' (added to the community). Pasted (Ctrl+V), picked or dropped on the page.
             $auth = require_auth(); if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $id = (int)($in['bill_id'] ?? 0); $kind = (string)($in['kind'] ?? '');
-            if (!in_array($kind, ['contact', 'community'], true)) json_response(['error' => 'Wrong kind.'], 422);
+            if (!in_array($kind, ['contact', 'community', 'review'], true)) json_response(['error' => 'Wrong kind.'], 422);      // ⭐ 'review' = the customer's Google review screenshot
             $q = $pdo->prepare("SELECT bill_no, biz_date, status FROM st_bills WHERE bill_id = ?"); $q->execute([$id]); $b = $q->fetch();
             if (!$b) json_response(['error' => 'Bill not found.'], 404);
             if ($b['status'] !== 'ok') json_response(['error' => 'This bill is cancelled.'], 409);
@@ -1659,8 +1659,8 @@ try {
             $old = $pdo->prepare("SELECT file FROM st_bill_proofs WHERE bill_id = ? AND kind = ?"); $old->execute([$id, $kind]); $of = (string)$old->fetchColumn();
             $pdo->prepare("INSERT INTO st_bill_proofs (bill_id, kind, file, file_hash, by_name, created_at) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE file = VALUES(file), file_hash = VALUES(file_hash), by_name = VALUES(by_name), created_at = VALUES(created_at)")->execute([$id, $kind, $name, $hash, mb_substr($who, 0, 100), date('Y-m-d H:i:s')]);
             if ($of !== '' && is_file($dir . $of)) @unlink($dir . $of);
-            $m = st_proof_map($pdo, [$id])[$id] ?? [];
-            json_response(['ok' => true, 'proof' => $m, 'complete' => isset($m['contact'], $m['community'])]);
+            $m = st_proof_map($pdo, [$id])[$id] ?? []; $rf = st_review_from($pdo);
+            json_response(['ok' => true, 'proof' => $m, 'complete' => isset($m['contact'], $m['community']) && (isset($m['review']) || $rf === '' || (string)$b['biz_date'] < $rf)]);
             break;
         }
 

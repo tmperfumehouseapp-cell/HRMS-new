@@ -333,7 +333,7 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
     try { $tM = microtime(true); $d0 = date('Y-m-d 00:00:00'); $cls = [];
         $classify = function (int $id) use ($pdo, &$cls) { if (isset($cls[$id])) return $cls[$id]; try { $q = $pdo->prepare("SELECT name, category, header_format, body, buttons FROM wa_templates WHERE id = ?"); $q->execute([$id]); $r = $q->fetch(PDO::FETCH_ASSOC); } catch (Throwable $e) { $r = null; }
             if (!$r) return $cls[$id] = null; $bt = json_decode((string)$r['buttons'], true); $bt = is_array($bt) ? array_map(function ($b) { return mb_strtolower((string)($b['text'] ?? '')); }, $bt) : []; $b = (string)$r['body']; $nm = (string)$r['name'];
-            return $cls[$id] = ['name' => $nm, 'mkt' => strtoupper((string)$r['category']) === 'MARKETING' ? 1 : 0, 'two' => (in_array('haan, order karo', $bt, true) && in_array('dusra size dikhao', $bt, true)) ? 1 : 0, 'photo' => in_array(strtoupper((string)$r['header_format']), ['IMAGE', 'VIDEO'], true) ? 1 : 0,
+            return $cls[$id] = ['name' => $nm, 'mkt' => strtoupper((string)$r['category']) === 'MARKETING' ? 1 : 0, 'two' => ((in_array('haan, order karo', $bt, true) && in_array('dusra size dikhao', $bt, true)) || (in_array('i want to order', $bt, true) && in_array('show perfume list', $bt, true))) ? 1 : 0, 'photo' => in_array(strtoupper((string)$r['header_format']), ['IMAGE', 'VIDEO'], true) ? 1 : 0,
                 'space' => (strpos($b, "\n\n") !== false) ? 1 : 0, 'pattern' => preg_match('/^(tmph_(cp|oc|new|style|bf)_|ln_px_[5-9][c-j]|ln_px_11[c-d]|rs\\d+_)/', $nm) ? 1 : 0, 'season' => preg_match('/black friday|shaadi|wedding|christmas|new year|diwali|festival|season|republic|valentine|holi\\b|eid|rakhi|navratri/i', $b) ? 1 : 0]; };
         $src = ['Module A' => "SELECT COALESCE(NULLIF(i.tpl_used, 0), c.tpl_id) t, COUNT(*) n FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.id > (SELECT MAX(id) - 500000 FROM wa_camp_items) AND i.sent_at >= '$d0' AND i.status IN ('sent','delivered','read') GROUP BY t",
             'Module B / C' => "SELECT tpl_id t, COUNT(*) n FROM wa_ru_log WHERE id > (SELECT MAX(id) - 400000 FROM wa_ru_log) AND ok = 1 AND at >= '$d0' GROUP BY t",
@@ -561,6 +561,90 @@ try { $t0 = (function_exists('wa_bizday_start') ? wa_bizday_start($pdo) : date('
         $st = []; if ($ids) { $in = implode(',', array_map('intval', $ids)); foreach ($pdo->query("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id IN ($in) GROUP BY UPPER(status)")->fetchAll(PDO::FETCH_ASSOC) as $r) $st[$r['s']] = (int)$r['c']; }
         echo "ASK CLRVAR made " . count($ids) . " · skipped " . (count($d) - count($ids)) . " · cap " . (string)setting_get($pdo, 'wa_clrvar_max', '40') . " · on " . (string)setting_get($pdo, 'wa_clrvar_on', '1') . " · clearance window now " . (function_exists('wa_clr_on') ? (wa_clr_on($pdo) ? 'ON' : 'off') : '?') . " · status per account " . json_encode($st) . "\n";
     } catch (Throwable $e) { echo "ASK CLRVAR ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $d6 = json_decode((string)setting_get($pdo, 'wa_g6_done', '{}'), true); if (!is_array($d6)) $d6 = []; $ids6 = array_values(array_filter($d6, function ($v) { return $v > 0; })); $st6 = [];
+        if ($ids6) { $in6 = implode(',', array_map('intval', $ids6)); foreach ($pdo->query("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id IN ($in6) GROUP BY UPPER(status)")->fetchAll(PDO::FETCH_ASSOC) as $r) $st6[$r['s']] = (int)$r['c']; }
+        echo "ASK G6 six-point twins made " . count($ids6) . " · skipped " . (count($d6) - count($ids6)) . " · cap " . (string)setting_get($pdo, 'wa_g6_max', '300') . " · on " . (string)setting_get($pdo, 'wa_g6_on', '1') . " · status per account " . json_encode($st6) . "\n";
+    } catch (Throwable $e) { echo "ASK G6 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $cols = $pdo->query("SHOW COLUMNS FROM wa_media_lib")->fetchAll(PDO::FETCH_COLUMN); $dc = in_array('created_at', $cols, true) ? 'created_at' : (in_array('at', $cols, true) ? 'at' : 'id');
+        $ml = $pdo->query("SELECT id, title, kind, $dc d FROM wa_media_lib WHERE kind = 'image' ORDER BY id DESC LIMIT 30")->fetchAll(PDO::FETCH_NUM);
+        echo "ASK MEDIANEW newest photos in the media library [id, title, kind, date] " . json_encode($ml, JSON_UNESCAPED_UNICODE) . " · six-point twin photo " . (string)setting_get($pdo, 'wa_g6_photo', '39') . "\n";
+    } catch (Throwable $e) { echo "ASK MEDIANEW ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: "A to Z every template: photo, season, clearance words, emoji, excitement, the two buttons; utility: its own changes" - one count over the WHOLE approved library, per category, with what each is still missing */
+    try { if (!function_exists('wa_btn_texts') && is_file(__DIR__ . '/wa_ordpack.php')) require_once __DIR__ . '/wa_ordpack.php'; $two = function_exists('wa_btn_texts') ? wa_btn_texts() : []; $S = [];
+        $rowsT = $pdo->query("SELECT t.id, t.name, UPPER(t.category) c, t.body, t.header_format hf, t.buttons, t.used FROM wa_templates t WHERE EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) = 'APPROVED') LIMIT 30000")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rowsT as $x) { $c = (string)$x['c'] === 'UTILITY' ? 'UTILITY' : 'MARKETING'; $b = (string)$x['body']; $miss = [];
+            if (!preg_match('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B50}]/u', $b)) $miss[] = 'emoji';
+            if (strpos($b, "\n\n") === false) $miss[] = 'spacing';
+            $bt = json_decode((string)$x['buttons'], true); $bt = is_array($bt) ? array_map(function ($z) { return (string)($z['text'] ?? ''); }, $bt) : [];
+            $onlyQr = true; foreach ((array)json_decode((string)$x['buttons'], true) as $z) if (strtoupper((string)($z['type'] ?? '')) !== 'QUICK_REPLY') $onlyQr = false;
+            if ($c === 'MARKETING') {
+                if (!preg_match('/(!|🔥|🚨|💥|😍|😳|👀)/u', $b)) $miss[] = 'excitement';
+                if (!preg_match('/(naya|nayi|naye|nai |khaas|special|combo|offer|deal|sirf|flat|aaj hi|abhi order|jaldi|surprise|₹|rs\.? ?\d)/iu', $b) || !preg_match('/\?\s*[^\w]*$/u', trim($b))) $miss[] = 'order-hook';
+                if (!preg_match('/(winter|shaadi|wedding|black friday|christmas|new year|gift|season|festival|diwali|weekend)/iu', $b)) $miss[] = 'season';
+                if (!preg_match('/(clearance|clear-out|clear out|stock must go|last few pieces|limited stock)/iu', $b)) $miss[] = 'clearance';
+                if ($onlyQr && $bt !== $two) $miss[] = 'two-buttons';
+                if ((string)$x['hf'] !== 'IMAGE') $miss[] = 'photo';
+            } else { if ($bt && $onlyQr && $bt !== $two) $miss[] = 'buttons-differ'; if (preg_match('/(offer|discount|sale|clearance|₹|price|festival|diwali)/iu', $b)) $miss[] = 'promo-word-in-utility'; }
+            $S[$c]['all'] = ($S[$c]['all'] ?? 0) + 1; if ((int)$x['used'] > 0) $S[$c]['used'] = ($S[$c]['used'] ?? 0) + 1;
+            if (!$miss) $S[$c]['complete'] = ($S[$c]['complete'] ?? 0) + 1;
+            $nophoto = array_values(array_diff($miss, ['photo'])); if (!$nophoto) $S[$c]['complete_but_photo'] = ($S[$c]['complete_but_photo'] ?? 0) + 1;
+            foreach ($miss as $m) $S[$c]['missing:' . $m] = ($S[$c]['missing:' . $m] ?? 0) + 1;
+            if ((int)$x['used'] > 0) foreach ($miss as $m) $S[$c]['used_missing:' . $m] = ($S[$c]['used_missing:' . $m] ?? 0) + 1; }
+        echo "ASK ATOZ " . json_encode($S) . "\n";
+    } catch (Throwable $e) { echo "ASK ATOZ ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: "how high do I set the API limit?" - the HRMS's own AI spend (ai_usage): this month, per day for the last 10 days, per purpose this month */
+    try { $m0 = date('Y-m-01'); $tot = (float)$pdo->query("SELECT COALESCE(SUM(cost_usd), 0) FROM ai_usage WHERE use_date >= '$m0'")->fetchColumn();
+        $pd = $pdo->query("SELECT use_date, ROUND(SUM(cost_usd), 1), SUM(calls) FROM ai_usage WHERE use_date >= DATE_SUB(CURDATE(), INTERVAL 10 DAY) GROUP BY use_date ORDER BY use_date")->fetchAll(PDO::FETCH_NUM);
+        $pp = $pdo->query("SELECT purpose, ROUND(SUM(cost_usd), 1), SUM(calls) FROM ai_usage WHERE use_date >= '$m0' GROUP BY purpose ORDER BY SUM(cost_usd) DESC LIMIT 14")->fetchAll(PDO::FETCH_NUM);
+        $pm = $pdo->query("SELECT DATE_FORMAT(use_date, '%Y-%m'), ROUND(SUM(cost_usd), 0) FROM ai_usage WHERE use_date >= DATE_SUB(CURDATE(), INTERVAL 90 DAY) GROUP BY 1 ORDER BY 1")->fetchAll(PDO::FETCH_NUM);
+        echo "ASK AIUSE month so far USD " . round($tot, 1) . " · by month " . json_encode($pm) . " · per day [date, USD, calls] " . json_encode($pd) . " · by purpose this month [purpose, USD, calls] " . json_encode($pp, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK AIUSE ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: the salespeople's bulk sends (Chats -> select chats) of the sales day: how many, marketing or utility, and how many of those people are in the 30-Day Lineup or After-Order ladders (so we know where they could be absorbed) */
+    try { $b0 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $r1 = $pdo->prepare("SELECT UPPER(COALESCE(t.category, '?')) c, COUNT(*) n, COUNT(DISTINCT b.phone) p FROM wa_bulk_log b LEFT JOIN wa_templates t ON t.id = b.tpl_id WHERE b.at >= ? GROUP BY c"); $r1->execute([$b0]); $cat = $r1->fetchAll(PDO::FETCH_ASSOC);
+        $r2 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_line_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) AND c.status = 'active')"); $r2->execute([$b0]); $inL = (int)$r2->fetchColumn();
+        $r3 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_aft_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) AND c.status = 'active')"); $r3->execute([$b0]); $inA = (int)$r3->fetchColumn();
+        try { $r4 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone) FROM wa_bulk_log b WHERE b.at >= ? AND EXISTS (SELECT 1 FROM wa_cold_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) AND c.status = 'active')"); $r4->execute([$b0]); $inC = (int)$r4->fetchColumn(); } catch (Throwable $e) { $inC = -1; }
+        $r5 = $pdo->prepare("SELECT b.emp_id, COUNT(*) FROM wa_bulk_log b WHERE b.at >= ? GROUP BY b.emp_id ORDER BY 2 DESC LIMIT 6"); $r5->execute([$b0]);
+        echo "ASK BULKLINE since " . $b0 . " by category [cat, messages, people] " . json_encode($cat) . " · of those people: in the Lineup " . $inL . ", in After-Order " . $inA . ", in Cold " . $inC . " · by employee id " . json_encode($r5->fetchAll(PDO::FETCH_NUM)) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKLINE ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: "the bulk people who are NOT in the Lineup - why not? they have written to us" - the sales day's bulk people by their Lineup state, and how many of those outside the Lineup have written to us at some time */
+    try { $b1 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $q1 = $pdo->prepare("SELECT COALESCE(c.status, 'not in the Lineup') s, '' w, COUNT(DISTINCT b.phone) n FROM wa_bulk_log b LEFT JOIN wa_line_cust c ON (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) WHERE b.at >= ? GROUP BY s, w ORDER BY n DESC LIMIT 10"); $q1->execute([$b1]);
+        $q2 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone), COUNT(DISTINCT CASE WHEN k.last_in_at IS NOT NULL THEN b.phone END), COUNT(DISTINCT CASE WHEN k.last_in_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) THEN b.phone END) FROM wa_bulk_log b LEFT JOIN wa_contacts k ON (k.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) WHERE b.at >= ? AND NOT EXISTS (SELECT 1 FROM wa_line_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci))"); $q2->execute([$b1]);
+        echo "ASK BULKLINE2 bulk people by Lineup state [state, why, people] " . json_encode($q1->fetchAll(PDO::FETCH_NUM), JSON_UNESCAPED_UNICODE) . " · of those NOT in the Lineup [people, ever wrote to us, wrote in the last 30 days] " . json_encode($q2->fetch(PDO::FETCH_NUM)) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKLINE2 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $b2 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $q3 = $pdo->prepare("SELECT COUNT(DISTINCT b.phone), COUNT(DISTINCT CASE WHEN k.optout = 1 OR k.camp_optout = 1 THEN b.phone END), COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM manual_orders o WHERE RIGHT(o.phone, 10) = RIGHT(b.phone, 10) AND o.order_date >= DATE_SUB(NOW(), INTERVAL 30 DAY)) THEN b.phone END) FROM wa_bulk_log b LEFT JOIN wa_contacts k ON (k.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci) WHERE b.at >= ? AND NOT EXISTS (SELECT 1 FROM wa_line_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci))"); $q3->execute([$b2]);
+        echo "ASK BULKLINE3 bulk people NOT in the Lineup [people, opted out, ordered in the last 30 days (panel orders)] " . json_encode($q3->fetch(PDO::FETCH_NUM)) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKLINE3 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    /* owner 2 Dec 2026: the exact reason why bulk people who wrote to us are not in the Lineup - each one is put in the FIRST reason that applies (the same rules as wl_enroll) */
+    try { $b3 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00'); $cf = json_decode((string)setting_get($pdo, 'wl_cfg', ''), true); $since = (int)($cf['since'] ?? 0); $sinceS = $since > 0 ? date('Y-m-d H:i:s', $since) : '2000-01-01 00:00:00';
+        $q = $pdo->prepare("SELECT DISTINCT b.phone FROM wa_bulk_log b WHERE b.at >= ? AND NOT EXISTS (SELECT 1 FROM wa_line_cust c WHERE (c.phone COLLATE utf8mb4_unicode_ci) = (b.phone COLLATE utf8mb4_unicode_ci))"); $q->execute([$b3]); $ph = $q->fetchAll(PDO::FETCH_COLUMN); $R = ['no contact row' => 0, 'opted out' => 0, 'last message before the Lineup start' => 0, 'no inbound message after the start' => 0, 'ordered after his first message' => 0, 'none of these (should have been enrolled)' => 0]; $ex = [];
+        foreach (array_chunk($ph, 200) as $ch) { $in = implode(',', array_fill(0, count($ch), '?'));
+            $k = $pdo->prepare("SELECT phone, optout, camp_optout, last_in_at FROM wa_contacts WHERE phone IN ($in)"); $k->execute($ch); $ct = []; foreach ($k->fetchAll(PDO::FETCH_ASSOC) as $r) $ct[(string)$r['phone']] = $r;
+            $f = $pdo->prepare("SELECT phone, MIN(ts) t FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN ($in) GROUP BY phone"); $f->execute(array_merge([$sinceS], $ch)); $first = []; foreach ($f->fetchAll(PDO::FETCH_ASSOC) as $r) $first[(string)$r['phone']] = (string)$r['t'];
+            foreach ($ch as $p) { $c = $ct[$p] ?? null;
+                if (!$c) { $R['no contact row']++; continue; } if ((int)$c['optout'] === 1 || (int)$c['camp_optout'] === 1) { $R['opted out']++; continue; }
+                if ((string)$c['last_in_at'] < $sinceS) { $R['last message before the Lineup start']++; continue; } if (!isset($first[$p])) { $R['no inbound message after the start']++; continue; }
+                $o = $pdo->prepare("SELECT COUNT(*) FROM manual_orders WHERE RIGHT(phone, 10) = RIGHT(?, 10) AND order_date >= ?"); $o->execute([$p, $first[$p]]); $o2 = $pdo->prepare("SELECT COUNT(*) FROM shop_orders WHERE RIGHT(phone, 10) = RIGHT(?, 10) AND created_at >= ?"); $o2->execute([$p, $first[$p]]);
+                if ((int)$o->fetchColumn() + (int)$o2->fetchColumn() > 0) { $R['ordered after his first message']++; continue; }
+                $R['none of these (should have been enrolled)']++; if (count($ex) < 6) $ex[] = [substr($p, -4), (string)$c['last_in_at'], $first[$p]]; } }
+        echo "ASK BULKLINE4 Lineup start " . $sinceS . " · " . count($ph) . " bulk people not in the Lineup, by the first reason " . json_encode($R, JSON_UNESCAPED_UNICODE) . " · examples [last 4 digits, last_in_at, first message in the window] " . json_encode($ex) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKLINE4 ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $b5 = date('H:i') < '10:00' ? date('Y-m-d 10:00:00', time() - 86400) : date('Y-m-d 10:00:00');
+        $q = $pdo->prepare("SELECT b.tpl_id, COUNT(*) n, t.name, t.header_format hf, t.buttons, t.body FROM wa_bulk_log b JOIN wa_templates t ON t.id = b.tpl_id WHERE b.at >= ? GROUP BY b.tpl_id ORDER BY n DESC LIMIT 7"); $q->execute([$b5]); $o = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $bt = json_decode((string)$r['buttons'], true); $o[] = [(int)$r['tpl_id'], (int)$r['n'], (string)$r['name'], (string)$r['hf'], is_array($bt) ? array_map(function ($z) { return (string)($z['text'] ?? ''); }, $bt) : [], str_replace("\n", ' / ', mb_substr((string)$r['body'], 0, 520))]; }
+        echo "ASK BULKTOP the salespeople's most used bulk messages today [id, sent, name, header, buttons, body] " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK BULKTOP ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $o = []; foreach ([0, 1, 2, 3] as $d) { $day = date('Y-m-d', time() - $d * 86400); $c = json_decode((string)setting_get($pdo, 'cp_d_' . $day, ''), true); $rows = is_array($c) ? (array)($c['rows'] ?? []) : []; $r8 = []; $k = 0; foreach ($rows as $e => $x) { if ($k++ >= 8) break; $r8[] = [(string)$e, (int)($x['n'] ?? 0), (int)($x['s'] ?? 0), isset($x['name']) ? substr((string)$x['name'], 0, 8) : '']; } $o[$day] = ['rows' => count($rows), 'first8 [id, orders, sales, name]' => $r8, 'keys' => $rows ? array_slice(array_keys((array)reset($rows)), 0, 14) : []]; }
+        echo "ASK DWTK cached day rows (orders n and sales s per person) " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK DWTK ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
+    try { $ids = json_decode((string)setting_get($pdo, 'wl_tpls', ''), true); $keys = ['ln_px_3', 'ln_px_4', 'ln_px_6', 'ln_px_8', 'ln_px_10', 'ln_px_12', 'ln_px_5k', 'ln_px_5l', 'ln_px_5m', 'ln_px_5kp', 'ln_px_7e', 'ln_px_9e', 'ln_px_11e']; $o = [];
+        $nacc = (int)$pdo->query("SELECT COUNT(DISTINCT waba_id) FROM wa_tpl_waba")->fetchColumn();
+        foreach ($keys as $k) { $id = (int)($ids[$k] ?? 0); if ($id <= 0) { $o[$k] = 'not made'; continue; } $q = $pdo->prepare("SELECT UPPER(status) s, COUNT(*) c FROM wa_tpl_waba WHERE tpl_id = ? GROUP BY UPPER(status)"); $q->execute([$id]); $o[$k] = [$id, $q->fetchAll(PDO::FETCH_KEY_PAIR)]; }
+        echo "ASK LNPX the new 60-Day Follow-up price messages: Meta status per account (of " . $nacc . " accounts) " . json_encode($o, JSON_UNESCAPED_UNICODE) . "\n";
+    } catch (Throwable $e) { echo "ASK LNPX ERR " . substr($e->getMessage(), 0, 200) . "\n"; }
     /* owner 29 Nov: the dead customers table (wa_dead) - built from the send logs, one source at a time */
     try { echo "ASK DEADSTAT rows by source " . json_encode($pdo->query("SELECT src, COUNT(*) FROM wa_dead GROUP BY src")->fetchAll(PDO::FETCH_KEY_PAIR)) . " · build state " . (string)setting_get($pdo, 'wdd_state', '-') . " · last step " . (string)setting_get($pdo, 'wdd_last', '-') . " · wa_dead_days " . (string)setting_get($pdo, 'wa_dead_days', '3 (default)') . "\n";
     } catch (Throwable $e) { echo "ASK DEADSTAT ERR " . substr($e->getMessage(), 0, 200) . "\n"; }

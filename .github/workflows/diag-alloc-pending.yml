@@ -1,0 +1,86 @@
+# READ-ONLY (owner, 2 Dec 2026: "why is this order still pending?"): the orders of the last 2 days that nobody / no robot allocated yet,
+# with the robot's reason (wa_auto_alloc_why) and the state of the customer's WhatsApp chat (exists / given to a salesperson / last message),
+# and, for one number, every order and chat detail. Prints only the last 4 digits of other numbers. Changes nothing.
+name: Diag - pending orders, why not auto-allocated (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      phone:
+        description: 'Customer number (10 digits) to look at in detail'
+        required: false
+        default: '9871245300'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          PHONE: ${{ github.event.inputs.phone }}
+        run: |
+          PH=$(printf '%s' "$PHONE" | tr -cd '0-9' | tail -c 10)
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$PH" <<'REMOTE' || true
+          P="$1"; PH="$2"
+          cat > /tmp/alp.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $ph = (string)($argv[2] ?? ''); $cl = function ($t, $n) { return str_replace(['|', "\n", "\r"], ['/', ' ', ' '], mb_substr(trim((string)$t), 0, $n)); };
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(not set)' : $v; };
+          $names = []; try { foreach ($pdo->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $names[(int)$e['employee_id']] = $e['full_name']; } catch (Throwable $e) { }
+          echo "now " . date('Y-m-d H:i:s') . " · robot last ran (wa_alloc_at) " . date('H:i:s', (int)$g('wa_alloc_at')) . " · orders it looked at " . $g('wa_alloc_seen') . "\n";
+          $s = json_decode((string)$g('wa_tick_steps'), true); echo "engine small jobs: " . json_encode($s) . "\n";
+          $s = json_decode((string)$g('wa_cron_steps'), true); echo "engine run: " . mb_substr(json_encode($s), 0, 700) . "\n\n";
+          $cq = $pdo->prepare("SELECT phone, status, assigned_emp, source, last_in_at, last_out_at, cx_id, tag FROM wa_contacts WHERE phone = ?");
+          $wy = $pdo->prepare("SELECT why, at FROM wa_auto_alloc_why WHERE source = ? AND order_id = ?");
+          $dn = $pdo->prepare("SELECT at FROM wa_auto_alloc_done WHERE source = ? AND order_id = ?");
+          $al = $pdo->prepare("SELECT employee_id, is_direct, order_type, house, allocated_by FROM order_allocations WHERE source = ? AND order_id = ?");
+          $ex = null; try { $ex = $pdo->prepare("SELECT phone FROM order_extra_phones WHERE source = ? AND order_id = ?"); } catch (Throwable $e) { }
+          $k10 = function ($p) { $d = preg_replace('/\D+/', '', (string)$p); return strlen($d) > 10 ? substr($d, -10) : $d; };
+          // 1) the one number
+          if (strlen($ph) === 10) {
+            echo "=== NUMBER ..." . substr($ph, -4) . " ===\n";
+            $cq->execute([$ph]); $c = $cq->fetch(); echo "chat: " . ($c ? json_encode(['status' => $c['status'], 'holder' => ($names[(int)$c['assigned_emp']] ?? $c['assigned_emp']), 'source' => $c['source'], 'last_in' => $c['last_in_at'], 'last_out' => $c['last_out_at'], 'cx' => $c['cx_id'], 'tag' => $c['tag']]) : 'NONE') . "\n";
+            $q = $pdo->prepare("SELECT store_key, shopify_id, order_name, created_at, phone, total, tags, customer FROM shop_orders WHERE (phone LIKE ? OR phone LIKE ?) AND created_at >= ? ORDER BY created_at DESC LIMIT 10");
+            $q->execute(['%' . $ph, '%' . substr($ph, 0, 5) . ' ' . substr($ph, 5), date('Y-m-d H:i:s', time() - 30 * 86400)]);
+            foreach ($q->fetchAll() as $o) { $al->execute([$o['store_key'], (string)$o['shopify_id']]); $a = $al->fetch(); $wy->execute([$o['store_key'], (string)$o['shopify_id']]); $w = $wy->fetch(); $dn->execute([$o['store_key'], (string)$o['shopify_id']]);
+              $xp = ''; if ($ex) { $ex->execute([$o['store_key'], (string)$o['shopify_id']]); $xp = (string)$ex->fetchColumn(); }
+              echo "shop order " . $o['order_name'] . " (" . $o['store_key'] . ") " . $o['created_at'] . " ₹" . $o['total'] . " phone-on-order ..." . substr($k10($o['phone']), -4) . " tags[" . $cl($o['tags'], 80) . "] extra[" . ($xp !== '' ? '...' . substr($k10($xp), -4) : '') . "]\n   allocation: " . ($a ? json_encode($a + ['name' => $names[(int)$a['employee_id']] ?? '']) : 'NONE (pending)') . " · robot done: " . ($dn->fetchColumn() ?: 'no') . " · robot why: " . ($w ? $w['why'] . ' @' . $w['at'] : '-') . "\n"; }
+            try { $q = $pdo->prepare("SELECT * FROM manual_orders WHERE (phone LIKE ? OR phone LIKE ?) AND order_date >= ? ORDER BY order_date DESC LIMIT 10"); $q->execute(['%' . $ph, '%' . substr($ph, 0, 5) . ' ' . substr($ph, 5), date('Y-m-d H:i:s', time() - 30 * 86400)]);
+              foreach ($q->fetchAll() as $m) { unset($m['address'], $m['items_json'], $m['notes']); foreach ($m as $kk => $vv) if (is_string($vv) && strlen($vv) > 80) $m[$kk] = mb_substr($vv, 0, 80) . '…'; $m['phone'] = '...' . substr($k10($m['phone']), -4); echo "manual order: " . json_encode($m, JSON_UNESCAPED_UNICODE) . "\n"; } } catch (Throwable $e) { echo "manual_orders: " . $e->getMessage() . "\n"; }
+            // other numbers on whose orders this chat number is the extra number
+            if ($ex) { try { $q = $pdo->prepare("SELECT source, order_id, phone FROM order_extra_phones WHERE phone LIKE ? LIMIT 5"); $q->execute(['%' . $ph]); foreach ($q->fetchAll() as $r) echo "extra number on order " . $r['source'] . ':' . $r['order_id'] . "\n"; } catch (Throwable $e) { } }
+            $q = $pdo->prepare("SELECT ts, dir, who, emp_id, mtype, body FROM wa_messages WHERE phone = ? ORDER BY id DESC LIMIT 30"); $q->execute([$ph]);
+            echo "last messages (newest first):\n"; foreach ($q->fetchAll() as $m) echo "  " . substr($m['ts'], 5, 11) . " " . $m['dir'] . " " . $m['who'] . ($m['emp_id'] > 0 ? '/' . ($names[(int)$m['emp_id']] ?? $m['emp_id']) : '') . " " . $m['mtype'] . " | " . $cl($m['body'], 110) . "\n";
+            echo "\n";
+          }
+          // 2) every pending order of the last 2 days
+          echo "=== PENDING ORDERS (no allocation), last 2 days ===\n";
+          $st = $pdo->prepare("SELECT o.shopify_id, o.store_key, o.order_name, o.created_at, o.phone, o.total, o.customer FROM shop_orders o LEFT JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at >= ? AND a.order_id IS NULL AND (o.tags IS NULL OR o.tags NOT LIKE '%cancel%') ORDER BY o.created_at DESC LIMIT 300");
+          $st->execute([date('Y-m-d H:i:s', time() - 2 * 86400)]); $rows = $st->fetchAll(); $by = [];
+          echo "count: " . count($rows) . "\n";
+          foreach ($rows as $o) { $wy->execute([$o['store_key'], (string)$o['shopify_id']]); $w = $wy->fetch(); $why = $w ? $w['why'] : '(no reason saved)'; $kw = preg_replace('/\d+ \w+ —.*/', 'N — older than 7 days', $why); $by[$o['store_key'] . ' · ' . $kw] = ($by[$o['store_key'] . ' · ' . $kw] ?? 0) + 1; }
+          arsort($by); foreach ($by as $k => $n) echo "  $n × $k\n";
+          echo "\nnewest 60: created|order|store|₹|..last4|robot why|chat: status/holder/last in/source\n";
+          foreach (array_slice($rows, 0, 60) as $o) { $wy->execute([$o['store_key'], (string)$o['shopify_id']]); $w = $wy->fetch(); $p10 = $k10($o['phone']); $cq->execute([$p10]); $c = $cq->fetch();
+            $xp = ''; if ($ex) { $ex->execute([$o['store_key'], (string)$o['shopify_id']]); $xp = $k10((string)$ex->fetchColumn()); }
+            $cx = ''; if ($xp !== '' && $xp !== $p10) { $cq->execute([$xp]); $c2 = $cq->fetch(); $cx = ' · extra ..' . substr($xp, -4) . ': ' . ($c2 ? $c2['status'] . '/' . ($names[(int)$c2['assigned_emp']] ?? $c2['assigned_emp']) . '/' . substr((string)$c2['last_in_at'], 5, 11) : 'no chat'); }
+            echo substr($o['created_at'], 5, 11) . '|' . $o['order_name'] . '|' . $o['store_key'] . '|' . round($o['total']) . '|..' . substr($p10, -4) . '|' . ($w ? $w['why'] : '-') . '|' . ($c ? $c['status'] . '/' . ($names[(int)$c['assigned_emp']] ?? $c['assigned_emp']) . '/' . substr((string)$c['last_in_at'], 5, 11) . '/' . $c['source'] : 'no chat') . $cx . "\n"; }
+          // 3) the website / HRMS-typed orders with nobody on them
+          try { $q = $pdo->prepare("SELECT COUNT(*) n, SUM(phone <> '') ph FROM manual_orders WHERE order_date >= ? AND (employee_id IS NULL OR employee_id = 0)"); $q->execute([date('Y-m-d H:i:s', time() - 2 * 86400)]); echo "\nmanual / website orders with nobody on them (2 days): " . json_encode($q->fetch()) . "\n"; } catch (Throwable $e) { echo "manual: " . $e->getMessage() . "\n"; }
+          PHP
+          php /tmp/alp.php "$P" "$PH"; rm -f /tmp/alp.php
+          REMOTE

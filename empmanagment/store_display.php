@@ -32,8 +32,15 @@ function sd_numbers(PDO $pdo, array $c): array
     require_once __DIR__ . '/store_since.php';
     $r = ss_report($pdo, sd_period_from((string)$c['period']), null);
     $comm = (int)$c['community_base'];
-    try { if ($c['community_from'] !== '') { $q = $pdo->prepare("SELECT COUNT(DISTINCT person_id) FROM st_bill_events WHERE kind = 'community' AND at >= ?"); $q->execute([(string)$c['community_from']]); $comm += (int)$q->fetchColumn(); } } catch (Throwable $e) { }
-    $out = ['orders' => (int)$r['total']['orders'], 'bottles' => (int)$r['total']['bottles'], 'community' => $comm];
+    // ↑ joins after the typed number: a bill marked "added to community" (the tap) OR with the community screenshot on it — each bill once
+    try { if ($c['community_from'] !== '') { $f = (string)$c['community_from']; $hasP = (bool)$pdo->query("SHOW TABLES LIKE 'st_bill_proofs'")->fetch();
+        $q = $pdo->prepare("SELECT COUNT(*) FROM (SELECT bill_id FROM st_bill_events WHERE kind = 'community' AND at >= ?" . ($hasP ? " UNION SELECT bill_id FROM st_bill_proofs WHERE kind = 'community' AND created_at >= ?" : '') . ") x");
+        $q->execute($hasP ? [$f, $f] : [$f]); $comm += (int)$q->fetchColumn(); } } catch (Throwable $e) { }
+    // ⭐ Google reviews and rating: Google's OWN numbers, read with every sync of the connected Google Business account (Social → connections). Typed numbers only when Google is not connected.
+    $rev = (int)$c['google_reviews']; $rat = (string)$c['rating']; $auto = ['reviews' => 0, 'rating' => 0];
+    try { $g = explode('|', (string)setting_get($pdo, 'g_rev_total_last', '')); if (count($g) === 2 && (int)$g[1] > 0 && strtotime($g[0]) >= strtotime('-10 days')) { $rev = (int)$g[1]; $auto['reviews'] = 1; }
+          $a = explode('|', (string)setting_get($pdo, 'g_rev_avg_last', '')); if (count($a) === 2 && (float)$a[1] > 0 && strtotime($a[0]) >= strtotime('-10 days')) { $rat = number_format((float)$a[1], 1); $auto['rating'] = 1; } } catch (Throwable $e) { }
+    $out = ['orders' => (int)$r['total']['orders'], 'bottles' => (int)$r['total']['bottles'], 'community' => $comm, 'reviews' => $rev, 'rating' => $rat, 'auto' => $auto];
     @file_put_contents($cache, json_encode($out));
     return $out;
 }
@@ -53,7 +60,7 @@ function sd_feed(PDO $pdo): void
     $c = sd_cfg($pdo, false); $k = (string)($_GET['k'] ?? '');
     if (!preg_match('/^[a-f0-9]{24}$/', (string)$c['key']) || !(hash_equals((string)$c['key'], $k) || (strlen($k) === 8 && hash_equals(substr((string)$c['key'], 0, 8), $k)))) json_response(['error' => 'This screen link is not valid any more.'], 403);
     $n = sd_numbers($pdo, $c);
-    json_response(['thanks' => sd_thanks($pdo), 'voice' => (int)($c['voice'] ?? 1), 'voice_lang' => (string)($c['voice_lang'] ?? 'en'), 'voice_msg' => (string)($c['voice_msg'] ?? ''), 'voice_msg_noname' => (string)($c['voice_msg_noname'] ?? ''), 'orders' => $n['orders'], 'bottles' => $n['bottles'], 'community' => $n['community'], 'reviews' => (int)$c['google_reviews'], 'rating' => (string)$c['rating'], 'period' => sd_label((string)$c['period']),
+    json_response(['thanks' => sd_thanks($pdo), 'voice' => (int)($c['voice'] ?? 1), 'voice_lang' => (string)($c['voice_lang'] ?? 'en'), 'voice_msg' => (string)($c['voice_msg'] ?? ''), 'voice_msg_noname' => (string)($c['voice_msg_noname'] ?? ''), 'orders' => $n['orders'], 'bottles' => $n['bottles'], 'community' => $n['community'], 'reviews' => (int)($n['reviews'] ?? $c['google_reviews']), 'rating' => (string)($n['rating'] ?? $c['rating']), 'period' => sd_label((string)$c['period']),
         'cta' => (string)$c['cta'], 'url' => (string)$c['url'], 'sound' => !empty($c['sound']) ? 1 : 0, 'title' => (string)$c['title'], 'place' => (string)$c['place'], 'theme' => sd_theme((string)($c['theme'] ?? ''))]);
 }
 

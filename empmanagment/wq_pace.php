@@ -320,15 +320,21 @@ function wq_pace_replies(PDO $pdo, int $emp, int $days): array
 function wq_pace_get(PDO $pdo, int $days): array
 {
     $k = 'pace_' . $days;
+    // 🛡 1 Dec 23:55 (owner: "HRMS is not working"): on a loaded server the scan ran 6 minutes and started again every 15 minutes. Kept twice as long now (30 days 6 h, 7 days 3 h, today 30 min),
+    // and while the server is busy (hrms_busy) the last stored copy, up to a day old, is given instead of starting another scan.
+    if (function_exists('hrms_busy') && hrms_busy() && wq_pace_tables($pdo)) {
+        try { $q = $pdo->prepare("SELECT js, at FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $r = $q->fetch();
+            if ($r && $r['js'] && strtotime((string)$r['at']) > time() - 86400) { $j = json_decode((string)$r['js'], true); if (is_array($j)) return $j; } } catch (Throwable $e) { }
+    }
     if (wq_pace_tables($pdo)) {
         try { $q = $pdo->prepare("SELECT js, at FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $r = $q->fetch();
-            if ($r && $r['js'] && strtotime((string)$r['at']) > time() - ($days === 30 ? 10800 : ($days === 7 ? 3600 : 900)))   /* 30 Nov 20:30: the HRMS froze - the 30-day scan took 158 s, the 7-day 95 s: 30 days kept 3 h, 7 days 1 h, today 15 min */   /* the scan reads up to 14 days of messages: 7 / 30 day views are kept 15 / 30 min, today 5 min (was 4 / 10 min) */ { $j = json_decode((string)$r['js'], true); if (is_array($j)) return $j; } } catch (Throwable $e) { }
+            if ($r && $r['js'] && strtotime((string)$r['at']) > time() - ($days === 30 ? 21600 : ($days === 7 ? 10800 : 1800)))   /* 30 Nov 20:30: the HRMS froze - the 30-day scan took 158 s, the 7-day 95 s: 30 days kept 3 h, 7 days 1 h, today 15 min */   /* the scan reads up to 14 days of messages: 7 / 30 day views are kept 15 / 30 min, today 5 min (was 4 / 10 min) */ { $j = json_decode((string)$r['js'], true); if (is_array($j)) return $j; } } catch (Throwable $e) { }
     }
     // only ONE scan at a time (the scan is heavy; every page asking at once used to start its own copy and freeze the server): the others get the last stored copy, however old
     $lk = 'lock_' . $days; $have = wq_pace_tables($pdo);
     if ($have) {
         try { $q = $pdo->prepare("SELECT at FROM wq_pace_cache WHERE k = ?"); $q->execute([$lk]); $l = $q->fetchColumn();
-            if ($l && strtotime((string)$l) > time() - 900) {
+            if ($l && strtotime((string)$l) > time() - 3600) {   /* 15 min -> 1 h (2 Dec 00:40: scans that ran out of time never saved an answer and started again every 15 minutes; a finished scan frees the lock at once, as before) */
                 $q = $pdo->prepare("SELECT js FROM wq_pace_cache WHERE k = ?"); $q->execute([$k]); $js = $q->fetchColumn(); $j = $js ? json_decode((string)$js, true) : null;
                 if (is_array($j)) return $j;
                 throw new RuntimeException('The reply pace is being prepared, try again in a minute.');

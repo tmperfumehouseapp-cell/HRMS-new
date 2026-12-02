@@ -2752,6 +2752,23 @@ function hrms_memo(string $key, int $ttl, callable $fn)
     if (mt_rand(1, 400) === 1) foreach ((array)@glob(dirname($f) . '/hrms_memo_*') as $g) if ($now - (int)@filemtime($g) > 2400) @unlink($g);
     $mem[$key] = [time(), $v]; return $v;
 }
+/** 🛡 Is the server busy right now (1-minute or 5-minute load above $per × the CPU cores, at least 6)? Owner, 1 Dec 2026 23:55: "HRMS is not working" — two 7-day counts over the WhatsApp
+ *  messages ran 6 minutes each and started again and again while the load was 47 on 8 cores. A heavy count that already has a stored answer asks this first and, while the
+ *  server is busy, gives the stored answer instead of starting another long scan. Costs no database call. ($load / $cores are given only by the test.) */
+function hrms_busy(float $per = 2.0, ?array $load = null, ?int $cores = null): bool
+{
+    static $r = null; $own = $load === null && $cores === null && $per === 2.0; if ($own && $r !== null) return $r;
+    $v = false;
+    try {
+        if ($load === null) $load = function_exists('sys_getloadavg') ? @sys_getloadavg() : null;
+        if (is_array($load) && isset($load[0])) {
+            if ($cores === null) { $c = @file_get_contents('/proc/cpuinfo'); $cores = $c !== false ? (int)preg_match_all('/^processor\s*:/m', (string)$c) : 0; }
+            $v = max((float)$load[0], (float)($load[1] ?? 0)) > max(6.0, $per * max(1, (int)$cores));      // the 1-minute OR the 5-minute load (2 Dec 00:36: the 1-minute load dipped for a moment and the 5-minute scan started again)
+        }
+    } catch (Throwable $e) { $v = false; }
+    if ($own) $r = $v;
+    return $v;
+}
 /** Throws one shared hrms_memo() answer away, so the next request counts it afresh (used when something just changed what it holds). */
 function hrms_memo_drop(string $key): void
 {
@@ -8110,6 +8127,11 @@ function ml_bonus_tiers(array $chart): array
     foreach ($t as $s) { if ($top) break; $o[] = $s; if ($s[1] >= $cap - 1e-9) $top = true; }
     return $o;
 }
+/** 🎯 The target bonus is OFF from a date (owner, 2 Dec 2026: "switch the +20% after the target off from 1 Dec, and stop showing it"). Setting cm_target_bonus_off_from
+ *  (default 2026-12-01; '' = never off). On and after that business day: no target bonus / over-target steps / boost / Target bonus rule is paid (cm_bonus_pick) and none is
+ *  shown (the steps bar, "+20% unlocked", the coach tips). Days before it stay exactly as they were paid. */
+function target_bonus_on(PDO $pdo, string $day): bool { static $f = null; if ($f === null) { try { $f = trim((string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01')); } catch (Throwable $e) { $f = '2026-12-01'; } }
+    return !preg_match('/^\d{4}-\d{2}-\d{2}$/', $f) || $day < $f; }
 function ml_bonus_for(array $chart, float $sales, float $target): float
 {
     $b = min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0));
@@ -8533,6 +8555,7 @@ function ct_recon(PDO $pdo, string $day): array
         'direct'    => ['label' => 'Direct orders (no salesperson)', 'note' => 'Orders page counts it, the tower does not', 'n' => 0, 'amt' => 0.0, 'list' => []],
         'tag_only'  => ['label' => 'Tagged, waiting for allocation', 'note' => 'move it on the Order Allocation page and it counts everywhere', 'n' => 0, 'amt' => 0.0, 'list' => []],
         'unalloc'   => ['label' => 'Not allocated, no salesperson', 'note' => 'counts nowhere yet', 'n' => 0, 'amt' => 0.0, 'list' => []],
+        'nobody'    => ['label' => 'Website / HRMS order nobody has yet', 'note' => 'Orders page counts it, the tower does not — give it on Website orders / Allocation and it counts in both', 'n' => 0, 'amt' => 0.0, 'list' => []],
     ];
     $add = function (string $k, array $o, string $who = '') use (&$kinds) {
         $kinds[$k]['n']++; $kinds[$k]['amt'] += (float)$o['total'];
@@ -8567,8 +8590,18 @@ function ct_recon(PDO $pdo, string $day): array
         $who = (int)$o['emp_id'];
         if ($who && isset($emps[$who])) $add('counted', $o, (string)$emps[$who]['full_name']); else $add('other_emp', $o, (string)($o['salesman'] ?? ''));
     }
+    // 🛍 owner (2 Dec 2026: "Live says 162 orders, Orders says 175"): the orders are website / HRMS orders now (manual_orders) and this check never read them. One with a salesperson of the Sales list is in both;
+    //    one nobody has yet (a paid website order waiting on Allocation, usually a small one) is on the Orders page only.
+    try { [$__wf, $__wt] = biz_window($pdo, $day, $day); $__nm = employee_names_by_id($pdo);
+        $__mq = $pdo->prepare("SELECT manual_order_id, order_no, COALESCE(mp_no, '') mp_no, order_date, total, employee_id, COALESCE(fulfillment_status, '') fs FROM manual_orders WHERE order_date >= ? AND order_date <= ?"); $__mq->execute([$__wf, $__wt]);
+        foreach ($__mq->fetchAll(PDO::FETCH_ASSOC) as $__m) { $__k = 'manual|' . (string)$__m['manual_order_id']; if (isset($cancel[$__k]) || stripos((string)$__m['fs'], 'cancel') !== false) continue;
+            $__a = $allocMap[$__k] ?? null; $__o = ['order_name' => (string)$__m['mp_no'] !== '' ? (string)$__m['mp_no'] : '#' . (string)$__m['order_no'], 'total' => (float)$__m['total'], 'created_at' => (string)$__m['order_date']];
+            if ($__a && !empty($__a['direct'])) { $add('direct', $__o); continue; }
+            $__w = ($__a && !empty($__a['emp'])) ? (int)$__a['emp'] : (int)$__m['employee_id'];
+            if ($__w && isset($emps[$__w])) $add('counted', $__o, (string)$emps[$__w]['full_name']); elseif ($__w) $add('other_emp', $__o, (string)($__nm[$__w] ?? '')); else $add('nobody', $__o); }
+    } catch (Throwable $e) { $errs[] = 'manual orders: ' . substr($e->getMessage(), 0, 80); }
     $tower = $kinds['counted']['amt'];
-    $page = $kinds['counted']['amt'] + $kinds['other_emp']['amt'] + $kinds['direct']['amt'];
+    $page = $kinds['counted']['amt'] + $kinds['other_emp']['amt'] + $kinds['direct']['amt'] + $kinds['nobody']['amt'];
     foreach ($kinds as &$k) $k['amt'] = round($k['amt'], 2);
     unset($k);
     return ['day' => $day, 'tower' => round($tower, 2), 'orders_page' => round($page, 2), 'gap' => round($page - $tower, 2), 'waiting' => round($kinds['tag_only']['amt'], 2),
@@ -8709,7 +8742,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
     $yday = date('Y-m-d', strtotime($day . ' -1 day'));
     $yStart = strtotime($yday . ' ' . day_start_for($pdo, $yday) . ':00');
     $month1 = substr($day, 0, 8) . '01';
-    $bonusPct = !empty($chart['on']) ? (float)($chart['bonus'] ?? 0) : 0.0;
+    $bonusPct = (target_bonus_on($pdo, (string)$day) && !empty($chart['on'])) ? (float)($chart['bonus'] ?? 0) : 0.0;
     $out = [];
     $cmMap = null;      // the new engine is live: its figure is what is paid (see cm_is_live)
     if (!$raw && cm_is_live($pdo)) {
@@ -8725,6 +8758,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
         $chart = ml_slab_for($chart0, $day, (int)$id);        // 📅 special day for this person / day
         $nocodeF = (float)($chart['nocode'] ?? 50) / 100;
         $bonusE = !empty($chart['on']) ? min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0)) : 0.0;
+        $tbOn = target_bonus_on($pdo, (string)$day); if (!$tbOn) $bonusE = 0.0;      // 🎯 main switch off: no target bonus, no steps
         // 70% code rule: enough of the day's orders carry a code → every order of the day pays full (the no-code cut is skipped).
         $codePct = cm_code_limit($pdo, $day, (float)($chart['codepct'] ?? 0));
         $codeHave = 0; foreach ($list as $o) if ($o['code'] !== '') $codeHave++;
@@ -8762,14 +8796,14 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
             }
         }
         $done = $target > 0 && $sales >= $target;
-        $bonusNow = ($done && !empty($chart['on'])) ? ml_bonus_for($chart, $sales, $target) : 0.0;      // target (+ over-target steps) reached → this % extra
+        $bonusNow = ($tbOn && $done && !empty($chart['on'])) ? ml_bonus_for($chart, $sales, $target) : 0.0;      // target (+ over-target steps) reached → this % extra
         if ($done && $bonusNow > 0) {
             $com = ($com - $comFlash) * (1 + $bonusNow / 100) + $comFlash;      // ⚡ flash orders are already flat — the daily bonus skips them
             foreach ($ordCom as $k => &$v) if (empty($flashKeys[$k])) $v *= 1 + $bonusNow / 100;
             unset($v);
         }
         $ladder = [];
-        if (!empty($chart['on']) && $target > 0) {
+        if ($tbOn && !empty($chart['on']) && $target > 0) {
             if ($bonusE > 0) $ladder[] = ['sales' => round($target), 'bonus' => $bonusE, 'over' => 0, 'hit' => $sales >= $target];
             foreach (ml_bonus_tiers($chart) as [$o, $v]) $ladder[] = ['sales' => round($target * (1 + $o / 100)), 'bonus' => $v, 'over' => $o, 'hit' => $sales + 1e-6 >= $target * (1 + $o / 100)];
             // 🎯 The new engine is live and a Target bonus rule (Commission rules → Target bonus) covers this person today: the steps shown are the ones that pay,
@@ -8900,9 +8934,9 @@ function coach_tips(array $m, array $team, float $bonus, float $floor, int $rot 
     $g = coach_goal($m);
     $rk = $team['ranked'] ?? [];
     // ---- push (the next reachable goal) ----
-    if ($g['mode'] === 'done') $tips[] = ['k' => 'done', 'kind' => 'push', 'icon' => '🏆', 'title' => 'Target done! 🎉', 'text' => 'હવે જે પણ વેચશો એના પર ' . $bn . '. દરેક order વધારે કિંમતી છે!'];
+    if ($g['mode'] === 'done') $tips[] = ['k' => 'done', 'kind' => 'push', 'icon' => '🏆', 'title' => 'Target done! 🎉', 'text' => $bonus > 0 ? 'હવે જે પણ વેચશો એના પર ' . $bn . '. દરેક order વધારે કિંમતી છે!' : 'આજનો target પૂરો — શાબાશ! હવે ticket મોટી રાખો અને દરેક order માં code લો.'];   // 🎯 no bonus promised when the target bonus is off
     elseif ($g['mode'] === 'newgoal') $tips[] = ['k' => 'newgoal', 'kind' => 'push', 'icon' => '🎯', 'title' => 'આજનો નવો goal: ' . $inr($g['goal']), 'text' => 'તમે ' . $inr($m['sales']) . ' પર છો — બસ ' . $inr($g['left']) . ' વધુ અને આજે તમારા normal day કરતાં સારો day 👍'];
-    elseif ($m['target'] > 0 && ($left <= 5000 || $left <= 2 * $tk)) { $no = max(1, (int)ceil($left / $tk)); $tips[] = ['k' => 'near', 'kind' => 'push', 'icon' => '🚀', 'title' => 'Only ' . $no . ' order' . ($no === 1 ? '' : 's') . ' to go — ' . $inr($left) . '! 🔥', 'text' => 'Finish them and you unlock ' . $bn . ' on EVERY order today 🎁 — you are so close!']; }
+    elseif ($m['target'] > 0 && ($left <= 5000 || $left <= 2 * $tk)) { $no = max(1, (int)ceil($left / $tk)); $tips[] = ['k' => 'near', 'kind' => 'push', 'icon' => '🚀', 'title' => 'Only ' . $no . ' order' . ($no === 1 ? '' : 's') . ' to go — ' . $inr($left) . '! 🔥', 'text' => $bonus > 0 ? 'Finish them and you unlock ' . $bn . ' on EVERY order today 🎁 — you are so close!' : 'Finish them and today\'s target is done — you are so close!']; }
     // ---- wins (only true ones) ----
     if ($g['mode'] === 'ahead' && $m['orders'] > 0) $tips[] = ['k' => 'ahead', 'kind' => 'win', 'icon' => '🟢', 'title' => 'Time કરતાં આગળ!', 'text' => 'અત્યારે ' . round($m['pct']) . '%, હોવું જોઈએ ' . round($m['should_pct']) . '%. Team માં ' . $team['ahead'] . '/' . $team['people'] . ' આગળ છે — તમે એમાંના એક 🔥'];
     if ($m['orders'] > 0 && $m['yest_same'] > 0 && $m['sales'] > $m['yest_same']) $tips[] = ['k' => 'beat_yday', 'kind' => 'win', 'icon' => '📈', 'title' => 'ગઈકાલ કરતાં ' . $inr($m['sales'] - $m['yest_same']) . ' આગળ', 'text' => 'ગઈકાલે આ સમયે ' . $inr($m['yest_same']) . ' હતા — આજે તમે વધારે સારું કરી રહ્યા છો.'];
@@ -11579,6 +11613,16 @@ function ct_slab_bucket(array $flashList, array $chart, array $o): int
     if ($pc > 0 && $pc <= 2.805) return 2;
     return 3;
 }
+/** 🏷 owner (1 Dec 2026): "Live still counts many orders at 2.8%; an order sold in an offer must count at the offer's 6%". The same bands as ct_slab_bucket, but read from
+ *  what the commission engine PAYS for the order (cm_paid_day: "Offer 6%", "Chart 2.8%" …), so Live and the Commission page say the same thing.
+ *  Returns [band, sold at an offer price?, the %], or null when the engine has no plain % for this order (then the old chart reading is used). */
+function ct_slab_engine(array $ord, array $o): ?array
+{
+    $k = (string)preg_replace('/\|/', ':', (string)($o['key'] ?? ''), 1); if ($k === '' || !isset($ord[$k][1])) return null;
+    if (!preg_match('/^(Chart|Offer) (\d+(?:\.\d+)?)%/', (string)$ord[$k][1], $m)) return null;
+    $pc = (float)$m[2]; $bk = $pc >= 6.995 ? 0 : (abs($pc - 6.0) < 0.005 ? 1 : (($pc > 0 && $pc <= 2.805) ? 2 : 3));
+    return [$bk, $m[1] === 'Offer' && empty($o['mp']), $pc];
+}
 /** The day's ad spend, the SAME way the Orders page / Detailed report / Leaders read it: the "All" box if typed, else the sum of the panel spends, else null (nothing typed). */
 function roas_day_spend(PDO $pdo, string $day): ?float
 {
@@ -11891,6 +11935,16 @@ function must3_code_msg(string $body): bool
     // Your confirmation code will be shared after verification". It counts too: the verification title, the confirmation code line, or broadcast / community / group together with the screenshot.
     if (preg_match('/order\s+verification|(confirmation|verification)\s+code|\bog\s*code\b/iu', $body)) return true;
     if (preg_match('/broadcast|community|whatsapp\s+group/iu', $body) && preg_match('/screen\s*shot/iu', $body)) return true;
+    // owner (2 Dec 2026, "this code message was sent — count it"): the SAVE-OUR-NUMBER way of the same message — "✅ Step 1: Save our WhatsApp number as Original Perfumes: +91 9909238261",
+    // "number save kr ke screenshot bhejo" — saving our number (with our name / that number / a screenshot / step 1 / the code), or our code number with save / screenshot / code
+    if (preg_match('/save\s+(our|this|the|is|ye|yeh|hamara|humara|hamare)?\s*(whats\s*app\s+)?(number|no\b|contact)/iu', $body) && preg_match('/original\s*perfumes?|9909238261|screen\s*s?h?r?ot|step\s*1|\bcode\b/iu', $body)) return true;
+    if (strpos((string)preg_replace('/\D+/', '', $body), '9909238261') !== false && preg_match('/save|screen\s*s?h?r?ot|\bcode\b|step/iu', $body)) return true;
+    if (preg_match('/number\s+save\s*(kr|kar|karo|kare|krke|karke|kar\s*ke|kr\s*ke|kar\s*lo|kr\s*lo|kijiye)/iu', $body) && preg_match('/screen\s*s?h?r?ot|\bss\b|\bcode\b/iu', $body)) return true;
+    // owner (2 Dec 2026, order TM12687 "why pending — fix it for every order"): the team writes the same thing in short pieces — our number ALONE in a message ("9909238261"),
+    // "Save and screenshot please for tracking details", "save 1 number and screenshot", "Saving number Screenshot plss", "usko save kr lo and uske screenshort … bhej do".
+    // So: a message that is only our number (+91 / spaces / a dash allowed), and SAVE (save / saving / saved) with a SCREENSHOT (screenshot / screen shot / screenshort / ss) in one message.
+    if (preg_match('/^\W*(\+?\s*91)?[\s\-]*9\s*9\s*0\s*9\s*2\s*3\s*8\s*2\s*6\s*1\W*$/u', trim($body))) return true;
+    if (preg_match('/\bsav(e|ed|ing)\b/iu', $body) && preg_match('/screen\s*-?\s*sh?[a-z]{0,3}t|\bss\b/iu', $body)) return true;
     // owner (25 Nov 2026, TM10498: "Bas 99… par Order id WhatsApp karke Code le lijiye aur humein share kar dijiye" — "look for the others like this yourself"). The lines the team really sends (read on the server, 4 days,
     // 3+ chats each): "… par WhatsApp karke (coupon / dispatch) code le lijiye", "ye number pe order id send krdije, aapko code mile to muje send krdije", "us number par msg kar dijiye … waha se code milega",
     // "save this number and send screenshot in same number and get code". So: the word CODE (not pin / qr / zip code, not the perfume "… The Code") with GETTING it (le lijiye / leke / mile / milega / ayga / get code)
@@ -11944,7 +11998,7 @@ function must3_compute(PDO $pdo, string $day, int $onlyEmp = 0, array $win = [])
                     if ($m['dir'] !== 'out') continue; $body = (string)$m['body']; $by = (in_array((string)$m['who'], ['emp', 'phone'], true) || (int)$m['emp_id'] > 0) ? 'S' : 'A'; if ($by === 'S') $person = true; $mark = [substr((string)$m['ts'], 11, 5), $by];
                     if ($by === 'S' && (string)$m['mtype'] === 'image' && ctype_digit((string)$m['media_id'])) $pics[(int)$m['id']] = [(string)$m['media_id'], $mark];   // 📷 a photo a person sent: it may be the chain catalogue with no words (read by must3_photo_tick)
                     if ($ff['a'] === null && preg_match($rxA, $body)) $ff['a'] = $mark;
-                    if ($ff['k'] === null && must3_code_msg($body)) $ff['k'] = $mark;   // 🔑 the code message (the group / community join links)
+                    if ($ff['k'] === null && must3_code_msg($body)) $ff['k'] = $mark;   // 🔑 the code message (now: save our number 9909238261 + screenshot; the older group / community join links still count)
                     if ($ff['p'] === null && $body !== '' && $by === 'S') { if ($pc === null && (must3_cod_charge($body) || must3_extra100($body))) $pc = $mark; if ($pw === null && must3_prepaid_word($body)) $pw = $mark; if ($pc !== null && $pw !== null) $ff['p'] = $mark; }   // only what the SALESPERSON wrote counts (the bot does not send this message)   // 💳 new standard (25 Nov): "COD par Rs 100 extra — full prepaid kar do", in one message or in two
                     if ($ff['c'] === null) {
                         if (preg_match($rxC, $body) || preg_match($rxChainWord, $body)) $ff['c'] = $mark;
@@ -11954,7 +12008,7 @@ function must3_compute(PDO $pdo, string $day, int $onlyEmp = 0, array $win = [])
                 if ($ff['c'] === null && $pics) { $hit = must3_photo_seen($pdo, array_slice($pics, -8, null, true)); if ($hit) $ff['c'] = $hit; }   // owner (23 Nov, #73499): a chain PHOTO sent without any words counts too — the last 8 photos of the salesperson are looked at once by Claude (in the background), the answer is kept
                 // 🔑 owner (25 Nov 2026, WM-00271): the code message is sent to a customer ONCE (one-time verification) — he got it on 22 Nov, ordered again on 25 Nov and the check said "not sent" because it only read the last 3 days.
                 //    So when the 3-day window has no code message, the 60 days before it are looked at too (only messages that can be one: a join link / verification / confirmation code / broadcast). It shows with its date.
-                if ($ff['k'] === null) { try { $kq = $pdo->prepare("SELECT body, ts, who, emp_id FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts >= ? AND ts < ? AND (body LIKE '%chat.whatsapp.com/%' OR body LIKE '%erification%' OR body LIKE '%code%' OR body LIKE '%roadcast%') ORDER BY id DESC LIMIT 40"); $kq->execute([$kk, date('Y-m-d H:i:s', $t - 63 * 86400), date('Y-m-d H:i:s', $t - 3 * 86400)]);
+                if ($ff['k'] === null) { try { $kq = $pdo->prepare("SELECT body, ts, who, emp_id FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts >= ? AND ts < ? AND (body LIKE '%chat.whatsapp.com/%' OR body LIKE '%erification%' OR body LIKE '%code%' OR body LIKE '%roadcast%' OR body LIKE '%9909238261%' OR body LIKE '%number save%' OR body LIKE '%ave our%' OR body LIKE '%ave this number%' OR (body LIKE '%sav%' AND body LIKE '%screen%') OR (body LIKE '%sav%' AND body LIKE '%ss%')) ORDER BY id DESC LIMIT 40");   // + the save-our-number message (owner, 2 Dec 2026: the code message is now only that) $kq->execute([$kk, date('Y-m-d H:i:s', $t - 63 * 86400), date('Y-m-d H:i:s', $t - 3 * 86400)]);
                     foreach ($kq->fetchAll(PDO::FETCH_ASSOC) as $km) { if (must3_code_msg((string)$km['body'])) { $ff['k'] = [date('j M', strtotime((string)$km['ts'])), (in_array((string)$km['who'], ['emp', 'phone'], true) || (int)$km['emp_id'] > 0) ? 'S' : 'A', 1]; break; } } } catch (Throwable $e) { } }   // [date, by, 1 = from before the 3 days]
                 return [$ff, $person];
             };
@@ -11999,7 +12053,7 @@ function must3_push_tick(PDO $pdo): int
         $seen = $pdo->prepare("SELECT 1 FROM must3_push WHERE order_name = ?"); $ins = $pdo->prepare("INSERT IGNORE INTO must3_push (order_name, employee_id, missing, at) VALUES (?, ?, ?, ?)");
         foreach ((array)($r['people'] ?? []) as $p) foreach ((array)($p['orders'] ?? []) as $o) {
             if (!empty($o['nochat'])) continue; $miss = [];
-            if (empty($o['a'])) $miss[] = 'Address re-check'; if (empty($o['c'])) $miss[] = 'Chain'; if (empty($o['p'])) $miss[] = 'Prepaid (tell: COD par Rs 100 extra, full prepaid kar do)'; if (empty($o['k'])) $miss[] = 'Code message (the group join links)'; if (($o['d'] ?? null) === null) $miss[] = 'Add-on offer';
+            if (empty($o['a'])) $miss[] = 'Address re-check'; if (empty($o['c'])) $miss[] = 'Chain'; if (empty($o['p'])) $miss[] = 'Prepaid (tell: COD par Rs 100 extra, full prepaid kar do)'; if (empty($o['k'])) $miss[] = 'Code message (save our number 9909238261 + screenshot)'; if (($o['d'] ?? null) === null) $miss[] = 'Add-on offer';
             if (!$miss) continue; $seen->execute([(string)$o['order']]); if ($seen->fetchColumn()) continue;
             $ins->execute([(string)$o['order'], (int)$p['id'], mb_substr(implode(', ', array_map(function ($x) { return preg_replace('/ \(.*$/', '', $x); }, $miss)), 0, 80), date('Y-m-d H:i:s')]); if ($ins->rowCount() < 1) continue;
             ct_push($pdo, [(int)$p['id']], '⚠ ' . (string)$o['order'] . ': ' . count($miss) . ' thing' . (count($miss) === 1 ? '' : 's') . ' not done', trim((string)$o['customer']) . ' — ' . implode(', ', $miss) . '. Open the chat and send now.', '/my_app.html', 'must3-' . preg_replace('/\D+/', '', (string)$o['order'])); $n++;
@@ -12042,6 +12096,8 @@ function ct_snapshot(PDO $pdo, string $day): array
     $mv = $qaOld ? qm_range($pdo, $day, $day) : []; $mvOrd = $qaOld ? qm_orders_set($pdo) : [];      // ⇄ moved queries: who gave / received, and the orders tagged ↪
     $tgMap = ct_day_targets($pdo, $day);      // the SAME target as the Orders / Targets page (manual, automatic, absent, leave)
     $slabChart0 = ml_slab_get($pdo); $slabFlash = flash_offer_list_get($pdo);      // commission bands + prepaid per order (Live: 7% · 6% · 2.8% and Prepaid)
+    $slabEng = null; $ofQ = 0; $ofC = 0; $ofAmt = 0.0; $ofList = [];      // 🏷 the Live page asks for the bands the commission engine pays (an offer-price order = the offer's %); every other caller keeps the quick chart reading
+    if (!empty($GLOBALS['ct_slab_engine'])) { try { if (cm_engine_load($pdo)) { $__pd = cm_paid_day($pdo, $day); if (is_array($__pd) && empty($__pd['error']) && !empty($__pd['ord'])) $slabEng = (array)$__pd['ord']; } } catch (Throwable $e) { $slabEng = null; error_log('ct_snapshot slab engine: ' . $e->getMessage()); } }
     $eArrMemo = [];
     $PT = ['n' => 0, 'amt' => 0.0, 'paid' => 0.0, 'all' => 0.0, 'full' => 0, 'part' => 0, 'q' => 0, 'c' => 0, 'sq' => [0, 0, 0, 0], 'sc' => [0, 0, 0, 0]];
     foreach ($c['emps'] as $id => $m) {
@@ -12055,7 +12111,8 @@ function ct_snapshot(PDO $pdo, string $day): array
             if (!empty($x['pre'])) { $preN++; $preAmt += (float)$x['amt']; if ($isComm) $preC++; elseif ($t === 'query') $preQ++; }
             $pdAmt = (float)($x['paid'] ?? (!empty($x['pre']) ? $x['amt'] : 0)); $payPaid += $pdAmt; $payAll += (float)$x['amt'];     // money view: how much of the order value is already paid
             if ((float)$x['amt'] > 0) { if ($pdAmt >= (float)$x['amt'] - 0.5) $payFull++; elseif ($pdAmt > 0.5) $payPart++; }
-            if ($isComm || $t === 'query') { $bk = ct_slab_bucket($slabFlash, $chartE, $x); if ($isComm) $slC[$bk]++; else $slQ[$bk]++; }
+            if ($isComm || $t === 'query') { $__se = $slabEng !== null ? ct_slab_engine($slabEng, $x) : null; $bk = $__se !== null ? $__se[0] : ct_slab_bucket($slabFlash, $chartE, $x); if ($isComm) $slC[$bk]++; else $slQ[$bk]++;
+                if ($__se !== null && $__se[1]) { if ($isComm) $ofC++; else $ofQ++; $ofAmt += (float)$x['amt']; if (count($ofList) < 400) $ofList[] = ['o' => (string)($x['name'] ?? ''), 'e' => (int)$id, 'ml' => (int)($x['ml'] ?? 0), 'amt' => (int)round((float)$x['amt']), 'pct' => $__se[2], 'k' => $isComm ? 'c' : 'q']; } }
             if ($isComm) { $o['co']++; $cSales += (float)$x['amt']; $T['comm_ts'][] = (int)$x['ts']; $ks = (string)($qsMap[$x['key']] ?? ''); $o[$ks === 'in' ? 'kin' : ($ks === 'new' ? 'knew' : ($ks === 'comm' ? 'kcomm' : 'kun'))]++; }
             elseif ($t === 'query') { $o['qo']++; $qSales += (float)$x['amt']; }
             else $o['un']++;
@@ -12122,6 +12179,7 @@ function ct_snapshot(PDO $pdo, string $day): array
     $team = ['orders' => $T['orders'], 'query_orders' => $T['qo'], 'community_orders' => $T['co'], 'campaign_orders' => $T['co'], 'sales' => round($T['sales']),
         'ticket' => $T['orders'] ? round($T['sales'] / $T['orders']) : 0, 'queries' => $T['queries'], 'exp' => round($exp, 3),
         'qsales' => round($T['qs']), 'csales' => round($T['cs']), 'sales_prev' => ct_prev_sales($pdo, $day),
+        'ungiven' => (function () use ($pdo, $day) { try { $q = $pdo->prepare("SELECT manual_order_id, total FROM manual_orders WHERE order_date >= ? AND order_date <= ? AND employee_id = 0 AND COALESCE(fulfillment_status, '') NOT LIKE '%cancel%'"); $q->execute(biz_window($pdo, $day, $day)); $cm = order_cancels_map($pdo); $n = 0; $a = 0.0; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cm['manual|' . (string)$r['manual_order_id']])) continue; $n++; $a += (float)$r['total']; } return ['n' => $n, 'amt' => (int)round($a)]; } catch (Throwable $e) { return ['n' => 0, 'amt' => 0]; } })(),   // 🛍 orders of the day nobody has yet (cancelled ones left out): the Orders page counts them, these tiles do not (owner 2 Dec: the two screens must tie)
         'q_goal_pct' => $qGoal, 'q_expected_now' => (int)$qNow, 'q_conv' => $T['queries'] > 0 ? round($T['qo'] / $T['queries'] * 100, 1) : null,
         'q_state' => $T['queries'] < 20 ? 'early' : ($T['qo'] >= $qNow * $cfg['q_warn_pct'] / 100 ? 'ok' : ($T['qo'] >= $qNow * $cfg['q_red_pct'] / 100 ? 'warn' : 'red')),
         'mix_pct' => $pieces ? round(($T['dg'] + $T['lg'] + $T['wh']) / $pieces * 100, 1) : null, 'pieces' => $pieces, 'dg' => $T['dg'], 'lg' => $T['lg'], 'wh' => $T['wh'], 'oth' => $T['oth'],
@@ -12137,6 +12195,7 @@ function ct_snapshot(PDO $pdo, string $day): array
     $team['cq_in'] = $cqIn; $team['cq_new'] = $cqNew; $team['cq_comm'] = $cqComm; $team['cq'] = $cqIn + $cqNew + $cqComm; $team['cq_conv'] = $cqTeam; $team['cq_kind'] = $cqKind;
     $team['comm_target'] = (int)$cfg['comm_target']; $team['comm_checks'] = $checks;
     $team['pre_n'] = $PT['n']; $team['pre_amt'] = round($PT['amt']); $team['pre_paid'] = round($PT['paid']); $team['pre_all'] = round($PT['all']); $team['pre_cod'] = round(max(0, $PT['all'] - $PT['paid'])); $team['pre_full'] = $PT['full']; $team['pre_part'] = $PT['part']; $team['pre_q'] = $PT['q']; $team['pre_c'] = $PT['c']; $team['slab_q'] = $PT['sq']; $team['slab_c'] = $PT['sc'];
+    if ($slabEng !== null) $team['offer'] = ['q' => $ofQ, 'c' => $ofC, 'amt' => (int)round($ofAmt), 'list' => $ofList];      // 🏷 orders sold at an offer price (paid at the offer's %), for the Live tiles
     $team['prepaid_goal'] = (float)setting_get($pdo, 'ct_prepaid_goal', '0');
     $team['is_today'] = $isToday;
     return $memo[$day] = ['day' => $day, 'now' => date('Y-m-d H:i:s', $now), 'exp' => $exp, 'team' => $team, 'emps' => $emps, 'cfg' => $cfg];
@@ -13502,8 +13561,15 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
     $offItems = []; $offTotal = 0.0;
     try { require_once __DIR__ . '/salary_extra.php'; $offItems = sx_items($pdo, (int)$empId, (string)$month); $offTotal = round(array_sum(array_column($offItems, 'amount')), 2); } catch (Throwable $e) { $offItems = []; $offTotal = 0.0; }
     $netPay = round($netPay + $offTotal, 2);
+    // ➖ deductions (owner 2 Dec): PT for everybody, PF for those who have it, advances typed by hand. Cut last; the pay never goes below ₹0.
+    $dedItems = []; $dedTotal = 0.0;
+    try { require_once __DIR__ . '/salary_deduct.php'; $dedItems = sd_items($pdo, (int)$empId, (string)$month, (float)$earned); $dedTotal = round(array_sum(array_column($dedItems, 'amount')), 2); } catch (Throwable $e) { $dedItems = []; $dedTotal = 0.0; }
+    $beforeDed = $netPay; $netPay = max(0, round($netPay - $dedTotal, 2));
 
     return [
+        'deductions' => $dedItems,
+        'deduct_total' => $dedTotal,
+        'before_deductions' => $beforeDed,
         'extras' => $offItems,
         'extra_total' => $offTotal,
         'employee_id' => $empId,
@@ -19778,6 +19844,7 @@ if (is_file(__DIR__ . '/play.php')) { require_once __DIR__ . '/play.php'; }   //
 if (strpos((string)$action, 'leader.') === 0) { require __DIR__ . '/leader_pay.php'; }
 if (strpos((string)$action, 'lh.') === 0) { require __DIR__ . '/leader_helper.php'; }   // 👥 Leaders Helper: fixed salary, daily checklist, daily payout
 if (strpos((string)$action, 'retail.bc_') === 0 && is_file(__DIR__ . '/retail_barcode.php')) { $bcAuth = require_auth(); require_role(['Admin', 'HR'], $bcAuth); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_barcode.php'; bc_dispatch($pdo, (string)$action, $bcAuth); exit; }   // 🏷 Shop wholesale → Barcodes: one 6-digit number per bottle
+if (strpos((string)$action, 'retail.salary_') === 0 && is_file(__DIR__ . '/retail_salary.php')) { $rsAuth = require_auth(); if (!in_array((string)($rsAuth['role'] ?? ''), ['Admin', 'HR'], true)) json_response(['error' => 'Only Admin / HR can see the salary.'], 403); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_salary.php'; rsal_dispatch($pdo, (string)$action, $rsAuth); exit; }   // 🧾 Shop wholesale → Salary: fixed + % of the city's collection (Admin / HR only)
 if (strpos((string)$action, 'retail.route_') === 0 && is_file(__DIR__ . '/retail_route.php')) { $rrAuth = require_auth(); require_role(['Admin', 'HR'], $rrAuth); ensure_retail_tables($pdo); require_once __DIR__ . '/retail_route.php'; rr_dispatch($pdo, (string)$action, $rrAuth); exit; }   // 🛣 Shop wholesale → Routes: every shop on a 10-day route, area by area
 if (strpos((string)$action, 'fup.') === 0 && is_file(__DIR__ . '/followup.php')) { require __DIR__ . '/followup.php'; }   // 📌 Follow-up: sections → topics → one update a day, checked by Claude
        if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso)\.|^team\.(board|person)$/', (string)$action)) { require __DIR__ . '/wa.php'; }   // team.board / team.person live in team_board.php (loaded by wa.php); the other team.* actions (team.sheet = Orders → Employee sheet, team.check, team.me …) belong to api.php itself and must NOT go to wa.php (it answered them 'Unknown WhatsApp action')          // wq. = WhatsApp Sales (wq.php, loaded by wa.php → wa_more.php)
@@ -19842,6 +19909,7 @@ if (strpos((string)$action, 'fi.') === 0) { require_once __DIR__ . '/finance_in.
 if (strpos((string)$action, 'fn.') === 0) { require_once __DIR__ . '/finance_new.php'; }       // Finance New: a separate, from-scratch Finance (actions "fn.*")
 if (strpos((string)$action, 'st_') === 0) { require __DIR__ . '/store_pos.php'; }      // Store inventory + billing (short per-bottle barcodes, total-ml price, commission like online)
 if (strpos((string)$action, 'cp.') === 0) { require __DIR__ . '/ct_people.php'; }
+if ((string)$action === 'sp.ratio' && is_file(__DIR__ . '/sp_ratio.php')) { require __DIR__ . '/sp_ratio.php'; }   // 🎯 My chats: my ratio today against the team (own numbers only)
 if (strpos((string)$action, 'dw.') === 0 && is_file(__DIR__ . '/down_watch.php')) { require __DIR__ . '/down_watch.php'; }   // 🚦 Down watch: today against each person's own average (Sales → Live → Queries)
 if (strpos((string)$action, 'lr.') === 0) { require __DIR__ . '/leader_roas.php'; }
 if (strpos((string)$action, 'budget.cm_') === 0 && is_file(__DIR__ . '/budget_cm.php')) { require __DIR__ . '/budget_cm.php'; }   // 💰 the commission engine and its screens: Total Budgeting's own (was inside the Boss Engine)
@@ -23438,6 +23506,7 @@ switch ($action) {
         if (!ensure_ct_tables($pdo)) json_response(['error' => 'Could not prepare the Control Tower tables.'], 500);
         @set_time_limit(120);
         $today = biz_today($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['date'] ?? '')) ? (string)$_GET['date'] : $today;
+        $GLOBALS['ct_slab_engine'] = true;      // 🏷 Live: each order in the band the commission engine pays it in (see ct_snapshot)
         if ($day === $today) ct_run($pdo, isset($_GET['refresh']));
         $S = ct_snapshot($pdo, $day);
         $q = $pdo->prepare("SELECT * FROM ct_alerts WHERE (day = ? OR status = 'open') AND status IN ('open', 'resolved') ORDER BY (status = 'open') DESC, meet_admin DESC, FIELD(severity, 'red', 'warn', 'info'), id DESC LIMIT 120"); $q->execute([$day]);
@@ -23451,6 +23520,12 @@ switch ($action) {
         $emps = array_values($S['emps']);
         usort($emps, fn($a, $b) => ($b['orders'] <=> $a['orders']) ?: strcmp((string)$a['name'], (string)$b['name']));
         $S['team'] = array_merge($S['team'], ct_roas_block($pdo, $day, $day === $today, get_bearer_token(), (float)$S['team']['sales'], (float)($S['cfg']['roas_goal'] ?? 3)));
+        // 📥 owner (1 Dec): on the Query / Campaign tiles — how many NEW queries came, how many customers REPLIED to a campaign, how many of those count and how many are left out (feedback …)
+        try { $__cut = function_exists('qa_cut') ? (string)qa_cut($pdo) : ''; if ($__cut !== '' && $day >= $__cut) {
+            if (!function_exists('dw_day_flow') && is_file(__DIR__ . '/down_watch.php')) { $GLOBALS['dw_funcs_only'] = true; require_once __DIR__ . '/down_watch.php'; unset($GLOBALS['dw_funcs_only']); }
+            if (function_exists('dw_day_flow')) { [$__fa, $__fb] = dw_day_window($pdo, $day); $S['team']['flow'] = hrms_memo('dw_flow1_' . $day, 60, function () use ($pdo, $__fa, $__fb) { return dw_day_flow($pdo, $__fa, $__fb); }); } } }
+        catch (Throwable $e) { error_log('ct.tower flow: ' . $e->getMessage()); }
+        // (💸 the WhatsApp spend of the day is NOT counted here: the Live page asks wa.live_spend on its own — it takes up to half a minute)
         json_response(['day' => $day, 'today' => $today, 'now' => $S['now'], 'team' => $S['team'], 'emps' => $emps, 'alerts' => $alerts, 'cfg' => $S['cfg'], 'theme' => ct_theme($pdo),
             'leaders' => ct_leaders($pdo, $S, $day), 'can_settings' => convo_is_admin($auth), 'names' => array_map(fn($e) => ['id' => $e['id'], 'name' => $e['name']], $emps)]);
         break;
@@ -25872,7 +25947,7 @@ switch ($action) {
         require_auth();
         $__co = []; try { if (!function_exists('cm_offers') && function_exists('cm_engine_load')) cm_engine_load($pdo); if (function_exists('cm_offers')) foreach (cm_offers($pdo) as $__o) $__co[] = ['ml' => (int)$__o['ml'], 'price' => (float)$__o['price'], 'pct' => (float)$__o['pct'], 'from' => (string)$__o['from_date'], 'to' => (string)($__o['to_date'] ?? ''), 'active' => !empty($__o['active']) ? 1 : 0, 'stopped' => substr((string)($__o['stopped_at'] ?? ''), 0, 10), 'addons' => (array)($__o['addons'] ?? [])]; } catch (Throwable $__e) { }
         $__ch = ml_slab_get($pdo); try { if (function_exists('cm_global_addons')) $__ch['addons'] = cm_global_addons($pdo, true); } catch (Throwable $__e) { }
-        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
+        json_response(['chart' => $__ch, 'tb_off_from' => trim((string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01')), 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
         break;
     }
     case 'ml_slab.save': {
@@ -26586,6 +26661,10 @@ switch ($action) {
         }
         json_response(['month' => $month, 'rows' => $rows, 'rules' => $rules]);
         break;
+    }
+
+    case 'salary_deduct.list': case 'salary_deduct.add': case 'salary_deduct.delete': case 'salary_deduct.pt_save': case 'salary_deduct.rule_save': {      // ➖ Salary → deductions: PT, PF, advance (Admin / HR)
+        require_once __DIR__ . '/salary_deduct.php'; sd_handle($pdo, $action); break;
     }
 
     case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': case 'salary_extra.punched': {      // ➕ Salary → extra pay by hand (Admin / HR)
@@ -31733,8 +31812,11 @@ switch ($action) {
         // Cancelled on the Orders page (the page lists them under "Cancelled orders" and leaves them out of every total).
         $cancelMap = order_cancels_map($pdo);
         foreach ($allOrders as &$ao) {
-            $ck = (string)($ao['store_key'] ?? '') . '|' . (string)($ao['id'] ?? '');
-            $ao['cancelled'] = isset($ao['id']) && isset($cancelMap[$ck]) ? $cancelMap[$ck] : null;
+            // 🛍 owner (2 Dec 2026: "Orders says 171 given, Live says 167"): a website / HRMS order has no 'id', only 'manual_order_id' — so one cancelled on the Allocation page (order_cancels 'manual|<id>') was never marked
+            //    cancelled here and stayed in the Orders page boxes, while Sales › Live left it out. It is marked like a Shopify order now.
+            $__oid = isset($ao['id']) ? (string)$ao['id'] : ((string)($ao['store_key'] ?? '') === 'manual' && !empty($ao['manual_order_id']) ? (string)$ao['manual_order_id'] : '');
+            $ck = (string)($ao['store_key'] ?? '') . '|' . $__oid;
+            $ao['cancelled'] = $__oid !== '' && isset($cancelMap[$ck]) ? $cancelMap[$ck] : null;
         }
         unset($ao);
         // Community = Yes (Order Allocation page), for the Orders page's Employee sheet.
@@ -33724,6 +33806,8 @@ switch ($action) {
         $st = $pdo->prepare("SELECT plan_id, plan_date, shop_id, status FROM retail_visit_plan WHERE plan_id = ?"); $st->execute([$pid]); $plan = $st->fetch();
         if (!$plan) json_response(['error' => 'That visit is no longer in the plan.'], 404);
         if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0 || (int)($_FILES['photo']['size'] ?? 0) <= 0) json_response(['error' => 'Take a photo at the shop to complete the visit.'], 422);
+        if (substr((string)$plan['plan_date'], 0, 10) === date('Y-m-d') && is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, (int)$plan['shop_id']); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_gps_check($pdo, (int)$plan['shop_id'], $_POST['lat'] ?? null, $_POST['lng'] ?? null, $_POST['accuracy_m'] ?? null); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'gps' => true], 422); }   // 🛡 a visit is saved only AT the shop
         $shopId = (int)$plan['shop_id'];
         $sq = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $sq->execute([$shopId]); $shop = $sq->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
@@ -35019,6 +35103,7 @@ switch ($action) {
         $st = $pdo->prepare("SELECT shop_id, lat, lng FROM retail_shops WHERE shop_id = ?"); $st->execute([$shopId]); $shop = $st->fetch();
         if (!$shop) json_response(['error' => 'Shop not found.'], 404);
         if (!isset($_FILES['photo'])) json_response(['error' => 'Take or choose a photo first.'], 422);
+        if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrMsg = rr_order_check($pdo, $shopId); if ($rrMsg !== null) json_response(['error' => $rrMsg, 'route_order' => true], 409); }   // 🚶 today's route is walked in order
         [$path, $err] = retail_save_photo($_FILES['photo'], $shopId);
         if ($path === null) json_response(['error' => $err], 422);
         $lat = isset($_POST['lat']) && $_POST['lat'] !== '' ? (float)$_POST['lat'] : null; $lng = isset($_POST['lng']) && $_POST['lng'] !== '' ? (float)$_POST['lng'] : null;
@@ -35031,7 +35116,8 @@ switch ($action) {
             $pdo->prepare("UPDATE retail_shops SET lat = ?, lng = ?, accuracy_m = ?, pinned_by = ?, pinned_at = ?, updated_at = ? WHERE shop_id = ?")
                 ->execute([$lat, $lng, isset($_POST['accuracy_m']) ? (int)$_POST['accuracy_m'] : null, $auth['employee_id'] ?? null, $now, $now, $shopId]);
         }
-        json_response(['message' => 'Display photo saved.', 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist]);
+        $rrFar = null; if (is_file(__DIR__ . '/retail_route.php')) { require_once __DIR__ . '/retail_route.php'; $rrFar = rr_gps_check($pdo, $shopId, $lat, $lng, $_POST['accuracy_m'] ?? null); }   // 🛡 saved, but counted as a visit only when taken at the shop
+        json_response(['message' => 'Display photo saved.' . ($rrFar !== null ? ' It does NOT count as a visit: ' . $rrFar : ''), 'visit_id' => (int)$pdo->lastInsertId(), 'photo' => $path, 'distance_m' => $dist, 'not_a_visit' => $rrFar !== null]);
         break;
     }
 

@@ -1,0 +1,122 @@
+# READ-ONLY: what the paid WhatsApp messages (templates) cost in THIS sales day (day start → now), per module (A, B, C, Cold, Lineup, After-Order, other senders),
+# marketing and utility apart, + 18% GST; and Meta's own cost for the same time (pricing analytics, half-hour steps). Changes nothing; prints no phone number.
+# Run it by hand: Actions → "Spend today per module (read-only)" → Run workflow.
+name: Spend today per module (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Spend today
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/spend_today.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          date_default_timezone_set('Asia/Kolkata');      // the HRMS saves every time in India time (api.php does the same); the server clock is Berlin
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 60000"); } catch (Throwable $e) { }
+          try { $d->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $set = function ($k, $def = '') use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } };
+          // the sales day: starts at the day-start time (10:00, or the date-specific / weekday time of Day timing)
+          $now = time(); $day = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $st = '10:00';
+          $ov = json_decode($set('day_timing_overrides'), true); $wk = []; try { foreach ($d->query("SELECT weekday, start_time FROM day_timing") as $r) $wk[(int)$r['weekday']] = substr((string)$r['start_time'], 0, 5); } catch (Throwable $e) { }
+          if (is_array($ov) && isset($ov[$day]) && preg_match('/^\d{2}:\d{2}$/', (string)$ov[$day])) $st = (string)$ov[$day];
+          elseif (is_array($wk) && isset($wk[(int)date('w', strtotime($day))]) && preg_match('/^\d{2}:\d{2}$/', (string)$wk[(int)date('w', strtotime($day))])) $st = (string)$wk[(int)date('w', strtotime($day))];
+          $t0 = $day . ' ' . $st . ':00'; $t1 = date('Y-m-d H:i:s', $now);
+          echo "server time  " . $t1 . " (" . date_default_timezone_get() . ")\nsales day    " . $day . "  ·  counted from " . $t0 . " to now\n";
+          $tc = json_decode($set('wa_team'), true); $RM = (float)($tc['rate_marketing'] ?? 1.09); $RU = (float)($tc['rate_utility'] ?? 0.15);
+          echo "rates used   marketing ₹" . $RM . " · utility ₹" . $RU . " a delivered message (the HRMS setting)\n";
+          $cols = true; try { $d->query("SELECT bill_cat, billable FROM wa_messages LIMIT 0"); } catch (Throwable $e) { $cols = false; }
+          // every template that went out in the window
+          $q = $d->prepare("SELECT wamid, who, status, " . ($cols ? "bill_cat, billable" : "'' bill_cat, NULL billable") . " FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? AND ts <= ?"); $q->execute([$t0, $t1]);
+          $M = []; $nowid = 0; foreach ($q as $r) { $w = (string)$r['wamid']; if ($w === '') { $nowid++; $w = '#' . $nowid; } $M[$w] = $r; }
+          echo "templates    " . count($M) . " sent in the window\n";
+          // which module sent it (by the message id kept in each module's log)
+          $cat = []; foreach ($d->query("SELECT id, category FROM wa_templates") as $r) $cat[(int)$r['id']] = strtolower((string)$r['category']);
+          $mod = []; $tcat = [];
+          $logs = [
+            ['A (campaigns)', "SELECT wamid, tpl_used AS tpl, variant FROM wa_camp_items WHERE sent_at >= ? AND wamid <> ''"],
+            ['A (rescue utility)', "SELECT wamid, 0 AS tpl, 'U' AS variant FROM wa_arsc WHERE at >= ? AND wamid <> ''"],
+            ['B (re-send utility)', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_ru_log WHERE at >= ? AND kind <> 'cnev' AND wamid <> ''"],
+            ['C', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_ru_log WHERE at >= ? AND kind = 'cnev' AND wamid <> ''"],
+            ['Cold funnel', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_cold_log WHERE at >= ? AND wamid <> ''"],
+            ['30-Day Lineup', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_line_plan WHERE id > " . (int)$d->query("SELECT MAX(id) FROM wa_line_plan")->fetchColumn() . " - 800000 AND sent_at >= ? AND wamid <> ''"],
+            ['After-Order', "SELECT wamid, tpl_id AS tpl, '' AS variant FROM wa_aft_plan WHERE sent_at >= ? AND wamid <> ''"],
+          ];
+          $from = date('Y-m-d H:i:s', strtotime($t0) - 1800);
+          echo "module logs  (rows in the window · with a message id · found among today's templates)\n";
+          foreach ($logs as $L) { $lr = 0; $lf = 0; try { $q = $d->prepare($L[1]); $q->execute([$from]); foreach ($q as $r) { $lr++; $w = (string)$r['wamid']; if (!isset($M[$w])) continue; $lf++; if (isset($mod[$w])) continue; $mod[$w] = $L[0];
+                $c = (string)($r['variant'] ?? '') === 'U' ? 'utility' : ($cat[(int)($r['tpl'] ?? 0)] ?? ''); if ($c !== '') $tcat[$w] = $c; } printf("  %-22s %8d · %8d\n", $L[0], $lr, $lf); } catch (Throwable $e) { echo "  (" . $L[0] . " log not read: " . substr($e->getMessage(), 0, 90) . ")\n"; } }
+          foreach (['wa_cold_log' => 'at'] as $tb => $tcol) { try { $x = $d->query("SELECT COUNT(*) n, SUM(wamid <> '') w, MAX($tcol) last FROM $tb WHERE $tcol >= '" . $from . "'")->fetch(); echo "  $tb today: " . (int)$x['n'] . " rows, " . (int)$x['w'] . " with id, last " . ($x['last'] ?? '-') . "\n"; $x = $d->query("SELECT MAX($tcol) FROM $tb")->fetchColumn(); echo "  $tb last ever: " . ($x ?: '-') . "\n"; } catch (Throwable $e) { echo "  $tb: " . substr($e->getMessage(), 0, 90) . "\n"; } }
+          try { $x = $d->prepare("SELECT who, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND ts >= ? GROUP BY who"); $x->execute([$t0]); echo "  templates by sender: "; foreach ($x as $r) echo $r['who'] . "=" . $r['n'] . "  "; echo "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT COUNT(*) FROM wa_bulk_log WHERE at >= ?"); $x->execute([$t0]); echo "  bulk sends from Chats (wa_bulk_log) today: " . (int)$x->fetchColumn() . "\n"; } catch (Throwable $e) { echo "  wa_bulk_log: " . substr($e->getMessage(), 0, 80) . "\n"; }
+          try { $x = $d->prepare("SELECT emp_id, COUNT(*) n, SUM(status = 'failed') f FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY emp_id ORDER BY n DESC LIMIT 8"); $x->execute([$t0]); echo "  'emp' templates by employee id (top 8): "; foreach ($x as $r) echo "#" . $r['emp_id'] . "=" . $r['n'] . " (failed " . $r['f'] . ")  "; echo "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT LEFT(COALESCE(body, ''), 40) b, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY b ORDER BY n DESC LIMIT 6"); $x->execute([$t0]); echo "  'emp' templates, most used openings:\n"; foreach ($x as $r) echo "    " . $r['n'] . " × " . preg_replace('/\d{6,}/', '#', str_replace(["\n", "\r"], ' ', $r['b'])) . "\n"; } catch (Throwable $e) { }
+          try { $x = $d->prepare("SELECT HOUR(ts) h, COUNT(*) n FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'emp' AND ts >= ? GROUP BY h ORDER BY h"); $x->execute([$t0]); echo "  'emp' templates by hour: "; foreach ($x as $r) echo $r['h'] . "h=" . $r['n'] . " "; echo "\n"; } catch (Throwable $e) { }
+          $who = ['campaign' => 'A (campaigns)', 'followup' => 'Follow-ups', 'order' => 'Order updates', 'flow' => 'Flows', 'emp' => 'Sent by salespeople', 'bulk' => 'Bulk from Chats'];
+          // count: paid = delivered or read and not marked free by Meta; waiting = not delivered yet (Meta bills it only when it is delivered); failed = not paid
+          $T = []; $exact = 0; $blank = ['m' => 0, 'u' => 0, 'mw' => 0, 'uw' => 0, 'free' => 0, 'fail' => 0];
+          foreach ($M as $w => $r) {
+            $m = $mod[$w] ?? ($who[(string)$r['who']] ?? 'Other (' . ((string)$r['who'] ?: '?') . ')'); if (!isset($T[$m])) $T[$m] = $blank;
+            $c = strtolower(trim((string)$r['bill_cat'])); if ($c !== '') $exact++; else $c = $tcat[$w] ?? ((string)$r['who'] === 'order' ? 'utility' : 'marketing');
+            $u = in_array($c, ['utility', 'authentication'], true); $s = (string)$r['status'];
+            if ($s === 'failed') { $T[$m]['fail']++; continue; }
+            if ($r['billable'] !== null && (int)$r['billable'] === 0) { $T[$m]['free']++; continue; }
+            if (in_array($s, ['delivered', 'read'], true)) $T[$m][$u ? 'u' : 'm']++; else $T[$m][$u ? 'uw' : 'mw']++;
+          }
+          $rs = function ($v) { return '₹' . number_format($v, 2); }; $n = function ($v) { return number_format($v); };
+          echo "category     Meta's own category on " . ($M ? round(100 * $exact / count($M)) : 0) . "% of them (the rest: the template's category)\n\n";
+          printf("%-22s %9s %11s %9s %11s %11s %9s %7s\n", 'MODULE', 'MKT paid', 'MKT ₹', 'UTIL paid', 'UTIL ₹', 'TOTAL ₹', 'waiting', 'failed');
+          $G = $blank; uksort($T, function ($a, $b) use ($T, $RM, $RU) { return ($T[$b]['m'] * $RM + $T[$b]['u'] * $RU) <=> ($T[$a]['m'] * $RM + $T[$a]['u'] * $RU); });
+          foreach ($T as $k => $x) { foreach ($x as $kk => $v) $G[$kk] += $v; printf("%-22s %9s %11s %9s %11s %11s %9s %7s\n", $k, $n($x['m']), $rs($x['m'] * $RM), $n($x['u']), $rs($x['u'] * $RU), $rs($x['m'] * $RM + $x['u'] * $RU), $n($x['mw'] + $x['uw']), $n($x['fail'])); }
+          $sub = $G['m'] * $RM + $G['u'] * $RU;
+          printf("%-22s %9s %11s %9s %11s %11s %9s %7s\n", 'ALL', $n($G['m']), $rs($G['m'] * $RM), $n($G['u']), $rs($G['u'] * $RU), $rs($sub), $n($G['mw'] + $G['uw']), $n($G['fail']));
+          echo "\nTOTAL (HRMS count)   " . $rs($sub) . "  + GST 18% " . $rs($sub * 0.18) . "  = " . $rs($sub * 1.18) . "\n";
+          echo "free (Meta marked free) " . $n($G['free']) . " · waiting for delivery " . $n($G['mw']) . " marketing + " . $n($G['uw']) . " utility (≈ " . $rs($G['mw'] * $RM + $G['uw'] * $RU) . " more if all are delivered)\n";
+          // Meta's own figure for the same time
+          $tok = defined('WA_TOKEN') ? trim((string)WA_TOKEN) : ''; $gv = defined('WA_GRAPH') && trim((string)WA_GRAPH) !== '' ? trim((string)WA_GRAPH) : 'v21.0';
+          $wabas = []; if (defined('WA_WABA_ID') && trim((string)WA_WABA_ID) !== '') $wabas[trim((string)WA_WABA_ID)] = 1; try { foreach ($d->query("SELECT DISTINCT waba_id FROM wa_numbers WHERE waba_id <> ''") as $r) $wabas[trim((string)$r['waba_id'])] = 1; } catch (Throwable $e) { }
+          echo "\nMETA'S OWN COST (pricing analytics, " . count($wabas) . " WhatsApp account" . (count($wabas) === 1 ? '' : 's') . ")\n";
+          if ($tok === '' || !$wabas) echo "  no token / account found\n";
+          $s0 = strtotime($t0); $s0 -= $s0 % 1800; $mc = []; $cur = '';
+          foreach (array_keys($wabas) as $i => $w) {
+            $f = 'pricing_analytics.start(' . $s0 . ').end(' . ($now + 1800) . ').granularity(HALF_HOUR).dimensions(["PRICING_CATEGORY","PRICING_TYPE"])';
+            $ctx = stream_context_create(['http' => ['method' => 'GET', 'header' => 'Authorization: Bearer ' . $tok, 'timeout' => 40, 'ignore_errors' => true]]);
+            $raw = @file_get_contents('https://graph.facebook.com/' . $gv . '/' . rawurlencode($w) . '?fields=' . rawurlencode($f), false, $ctx); $j = json_decode((string)$raw, true);
+            if (!is_array($j) || isset($j['error'])) { echo "  account " . ($i + 1) . ": " . substr((string)($j['error']['message'] ?? 'no answer'), 0, 160) . "\n"; continue; }
+            foreach ((array)($j['pricing_analytics']['data'] ?? []) as $b) foreach ((array)($b['data_points'] ?? []) as $p) {
+              if ((int)($p['start'] ?? 0) < $s0) continue; $k = strtolower((string)($p['pricing_category'] ?? '?')) . ' / ' . strtolower((string)($p['pricing_type'] ?? '?'));
+              if (!isset($mc[$k])) $mc[$k] = ['v' => 0, 'c' => 0.0]; $mc[$k]['v'] += (int)($p['volume'] ?? 0); $mc[$k]['c'] += (float)($p['cost'] ?? 0); }
+          }
+          $mt = 0.0; ksort($mc); foreach ($mc as $k => $x) { $mt += $x['c']; printf("  %-34s %9s msgs  %12s\n", $k, $n($x['v']), $rs($x['c'])); }
+          if ($mc) echo "  META TOTAL  " . $rs($mt) . "  + GST 18% " . $rs($mt * 0.18) . "  = " . $rs($mt * 1.18) . "   (from " . date('Y-m-d H:i', $s0) . ", Meta's half-hour steps; Meta's figures can lag 15–60 minutes)\n";
+          // the Live page's own counter (wab_live_spend), timed, for the same window: it must give the same module figures
+          if (!function_exists('json_response')) { function json_response($x, $c = 200) { } }
+          $pdo = $d; $action = ''; require $argv[1] . 'empmanagment/wa_bill.php';
+          if (function_exists('wab_live_spend')) { $tt = microtime(true); $mem0 = memory_get_peak_usage(true); $L = wab_live_spend($d, $t0, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400));
+            echo "\nLIVE PAGE COUNTER  " . round(microtime(true) - $tt, 1) . " s · peak memory " . round(memory_get_peak_usage(true) / 1048576) . " MB · price marketing ₹" . $L['rate']['m'] . " utility ₹" . $L['rate']['u'] . ($L['rate']['meta'] ? " (Meta's own)" : " (HRMS)") . "\n";
+            foreach ($L['mods'] as $x) printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s  waiting %6s  failed %6s\n", $x['name'], $n($x['m']), $n($x['u']), number_format($x['rs'], 0), number_format($x['rs'] * 1.18, 0), $n($x['wait']), $n($x['fail']));
+            printf("  %-26s mkt %7s  util %7s  ₹%10s  +GST ₹%10s\n", 'ALL', $n($L['all']['m']), $n($L['all']['u']), number_format($L['all']['rs'], 0), number_format($L['all']['rs'] * 1.18, 0)); }
+          if (isset($L) && function_exists('wab_live_extra')) { try { $__te = microtime(true); $__x = wab_live_extra($d, $day, $day, date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00')), date('Y-m-d H:i:s', strtotime($day . ' ' . $st . ':00') + 86400), (array)$L); echo "\nLIVE EXTRA (offers + estimate) " . json_encode($__x, JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo "\nLIVE EXTRA ERR " . $e->getMessage() . "\n"; } }
+          PHP
+          php /tmp/spend_today.php "$P"; rm -f /tmp/spend_today.php
+          REMOTE
