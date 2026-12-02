@@ -43,7 +43,7 @@ jobs:
           cat > /tmp/hrms_dbswitch.php <<'PHP'
           <?php
           $root = rtrim($argv[1], "/") . "/"; $what = in_array($argv[2], ["to_new", "back_old"], true) ? $argv[2] : "check"; $NEW = "189.31.42.95"; $LOCAL = ["127.0.0.1", "localhost"];
-          $files = ["empmanagment/config.php", "analytics/config.php", "reward/api.php", "reward/app/config.php"];
+          $files = ["empmanagment/config.php", "analytics/config.php"];   // reward/api.php and reward/app/config.php are left alone: their logins do not work on the old server either (their databases are not on it)
           $res = ["/(define\\(\\s*['\"]DB_HOST['\"]\\s*,\\s*['\"])([^'\"]*)()/", "/(mysql:host=)([A-Za-z0-9_.\\-]+)()/"];
           $bak = dirname(rtrim($root, "/"), 2) . "/hrms_move_bak"; $fpm = trim((string)@shell_exec("pgrep -c -f 'php-fpm: pool' 2>/dev/null"));
           echo "running as: " . trim((string)@shell_exec("id -un 2>/dev/null")) . " · who else includes reward/app/config.php: " . (int)trim((string)@shell_exec("grep -rlE \"app/config\\.php|/config\\.php\" --include=*.php " . escapeshellarg($root . "reward") . " 2>/dev/null | wc -l")) . " file(s) in reward/\n";
@@ -70,8 +70,8 @@ jobs:
             $f = $root . $rel; if (!is_file($f)) continue; $s = (string)file_get_contents($f);
             $def = function (array $names) use ($s) { foreach ($names as $n) if (preg_match("/define\\(\\s*['\"]" . $n . "['\"]\\s*,\\s*(['\"])(.*?)\\1\\s*\\)/i", $s, $m)) return $m[2]; return null; };
             $u = $def(["DB_USER", "DB_USERNAME"]); $pw = $def(["DB_PASS", "DB_PASSWORD", "DB_PWD"]); $nm = $def(["DB_NAME", "DB_DATABASE"]);
-            if ($u === null && preg_match("/(?:\\$\\w*user\\w*|['\"]user(?:name)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $u = $m[2];
-            if ($pw === null && preg_match("/(?:\\$\\w*pass\\w*|['\"]pass(?:word)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $pw = $m[2];
+            if ($u === null && preg_match("/(?:\\$\\w*user\\w*|['\"](?:db)?user(?:name)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $u = $m[2];
+            if ($pw === null && preg_match("/(?:\\$\\w*pass\\w*|['\"](?:db)?pass(?:word)?['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $pw = $m[2];
             if ($nm === null && preg_match("/dbname=([A-Za-z0-9_]+)/", $s, $m)) $nm = $m[1];
             if ($nm === null && preg_match("/(?:\\$\\w*(?:dbname|database|db_name)\\w*|['\"](?:dbname|database)['\"])\\s*=>?\\s*(['\"])(.*?)\\1/i", $s, $m)) $nm = $m[2];
             if ($main === null) $main = [$u, $pw];
