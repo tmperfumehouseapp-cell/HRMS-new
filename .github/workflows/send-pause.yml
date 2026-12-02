@@ -2,6 +2,7 @@
 #   pause  = the Lineup engine is switched to 'off' (the emergency value the app itself accepts in wa.line_save; this also holds its Cold / rescue / offer / After-Order rounds)
 #            and every campaign that is RUNNING is set to 'paused' exactly as the Pause button does. Nothing is deleted or dropped: planned rows and queued people stay.
 #   resume = the Lineup goes back to the mode it had, and ONLY the campaigns this workflow paused (and that are still paused) run again.
+#   campaigns = ONLY the campaigns this workflow paused run again; the Lineup stays off.
 # Chats, the bot's answers, orders and everything else are not touched.
 name: Pause or resume automatic sending (by hand)
 
@@ -12,7 +13,7 @@ on:
         description: "pause or resume"
         required: true
         type: choice
-        options: [pause, resume]
+        options: [pause, resume, campaigns]
 
 jobs:
   run:
@@ -35,12 +36,12 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
           WHAT: ${{ inputs.what }}
         run: |
-          case "$WHAT" in pause|resume) ;; *) echo "bad input"; exit 1;; esac
+          case "$WHAT" in pause|resume|campaigns) ;; *) echo "bad input"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
           P="$1"; W="$2"
           cat > /tmp/sendpause.php <<'PHP'
           <?php
-          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = $argv[2] === "resume" ? "resume" : "pause";
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["resume", "campaigns"], true) ? $argv[2] : "pause";
           try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
           $d->exec("SET SESSION innodb_lock_wait_timeout = 20");
           $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
@@ -56,6 +57,15 @@ jobs:
               if ($mode !== "off") { $cfg["mode"] = "off"; $put("wl_cfg", json_encode($cfg, JSON_UNESCAPED_UNICODE)); }
               $n = 0; if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'paused', note = 'Paused by you' WHERE status = 'running' AND id IN (" . implode(",", $ids) . ")");
               echo "PAUSED: lineup mode " . $mode . " -> off · campaigns paused: " . $n . " (ids " . implode(",", $ids) . ")\n";
+            }
+          } elseif ($what === "campaigns") {
+            // only the campaigns this workflow paused run again; the Lineup stays off and the note stays (so a later "resume" still puts the Lineup back)
+            if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
+            else {
+              $ids = array_values(array_filter(array_map("intval", (array)($st["ids"] ?? [])))); $n = 0;
+              if ($ids) $n = (int)$d->exec("UPDATE wa_campaigns SET status = 'running', note = '' WHERE status = 'paused' AND id IN (" . implode(",", $ids) . ")");
+              $st["ids"] = []; $st["camp_back_at"] = date("Y-m-d H:i:s"); $put("wa_load_pause", json_encode($st));
+              echo "CAMPAIGNS RUNNING AGAIN: " . $n . " of " . count($ids) . " · lineup stays " . $mode . "\n";
             }
           } else {
             if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
