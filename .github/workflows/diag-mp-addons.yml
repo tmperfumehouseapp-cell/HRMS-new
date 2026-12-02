@@ -31,22 +31,23 @@ jobs:
           <?php
           require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
           $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-          echo "IST " . date("Y-m-d H:i:s") . "\n"; $since = date("Y-m-d 00:00:00", time() - 3 * 86400);
-          $sales = []; $nm = []; foreach ($d->query("SELECT e.employee_id, e.full_name, e.status, COALESCE(d.department_name, '') dn FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll(PDO::FETCH_ASSOC) as $e) { $nm[(int)$e["employee_id"]] = $e["full_name"] . ($e["status"] === "ex" ? " (EX)" : "") . (stripos($e["dn"], "sales") === false ? " [" . $e["dn"] . "]" : ""); }
-          $al = []; foreach ($d->query("SELECT source, order_id, order_type, employee_id, COALESCE(is_direct, 0) dr FROM order_allocations WHERE source = 'manual'")->fetchAll(PDO::FETCH_ASSOC) as $a) $al[$a["order_id"]] = $a;
+          echo "IST " . date("Y-m-d H:i:s") . "\n";
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll(PDO::FETCH_ASSOC) as $e) $nm[(int)$e["employee_id"]] = $e["full_name"];
           $cn = []; try { foreach ($d->query("SELECT order_id FROM order_cancels WHERE source = 'manual'")->fetchAll(PDO::FETCH_COLUMN) as $c) $cn[(string)$c] = 1; } catch (Throwable $e) { }
-          echo "--- orders that are NOT website orders (marketplace / typed), last 3 days\n";
-          $q = $d->prepare("SELECT manual_order_id, order_no, COALESCE(mp_no, '') mp, COALESCE(channel, '') ch, total, employee_id, COALESCE(order_type, '') ot, order_date, payment_status, COALESCE(fulfillment_status, '') fs, COALESCE(created_by, '') cb, COALESCE(batch, '') bt FROM manual_orders WHERE order_date >= ? AND COALESCE(channel, '') <> 'TM Store' ORDER BY order_date DESC LIMIT 60"); $q->execute([$since]);
-          foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $id = (string)$o["manual_order_id"]; $a = $al[$id] ?? null; $e = (int)$o["employee_id"]; $fl = []; if (isset($cn[$id])) $fl[] = "CANCEL mark"; if ($a && (int)$a["dr"]) $fl[] = "DIRECT"; if ($e <= 0) $fl[] = "NO salesperson"; if ($o["ot"] === "") $fl[] = "no Query/Campaign type"; if ($a) $fl[] = "alloc row emp=" . $a["employee_id"] . " type=" . $a["order_type"];
-            echo "  " . $o["order_no"] . ($o["mp"] ? "/" . $o["mp"] : "") . " · [" . ($o["ch"] ?: "manual") . "] · Rs " . round($o["total"]) . " · " . $o["order_date"] . " · " . ($e > 0 ? ($nm[$e] ?? "#" . $e) : "-") . " · type [" . $o["ot"] . "] · pay " . $o["payment_status"] . " · by " . $o["cb"] . ($o["bt"] ? " · batch" : "") . ($fl ? " · " . implode(" + ", $fl) : "") . "\n"; }
-          echo "--- add-ons of the last 3 days\n";
-          try { $q = $d->prepare("SELECT addon_id, employee_id, addon_date, order_name, product_name, size_ml, qty, price, COALESCE(created_by, '') cb FROM employee_addons WHERE addon_date >= ? ORDER BY addon_id DESC LIMIT 60"); $q->execute([substr($since, 0, 10)]); $m1 = $d->prepare("SELECT order_no, COALESCE(mp_no, '') mp, COALESCE(channel, '') ch, employee_id FROM manual_orders WHERE order_no = ? OR mp_no = ? LIMIT 1"); $s1 = $d->prepare("SELECT order_name FROM shop_orders WHERE REPLACE(order_name, '#', '') = ? LIMIT 1"); $hit = 0; $miss = 0; $web = 0;
-            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $a) { $k = ltrim(trim((string)$a["order_name"]), "#"); $m1->execute([$k, $k]); $mo = $m1->fetch(PDO::FETCH_ASSOC); $s1->execute([$k]); $so = $s1->fetchColumn();
-              $how = $mo ? ("order " . $mo["order_no"] . ($mo["mp"] ? "/" . $mo["mp"] : "") . " [" . ($mo["ch"] ?: "manual") . "]" . ($mo["ch"] === "TM Store" && strcasecmp($k, $mo["mp"]) !== 0 ? " -> WEBSITE order, add-on is under its HRMS number, the sales read its website number: NOT COUNTED" : " -> counted")) : ($so ? "Shopify order -> counted" : "NO order with this name");
-              if ($mo && $mo["ch"] === "TM Store" && strcasecmp($k, $mo["mp"]) !== 0) $web++; elseif ($mo || $so) $hit++; else $miss++;
-              echo "  " . $a["addon_date"] . " · [" . $a["order_name"] . "] · Rs " . round($a["price"]) . " · " . mb_substr((string)$a["product_name"], 0, 24) . " " . $a["size_ml"] . "ml x" . $a["qty"] . " · " . ($nm[(int)$a["employee_id"]] ?? "#" . $a["employee_id"]) . " · " . $how . "\n"; }
-            echo "SUMMARY add-ons: counted $hit · on a website order and NOT counted $web · no order found $miss\n";
-          } catch (Throwable $e) { echo "add-ons: " . $e->getMessage() . "\n"; }
+          foreach ([["2026-11-01 00:00:00", "2026-11-30 23:59:59", "NOVEMBER"], ["2026-12-01 00:00:00", "2026-12-31 23:59:59", "DECEMBER so far"]] as $w) {
+            echo "=== " . $w[2] . "\n";
+            $q = $d->prepare("SELECT m.manual_order_id id, m.employee_id e, m.order_no, m.mp_no, a.price FROM employee_addons a JOIN manual_orders m ON m.mp_no <> '' AND LOWER(m.mp_no) = REPLACE(LOWER(TRIM(a.order_name)), '#', '') AND LOWER(m.order_no) <> LOWER(m.mp_no) WHERE m.order_date >= ? AND m.order_date <= ?");
+            $q->execute([$w[0], $w[1]]); $tot = 0; $n = []; $by = []; $cx = 0;
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cn[(string)$r["id"]])) { $cx += (float)$r["price"]; continue; } $tot += (float)$r["price"]; if ((float)$r["price"] > 0) $n[$r["id"]] = 1; $k = $nm[(int)$r["e"]] ?? "nobody"; $by[$k] = ($by[$k] ?? 0) + (float)$r["price"]; }
+            echo "add-ons that the Orders page did not show before: Rs " . round($tot) . " on " . count($n) . " orders (cancelled orders left out: Rs " . round($cx) . ")\n"; arsort($by);
+            foreach ($by as $k => $v) if ($v > 0) echo "    " . $k . " Rs " . round($v) . "\n";
+            $q = $d->prepare("SELECT manual_order_id id, employee_id e, total, house, COALESCE(shot_mime, '') sm FROM manual_orders WHERE channel IN ('Myntra', 'Amazon', 'Flipkart') AND order_date >= ? AND order_date <= ?");
+            $q->execute([$w[0], $w[1]]); $all = 0; $an = 0; $sp = 0; $sn = 0; $left = 0; $by = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if (isset($cn[(string)$r["id"]])) continue; $all += (float)$r["total"]; $an++; if ((string)$r["house"] === "") $left++; if ((string)$r["sm"] !== "") { $sp += (float)$r["total"]; $sn++; $k = $nm[(int)$r["e"]] ?? "nobody"; $by[$k] = ($by[$k] ?? 0) + (float)$r["total"]; } }
+            echo "marketplace orders: all " . $an . " = Rs " . round($all) . " · added by a salesperson with a screenshot (these had no panel) " . $sn . " = Rs " . round($sp) . " · still without a panel now " . $left . "\n"; arsort($by);
+            foreach ($by as $k => $v) echo "    " . $k . " Rs " . round($v) . "\n";
+          }
+          $f = $d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'mp_house_fix1'")->fetchColumn(); echo "one-time panel repair ran: " . ($f === "1" ? "yes" : "not yet") . "\n";
           PHP
           php /tmp/ma_check.php "$P"; rm -f /tmp/ma_check.php
           REMOTE
