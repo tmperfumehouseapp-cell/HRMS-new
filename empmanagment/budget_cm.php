@@ -331,6 +331,8 @@ function cm_fixes(PDO $pdo): array {
 /** one business day: per person target, sales, and the commission by the new rules. Returns ['rows' => [...], 'error' => ''] */
 function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $boosts = null) {
     if (!function_exists('tk_cfg') && is_file(__DIR__ . '/tk_lib.php')) { try { require_once __DIR__ . '/tk_lib.php'; } catch (Throwable $e) { } }   // 🎯 ticket bonus settings
+    if (!function_exists('tc_cfg') && is_file(__DIR__ . '/team_cut.php')) { try { require_once __DIR__ . '/team_cut.php'; } catch (Throwable $e) { } }   // 📉 team-average cut
+    $__tcOn = function_exists('tc_on') && tc_on($pdo, (string)$day); if ($__tcOn) tc_refresh($pdo, (string)$day); $__tcMap = $__tcOn ? tc_map($pdo, (string)$day) : [];
     $ch = $ch ?: cm_chart($pdo); if ($offers === null) $offers = cm_offers($pdo); if ($boosts === null) $boosts = cm_boosts($pdo);
     foreach (['coach_sales_load', 'sales_target_fn', 'day_marks_between'] as $f) if (!function_exists($f)) return ['rows' => [], 'error' => 'The HRMS order functions were not found (' . $f . ').'];
     try {
@@ -404,9 +406,11 @@ function cm_day(PDO $pdo, $day, array $ch = null, array $offers = null, array $b
         $old = null;
         if (function_exists('coach_day')) { try { $cd = coach_day($pdo, $day, false, true); $old = isset($cd[$id]) ? (float)$cd[$id]['com_today'] : null; } catch (Throwable $e) {} }
         $total = round($chartCom + $offerCom + $extra + $tkExtra + $xcomTotal + $fixTotal, 2);
+        // 📉 TEAM-AVERAGE CUT (owner, 2 Dec 2026): after every other rule, the day's total is cut by the stored % (orders behind the team + ticket below the team). See team_cut.php.
+        $tcRow = $__tcMap[(int)$id] ?? null; $tcPct = $tcRow ? min(100.0, max(0.0, (float)$tcRow['pct'])) : 0.0; $tcBefore = $total; $tcCut = round($total * $tcPct / 100, 2); $total = round($total - $tcCut, 2);
         $rows[] = ['id' => $id, 'name' => trim((string)$e['full_name']), 'target' => round($target), 'target_why' => (!($target > 0) && $n > 0) ? cm_target_why($pdo, $id, $day, $marks, $e) : '', 'sales' => round($sales), 'pct' => $target > 0 ? round($sales / $target * 100, 1) : null, 'orders' => $n,
             'codes' => $nCode, 'code_orders' => $n - $nMan, 'manual_orders' => $nMan, 'code_pct' => ($n - $nMan) > 0 ? round($nCode / ($n - $nMan) * 100) : null, 'code_ok' => $codeOk, 'code_need' => $need, 'chart_com' => round($chartCom, 2), 'offer_com' => round($offerCom, 2), 'x_com' => round($xcomTotal, 2),
-            'tk_pct' => $tkPct, 'tk_extra' => round($tkExtra, 2), 'tk_ticket' => round($tkVal), 'bonus' => $bonus, 'bonus_rule' => $tbName, 'bonus_on' => $bonusOn, 'boost' => $bo ? $bo['name'] : '', 'extra' => round($extra, 2), 'total' => $total, 'old' => $old, 'diff' => $old === null ? null : round($total - $old, 2), 'no_ml' => $noMl, 'not_priced' => $noPrice, 'fix_com' => round($fixTotal, 2), 'fix_n' => $nFix, 'lines' => $lines];
+            'tk_pct' => $tkPct, 'tk_extra' => round($tkExtra, 2), 'tk_ticket' => round($tkVal), 'bonus' => $bonus, 'bonus_rule' => $tbName, 'bonus_on' => $bonusOn, 'boost' => $bo ? $bo['name'] : '', 'extra' => round($extra, 2), 'total' => $total, 'old' => $old, 'diff' => $old === null ? null : round($total - $old, 2), 'tc_pct' => $tcPct, 'tc_cut' => $tcCut, 'tc_before' => $tcBefore, 'tc' => $tcRow, 'no_ml' => $noMl, 'not_priced' => $noPrice, 'fix_com' => round($fixTotal, 2), 'fix_n' => $nFix, 'lines' => $lines];
     }
     usort($rows, function ($a, $b) { return $b['sales'] <=> $a['sales']; });
     return ['rows' => $rows, 'error' => ''];
@@ -419,8 +423,8 @@ function cm_paid_day(PDO $pdo, $day) {
     static $mem = [], $ver = null; if (isset($mem[$day])) return $mem[$day];      // 'v2' below: the day's extra is one amount on the total (not inside each order)
     $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     if ($ver === null) {
-        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'wc:' . (string)setting_get($pdo, 'cm_web_code_from', '2026-11-01') . '|' . (string)setting_get($pdo, 'cm_web_code_days', 'd3') . '|' . (string)setting_get($pdo, 'cm_web_code_pct', '65') . '|' . (string)setting_get($pdo, 'cm_code_pct_from', 'n1') . 'tboff:' . (string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01') . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
-        foreach (["SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(enabled), 0) FROM commission_bonus_rules", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM cm_boosts", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0), COALESCE(SUM(CRC32(COALESCE(addons, ''))), 0) FROM cm_offers", "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM daily_targets WHERE target_date >= '" . date('Y-m-d', strtotime('-62 days')) . "'"] as $q) {
+        $p = [(string)setting_get($pdo, 'cm_chart', ''), (string)setting_get($pdo, 'price_unify_v1', ''), 'ad:' . md5((string)setting_get($pdo, 'cm_addons', '')) . 'mp:' . (string)setting_get($pdo, 'mp_flat_pct', '6') . 'web2:' . (string)setting_get($pdo, 'tms_commission', '1') . 'wc:' . (string)setting_get($pdo, 'cm_web_code_from', '2026-11-01') . '|' . (string)setting_get($pdo, 'cm_web_code_days', 'd3') . '|' . (string)setting_get($pdo, 'cm_web_code_pct', '65') . '|' . (string)setting_get($pdo, 'cm_code_pct_from', 'n1') . 'tboff:' . (string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01') . 'tc:' . md5((string)setting_get($pdo, 'cm_team_cut', '')) . 'tk:' . (string)setting_get($pdo, 'tk_pay', '') . (string)setting_get($pdo, 'tk_goal', '') . (string)setting_get($pdo, 'tk_bonus_pct', '') . (string)setting_get($pdo, 'tk_min_orders', '')];   // a change of the ticket-bonus settings is seen at once
+        foreach (["SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(enabled), 0) FROM commission_bonus_rules", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM cm_boosts", "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0), COALESCE(SUM(CRC32(COALESCE(addons, ''))), 0) FROM cm_offers", "SELECT COUNT(*), COALESCE(MAX(at), 0), COALESCE(SUM(pct), 0) FROM cm_team_cut", "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM daily_targets WHERE target_date >= '" . date('Y-m-d', strtotime('-62 days')) . "'"] as $q) {
             try { $p[] = implode(',', (array)$pdo->query($q)->fetch(PDO::FETCH_NUM)); } catch (Throwable $e) { $p[] = '-'; }
         }
         $ver = substr(md5('v3w63|omf:' . cm_offer_min_from($pdo) . '|' . implode('|', $p)), 0, 12);   // v3w63: no prepaid add-back / offer price or more from cm_offer_min_from
@@ -755,6 +759,25 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
     case 'cm_code_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_code_range($pdo, $f, $t)); }
     case 'cm_offer_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_offer_range($pdo, $f, $t)); }
     case 'cm_month_check': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-01'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : date('Y-m-d'); json_response(cm_month_check($pdo, $f, $t)); }
+    case 'cm_tc_get': { $adm(); require_once __DIR__ . '/team_cut.php'; json_response(['cfg' => tc_cfg($pdo, true), 'default' => tc_default()]); }
+    case 'cm_tc_save': {   // 📉 the team-average cut settings (Commission rules page card)
+        $adm(); $post(); require_once __DIR__ . '/team_cut.php'; $old = tc_cfg($pdo, true); $c = tc_clean((array)($in['cfg'] ?? []) + tc_default());
+        if ($c['on'] && $c['from'] === '') json_response(['error' => 'Choose the date the cut starts from.'], 422);
+        setting_set($pdo, 'cm_team_cut', json_encode($c)); tc_cfg($pdo, true);
+        cm_log('commission', 'team_cut', 'team-average cut ' . ($c['on'] ? 'ON from ' . $c['from'] : 'OFF') . ' · orders steps ' . json_encode($c['steps']) . ' · ticket steps ' . json_encode($c['tk_steps']) . ' (was ' . ($old['on'] ? 'ON from ' . $old['from'] : 'OFF') . ')', $by);
+        json_response(['ok' => true, 'cfg' => $c, 'message' => $c['on'] ? 'Saved. The cut is ON from ' . $c['from'] . '.' : 'Saved. The cut is OFF.']);
+    }
+    case 'cm_tc_day': {   // 📉 one day, person by person: who is behind, by how much, the cut (worked out now from the live figures, also while the rule is off = a preview)
+        $adm(); require_once __DIR__ . '/team_cut.php'; @set_time_limit(180);
+        $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : (function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'));
+        $w = tc_compute($pdo, $day); if ($w === null) json_response(['error' => 'Could not work the day out (the Control Tower figures were not found).'], 500);
+        $r = cm_day($pdo, $day); $com = []; foreach ((array)$r['rows'] as $x) $com[(int)$x['id']] = [(float)$x['tc_before'], (float)$x['total']];
+        $live = tc_on($pdo, $day); $ppl = [];
+        foreach ($w['people'] as $id => $p) { $before = $com[$id][0] ?? 0.0; $p['id'] = $id; $p['commission'] = round($before, 2); $p['cut'] = round($before * $p['pct'] / 100, 2); $p['pays'] = round($before - $p['cut'], 2); $ppl[] = $p; }
+        usort($ppl, function ($a, $b) { return $b['cut'] <=> $a['cut'] ?: $b['commission'] <=> $a['commission']; });
+        $T = ['commission' => 0.0, 'cut' => 0.0, 'pays' => 0.0, 'n_cut' => 0, 'n_zero' => 0]; foreach ($ppl as $p) { $T['commission'] += $p['commission']; $T['cut'] += $p['cut']; $T['pays'] += $p['pays']; if ($p['cut'] > 0) $T['n_cut']++; if ($p['pct'] >= 100) $T['n_zero']++; }
+        json_response(['ok' => true, 'day' => $day, 'live' => $live, 'cfg' => tc_cfg($pdo), 'rate' => $w['rate'], 'team_ticket' => $w['team_ticket'], 'people' => $ppl, 'total' => array_map(function ($v) { return is_float($v) ? round($v, 2) : $v; }, $T)]);
+    }
     case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d'); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
     case 'cm_recount': { $adm(); json_response(cm_recount($pdo, max(1, min(31, (int)($_GET['days'] ?? $in['days'] ?? 10))), (string)($_GET['end'] ?? $in['end'] ?? ''))); }
     case 'cm_chart_save': {   // ONE price chart: prices are edited only in Learn & Setup → Pricing; this saves the commission RULES (and the "I checked" tick)
