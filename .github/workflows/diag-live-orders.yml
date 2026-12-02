@@ -1,0 +1,57 @@
+# READ-ONLY: why Sales > Live and Sales > Orders show different order counts for one business day: every order of the day by who has it (a salesperson / nobody / direct / a person outside Sales) and its Query / Campaign mark. Order numbers only.
+# Changes nothing. Run it by hand: Actions → "Auto assign check (read-only)" → Run workflow.
+name: Live vs Orders numbers (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Live vs Orders
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/lo_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $day = date("G") < 10 ? date("Y-m-d", time() - 86400) : date("Y-m-d"); $nx = date("Y-m-d", strtotime($day) + 86400);
+          $dt = []; foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll(PDO::FETCH_NUM) as $r) $dt[(int)$r[0]] = substr((string)$r[1], 0, 5);
+          $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $q->execute(); $ovr = json_decode((string)$q->fetchColumn(), true) ?: [];
+          $st = function ($x) use ($dt, $ovr) { return $x . " " . ($ovr[$x] ?? ($dt[(int)date("w", strtotime($x))] ?? "10:00")) . ":00"; }; $from = $st($day); $to = $st($nx);
+          echo "IST " . date("Y-m-d H:i:s") . " · business day $day = $from -> $to\n";
+          $sales = []; $nm = []; foreach ($d->query("SELECT e.employee_id, e.full_name, e.status, COALESCE(d.department_name, '') dn, COALESCE(e.designation, '') ds FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll(PDO::FETCH_ASSOC) as $e) { $nm[(int)$e["employee_id"]] = $e["full_name"] . " [" . $e["dn"] . ($e["status"] === "ex" ? ", EX" : "") . "]"; if (stripos($e["dn"], "sales") !== false && $e["status"] !== "ex") $sales[(int)$e["employee_id"]] = 1; }
+          $al = []; foreach ($d->query("SELECT source, order_id, order_type, employee_id, COALESCE(is_direct, 0) dr FROM order_allocations")->fetchAll(PDO::FETCH_ASSOC) as $a) $al[$a["source"] . "|" . $a["order_id"]] = $a;
+          $cn = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels")->fetchAll(PDO::FETCH_ASSOC) as $c) $cn[$c["source"] . "|" . $c["order_id"]] = 1; } catch (Throwable $e) { }
+          $tt = function ($tags) { $t = array_map(function ($x) { return strtolower(trim($x)); }, explode(",", (string)$tags)); if (array_intersect($t, ["query", "s"])) return "query"; if (array_intersect($t, ["campaign", "c"])) return "campaign"; return "other"; };
+          $G = []; $odd = []; $add = function ($src, $name, $tot, $cls, $ty, $who) use (&$G, &$odd) { $k = $src . " · " . $cls . " · " . $ty; $G[$k] = $G[$k] ?? [0, 0]; $G[$k][0]++; $G[$k][1] += $tot; if ($cls !== "salesperson") $odd[] = "  $name · Rs " . round($tot) . " · $src · $cls · $ty" . ($who !== "" ? " · " . $who : ""); };
+          $q = $d->prepare("SELECT shopify_id, store_key, order_name, total, tags, financial_status FROM shop_orders WHERE created_at >= ? AND created_at < ?"); $q->execute([$from, $to]); $nc = 0;
+          foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $k = $o["store_key"] . "|" . $o["shopify_id"]; if (isset($cn[$k])) { $nc++; continue; } $a = $al[$k] ?? null; $e = $a ? (int)$a["employee_id"] : 0;
+            $cls = !$a ? "NO allocation" : ((int)$a["dr"] ? "DIRECT" : ($e <= 0 ? "allocated, no person" : (isset($sales[$e]) ? "salesperson" : "person NOT in Sales")));
+            $add("shop:" . $o["store_key"], $o["order_name"], (float)$o["total"], $cls, $tt($o["tags"]) . ($a && $a["order_type"] !== "" ? "/alloc:" . $a["order_type"] : ""), $e > 0 && !isset($sales[$e]) ? ($nm[$e] ?? "#" . $e) : ""); }
+          echo "shop orders cancelled (left out): $nc\n";
+          $q = $d->prepare("SELECT order_no, mp_no, channel, total, employee_id, order_type, payment_status, fulfillment_status, created_by FROM manual_orders WHERE order_date >= ? AND order_date < ?"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $o) { $e = (int)$o["employee_id"]; $cls = stripos((string)$o["fulfillment_status"], "cancel") !== false ? "CANCELLED" : ($e <= 0 ? "NO person (" . $o["created_by"] . ")" : (isset($sales[$e]) ? "salesperson" : "person NOT in Sales"));
+            $add("manual:" . ($o["channel"] ?: "-"), $o["order_no"] . ($o["mp_no"] ? "/" . $o["mp_no"] : ""), (float)$o["total"], $cls, ($o["order_type"] ?: "no type") . "/" . $o["payment_status"], $e > 0 && !isset($sales[$e]) ? ($nm[$e] ?? "#" . $e) : ""); }
+          ksort($G); $n = 0; $s = 0; $ns = 0; $ss = 0; echo "--- every order of the day, grouped\n"; foreach ($G as $k => $v) { echo "  " . $v[0] . " x " . $k . " · Rs " . round($v[1]) . "\n"; $n += $v[0]; $s += $v[1]; if (strpos($k, " · salesperson · ") !== false) { $ns += $v[0]; $ss += $v[1]; } }
+          echo "TOTAL $n orders · Rs " . round($s) . " · with a salesperson $ns · Rs " . round($ss) . " · others " . ($n - $ns) . " · Rs " . round($s - $ss) . "\n";
+          echo "--- the orders that are NOT with a salesperson\n" . implode("\n", array_slice($odd, 0, 60)) . "\n";
+          PHP
+          php /tmp/lo_check.php "$P"; rm -f /tmp/lo_check.php
+          REMOTE
