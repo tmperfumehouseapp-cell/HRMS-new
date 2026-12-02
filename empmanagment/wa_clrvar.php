@@ -77,6 +77,14 @@ if (!function_exists('wg6_body')) {
         if (!preg_match('/(!|🔥|🚨|💥|😍|😳|👀)/u', $b)) $b = rtrim($b) . ' 🔥';
         return mb_strlen($b) > 1000 ? '' : $b;
     }
+    /** The photo that fits a message (owner 2 Dec 2026): by the words of the message / its name, from the media library by TITLE (the "Needed photo: ..." titles and any photo titled with the theme); 0 = none found. */
+    function wg6_photo_for(PDO $pdo, string $name, string $body): int
+    {
+        static $L = null; if ($L === null) { $L = []; try { foreach ($pdo->query("SELECT id, LOWER(title) t FROM wa_media_lib WHERE kind = 'image' ORDER BY id DESC LIMIT 400")->fetchAll(PDO::FETCH_NUM) as $r) $L[] = [(int)$r[0], (string)$r[1]]; } catch (Throwable $e) { } }
+        $txt = mb_strtolower($name . ' ' . $body); $themes = [['/clearance|last few|stock must go|clear-out|clear out/', ['clearance', 'last piece']], ['/price drop|dhamaka|sabse bada/', ['price drop', 'deal']], ['/shaadi|wedding/', ['shaadi']], ['/new\s*year|newyear/', ['new year']], ['/christmas|xmas/', ['christmas']], ['/winter|gift/', ['gift pack', 'winter']], ['/best|favourite|customer favourite/', ['best sellers']], ['/20\s*ml|50\s*ml|100\s*ml|size/', ['three sizes', 'sizes']]];
+        foreach ($themes as $th) if (preg_match($th[0], $txt)) foreach ($th[1] as $w) foreach ($L as $x) if (strpos($x[1], $w) !== false) return $x[0];
+        return 0;
+    }
     function wg6_tick(PDO $pdo, array $wabas, array &$budget, int $max = 4): int
     {
         if ((string)setting_get($pdo, 'wa_g6_on', '1') === '0') return 0;
@@ -94,8 +102,9 @@ if (!function_exists('wg6_body')) {
             $nb = wg6_body((string)$row['body']); if ($nb === '') { $done[$id] = -1; continue; }
             $name = function_exists('wa_mix_name') ? wa_mix_name((string)$row['name'], '_g6') : substr((string)$row['name'], 0, 50) . '_g6';
             $d = $row; unset($d['id']); $d['name'] = $name; $d['category'] = 'MARKETING'; $d['body'] = $nb; $d['buttons'] = wa_btn_two(); $d['examples'] = $row['examples'] ?? [];
-            if (strtoupper((string)($row['header_format'] ?? '')) !== 'IMAGE' && $photo > 0) { $d['header_format'] = 'IMAGE'; $d['header_lib_id'] = $photo; }
-            [$cd, $err] = wa_tpl_clean($d); if ($err === '') $err = wa_tpl_media_check($pdo, $cd); if ($err !== '' && isset($d['header_lib_id']) && (int)($row['header_lib_id'] ?? 0) !== $photo) { unset($d['header_format'], $d['header_lib_id']); [$cd, $err] = wa_tpl_clean($d); if ($err === '') $err = wa_tpl_media_check($pdo, $cd); }   // no photo possible: the twin goes without
+            $__ph = $photo; try { $__f = wg6_photo_for($pdo, (string)$row['name'], (string)$row['body']); if ($__f > 0) $__ph = $__f; } catch (Throwable $e) { }   // the photo of the message's own theme (shaadi, gift, clearance, price drop ...), else the bottle photo
+            if (strtoupper((string)($row['header_format'] ?? '')) !== 'IMAGE' && $__ph > 0) { $d['header_format'] = 'IMAGE'; $d['header_lib_id'] = $__ph; }
+            [$cd, $err] = wa_tpl_clean($d); if ($err === '') $err = wa_tpl_media_check($pdo, $cd); if ($err !== '' && isset($d['header_lib_id']) && (int)($row['header_lib_id'] ?? 0) !== (int)$d['header_lib_id']) { unset($d['header_format'], $d['header_lib_id']); [$cd, $err] = wa_tpl_clean($d); if ($err === '') $err = wa_tpl_media_check($pdo, $cd); }   // no photo possible: the twin goes without
             if ($err !== '') { $done[$id] = -1; continue; }
             $cd['extra'] = array_merge(is_array($cd['extra']) ? $cd['extra'] : [], ['g6_of' => $id]);
             try { $nid = wa_tpl_insert($pdo, $cd, 0, (string)($row['purpose'] ?? ''), 'Six-point twin of #' . $id . ' (owner 2 Dec 2026)'); } catch (Throwable $e) { $done[$id] = -1; continue; } $nrow = wa_tpl_row($pdo, $nid); if (!$nrow) { $done[$id] = -1; continue; }
