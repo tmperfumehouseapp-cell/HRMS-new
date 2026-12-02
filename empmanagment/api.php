@@ -8127,6 +8127,11 @@ function ml_bonus_tiers(array $chart): array
     foreach ($t as $s) { if ($top) break; $o[] = $s; if ($s[1] >= $cap - 1e-9) $top = true; }
     return $o;
 }
+/** 🎯 The target bonus is OFF from a date (owner, 2 Dec 2026: "switch the +20% after the target off from 1 Dec, and stop showing it"). Setting cm_target_bonus_off_from
+ *  (default 2026-12-01; '' = never off). On and after that business day: no target bonus / over-target steps / boost / Target bonus rule is paid (cm_bonus_pick) and none is
+ *  shown (the steps bar, "+20% unlocked", the coach tips). Days before it stay exactly as they were paid. */
+function target_bonus_on(PDO $pdo, string $day): bool { static $f = null; if ($f === null) { try { $f = trim((string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01')); } catch (Throwable $e) { $f = '2026-12-01'; } }
+    return !preg_match('/^\d{4}-\d{2}-\d{2}$/', $f) || $day < $f; }
 function ml_bonus_for(array $chart, float $sales, float $target): float
 {
     $b = min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0));
@@ -8726,7 +8731,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
     $yday = date('Y-m-d', strtotime($day . ' -1 day'));
     $yStart = strtotime($yday . ' ' . day_start_for($pdo, $yday) . ':00');
     $month1 = substr($day, 0, 8) . '01';
-    $bonusPct = !empty($chart['on']) ? (float)($chart['bonus'] ?? 0) : 0.0;
+    $bonusPct = (target_bonus_on($pdo, (string)$day) && !empty($chart['on'])) ? (float)($chart['bonus'] ?? 0) : 0.0;
     $out = [];
     $cmMap = null;      // the new engine is live: its figure is what is paid (see cm_is_live)
     if (!$raw && cm_is_live($pdo)) {
@@ -8742,6 +8747,7 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
         $chart = ml_slab_for($chart0, $day, (int)$id);        // 📅 special day for this person / day
         $nocodeF = (float)($chart['nocode'] ?? 50) / 100;
         $bonusE = !empty($chart['on']) ? min((float)($chart['bonus_max'] ?? 50) ?: 50.0, (float)($chart['bonus'] ?? 0)) : 0.0;
+        $tbOn = target_bonus_on($pdo, (string)$day); if (!$tbOn) $bonusE = 0.0;      // 🎯 main switch off: no target bonus, no steps
         // 70% code rule: enough of the day's orders carry a code → every order of the day pays full (the no-code cut is skipped).
         $codePct = cm_code_limit($pdo, $day, (float)($chart['codepct'] ?? 0));
         $codeHave = 0; foreach ($list as $o) if ($o['code'] !== '') $codeHave++;
@@ -8779,14 +8785,14 @@ function coach_day(PDO $pdo, string $day, bool $hist = true, bool $raw = false):
             }
         }
         $done = $target > 0 && $sales >= $target;
-        $bonusNow = ($done && !empty($chart['on'])) ? ml_bonus_for($chart, $sales, $target) : 0.0;      // target (+ over-target steps) reached → this % extra
+        $bonusNow = ($tbOn && $done && !empty($chart['on'])) ? ml_bonus_for($chart, $sales, $target) : 0.0;      // target (+ over-target steps) reached → this % extra
         if ($done && $bonusNow > 0) {
             $com = ($com - $comFlash) * (1 + $bonusNow / 100) + $comFlash;      // ⚡ flash orders are already flat — the daily bonus skips them
             foreach ($ordCom as $k => &$v) if (empty($flashKeys[$k])) $v *= 1 + $bonusNow / 100;
             unset($v);
         }
         $ladder = [];
-        if (!empty($chart['on']) && $target > 0) {
+        if ($tbOn && !empty($chart['on']) && $target > 0) {
             if ($bonusE > 0) $ladder[] = ['sales' => round($target), 'bonus' => $bonusE, 'over' => 0, 'hit' => $sales >= $target];
             foreach (ml_bonus_tiers($chart) as [$o, $v]) $ladder[] = ['sales' => round($target * (1 + $o / 100)), 'bonus' => $v, 'over' => $o, 'hit' => $sales + 1e-6 >= $target * (1 + $o / 100)];
             // 🎯 The new engine is live and a Target bonus rule (Commission rules → Target bonus) covers this person today: the steps shown are the ones that pay,
@@ -8917,9 +8923,9 @@ function coach_tips(array $m, array $team, float $bonus, float $floor, int $rot 
     $g = coach_goal($m);
     $rk = $team['ranked'] ?? [];
     // ---- push (the next reachable goal) ----
-    if ($g['mode'] === 'done') $tips[] = ['k' => 'done', 'kind' => 'push', 'icon' => '🏆', 'title' => 'Target done! 🎉', 'text' => 'હવે જે પણ વેચશો એના પર ' . $bn . '. દરેક order વધારે કિંમતી છે!'];
+    if ($g['mode'] === 'done') $tips[] = ['k' => 'done', 'kind' => 'push', 'icon' => '🏆', 'title' => 'Target done! 🎉', 'text' => $bonus > 0 ? 'હવે જે પણ વેચશો એના પર ' . $bn . '. દરેક order વધારે કિંમતી છે!' : 'આજનો target પૂરો — શાબાશ! હવે ticket મોટી રાખો અને દરેક order માં code લો.'];   // 🎯 no bonus promised when the target bonus is off
     elseif ($g['mode'] === 'newgoal') $tips[] = ['k' => 'newgoal', 'kind' => 'push', 'icon' => '🎯', 'title' => 'આજનો નવો goal: ' . $inr($g['goal']), 'text' => 'તમે ' . $inr($m['sales']) . ' પર છો — બસ ' . $inr($g['left']) . ' વધુ અને આજે તમારા normal day કરતાં સારો day 👍'];
-    elseif ($m['target'] > 0 && ($left <= 5000 || $left <= 2 * $tk)) { $no = max(1, (int)ceil($left / $tk)); $tips[] = ['k' => 'near', 'kind' => 'push', 'icon' => '🚀', 'title' => 'Only ' . $no . ' order' . ($no === 1 ? '' : 's') . ' to go — ' . $inr($left) . '! 🔥', 'text' => 'Finish them and you unlock ' . $bn . ' on EVERY order today 🎁 — you are so close!']; }
+    elseif ($m['target'] > 0 && ($left <= 5000 || $left <= 2 * $tk)) { $no = max(1, (int)ceil($left / $tk)); $tips[] = ['k' => 'near', 'kind' => 'push', 'icon' => '🚀', 'title' => 'Only ' . $no . ' order' . ($no === 1 ? '' : 's') . ' to go — ' . $inr($left) . '! 🔥', 'text' => $bonus > 0 ? 'Finish them and you unlock ' . $bn . ' on EVERY order today 🎁 — you are so close!' : 'Finish them and today\'s target is done — you are so close!']; }
     // ---- wins (only true ones) ----
     if ($g['mode'] === 'ahead' && $m['orders'] > 0) $tips[] = ['k' => 'ahead', 'kind' => 'win', 'icon' => '🟢', 'title' => 'Time કરતાં આગળ!', 'text' => 'અત્યારે ' . round($m['pct']) . '%, હોવું જોઈએ ' . round($m['should_pct']) . '%. Team માં ' . $team['ahead'] . '/' . $team['people'] . ' આગળ છે — તમે એમાંના એક 🔥'];
     if ($m['orders'] > 0 && $m['yest_same'] > 0 && $m['sales'] > $m['yest_same']) $tips[] = ['k' => 'beat_yday', 'kind' => 'win', 'icon' => '📈', 'title' => 'ગઈકાલ કરતાં ' . $inr($m['sales'] - $m['yest_same']) . ' આગળ', 'text' => 'ગઈકાલે આ સમયે ' . $inr($m['yest_same']) . ' હતા — આજે તમે વધારે સારું કરી રહ્યા છો.'];
@@ -25912,7 +25918,7 @@ switch ($action) {
         require_auth();
         $__co = []; try { if (!function_exists('cm_offers') && function_exists('cm_engine_load')) cm_engine_load($pdo); if (function_exists('cm_offers')) foreach (cm_offers($pdo) as $__o) $__co[] = ['ml' => (int)$__o['ml'], 'price' => (float)$__o['price'], 'pct' => (float)$__o['pct'], 'from' => (string)$__o['from_date'], 'to' => (string)($__o['to_date'] ?? ''), 'active' => !empty($__o['active']) ? 1 : 0, 'stopped' => substr((string)($__o['stopped_at'] ?? ''), 0, 10), 'addons' => (array)($__o['addons'] ?? [])]; } catch (Throwable $__e) { }
         $__ch = ml_slab_get($pdo); try { if (function_exists('cm_global_addons')) $__ch['addons'] = cm_global_addons($pdo, true); } catch (Throwable $__e) { }
-        json_response(['chart' => $__ch, 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
+        json_response(['chart' => $__ch, 'tb_off_from' => trim((string)setting_get($pdo, 'cm_target_bonus_off_from', '2026-12-01')), 'offers' => $__co, 'offer_window' => 110, 'offer_min_from' => (function_exists('cm_offer_min_from') ? cm_offer_min_from($pdo) : (string)setting_get($pdo, 'cm_offer_min_from', '2026-11-24'))]);   // offers = the Commission page's Offers (ML + price +- window), so the order card shows the same % as the Commission page
         break;
     }
     case 'ml_slab.save': {
