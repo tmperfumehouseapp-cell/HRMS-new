@@ -69,7 +69,7 @@ jobs:
           }
           // 2) every pending order of the last 2 days
           echo "=== PENDING ORDERS (no allocation), last 2 days ===\n";
-          $st = $pdo->prepare("SELECT o.shopify_id, o.store_key, o.order_name, o.created_at, o.phone, o.total, o.customer FROM shop_orders o LEFT JOIN order_allocations a ON a.source = o.store_key AND a.order_id = CAST(o.shopify_id AS CHAR) WHERE o.created_at >= ? AND a.order_id IS NULL AND (o.tags IS NULL OR o.tags NOT LIKE '%cancel%') ORDER BY o.created_at DESC LIMIT 300");
+          $st = $pdo->prepare("SELECT o.shopify_id, o.store_key, o.order_name, o.created_at, o.phone, o.total, o.customer FROM shop_orders o LEFT JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at >= ? AND a.order_id IS NULL AND (o.tags IS NULL OR o.tags NOT LIKE '%cancel%') ORDER BY o.created_at DESC LIMIT 300");
           $st->execute([date('Y-m-d H:i:s', time() - 2 * 86400)]); $rows = $st->fetchAll(); $by = [];
           echo "count: " . count($rows) . "\n";
           foreach ($rows as $o) { $wy->execute([$o['store_key'], (string)$o['shopify_id']]); $w = $wy->fetch(); $why = $w ? $w['why'] : '(no reason saved)'; $kw = preg_replace('/\d+ \w+ —.*/', 'N — older than 7 days', $why); $by[$o['store_key'] . ' · ' . $kw] = ($by[$o['store_key'] . ' · ' . $kw] ?? 0) + 1; }
