@@ -607,6 +607,8 @@
           <div class="stat-card hstat"><div class="label" id="hsTotL">Today's total</div><div class="value" id="hsTot">—</div><div class="sub" id="hsTotS">&nbsp;</div></div>
           <div class="stat-card hstat g"><div class="label" id="hsColL">Collected today</div><div class="value" id="hsCol">—</div><div class="sub" id="hsColS">&nbsp;</div></div>
           <div class="stat-card hstat r"><div class="label">Total outstanding</div><div class="value" id="hsOut">—</div><div class="sub" id="hsOutS">&nbsp;</div></div>
+          <div class="stat-card hstat p" title="Up to ₹2,100 a shop owes = our display investment"><div class="label">💼 Invested (₹2,100 a shop)</div><div class="value" id="hsInv">—</div><div class="sub" id="hsInvS">&nbsp;</div></div>
+          <div class="stat-card hstat r" title="What shops owe above ₹2,100 each = money to collect"><div class="label">💰 To recover (above ₹2,100)</div><div class="value" id="hsRec">—</div><div class="sub" id="hsRecS">&nbsp;</div></div>
           <div class="stat-card hstat a"><div class="label">Overdue</div><div class="value" id="hsOvd">—</div><div class="sub" id="hsOvdS">&nbsp;</div></div>
           <div class="stat-card hstat p hs-dp" id="hsDispCard" title="Open Display"><div class="label">Total display</div><div class="value" id="hsDisp">—</div><div class="sub" id="hsDispS">&nbsp;</div></div>
           <div class="stat-card hstat a hs-dp" id="hsDispPCard" title="Open pending displays"><div class="label">Display pending payment</div><div class="value" id="hsDispP">—</div><div class="sub" id="hsDispPS">&nbsp;</div></div>
@@ -2539,6 +2541,8 @@
     const d = hm.os; if (!d) return; const T = d.totals || {};
     document.getElementById('hsOut').textContent = inr(T.outstanding);
     document.getElementById('hsOutS').textContent = `${T.outstanding_shops || 0} shop${T.outstanding_shops === 1 ? '' : 's'} owe you`;
+    document.getElementById('hsInv').textContent = inr(T.invested); document.getElementById('hsInvS').textContent = `display stock in ${T.outstanding_shops || 0} shops`;
+    document.getElementById('hsRec').textContent = inr(T.recover); document.getElementById('hsRecS').textContent = `${T.recover_shops || 0} shop${T.recover_shops === 1 ? '' : 's'} owe more than ${inr(T.invest_per_shop || 2100)}`;
     document.getElementById('hsOvd').textContent = inr(T.overdue);
     document.getElementById('hsOvdS').textContent = `${T.overdue_shops || 0} shop${T.overdue_shops === 1 ? '' : 's'} past due date`;
     let list = (d.shops || []).filter(x => x.balance > 0.004);

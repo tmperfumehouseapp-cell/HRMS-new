@@ -34840,7 +34840,8 @@ switch ($action) {
         $L = retail_ledger_load($pdo, null, $area, $city);
         $pick = retail_shop_ids($_GET['shop_ids'] ?? '');
         $today = date('Y-m-d'); $m0 = date('Y-m-01');
-        $shops = []; $tot = ['outstanding' => 0.0, 'outstanding_shops' => 0, 'overdue' => 0.0, 'overdue_shops' => 0, 'collected_month' => 0.0, 'collected_month_n' => 0, 'billed_month' => 0.0, 'billed_month_n' => 0, 'buckets' => [0.0, 0.0, 0.0, 0.0]];
+        $rsInv = 2100.0;   // 💼 the display investment per shop (the normal display bill)
+        $shops = []; $tot = ['invested' => 0.0, 'recover' => 0.0, 'recover_shops' => 0, 'invest_per_shop' => $rsInv, 'outstanding' => 0.0, 'outstanding_shops' => 0, 'overdue' => 0.0, 'overdue_shops' => 0, 'collected_month' => 0.0, 'collected_month_n' => 0, 'billed_month' => 0.0, 'billed_month_n' => 0, 'buckets' => [0.0, 0.0, 0.0, 0.0]];
         foreach ($L['shops'] as $sid => $s) {
             if ($pick && !in_array((int)$sid, $pick, true)) continue;
             $orders = $L['orders'][$sid] ?? []; $pays = $L['pays'][$sid] ?? [];
@@ -34849,11 +34850,13 @@ switch ($action) {
             foreach ($pays as $p) { if ((string)$p['pay_mode'] !== 'credit' && substr((string)$p['pay_date'], 0, 10) >= $m0) { $tot['collected_month'] += (float)$p['amount']; $tot['collected_month_n']++; } }
             if ($c['balance'] > 0.004) {
                 $tot['outstanding'] += $c['balance']; $tot['outstanding_shops']++;
+                // 💼 owner, 2 Dec: up to ₹2,100 (one display bill) a shop owes is our INVESTMENT on its display; what is above it is money to RECOVER
+                $tot['invested'] += min($c['balance'], $rsInv); if ($c['balance'] > $rsInv + 0.004) { $tot['recover'] += $c['balance'] - $rsInv; $tot['recover_shops']++; }
                 foreach ($c['buckets'] as $k => $v) $tot['buckets'][$k] += $v;
             }
             if ($c['overdue'] > 0.004) { $tot['overdue'] += $c['overdue']; $tot['overdue_shops']++; }
             $shops[] = ['shop_id' => $sid, 'shop_name' => $s['shop_name'], 'owner_name' => $s['owner_name'], 'mobile' => $s['mobile'], 'area' => $s['area'], 'city' => (string)($s['city'] !== '' ? $s['city'] : retail_default_city($pdo)), 'active' => $s['status'] === 'active',
-                'debit' => $c['debit'], 'credit' => $c['credit'], 'balance' => $c['balance'], 'buckets' => $c['buckets'], 'overdue' => $c['overdue'], 'overdue_days' => $c['overdue_days'],
+                'debit' => $c['debit'], 'credit' => $c['credit'], 'balance' => $c['balance'], 'above_invest' => round(max(0, $c['balance'] - $rsInv), 2), 'buckets' => $c['buckets'], 'overdue' => $c['overdue'], 'overdue_days' => $c['overdue_days'],
                 'next_due' => $c['next_due'], 'status' => $c['status'], 'last_payment' => $c['last_payment'], 'bills' => $c['bills'], 'receipts' => $c['receipts']];
         }
         usort($shops, fn($a, $b) => [-$a['balance'], $a['shop_name']] <=> [-$b['balance'], $b['shop_name']]);
