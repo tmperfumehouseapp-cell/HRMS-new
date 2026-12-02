@@ -3,6 +3,7 @@
 #            and every campaign that is RUNNING is set to 'paused' exactly as the Pause button does. Nothing is deleted or dropped: planned rows and queued people stay.
 #   resume = the Lineup goes back to the mode it had, and ONLY the campaigns this workflow paused (and that are still paused) run again.
 #   campaigns = ONLY the campaigns this workflow paused run again; the Lineup stays off.
+#   (pause also holds the campaigns that are SCHEDULED; resume / campaigns put them back to 'scheduled'.)
 #   followups_off = the three follow-up senders are switched off with their own switches: recovery of failed campaign messages (wa_rec_on), utility follow-up Module B (wa_ru_on), Module C (wa_rc_on).
 #   followups_on  = those three go back to the value they had.
 # Chats, the bot's answers, orders and everything else are not touched.
@@ -63,6 +64,10 @@ jobs:
           $st = json_decode($get("wa_load_pause"), true); if (!is_array($st)) $st = [];
           echo "before: lineup mode = " . $mode . " · campaigns: "; foreach ($d->query("SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running','scheduled','paused') GROUP BY status")->fetchAll(PDO::FETCH_NUM) as $r) echo $r[0] . " " . $r[1] . "  "; echo "\n";
           if ($what === "pause") {
+            // campaigns that are SCHEDULED are held too (they would start by themselves at their time); remembered apart, so resume puts them back to 'scheduled'
+            $sch = array_map("intval", $d->query("SELECT id FROM wa_campaigns WHERE status = 'scheduled'")->fetchAll(PDO::FETCH_COLUMN));
+            if ($sch) { $old = json_decode($get("wa_load_pause_sched"), true); if (!is_array($old)) $old = []; $put("wa_load_pause_sched", json_encode(array_values(array_unique(array_merge(array_map("intval", $old), $sch)))));
+              $ns = (int)$d->exec("UPDATE wa_campaigns SET status = 'paused', note = 'Paused by you (was scheduled)' WHERE status = 'scheduled' AND id IN (" . implode(",", $sch) . ")"); echo "SCHEDULED HELD: " . $ns . " (ids " . implode(",", $sch) . ")\n"; }
             if (!empty($st["on"])) {   // the Lineup is already off by this workflow: only the campaigns that run now are paused too, and added to the remembered list
               $ids = array_map("intval", $d->query("SELECT id FROM wa_campaigns WHERE status = 'running'")->fetchAll(PDO::FETCH_COLUMN)); $n = 0;
               $st["ids"] = array_values(array_unique(array_merge(array_map("intval", (array)($st["ids"] ?? [])), $ids))); $st["camp_paused_at"] = date("Y-m-d H:i:s"); $put("wa_load_pause", json_encode($st));
@@ -78,6 +83,8 @@ jobs:
               echo "PAUSED: lineup mode " . $mode . " -> off · campaigns paused: " . $n . " (ids " . implode(",", $ids) . ")\n";
             }
           } elseif ($what === "campaigns") {
+            $sch = json_decode($get("wa_load_pause_sched"), true); $sch = is_array($sch) ? array_values(array_filter(array_map("intval", $sch))) : [];
+            if ($sch) { $ns = (int)$d->exec("UPDATE wa_campaigns SET status = 'scheduled', note = '' WHERE status = 'paused' AND id IN (" . implode(",", $sch) . ")"); $put("wa_load_pause_sched", "[]"); echo "SCHEDULED BACK: " . $ns . " of " . count($sch) . "\n"; }
             // only the campaigns this workflow paused run again; the Lineup stays off and the note stays (so a later "resume" still puts the Lineup back)
             if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
             else {
@@ -87,6 +94,8 @@ jobs:
               echo "CAMPAIGNS RUNNING AGAIN: " . $n . " of " . count($ids) . " · lineup stays " . $mode . "\n";
             }
           } else {
+            $sch = json_decode($get("wa_load_pause_sched"), true); $sch = is_array($sch) ? array_values(array_filter(array_map("intval", $sch))) : [];
+            if ($sch) { $ns = (int)$d->exec("UPDATE wa_campaigns SET status = 'scheduled', note = '' WHERE status = 'paused' AND id IN (" . implode(",", $sch) . ")"); $put("wa_load_pause_sched", "[]"); echo "SCHEDULED BACK: " . $ns . " of " . count($sch) . "\n"; }
             if (empty($st["on"])) { echo "this workflow has nothing paused (nothing done)\n"; }
             else {
               $back = in_array((string)($st["mode"] ?? ""), ["manual", "auto"], true) ? (string)$st["mode"] : "auto";
