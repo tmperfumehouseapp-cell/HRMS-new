@@ -1,0 +1,187 @@
+<?php
+/* ↩ RTO RE-SHIP (owner, 3 Dec): the RTO team finds a returned order (WM-… made in the HRMS, or TM… of the website) by its number or the customer's mobile,
+ * fixes the perfumes and the address, types the COD amount and presses Re-ship.
+ *
+ * ONE RULE: the new order is ALWAYS created by the WEBSITE (POST /api/v1/orders with "rto"). The website sends it to Shiprocket with "RTO RE-SHIP of …".
+ * This file NEVER sends anything to n8n / Dispatch / Shiprocket itself, so two parcels can never go out. The website also refuses a second re-ship of the same order.
+ *
+ * Own table: rto_reship (which returned order became which TM order, who did it, when, what was sent). Nothing else in the HRMS is changed.
+ * Who: Admin, HR and every role ticked "RTO re-ship" on the Roles page.
+ * Actions: rto.list GET · rto.find GET {q} · rto.products GET {q} · rto.preview POST · rto.reship POST          PHP 7.4 safe. */
+if (!isset($pdo) || !function_exists('json_response')) { return; }
+$__rto = (string)($action ?? ($_GET['action'] ?? ''));
+if (strpos($__rto, 'rto.') !== 0) { return; }
+if (!function_exists('tms_cfg') && is_file(__DIR__ . '/store_orders.php')) { require_once __DIR__ . '/store_orders.php'; }
+if (!function_exists('wso_post') && is_file(__DIR__ . '/wso.php')) { require_once __DIR__ . '/wso.php'; }
+if (!function_exists('wmo_tables') && is_file(__DIR__ . '/wmo.php')) { require_once __DIR__ . '/wmo.php'; }
+
+if (!function_exists('rto_table')) {
+    function rto_table(PDO $pdo): bool
+    {
+        static $ok = null; if ($ok !== null) return $ok;
+        try { $pdo->exec("CREATE TABLE IF NOT EXISTS rto_reship (id INT AUTO_INCREMENT PRIMARY KEY, old_order VARCHAR(40) NOT NULL, new_number VARCHAR(30) NOT NULL DEFAULT '', ref VARCHAR(60) NOT NULL, cod DECIMAL(12,2) NOT NULL DEFAULT 0,
+            customer VARCHAR(80) NOT NULL DEFAULT '', phone VARCHAR(12) NOT NULL DEFAULT '', body_json MEDIUMTEXT NULL, by_emp INT NOT NULL DEFAULT 0, by_name VARCHAR(80) NOT NULL DEFAULT '', created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_rto_ref (ref), KEY k_rto_old (old_order), KEY k_rto_at (created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); return $ok = true; }
+        catch (Throwable $e) { error_log('rto_table: ' . $e->getMessage()); return $ok = false; }
+    }
+    /** "wm/302", "#WM-00302", "tm10174" → ['wm', 'WM-00302'] / ['tm', 'TM10174'] / ['phone', '9876543210'] / ['', ''] */
+    function rto_kind(string $q): array
+    {
+        $q = strtoupper(trim(ltrim(trim($q), '#')));
+        if (preg_match('/^WM[\s\/\-_]*0*(\d{1,7})$/', $q, $m)) return ['wm', 'WM-' . str_pad($m[1], 5, '0', STR_PAD_LEFT)];
+        if (preg_match('/^TM[\s\/\-_]*(\d{3,9})$/', $q, $m)) return ['tm', 'TM' . $m[1]];
+        $d = preg_replace('/\D+/', '', $q); if (strlen($d) >= 10 && strlen($d) <= 13 && !preg_match('/[A-Z]/', $q)) return ['phone', substr($d, -10)];
+        return ['', ''];
+    }
+    /** one website order in the shape the page uses */
+    function rto_from_tm(array $o): array
+    {
+        $cu = is_array($o['customer'] ?? null) ? $o['customer'] : []; $sh = is_array($o['shipping_address'] ?? null) ? $o['shipping_address'] : []; $items = [];
+        foreach ((array)($o['items'] ?? []) as $i) { if (!empty($i['gift'])) continue; $items[] = ['title' => (string)($i['title'] ?? ''), 'size' => (string)($i['variant_title'] ?? ''), 'sku' => (string)($i['sku'] ?? ''), 'variant_id' => (int)($i['variant_id'] ?? 0), 'qty' => max(1, (int)($i['quantity'] ?? 1)), 'price' => round((float)($i['price'] ?? 0), 2)]; }
+        return ['src' => 'tm', 'number' => (string)($o['number'] ?? ''), 'date' => substr((string)($o['placed_at'] ?? ''), 0, 10), 'customer' => (string)(($cu['name'] ?? '') ?: ($sh['name'] ?? '')), 'phone' => substr(preg_replace('/\D+/', '', (string)(($cu['phone'] ?? '') ?: ($sh['phone'] ?? ''))), -10),
+            'addr' => ['name' => (string)($sh['name'] ?? ''), 'address1' => (string)($sh['address1'] ?? ''), 'address2' => (string)($sh['address2'] ?? ''), 'city' => (string)($sh['city'] ?? ''), 'state' => (string)($sh['state'] ?? ''), 'pincode' => (string)($sh['pincode'] ?? '')],
+            'items' => $items, 'total' => round((float)($o['total'] ?? 0), 2), 'paid' => round((float)($o['amount_paid'] ?? 0), 2), 'pay' => (string)($o['payment_method'] ?? ''), 'status' => (string)($o['fulfillment_status'] ?? ''), 'awb' => (string)($o['awb'] ?? ''),
+            'reshipped' => array_values(array_map('strval', (array)($o['reshipped_as'] ?? []))), 'reship_of' => (string)($o['rto_reship_of'] ?? ''), 'emp' => 0];
+    }
+    /** the website size of one SKU (kept 10 minutes): ['variant_id', 'title', 'size', 'price'] or null */
+    function rto_sku(PDO $pdo, string $sku): ?array
+    {
+        $sku = trim($sku); if ($sku === '') return null;
+        $run = function () use ($pdo, $sku) { [$d, $e] = tms_get($pdo, '/products', ['sku' => $sku, 'limit' => 5]); if ($e !== '') return ['error' => $e];
+            foreach ((array)($d['items'] ?? []) as $p) foreach ((array)($p['variants'] ?? []) as $v) if (strcasecmp(trim((string)($v['sku'] ?? '')), $sku) === 0) return ['variant_id' => (int)$v['id'], 'title' => (string)($p['title'] ?? ''), 'size' => (string)(($v['option1'] ?? '') ?: ($v['title'] ?? '')), 'price' => round((float)($v['price'] ?? 0), 2)];
+            return ['none' => 1]; };
+        $r = function_exists('hrms_memo') ? hrms_memo('rto_sku:' . strtolower($sku), 600, $run) : $run();
+        if (!empty($r['error']) && function_exists('hrms_memo_drop')) hrms_memo_drop('rto_sku:' . strtolower($sku));
+        return !empty($r['variant_id']) ? $r : null;
+    }
+    /** one HRMS manual order (wmo_order row) in the shape the page uses; each line is matched to the website's size by its SKU (no match = the team picks the perfume again) */
+    function rto_from_wm(PDO $pdo, array $r, bool $full): array
+    {
+        $L = json_decode((string)($r['lines_json'] ?? ''), true) ?: []; $cu = json_decode((string)($r['cust_json'] ?? ''), true) ?: []; $ad = json_decode((string)($r['addr_json'] ?? ''), true) ?: []; $items = [];
+        foreach ($L as $l) { $sku = (string)($l['sku'] ?? ''); $qty = max(1, (int)($l['qty'] ?? 1)); $m = $full ? rto_sku($pdo, $sku) : null;
+            $items[] = ['title' => (string)($l['title'] ?? ($l['short'] ?? '')), 'size' => (string)($l['label'] ?? ''), 'sku' => $sku, 'variant_id' => $m ? (int)$m['variant_id'] : 0, 'qty' => $qty, 'price' => $m ? (float)$m['price'] : round(((int)($l['total_p'] ?? 0)) / 100 / $qty, 2), 'web_title' => $m ? (string)$m['title'] : '', 'web_size' => $m ? (string)$m['size'] : '']; }
+        $a1 = trim((string)($cu['addr1'] ?? ($ad['addr1'] ?? ''))); $a2 = trim(implode(', ', array_filter([trim((string)($cu['addr2'] ?? '')), trim((string)($cu['landmark'] ?? ($ad['landmark'] ?? '')))])));
+        $st = (string)$r['status']; $ship = '';
+        try { $q = $pdo->prepare("SELECT status FROM dp_dsp_parcels WHERE order_name IN (?, ?) ORDER BY id DESC LIMIT 1"); $q->execute([(string)$r['order_no'], '#' . $r['order_no']]); $ship = (string)($q->fetchColumn() ?: ''); } catch (Throwable $e) { }
+        return ['src' => 'wm', 'number' => (string)$r['order_no'], 'date' => substr((string)($r['confirmed_at'] ?: $r['created_at']), 0, 10), 'customer' => (string)($cu['name'] ?? ($ad['name'] ?? '')), 'phone' => substr(preg_replace('/\D+/', '', (string)($cu['phone'] ?? $r['phone'])), -10),
+            'addr' => ['name' => (string)($cu['name'] ?? ($ad['name'] ?? '')), 'address1' => $a1, 'address2' => $a2, 'city' => (string)($cu['city'] ?? ($ad['city'] ?? '')), 'state' => (string)($cu['state'] ?? ($ad['state'] ?? '')), 'pincode' => (string)($cu['pin'] ?? ($ad['pin'] ?? ''))],
+            'items' => $items, 'total' => ((int)$r['total_p']) / 100, 'paid' => ((int)$r['paid_p']) / 100, 'pay' => (string)$r['pay'], 'status' => $ship !== '' ? $ship : $st, 'awb' => (string)($r['trk_no'] ?? ''), 'reshipped' => [], 'reship_of' => '', 'emp' => (int)($r['assign_emp'] ?: $r['emp_id'])];
+    }
+    /** the TM orders that already re-ship this order: our own table first, then the website (which also knows the re-ships made in its admin) */
+    function rto_done(PDO $pdo, string $no, bool $askSite): array
+    {
+        $out = []; try { $q = $pdo->prepare("SELECT new_number FROM rto_reship WHERE old_order = ? AND new_number <> ''"); $q->execute([$no]); $out = array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { }
+        if (!$out && $askSite) { [$d, $e] = tms_get($pdo, '/orders', ['rto_of' => $no, 'limit' => 5]); if ($e === '') foreach ((array)($d['items'] ?? []) as $o) $out[] = (string)($o['number'] ?? ''); }
+        return array_values(array_unique(array_filter($out)));
+    }
+    /** the salesperson's name as the website knows it ('' = none) */
+    function rto_sp(PDO $pdo, int $emp): string
+    {
+        if ($emp < 1) return ''; $nm = ''; try { $q = $pdo->prepare("SELECT name FROM employees WHERE employee_id = ?"); $q->execute([$emp]); $nm = trim((string)$q->fetchColumn()); } catch (Throwable $e) { }
+        if ($nm === '') return '';
+        $run = function () use ($pdo) { [$d, $e] = tms_get($pdo, '/salespeople'); return $e !== '' ? [] : array_column((array)($d['items'] ?? []), 'name'); };
+        $list = function_exists('hrms_memo') ? hrms_memo('wso_sp', 600, $run) : $run();
+        foreach ((array)$list as $x) if (strcasecmp(trim((string)$x), $nm) === 0) return (string)$x;
+        return '';
+    }
+    /** what the page sent → the website's order body. [body, error] */
+    function rto_body(PDO $pdo, array $in): array
+    {
+        [$kind, $no] = rto_kind((string)($in['order'] ?? '')); if ($kind !== 'wm' && $kind !== 'tm') return [null, 'The returned order number is missing.'];
+        $items = []; foreach (array_slice((array)($in['items'] ?? []), 0, 50) as $l) { $v = (int)($l['variant_id'] ?? 0); $q = (int)($l['qty'] ?? 0); if ($v < 1) return [null, 'One perfume is not chosen from the website list yet: pick it again or remove it.']; if ($q < 1 || $q > 99) return [null, 'A quantity must be 1 to 99.']; $items[] = ['variant_id' => $v, 'quantity' => $q]; }
+        if (!$items) return [null, 'Add at least one perfume.'];
+        $a = (array)($in['addr'] ?? []); $c = fn($k, $n) => mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($a[$k] ?? ''))), 0, $n);
+        $name = $c('name', 80); $a1 = $c('address1', 200); $a2 = $c('address2', 200); $city = $c('city', 60); $state = $c('state', 60); $pin = preg_replace('/\D+/', '', (string)($a['pincode'] ?? '')); $phone = substr(preg_replace('/\D+/', '', (string)($in['phone'] ?? '')), -10);
+        if ($name === '') return [null, 'Write the customer name.']; if (strlen($phone) !== 10) return [null, 'The mobile number must have 10 digits.'];
+        if (mb_strlen($a1) < 5) return [null, 'Write the address.']; if ($city === '' || $state === '') return [null, 'Write the city and the state.']; if (strlen($pin) !== 6) return [null, 'The pincode must have 6 digits.'];
+        $cod = round((float)($in['cod'] ?? 0), 2); if ($cod <= 0) return [null, 'Write the COD amount (more than 0).']; $pb = max(0, round((float)($in['paid_before'] ?? 0), 2));
+        $b = ['reference' => 'RTO-' . $no, 'items' => $items, 'customer' => ['phone' => $phone, 'name' => $name], 'shipping_address' => ['name' => $name, 'phone' => $phone, 'address1' => $a1, 'address2' => $a2, 'city' => $city, 'state' => $state, 'pincode' => $pin],
+            'payment' => ['method' => 'cod'], 'rto' => ['order' => $no, 'cod_amount' => $cod, 'paid_before' => $pb]];
+        $sp = rto_sp($pdo, (int)($in['emp'] ?? 0)); if ($sp !== '') $b['salesperson'] = $sp;
+        return [$b, ''];
+    }
+}
+
+$auth = require_auth(); $role = (string)($auth['role'] ?? '');
+if (!(in_array($role, ['Admin', 'HR'], true) || (function_exists('user_can') && user_can($auth, 'rto_reship')))) json_response(['error' => 'This page is for Admin, HR and the roles ticked "RTO re-ship" on the Roles page.'], 403);
+if (!function_exists('tms_cfg') || !function_exists('wso_post')) json_response(['error' => 'The website connection is not installed.'], 500);
+if (tms_cfg($pdo)['key'] === '') json_response(['error' => 'The website key is not saved yet. Admin: Sales > Orders > Website orders > Connection.'], 422);
+if (!rto_table($pdo)) json_response(['error' => 'Storage is not available.'], 500);
+$isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $in = $isPost ? json_input() : $_GET; $me = (int)($auth['employee_id'] ?? 0);
+$today = gmdate('Y-m-d', time() + 19800);
+
+if ($__rto === 'rto.list') {      // the website's RTO orders of the last 60 days (newest first) + every re-ship made from the HRMS
+    $since = gmdate('Y-m-d', time() + 19800 - 60 * 86400);
+    $run = function () use ($pdo, $since) { $rows = []; for ($p = 1; $p <= 5; $p++) { [$d, $e] = tms_get($pdo, '/orders', ['fulfillment_status' => 'rto', 'placed_since' => $since, 'limit' => 100, 'page' => $p]); if ($e !== '') return ['error' => $e, 'rows' => $rows];
+            foreach ((array)($d['items'] ?? []) as $o) { $x = rto_from_tm((array)$o); $rows[] = ['src' => 'tm', 'number' => $x['number'], 'date' => $x['date'], 'customer' => $x['customer'], 'phone' => $x['phone'], 'total' => $x['total'], 'status' => 'rto', 'reshipped' => $x['reshipped']]; }
+            if (empty($d['has_more'])) break; }
+        // + the HRMS manual orders (WM-) whose parcel came back: ONE read of the parcels marked RTO, then their orders (kept 2 minutes with the rest)
+        try { if (function_exists('wmo_tables') && wmo_tables($pdo)) { $nos = []; foreach ($pdo->query("SELECT order_name FROM dp_dsp_parcels WHERE status = 'rto' AND order_name LIKE '%WM-%' ORDER BY id DESC LIMIT 400")->fetchAll(PDO::FETCH_COLUMN) as $n) $nos[ltrim((string)$n, '#')] = 1;
+                if ($nos) { $nos = array_keys($nos); $q = $pdo->prepare("SELECT order_no, created_at, confirmed_at, phone, cust_json, total_p FROM wmo_order WHERE status = 'confirmed' AND created_at >= ? AND order_no IN (" . implode(',', array_fill(0, count($nos), '?')) . ") ORDER BY id DESC"); $q->execute(array_merge([$since . ' 00:00:00'], $nos));
+                    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $w) { $cu = json_decode((string)($w['cust_json'] ?? ''), true) ?: []; $rows[] = ['src' => 'wm', 'number' => (string)$w['order_no'], 'date' => substr((string)($w['confirmed_at'] ?: $w['created_at']), 0, 10), 'customer' => (string)($cu['name'] ?? ''), 'phone' => (string)$w['phone'], 'total' => ((int)$w['total_p']) / 100, 'status' => 'rto', 'reshipped' => []]; } } } } catch (Throwable $e) { }
+        return ['rows' => $rows]; };
+    if (!empty($_GET['fresh']) && function_exists('hrms_memo_drop')) hrms_memo_drop('rto_list');
+    $r = function_exists('hrms_memo') ? hrms_memo('rto_list', 120, $run) : $run(); if (!empty($r['error']) && function_exists('hrms_memo_drop')) hrms_memo_drop('rto_list');
+    $rows = (array)($r['rows'] ?? []);
+    $mine = []; $hist = [];
+    try { $q = $pdo->prepare("SELECT old_order, new_number, cod, customer, phone, by_name, created_at FROM rto_reship WHERE new_number <> '' AND created_at >= ? ORDER BY id DESC LIMIT 500"); $q->execute([gmdate('Y-m-d', time() + 19800 - 90 * 86400) . ' 00:00:00']);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $h) { $mine[(string)$h['old_order']][] = (string)$h['new_number']; $hist[] = ['old' => (string)$h['old_order'], 'new' => (string)$h['new_number'], 'cod' => (float)$h['cod'], 'customer' => (string)$h['customer'], 'phone' => (string)$h['phone'], 'by' => (string)$h['by_name'], 'at' => (string)$h['created_at']]; } } catch (Throwable $e) { }
+    foreach ($rows as &$x) { if (!$x['reshipped'] && !empty($mine[$x['number']])) $x['reshipped'] = $mine[$x['number']]; } unset($x);
+    usort($rows, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
+    json_response(['ok' => true, 'rows' => $rows, 'history' => $hist, 'since' => $since, 'warn' => (string)($r['error'] ?? '')]);
+}
+
+if ($__rto === 'rto.find') {      // one order by its number, or every order of a mobile number
+    [$kind, $key] = rto_kind((string)($in['q'] ?? '')); if ($kind === '') json_response(['error' => 'Type an order number (WM-00302 or TM10174) or a 10-digit mobile number.'], 422);
+    $out = [];
+    if ($kind === 'tm') { [$d, $e] = tms_get($pdo, '/orders/' . rawurlencode($key)); if ($e !== '') json_response(['error' => stripos($e, '404') !== false ? 'The website has no order ' . $key . '.' : $e], 422); $o = rto_from_tm((array)$d); if (!$o['reshipped']) $o['reshipped'] = rto_done($pdo, $o['number'], false); $out[] = $o; }
+    if ($kind === 'wm') { if (!function_exists('wmo_tables') || !wmo_tables($pdo)) json_response(['error' => 'Manual orders are not installed.'], 500);
+        $q = $pdo->prepare("SELECT * FROM wmo_order WHERE order_no = ? LIMIT 1"); $q->execute([$key]); $r = $q->fetch(PDO::FETCH_ASSOC); if (!$r) json_response(['error' => 'The HRMS has no order ' . $key . '.'], 404);
+        $o = rto_from_wm($pdo, $r, true); $o['reshipped'] = rto_done($pdo, $o['number'], true); $out[] = $o; }
+    if ($kind === 'phone') {
+        [$d, $e] = tms_get($pdo, '/orders', ['phone' => $key, 'limit' => 20]); if ($e === '') foreach ((array)($d['items'] ?? []) as $o0) { $o = rto_from_tm((array)$o0); if (stripos($o['number'], 'LINK-') === 0) continue; if (!$o['reshipped']) $o['reshipped'] = rto_done($pdo, $o['number'], false); $out[] = $o; }
+        try { if (function_exists('wmo_tables') && wmo_tables($pdo)) { $q = $pdo->prepare("SELECT * FROM wmo_order WHERE phone = ? AND status = 'confirmed' ORDER BY id DESC LIMIT 15"); $q->execute([$key]); $one = null; $rs = $q->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($rs as $r) { $o = rto_from_wm($pdo, $r, count($rs) === 1 && !$out); $o['reshipped'] = rto_done($pdo, $o['number'], false); $out[] = $o; } } } catch (Throwable $e2) { }
+        if (!$out) json_response(['error' => $e !== '' ? $e : 'No order found for ' . $key . '.'], 404);
+        usort($out, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
+    }
+    json_response(['ok' => true, 'orders' => $out, 'full' => count($out) === 1]);
+}
+
+if ($__rto === 'rto.products') {      // the website catalogue: perfumes matching the search, each with its sizes and prices (the 10 ml of the sales team too)
+    $q = mb_substr(trim((string)($in['q'] ?? '')), 0, 60); if (mb_strlen($q) < 2) json_response(['ok' => true, 'items' => []]);
+    $run = function () use ($pdo, $q) { [$d, $e] = tms_get($pdo, '/products', ['q' => $q, 'status' => 'active', 'limit' => 25]); return $e !== '' ? ['error' => $e] : (array)$d; };
+    $d = function_exists('hrms_memo') ? hrms_memo('wso_p:' . strtolower($q), 120, $run) : $run();
+    if (!empty($d['error'])) { if (function_exists('hrms_memo_drop')) hrms_memo_drop('wso_p:' . strtolower($q)); json_response(['error' => (string)$d['error']], 422); }
+    $out = [];
+    foreach ((array)($d['items'] ?? []) as $p) { $vs = []; foreach ((array)($p['variants'] ?? []) as $v) { if ((float)($v['price'] ?? 0) <= 0) continue; $vs[] = ['id' => (int)$v['id'], 'size' => (string)(($v['option1'] ?? '') ?: ($v['title'] ?? '')), 'sku' => (string)($v['sku'] ?? ''), 'price' => round((float)$v['price'], 2)]; }
+        if ($vs) $out[] = ['title' => (string)($p['title'] ?? ''), 'variants' => $vs]; }
+    json_response(['ok' => true, 'items' => $out]);
+}
+
+if ($__rto === 'rto.preview' || $__rto === 'rto.reship') {
+    if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+    [$body, $err] = rto_body($pdo, (array)$in); if ($err !== '') json_response(['error' => $err], 422);
+    $no = (string)$body['rto']['order'];
+    $done = rto_done($pdo, $no, false); if ($done) json_response(['error' => $no . ' was already re-shipped as ' . implode(', ', $done) . '.'], 409);
+    // the website checks everything first and gives the total; nothing is created by a preview
+    [$pv, $e] = wso_post($pdo, '/orders/preview', $body); if ($e !== '') json_response(['error' => $e], 422);
+    $probs = array_values(array_filter(array_map('strval', (array)($pv['problems'] ?? []))));
+    $view = ['can' => !empty($pv['can_create']) && !$probs, 'problems' => $probs, 'items' => array_map(fn($i) => ['title' => (string)($i['title'] ?? ''), 'size' => (string)($i['variant_title'] ?? ''), 'qty' => (int)($i['quantity'] ?? 0), 'price' => (float)($i['price'] ?? 0), 'line' => (float)($i['line_total'] ?? 0)], (array)($pv['items'] ?? [])),
+        'subtotal' => (float)($pv['subtotal'] ?? 0), 'discount' => (float)($pv['discount'] ?? 0), 'shipping' => (float)($pv['shipping'] ?? 0), 'cod_fee' => (float)($pv['cod_fee'] ?? 0), 'total' => (float)($pv['total'] ?? 0), 'collect' => (float)($pv['balance'] ?? ($pv['total'] ?? 0))];
+    if ($__rto === 'rto.preview') json_response(['ok' => true, 'preview' => $view, 'order' => $no]);
+    if (!$view['can']) json_response(['error' => $probs ? implode(' ', $probs) : 'The website cannot create this order.'], 422);
+    if (abs($view['collect'] - (float)$body['rto']['cod_amount']) > 0.5) json_response(['error' => 'The website would collect ₹' . $view['collect'] . ', not the ₹' . $body['rto']['cod_amount'] . ' typed. Nothing was sent.'], 422);
+    // one row per returned order BEFORE the website is asked: a second press (or a second person) finds it and stops
+    $ref = (string)$body['reference']; $by = (string)($auth['name'] ?? ($auth['username'] ?? ''));
+    try { $pdo->prepare("INSERT INTO rto_reship (old_order, ref, cod, customer, phone, body_json, by_emp, by_name, created_at) VALUES (?,?,?,?,?,?,?,?,NOW())")->execute([$no, $ref, (float)$body['rto']['cod_amount'], (string)$body['customer']['name'], (string)$body['customer']['phone'], json_encode($body, JSON_UNESCAPED_UNICODE), $me, mb_substr($by, 0, 80)]); }
+    catch (Throwable $ex) { /* the row is there from an earlier press that did not finish: the same reference is sent again, the website creates nothing twice */ }
+    [$d, $e] = wso_post($pdo, '/orders', $body);
+    if ($e !== '') { try { $pdo->prepare("DELETE FROM rto_reship WHERE ref = ? AND new_number = ''")->execute([$ref]); } catch (Throwable $ex) { } json_response(['error' => $e], 422); }
+    $new = (string)($d['order']['number'] ?? '');
+    if ($new === '') json_response(['error' => 'The website answered without an order number. Check Admin > Orders > RTO re-ship on the website before pressing again.'], 502);
+    try { $pdo->prepare("UPDATE rto_reship SET new_number = ? WHERE ref = ?")->execute([$new, $ref]); } catch (Throwable $ex) { error_log('rto save: ' . $ex->getMessage()); }
+    if (function_exists('hrms_memo_drop')) hrms_memo_drop('rto_list');
+    json_response(['ok' => true, 'number' => $new, 'old' => $no, 'again' => empty($d['created']), 'collect' => (float)($d['order']['total'] ?? $view['collect'])]);
+}
+json_response(['error' => 'Unknown action.'], 404);
