@@ -38,7 +38,7 @@ jobs:
           echo "time         " . date('Y-m-d H:i:s') . " IST · load " . trim((string)@file_get_contents('/proc/loadavg')) . "\n";
           $cfg = json_decode($set('wa_r7_cfg'), true); if (!is_array($cfg)) $cfg = [];
           echo "round        manual start only · leave out 60-Day Follow-up people: " . (!isset($cfg['skip_lineup']) || !empty($cfg['skip_lineup']) ? 'yes' : 'no') . " · reply with the campaign's own message: " . ($set('wa_r7_reply', '1') === '0' ? 'off' : 'on') . "\n";
-          echo "re-send      A rescue " . ($set('wa_rec_on', '1') === '0' ? 'OFF' : 'on') . " · Module B " . ($set('wa_ru_on', '1') === '0' ? 'OFF' : 'on') . " · Module C " . ($set('wa_rc_on', '1') === '0' ? 'OFF' : 'on') . "\n";
+          echo "re-send      A rescue as utility (wa_arsc) " . ($set('wa_arsc', '1') === '0' ? 'OFF' : 'on') . " · Module B " . ($set('wa_ru_on', '1') === '0' ? 'OFF' : 'on') . " · Module C " . ($set('wa_rc_on', '1') === '0' ? 'OFF' : 'on') . " · second try from another number (wa_rec_on) " . ($set('wa_rec_on', '1') === '0' ? 'OFF' : 'on') . "\n";
           $ta = (int)$set('wa_r7_tick_at', '0'); echo "minute job   last ran " . ($ta ? date('Y-m-d H:i:s', $ta) : 'never') . "\n";
           $lp = json_decode($set('wa_load_pause'), true); $ls = json_decode($set('wa_load_pause_sched'), true);
           echo "load pause   campaigns held: " . (is_array($lp) && !empty($lp['on']) ? count((array)($lp['ids'] ?? [])) : 0) . " · scheduled held: " . (is_array($ls) ? count($ls) : 0) . "\n";
