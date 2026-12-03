@@ -67,11 +67,11 @@
     // a new order since the last look: sound, vibration and confetti
     if (H.orders != null && m.orders > H.orders) celebrate('New order! ' + m.orders + ' today 🎉' + (C.tk && C.tk.orders >= 1 ? ' · ticket ' + rs(C.tk.ticket) + (C.tk.status === 'g' ? ' ✓' : ' · next ' + rs(C.tk.need_next)) : '')); H.orders = m.orders;
     const comNow = +m.com_today || 0, comUp = (H.com != null && comNow > H.com) ? comNow - H.com : 0; H.com = comNow;
-    $('hiSub').textContent = m.target > 0 ? (m.sales >= m.target ? 'Target done! 🏆 Keep going' : ahead ? 'You are ahead of pace today' : 'Keep going, you can catch up') : 'No target set for today';
-    if (m.streak > 0) { $('hiStreak').hidden = false; $('hiStreak').textContent = '🔥 ' + m.streak; } else $('hiStreak').hidden = true;
-    const next = (C.next && String(C.next)) || (C.goal && C.goal.mode === 'done' ? 'Target done — keep the ticket big 💪' : (C.tips && C.tips[0] && C.tips[0].title) || 'Take the next chat 💬');
+    $('hiSub').textContent = 'ટીમ જેટલા કે વધારે ઓર્ડર, દરેકમાં કોડ 💪';   // 🎯 owner, 3 Dec 2026: no collection target any more
+    $('hiStreak').hidden = true;   // the streak counted days at the collection target: gone with the target
+    const next = (C.next && String(C.next)) || ((C.tips && C.tips[0] && C.tips[0].title) || 'Take the next chat 💬');
     const Q = [];
-    if (m.target > 0) Q.push({ ic: '🎯', t: 'Today\'s target', ok: m.pct >= 100, v: (m.pct == null ? 0 : m.pct) + '%', h: m.pct >= 100 ? 'Done' : (should != null ? 'should be ' + should + '%' : '') });
+    // (the 'Today's target' quest is gone with the collection target, owner 3 Dec 2026)
     if (m.code_pct != null) Q.push({ ic: '🔑', t: 'Order codes', ok: !!m.code_ok, v: m.code_pct + '%', h: m.code_ok ? 'Goal reached' : (m.code_left > 0 ? m.code_left + ' more with a code' : '') });
     if (q && q.goal_orders != null) Q.push({ ic: '📞', t: 'Query orders', ok: q.need_more === 0, v: q.query_orders + ' / ' + q.goal_orders, h: q.need_more > 0 ? q.need_more + ' more to reach the goal' : 'Goal reached' });
     if (spd != null) Q.push({ ic: '⚡', t: 'Reply within 5 min', ok: spd <= 5, v: spd + ' min', h: 'median today' });
@@ -90,8 +90,7 @@
     body.innerHTML =
       (rem.length ? rem.map((r) => '<div class="rmk"><small>💬 Remark from ' + esc(r.from_name || 'your sales head') + '</small>' + esc(r.body || '') + '<div><button type="button" class="btn" data-seen="' + esc(r.id) + '">Got it</button></div></div>').join('') : '')
       + (fl ? '<div class="fl">⚡ Flash offer' + (fl.name ? ': ' + esc(fl.name) : '') + ' · ends ' + esc(String(fl.ends_at || '').slice(11, 16)) + '</div>' : '')
-      + '<div class="card" style="padding:12px 14px"><div class="ring"><svg width="68" height="68" viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="' + R0 + '" fill="none" stroke="#e6e9ee" stroke-width="11"/><circle cx="52" cy="52" r="' + R0 + '" fill="none" stroke="#16a34a" stroke-width="11" stroke-linecap="round" stroke-dasharray="' + CIRC.toFixed(1) + '" stroke-dashoffset="' + off.toFixed(1) + '" transform="rotate(-90 52 52)"/><text x="52" y="60" text-anchor="middle" font-size="26" font-weight="800" fill="currentColor">' + (m.target > 0 ? Math.round(pct) + '%' : '—') + '</text></svg>'
-      + '<div class="t"><b>' + rs(m.sales) + (bet ? ' <span class="up">▲ vs yesterday</span>' : '') + '</b><span class="mut">' + (m.target > 0 ? 'Target ' + rs(m.target) : 'No target today') + '</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></div>'
+
       + '<div class="card next" style="padding:12px 14px"><div style="flex:1;min-width:0"><small>YOUR NEXT STEP</small><b>' + esc(next) + '</b></div><a class="btn w" href="my_chats.html">Chats ▸</a></div>'
       + '<div id="m3Slot"></div>'   // ✅ the must-send check (must3_me.js) sits right under "Your next step" (owner, 23 Nov)
       + '<button type="button" class="btn w" data-ofv style="width:100%;margin:0 0 10px;min-height:46px;text-align:left">🏷 Running offers <span class="mut" style="font-weight:600">— view only</span> ›</button>'
@@ -101,7 +100,7 @@
       + T1('t-o', 'q', '🎯', done + '/' + Q.length, 'Quests', todo.length ? esc(todo[0].t) + ' · ' + esc(todo[0].v) : 'All done! 🎉')
       + T1('t-p', 'l', '🏆', myRank ? '#' + esc(myRank) : '—', 'Leaderboard', top.slice(0, 3).map((r, i) => ['🥇', '🥈', '🥉'][i] + ' ' + esc(String(r.name).split(' ')[0]) + ' ' + esc(r.n)).join('<br>') || 'No orders yet')
       + (gifts.length ? T1('t-y', '', '🎁', gifts.length, 'Mystery gift' + (gifts.length > 1 ? 's' : ''), '<button type="button" class="btn dk sm" data-gift="' + esc(gifts[0].id) + '">Open</button>') : T1('t-y', '', '🎮', '—', 'Mystery gift', esc((P && P.earn) || 'Earn one with a good order')))
-      + T1('t-r', 'm', '🔥', esc(m.streak || 0), 'Day streak', medals.length ? esc(medals.length) + ' medals · tap' : 'keep it going')
+      + T1('t-r', 'm', '🏅', esc(medals.length), 'Medals', medals.length ? 'tap to see' : 'earn them today')
       + '</div>'
       + (ST && ST.is_store ? storeHtml(ST) : '')
       + (C.tips && C.tips[0] ? '<div class="say">🧭 ' + esc(C.tips[0].title || '') + '</div>' : '')
@@ -131,7 +130,9 @@
   let E = { busy: false, t: 0, arc: {}, cur: '' };
   const pctOf = (v, t) => (t > 0 ? Math.round((v / t) * 100) : null);
   const ST_TXT = (window.MyCommission && MyCommission.ST_TXT) || {};
+  const NO_TG = (r) => (r && String(r.day || '') >= '2026-12-03' ? Object.assign({}, r, { tg: 0 }) : r);   // 🎯 no collection target from 3 Dec 2026 (owner)
   function arcHtml(rows) {
+    rows = (rows || []).map(NO_TG);
     const shown = (rows || []).filter((r) => r.n > 0 || r.tg > 0 || r.st);
     if (!shown.length) return '<div class="mut" style="padding:8px 0">Nothing recorded for this month.</div>';
     const hasC = shown.some((r) => r.com != null), G = ' style="grid-template-columns:' + (hasC ? '1.45fr .55fr 1fr 1.05fr 1fr' : '1.5fr .6fr 1fr 1.1fr') + '"';
@@ -168,7 +169,7 @@
     let M = E.cmn;
     if (!M || !M.days) { try { const c = await api.get('my.coach'); if (c && c.business_day && window.MyCommission) { M = E.cmn = await MyCommission.month(c.business_day); } } catch (er) { body.innerHTML = '<div class="err">' + esc(er.message || 'Could not load.') + '</div>'; return; } }
     if (!M || !M.days) { body.innerHTML = '<div class="err">' + esc((M && M.why) || 'Could not load your month.') + '</div>'; return; }
-    const D = M.days, dl = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
+    const D = (M.days || []).map(NO_TG), dl = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
     const tgT = D.reduce((a, x) => a + (x.tg || 0), 0), ach = D.reduce((a, x) => a + (x.ach || 0), 0), com = D.reduce((a, x) => a + (x.com || 0), 0), withT = D.filter((x) => x.tg > 0), met = withT.filter((x) => x.ach >= x.tg).length;
     const bg = (x) => (!(x.tg > 0) ? '' : x.ach >= x.tg ? 'background:rgba(22,163,74,.13)' : 'background:rgba(220,38,38,.10)');
     const list = () => {
