@@ -2,11 +2,18 @@
 /** tk_lib.php — ticket goal: settings + one person's card (loaded by api.php lazily and by tk_goal.php). */
 require_once __DIR__ . '/tk_rules.php';
 
+/** 🎫 owner, 3 Dec 2026: the ticket bonus goal is ₹2,700 from the business day 3 Dec 2026 (settings tk_goal_new / tk_goal_new_from). Days before keep the goal they were paid with. */
+function tk_goal_for(PDO $pdo, string $day, float $def): float
+{
+    try { $from = trim((string)setting_get($pdo, 'tk_goal_new_from', '2026-12-03')); $new = (float)setting_get($pdo, 'tk_goal_new', '2700'); } catch (Throwable $e) { return $def; }
+    return (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) && $day >= $from && $new > 0) ? $new : $def;
+}
 function tk_cfg(PDO $pdo): array
 {
     static $memo = null; if ($memo !== null && time() - $memo['_t'] < 20) return $memo;
     $g = function ($k, $d) use ($pdo) { try { $v = setting_get($pdo, $k, ''); return $v === '' || $v === null ? $d : $v; } catch (Throwable $e) { return $d; } };
-    return $memo = ['_t' => time(), 'on' => (string)$g('tk_on', '1') !== '0', 'goal' => max(0, (float)$g('tk_goal', 2700)), 'pct' => max(0, min(50, (float)$g('tk_bonus_pct', 10))), 'min' => max(1, (int)$g('tk_min_orders', 3)),
+    $goal0 = max(0, (float)$g('tk_goal', 2700)); $goal0 = tk_goal_for($pdo, function_exists('biz_today') ? (string)biz_today($pdo) : date('Y-m-d'), $goal0);   // today's goal (₹2,700 from 3 Dec 2026)
+    return $memo = ['_t' => time(), 'on' => (string)$g('tk_on', '1') !== '0', 'goal' => $goal0, 'pct' => max(0, min(50, (float)$g('tk_bonus_pct', 10))), 'min' => max(1, (int)$g('tk_min_orders', 3)),
         'offer' => trim((string)$g('tk_offer', '')), 'cust' => trim((string)$g('tk_cust_goal', '')), 'pay' => (string)$g('tk_pay', '1') !== '0', 'hold' => (string)$g('tk_hold', '1') !== '0', 'hold_share' => max(0, min(100, (float)$g('tk_hold_share', 30))), 'hold_below' => (float)$g('tk_hold_below', 2300), 'hold_orders' => max(1, (int)$g('tk_hold_orders', 4)), 'hold_wait' => max(1, (int)$g('tk_hold_wait', 3)), 'relief' => max(0, min(10, (float)$g('tk_ratio_relief', 3)))];
 }
 

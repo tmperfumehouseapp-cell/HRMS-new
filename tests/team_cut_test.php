@@ -3,7 +3,7 @@
 function setting_get($p, $k, $d = '') { return $d; }
 require dirname(__DIR__) . '/empmanagment/team_cut.php';
 $bad = 0; $chk = function ($l, $got, $want) use (&$bad) { if ($got != $want) { echo "FAIL: $l = " . var_export($got, true) . ", want " . var_export($want, true) . "\n"; $bad++; } };
-$c = tc_default();
+$c = tc_default(); $c["tk_on"] = 1;   // the ticket part is off by default (owner, 3 Dec 2026); tested switched on
 foreach ([[0, 0], [1.3, 1], [1.4, 2], [1.9, 2], [2.3, 2], [2.4, 3], [10.4, 11]] as [$b, $w]) $chk("count $b", tc_count((float)$b, 0.4), $w);
 foreach ([[1, 0], [2, 10], [3, 20], [4, 30], [10, 90], [11, 100], [15, 100]] as [$n, $w]) $chk("orders step $n", tc_step($c['steps'], (float)$n), $w);
 foreach ([[50, 0], [100, 0], [150, 5], [250, 10], [350, 20], [450, 30], [542, 40], [1096, 40]] as [$g, $w]) $chk("ticket step $g", tc_tk_step($c['tk_steps'], (float)$g), $w);

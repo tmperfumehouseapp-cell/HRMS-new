@@ -15,7 +15,7 @@ function tc_default(): array
 {
     $st = []; for ($k = 2; $k <= 10; $k++) $st[] = [$k, ($k - 1) * 10]; $st[] = [11, 100];
     return ['on' => 0, 'from' => '', 'minq' => 10, 'round' => 0.4, 'steps' => $st,
-        'tk_on' => 1, 'tk_min' => 3, 'tk_big' => 6000, 'tk_steps' => [[100, 5], [200, 10], [300, 20], [400, 30], [500, 40]]];
+        'tk_on' => 0, 'tk_min' => 3, 'tk_big' => 6000, 'tk_steps' => [[100, 5], [200, 10], [300, 20], [400, 30], [500, 40]]];
 }
 function tc_clean(array $in): array
 {
