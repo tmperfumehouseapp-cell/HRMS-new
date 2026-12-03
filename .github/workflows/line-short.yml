@@ -1,0 +1,55 @@
+# Run by hand, ONLY on the owner's word: the ONE change of the 2-module mode (the same thing the switch on the 7-Day Round page does, wa.r7_mode).
+#   on  = the lineup becomes the short one: setting wl_max_days = 5 (5 days, utility messages only; whoever wrote in the last 5 days is not in the 7-Day Round).
+#   off = wl_max_days = 0: the long lineup again for people who come in from now (steps that were cancelled meanwhile stay cancelled).
+#   state = prints the settings only.
+# It sets settings only; the lineup engine does the rest in its own rounds. Campaigns, the Lineup's mode and the follow-up switches are not touched.
+name: 2-module mode on or off (by hand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "on, off or state"
+        required: true
+        type: choice
+        options: [state, "on", "off"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          case "$WHAT" in on|off|state) ;; *) echo "bad input"; exit 1;; esac
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
+          P="$1"; W="$2"
+          cat > /tmp/line_short.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; date_default_timezone_set('Asia/Kolkata'); $what = in_array($argv[2], ["on", "off"], true) ? $argv[2] : "state";
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
+          $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+          $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
+          $show = function ($t) use ($d, $get) { echo $t . ": wl_max_days = " . ($get("wl_max_days") === "" ? "(not set = 0)" : $get("wl_max_days")) . " · " . $get("wl_max_days_at") . " · lineup: "; foreach ($d->query("SELECT status, COUNT(*) FROM wa_line_cust WHERE status IN ('active','replied') GROUP BY status")->fetchAll(PDO::FETCH_NUM) as $r) echo $r[0] . " " . $r[1] . "  "; echo "· so far " . $get("wl_short_tot") . "\n"; };
+          $show("before");
+          if ($what === "on") { if ((int)$get("wl_max_days") <= 0) $put("wl_short_tot", ""); $put("wl_max_days", "5"); $put("wl_max_days_at", date("Y-m-d H:i") . " on"); $put("wa_r7_count_ask", "1"); echo "2-MODULE MODE ON (the lineup is 5 days of utility messages)\n"; }
+          elseif ($what === "off") { $put("wl_max_days", "0"); $put("wl_max_days_at", date("Y-m-d H:i") . " off"); $put("wa_r7_count_ask", "1"); echo "2-MODULE MODE OFF (the long lineup again)\n"; }
+          if ($what !== "state") $show("after");
+          echo "load average: " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+          PHP
+          php /tmp/line_short.php "$P" "$W"; rm -f /tmp/line_short.php
+          REMOTE
