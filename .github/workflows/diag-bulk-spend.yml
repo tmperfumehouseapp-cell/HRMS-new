@@ -1,0 +1,69 @@
+# READ-ONLY (owner, 3 Dec 2026: "which salesperson sent a bulk campaign from their own History yesterday and today, and how much money did it use?"):
+# every bulk send from Chats → History → Select chats (wa_bulk_log), per day and per salesperson: templates, messages sent / delivered / read / failed,
+# paid marketing / utility, cost in ₹ (same rates and rules as WhatsApp → Billing), replies within the day, first and last send time. Changes nothing.
+name: Diag - bulk sends from History per salesperson (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days back (2 = yesterday + today)'
+        required: true
+        default: '2'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/bks.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $days = max(1, (int)$argv[2]); $from = date('Y-m-d', time() - ($days - 1) * 86400) . ' 00:00:00';
+          $cfg = json_decode((string)$d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'wa_team'")->fetchColumn(), true) ?: [];
+          $RM = (float)($cfg['rate_marketing'] ?? 1.09); $RU = (float)($cfg['rate_utility'] ?? 0.15);
+          echo "from $from · now " . date('Y-m-d H:i:s') . " · rates: marketing ₹$RM, utility ₹$RU per paid delivered message\n";
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $nm[(int)$e['employee_id']] = $e['full_name'];
+          $tp = []; foreach ($d->query("SELECT id, name, category FROM wa_templates")->fetchAll() as $t) $tp[(int)$t['id']] = [$t['name'], strtolower((string)$t['category'])];
+          $hc = true; try { $d->query("SELECT bill_cat, billable FROM wa_messages LIMIT 0"); } catch (Throwable $e) { $hc = false; }
+          $q = $d->prepare("SELECT b.wamid, b.phone, b.tpl_id, b.emp_id, b.at, m.status" . ($hc ? ", m.bill_cat, m.billable" : ", '' bill_cat, NULL billable") . " FROM wa_bulk_log b LEFT JOIN wa_messages m ON m.wamid = b.wamid WHERE b.at >= ? ORDER BY b.at");
+          $q->execute([$from]); $rows = $q->fetchAll();
+          $inq = $d->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts > ? AND ts <= ?");
+          $A = []; $T = [];
+          foreach ($rows as $r) { $day = substr((string)$r['at'], 0, 10); $e = (int)$r['emp_id']; $k = $day . '|' . $e;
+            if (!isset($A[$k])) $A[$k] = ['day' => $day, 'emp' => $nm[$e] ?? ('#' . $e), 'sent' => 0, 'deliv' => 0, 'read' => 0, 'failed' => 0, 'pm' => 0, 'pu' => 0, 'free' => 0, 'cost' => 0.0, 'rep' => 0, 'tpl' => [], 'first' => $r['at'], 'last' => $r['at']];
+            $x = &$A[$k]; $x['sent']++; $x['last'] = $r['at']; $st = (string)$r['status']; $dl = in_array($st, ['delivered', 'read'], true);
+            if ($dl) $x['deliv']++; if ($st === 'read') $x['read']++; if ($st === 'failed') $x['failed']++;
+            $cat = strtolower(trim((string)$r['bill_cat'])); if ($cat === '') $cat = in_array($tp[(int)$r['tpl_id']][1] ?? '', ['utility', 'authentication'], true) ? 'utility' : 'marketing';
+            $free = $r['billable'] !== null && (int)$r['billable'] === 0; $paid = $dl && !$free; $util = in_array($cat, ['utility', 'authentication'], true);
+            if ($paid) { if ($util) { $x['pu']++; $x['cost'] += $RU; } else { $x['pm']++; $x['cost'] += $RM; } } elseif ($dl) $x['free']++;
+            $tn = $tp[(int)$r['tpl_id']][0] ?? ('#' . $r['tpl_id']); $x['tpl'][$tn] = ($x['tpl'][$tn] ?? 0) + 1;
+            $inq->execute([(string)$r['phone'], (string)$r['at'], $day . ' 23:59:59']); if ((int)$inq->fetchColumn() > 0) $x['rep']++;
+            if (!isset($T[$day])) $T[$day] = ['sent' => 0, 'cost' => 0.0, 'people' => 0]; $T[$day]['sent']++; if ($paid) $T[$day]['cost'] += $util ? $RU : $RM; unset($x); }
+          foreach ($A as $x) $T[$x['day']]['people']++;
+          uasort($A, fn($a, $b) => strcmp($a['day'], $b['day']) ?: $b['cost'] <=> $a['cost']);
+          echo "\nday|salesperson|sent|delivered|read|failed|paid marketing|paid utility|free|cost ₹|replied same day|first send|last send|templates\n";
+          foreach ($A as $x) { arsort($x['tpl']); echo $x['day'] . '|' . $x['emp'] . '|' . $x['sent'] . '|' . $x['deliv'] . '|' . $x['read'] . '|' . $x['failed'] . '|' . $x['pm'] . '|' . $x['pu'] . '|' . $x['free'] . '|' . round($x['cost'], 2) . '|' . $x['rep'] . '|' . substr($x['first'], 11, 5) . '|' . substr($x['last'], 11, 5) . '|' . implode(', ', array_map(fn($n, $c) => $n . ' ×' . $c, array_keys($x['tpl']), $x['tpl'])) . "\n"; }
+          echo "\nTOTALS per day: " . json_encode(array_map(fn($t) => ['sent' => $t['sent'], 'cost' => round($t['cost'], 2), 'people' => $t['people']], $T)) . "\n";
+          PHP
+          php /tmp/bks.php "$P" "$D"; rm -f /tmp/bks.php
+          REMOTE
