@@ -4,7 +4,7 @@
 // a customer whose Round message failed gets the campaign's own message as the answer. In-memory database.
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
-foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_ord_tables', 'wr7_ord_sync', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_ord_tables', 'wr7_ord_sync', 'wr7_count', 'wr7_log_add', 'wr7_job_make', 'wr7_plan', 'wr7_plan_save', 'wr7_plan_drop', 'wr7_plan_run', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
 if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
@@ -148,4 +148,18 @@ foreach ([[['nope'], []], [[], []], [['ml50'], [7]]] as $bad) if (wr7_make_ln($p
 // the Round does not take the lineup's people
 if (array_intersect(['9222222221', '9222222222', '9222222223', '9222222224'], $phF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]))) $fail('the writers of the last 7 days are not in the Round');
 
-echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, panel orders rest too, new customers = inserted files, lineup types sorted and sent by type)\n";
+// ---- ⏰ timed starts: made by the minute job when their time comes, with the people of that moment; never twice; too late / already sent = not started
+$S['wa_r7_log'] = '[]'; $S['wa_load_pause'] = ''; $S['wa_load_pause_sched'] = '';
+$mk = function (string $id, int $at, array $x = []) use ($today) { return $x + ['id' => $id, 'at' => $at, 'st' => 'wait', 'kind' => 'round', 'camp' => 1, 'keys' => ['b1_60'], 'segs' => ['b1_60'], 'part' => $today, 'files' => [], 'types' => [], 'days' => [], 'by' => 7]; };
+wr7_plan_save($pdo, [$mk('later', time() + 3600), $mk('due', time() - 60), $mk('old', time() - 7 * 3600, ['keys' => ['b2_60'], 'segs' => ['b2_60']])]);
+if ((int)$S['wa_r7_plan_next'] !== time() - 7 * 3600 && abs((int)$S['wa_r7_plan_next'] - (time() - 7 * 3600)) > 2) $fail('the next timed start is the earliest waiting one');
+$before = (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n']; $pr = wr7_plan_run($pdo, time(), 40); $lg = json_decode($S['wa_r7_log'], true); $left = wr7_plan($pdo);
+$made = (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'] - $before; $bySt = array_column($pr, 1, 0);
+if (($bySt['due'] ?? '') !== 'done' || ($bySt['old'] ?? '') !== 'missed' || isset($bySt['later']) || $made !== 1 || count($left) !== 1 || $left[0]['id'] !== 'later') $fail('timed starts: the due one is made, the 7-hours-late one is not, the later one waits: ' . json_encode([$pr, $made, $left]));
+$dn = array_values(array_filter($lg, function ($x) { return ($x['st'] ?? '') === 'done'; })); if (count($dn) !== 1 || empty($dn[0]['timed']) || (int)$dn[0]['n'] < 1 || $dn[0]['segs'] !== ['b1_60']) $fail('a timed start is in the report with its time: ' . json_encode($lg));
+wr7_plan_save($pdo, [$mk('twice', time() - 30)]); $pr = wr7_plan_run($pdo, time(), 40); if (($pr[0][1] ?? '') !== 'skipped' || wr7_plan($pdo)) $fail('the same part is not sent twice in a sales day by a timed start: ' . json_encode($pr));
+$S['wa_load_pause'] = json_encode(['on' => 1, 'ids' => [5, 6]]); wr7_plan_save($pdo, [$mk('held', time() - 30, ['keys' => ['b2_60'], 'segs' => ['b2_60']])]); $pr = wr7_plan_run($pdo, time(), 40);
+if (($pr[0][1] ?? '') !== 'held') $fail('campaigns held for the server load: a timed start he was not asked about does not start by itself: ' . json_encode($pr)); $S['wa_load_pause'] = '';
+wr7_plan_save($pdo, [$mk('cut', time() - 30, ['st' => 'making', 't' => time() - 1000, 'keys' => ['b2_30'], 'segs' => ['b2_30']])]); $before = (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n']; $pr = wr7_plan_run($pdo, time(), 40);
+if (($pr[0][1] ?? '') !== 'error' || (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'] !== $before) $fail('a timed start that was cut off is reported, never made a second time: ' . json_encode($pr));
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, panel orders rest too, new customers = inserted files, lineup types sorted and sent by type, timed starts)\n";

@@ -39,9 +39,11 @@
   .r7-gc { display: flex; align-items: center; }
   .r7-gc input, .r7-row input[type=checkbox] { width: 18px; height: 18px; }
   .r7-gt { flex: 1; display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; cursor: pointer; }
-  .r7-row { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(95px, 1fr) minmax(95px, 1fr) minmax(150px, 1.5fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; }
+  .r7-row { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(90px, 0.9fr) minmax(90px, 0.9fr) minmax(230px, 2.2fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; }
   .r7-sel, .r7-gsel, .r7-lsel { width: 100%; min-width: 0; padding: 7px 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fff; }
   .r7-gsel { width: 230px; max-width: 45%; }
+  .r7-pick { display: flex; gap: 6px; min-width: 0; } .r7-pick .r7-sel, .r7-pick .r7-lsel { flex: 2; } .r7-at, .r7-lat { flex: 1.2; min-width: 0; padding: 7px 4px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fffbeb; }
+  .r7-atall { padding: 8px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 13px; background: #fffbeb; max-width: 190px; }
   .r7-row.on .r7-sel, .r7-row.on .r7-lsel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
   .r7-a b { font-size: 15px; }
@@ -62,7 +64,7 @@
   .r7-ld.keep { background: #ecfdf3; border-color: #6ce9a6; }
   .r7-go5 { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #f5f3ff; border: 1px solid #c4b5fd; font-size: 13.5px; }
   .r7-more { display: inline-block; margin-top: 10px; font-size: 12.5px; color: #6d28d9; font-weight: 700; }
-  .r7-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .r7-tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
   .r7-tile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border: 2px solid #d5e3dc; border-radius: 14px; background: #fff; font: inherit; cursor: pointer; color: #1b2430; }
   .r7-tile span { font-size: 13.5px; font-weight: 800; } .r7-tile b { font-size: 24px; } .r7-tile small { font-size: 11.5px; color: #5b6b63; }
   .r7-tile.sel { border-color: #0b7a5a; background: #ecfdf3; box-shadow: 0 2px 10px rgba(11, 122, 90, .18); }
@@ -90,7 +92,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r10"></script>
+<script src="assets/js/wa_round_ui.js?v=r11"></script>
 <script>
   (function () {
     const host = document.getElementById('app');
