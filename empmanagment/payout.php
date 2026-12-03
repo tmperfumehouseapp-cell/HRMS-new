@@ -103,6 +103,46 @@ function po_rank(string $desig, string $dept): int
     foreach ($L as $rx => $n) if (preg_match($rx, $t)) return $n;
     return 13;
 }
+/** 🏦 owner 3 Dec: the bank's OWN bulk-payment sheet (IDFC FIRST Bank "SalaryTemplate"), filled — upload it as it is.
+ *  Rows 1-2 (headings + help) stay exactly as the bank made them; from row 3 one line per person:
+ *  A name · B account (TEXT, so Excel never rounds a long number) · C IFSC · D type (NEFT, fixed) · E our debit account (fixed) · F date DD/MM/YYYY · G amount · H INR · J remarks.
+ *  The two fixed values are settings po_bank_txn / po_bank_debit (Admin can change). Returns '' when the server can't build it (then the CSV is used). */
+function po_bank_cfg(PDO $pdo): array
+{
+    $d = trim((string)setting_get($pdo, 'po_bank_debit', '')); $t = strtoupper(trim((string)setting_get($pdo, 'po_bank_txn', '')));
+    return ['debit' => preg_match('/^\d{6,20}$/', $d) ? $d : '10176303443', 'txn' => in_array($t, ['NEFT', 'RTGS', 'IFT'], true) ? $t : 'NEFT'];
+}
+function po_xml(string $v): string { return htmlspecialchars($v, ENT_XML1 | ENT_QUOTES, 'UTF-8'); }
+function po_idfc_xlsx(PDO $pdo, array $lines, string $remark): string
+{
+    $tpl = __DIR__ . '/templates/idfc_salary_template.xlsx';
+    if (!class_exists('ZipArchive') || !is_file($tpl)) return '';
+    $tmp = tempnam(sys_get_temp_dir(), 'idfc'); if (!$tmp || !copy($tpl, $tmp)) return '';
+    try {
+        $z = new ZipArchive(); if ($z->open($tmp) !== true) return '';
+        $x = (string)$z->getFromName('xl/worksheets/sheet1.xml'); if ($x === '' || !preg_match('#(<row r="1".*?</row>\s*<row r="2".*?</row>)#s', $x, $m)) { $z->close(); return ''; }
+        $cfg = po_bank_cfg($pdo); $day = date('d/m/Y'); $rows = ''; $r = 2;
+        $is = fn(string $ref, string $st, string $v) => '<c r="' . $ref . '"' . ($st !== '' ? ' s="' . $st . '"' : '') . ' t="inlineStr"><is><t xml:space="preserve">' . po_xml($v) . '</t></is></c>';
+        foreach ($lines as $L) { $r++;
+            $rows .= '<row r="' . $r . '" spans="1:15">'
+                . $is('A' . $r, '17', (string)$L['name']) . $is('B' . $r, '12', preg_replace('/\s+/', '', (string)$L['account'])) . $is('C' . $r, '12', strtoupper(trim((string)$L['ifsc'])))
+                . $is('D' . $r, '12', $cfg['txn']) . $is('E' . $r, '', $cfg['debit']) . $is('F' . $r, '', $day)
+                . '<c r="G' . $r . '" s="18"><v>' . number_format((float)$L['amount'], 2, '.', '') . '</v></c>' . $is('H' . $r, '', 'INR') . $is('J' . $r, '', $remark) . '</row>'; }
+        $x = preg_replace('#<sheetData>.*</sheetData>#s', '<sheetData>' . $m[1] . $rows . '</sheetData>', $x, 1);
+        $x = preg_replace('#<dimension ref="[^"]*"/>#', '<dimension ref="A1:O' . max(3, $r) . '"/>', $x, 1);
+        $z->addFromString('xl/worksheets/sheet1.xml', $x); $z->close();
+        return (string)file_get_contents($tmp);
+    } catch (Throwable $e) { error_log('po_idfc_xlsx: ' . $e->getMessage()); return ''; }
+    finally { @unlink($tmp); }
+}
+/** the people of a stored batch, read back from its CSV (Beneficiary Name, Account Number, IFSC, Bank Name, Amount, Narration) */
+function po_batch_lines(string $csv): array
+{
+    $out = []; $ls = preg_split('/\r?\n/', trim($csv)); array_shift($ls);
+    foreach ($ls as $l) { if (trim($l) === '') continue; $c = str_getcsv($l); if (count($c) < 5) continue; $acc = ltrim((string)$c[1], "'");
+        $out[] = ['name' => ltrim((string)$c[0], "'"), 'account' => $acc, 'ifsc' => (string)$c[2], 'amount' => (float)$c[4], 'remark' => (string)($c[5] ?? '')]; }
+    return $out;
+}
 function po_csv_cell(string $v): string { $v = str_replace('"', '""', $v); if (preg_match('/^[=+\-@]/', $v)) $v = "'" . $v; return '"' . $v . '"'; }
 
 /** PURE: what is still to go by bank, and the row's status. $full = the month's amount, $cash = cash already given, $bankAmt / $bankSt = the bank row (null / '' when there is none).
@@ -186,12 +226,13 @@ function po_handle(PDO $pdo, string $action): void
         $bs = $pdo->prepare("SELECT id, kind, total, n, day, by_name, created_at FROM po_batch WHERE month = ? ORDER BY id DESC LIMIT 20"); $bs->execute([$month]);
         $tbi = json_decode((string)setting_get($pdo, 'po_tb_' . $month, ''), true); $src = $kind === 'salary' && is_array($tbi) && !empty($tbi['people']) ? ['from' => 'tb', 'at' => (string)($tbi['at'] ?? ''), 'upto' => (string)($tbi['upto'] ?? '')] : ['from' => $kind === 'salary' ? 'salary' : 'budget'];
         json_response(['source' => $src, 'month' => $month, 'kind' => $kind, 'admin' => $admin, 'rows' => $out, 'total' => round($tot, 2), 'paid' => round($paid, 2), 'in_bank' => round($inb, 2), 'left' => round($tot - $paid, 2), 'n_paid' => $nPaid, 'n' => count(array_filter($out, fn($o) => $o['status'] !== 'out')), 'no_bank' => $noBank, 'groups' => $groups,
-            'today' => $today, 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll(), 'cash_total' => round($cashTot, 2), 'cash_rows' => $cashRows, 'sel' => po_sel_get($pdo, $month, $kind)]);
+            'today' => $today, 'bank_cfg' => po_bank_cfg($pdo), 'budget' => $bud, 'budget_used' => $used, 'batches' => $bs->fetchAll(), 'cash_total' => round($cashTot, 2), 'cash_rows' => $cashRows, 'sel' => po_sel_get($pdo, $month, $kind)]);
     }
     if ($action === 'po.batch_csv') {
         if (!$admin) json_response(['error' => 'Only the Admin.'], 403);
         $q = $pdo->prepare("SELECT * FROM po_batch WHERE id = ?"); $q->execute([(int)($_GET['id'] ?? 0)]); $b = $q->fetch(); if (!$b) json_response(['error' => 'Not found.'], 404);
-        json_response(['name' => 'payout_' . $b['month'] . '_' . $b['kind'] . '_' . $b['id'] . '.csv', 'csv' => (string)$b['csv']]);
+        $L = po_batch_lines((string)$b['csv']); $xl = po_idfc_xlsx($pdo, $L, (string)($L[0]['remark'] ?? ''));
+        json_response(['name' => 'payout_' . $b['month'] . '_' . $b['kind'] . '_' . $b['id'] . '.csv', 'csv' => (string)$b['csv'], 'xlsx_name' => 'IDFC_salary_' . $b['month'] . '_file' . $b['id'] . '.xlsx', 'xlsx_b64' => $xl !== '' ? base64_encode($xl) : '']);
     }
     if (!$post) json_response(['error' => 'Method not allowed.'], 405);
     if (!$admin) json_response(['error' => 'Only the Admin can do this.'], 403);
@@ -208,6 +249,12 @@ function po_handle(PDO $pdo, string $action): void
         $pk = (string)($in['pkey'] ?? ''); $nm = trim(mb_substr((string)($in['name'] ?? ''), 0, 160)); if (!preg_match('/^[ex]:[0-9a-f]{1,16}$/', $pk)) json_response(['error' => 'Bad person.'], 422);
         $tok = bin2hex(random_bytes(20)); $pdo->prepare("INSERT INTO po_link (token, pkey, name, created_at) VALUES (?, ?, ?, ?)")->execute([$tok, $pk, $nm, date('Y-m-d H:i:s')]);
         json_response(['ok' => true, 'token' => $tok]);
+    }
+    if ($action === 'po.bank_cfg') {      // the two fixed values of the bank file: our debit account + NEFT/RTGS/IFT
+        $d = preg_replace('/\s+/', '', (string)($in['debit'] ?? '')); $t = strtoupper(trim((string)($in['txn'] ?? 'NEFT')));
+        if (!preg_match('/^\d{6,20}$/', $d)) json_response(['error' => 'The company account number has only digits.'], 422);
+        if (!in_array($t, ['NEFT', 'RTGS', 'IFT'], true)) json_response(['error' => 'Type NEFT, RTGS or IFT.'], 422);
+        setting_set($pdo, 'po_bank_debit', $d); setting_set($pdo, 'po_bank_txn', $t); json_response(['ok' => true, 'message' => 'Bank file: from A/c ' . $d . ' · ' . $t . '.']);
     }
     if ($action === 'po.budget') { $v = round((float)($in['amount'] ?? 0), 2); if ($v < 0 || $v > 100000000) json_response(['error' => 'Type the budget in rupees.'], 422); setting_set($pdo, 'po_budget_' . $today, (string)$v); json_response(['ok' => true, 'message' => 'Today\'s budget: ₹' . number_format($v, 0) . '.']); }
     if ($action === 'po.batch_make') {      // the bank file for the people picked; their rows wait for the bank ("in bank")
@@ -235,7 +282,8 @@ function po_handle(PDO $pdo, string $action): void
             foreach ($list as [$pk, $nm, $amt]) $ins->execute([$month, $kind, $pk, $nm, $amt, $bid, $by, date('Y-m-d H:i:s')]);
             $pdo->commit();
         } catch (Throwable $e) { $pdo->rollBack(); json_response(['error' => 'Could not make the file: ' . $e->getMessage()], 500); }
-        json_response(['ok' => true, 'batch_id' => $bid, 'name' => 'payout_' . $month . '_' . $kind . '_' . $bid . '.csv', 'csv' => $csv, 'message' => count($list) . ' people · ₹' . number_format($tot, 0) . ': upload the file in the bank, then press "Mark paid".']);
+        $xl = po_idfc_xlsx($pdo, array_map(fn($x) => ['name' => (string)$x[3]['holder'], 'account' => (string)$x[3]['account'], 'ifsc' => (string)$x[3]['ifsc'], 'amount' => $x[2]], $list), $nar);
+        json_response(['ok' => true, 'batch_id' => $bid, 'name' => 'payout_' . $month . '_' . $kind . '_' . $bid . '.csv', 'csv' => $csv, 'xlsx_name' => 'IDFC_salary_' . $month . '_file' . $bid . '.xlsx', 'xlsx_b64' => $xl !== '' ? base64_encode($xl) : '', 'message' => count($list) . ' people · ₹' . number_format($tot, 0) . ': upload the file in the bank, then press "Mark paid".']);
     }
     if ($action === 'po.sel_save') {      // ☑ keep the ticks and the typed amounts, so a refresh (or another device) shows them again
         $pk = []; foreach ((array)($in['pkeys'] ?? []) as $x) { $x = (string)$x; if (preg_match('/^[ex]:[0-9a-f]{1,16}$/', $x)) $pk[$x] = 1; } if (count($pk) > 600) json_response(['error' => 'Too many.'], 422);

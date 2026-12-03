@@ -63,6 +63,7 @@
         <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
         <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
         <button class="btn secondary" id="cashBtn">💵 Paid in cash</button>
+        <span id="bankCfg" style="width:100%;font-size:12.5px;color:#4b5563"></span>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
@@ -108,12 +109,17 @@
   $('monthPick').value = m0.getFullYear() + '-' + String(m0.getMonth() + 1).padStart(2, '0');
 
   if (api.swrAdd) api.swrAdd('po.list', 0);      // money: the list is always read fresh, never shown from this browser's memory
+  document.addEventListener('click', async (e) => { if (!e.target || e.target.id !== 'bankCfgEd') return; const c = (D && D.bank_cfg) || {};
+    const d = prompt('Company account number the salary is paid FROM (IDFC FIRST Bank):', c.debit || ''); if (d === null) return;
+    const t = prompt('Payment type for everyone: NEFT, RTGS or IFT', c.txn || 'NEFT'); if (t === null) return;
+    try { const r = await api.post('po.bank_cfg', { debit: d.trim(), txn: t.trim().toUpperCase() }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } });
   async function load(tries) {
     await selFlush(); let d = null;
     try { d = await api.get('po.list', { month: $('monthPick').value, kind: K }); } catch (e) { $('list').innerHTML = '<div style="padding:14px"><div class="alert error">' + esc(e.message) + '</div></div>'; return; }
     // an answer that is not the list (the server hiccuped): ask again twice, then say so instead of staying on "Loading…"
     if (!d || !Array.isArray(d.rows)) { if ((tries || 0) < 2) { setTimeout(() => load((tries || 0) + 1), 700); return; } $('list').innerHTML = '<div style="padding:14px"><div class="alert error">Could not read the list. Please reload the page.</div></div>'; return; }
     D = d;
+    { const bc = $('bankCfg'), c = d.bank_cfg || {}; if (bc) bc.innerHTML = '🏦 Bank file = IDFC FIRST Bank sheet · from company A/c <b>' + esc(c.debit || '') + '</b> · <b>' + esc(c.txn || 'NEFT') + '</b> · date = the day the file is made <button type="button" class="po-pill" id="bankCfgEd" style="padding:2px 10px;font-size:12px">✎ change</button>'; }
     restore(); G = ''; draw(); autoCount();
   }
   // ☑ the ticks and typed amounts are kept on the server: a refresh (or another device) shows them again. Only people who can still be ticked come back.
@@ -201,6 +207,8 @@
     }).join('') || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
   }
   function selDraw() { if (!D || !D.admin) return; const t = selTotal(), left = Math.max(0, D.budget - D.budget_used); $('selTxt').innerHTML = sel.size ? sel.size + ' ticked · ' + inr(t) + (t > left ? ' <span style="color:#b42318">— more than today\'s budget left (' + inr(left) + ')</span>' : '') : '<span style="color:var(--muted);font-weight:500">Tick people below to pay them</span>'; }
+  // 🏦 the bank's own sheet (IDFC FIRST Bank SalaryTemplate), filled by the server: downloaded instead of the CSV; the CSV only when the server could not make it
+  function dlBank(x) { if (x && x.xlsx_b64) { const b = atob(x.xlsx_b64), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = x.xlsx_name || 'bank_file.xlsx'; document.body.appendChild(a); a.click(); a.remove(); } else download(x.name, x.csv); }
   function download(name, csv) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
   $('q').addEventListener('input', rows);
   document.addEventListener('change', (e) => { const s = e.target.closest('[data-sel]'); if (s) { s.checked ? sel.add(s.dataset.sel) : sel.delete(s.dataset.sel); selDraw(); selSave(); } });
@@ -216,7 +224,7 @@
         if (ph.length === 10) window.open('https://wa.me/91' + ph + '?text=' + encodeURIComponent(msg), '_blank'); else { try { await navigator.clipboard.writeText(msg); } catch (z) {} prompt('No mobile number saved. Copy this message and send it:', msg); }
         load(); } catch (x) { say(x.message, 'error'); } return; }
     const be = e.target.closest('[data-bed]'); if (be) { e.preventDefault(); bankForm(D.rows.find((x) => x.pkey === be.dataset.bed)); return; }
-    const c = e.target.closest('[data-csv]'); if (c) { e.preventDefault(); try { const x = await api.get('po.batch_csv', { id: c.dataset.csv }); download(x.name, x.csv); } catch (x) { say(x.message, 'error'); } return; }
+    const c = e.target.closest('[data-csv]'); if (c) { e.preventDefault(); try { const x = await api.get('po.batch_csv', { id: c.dataset.csv }); dlBank(x); } catch (x) { say(x.message, 'error'); } return; }
     const u = e.target.closest('[data-undo]'); if (u) { e.preventDefault(); if (!confirm('Put this back to Pending? (Only if the bank did not pay.)')) return;
       try { await api.post('po.mark', { month: D.month, kind: K, pkeys: [u.dataset.undo], status: 'pending' }); load(); } catch (x) { say(x.message, 'error'); } return; }
   });
@@ -274,7 +282,7 @@
     const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
     if (!items.length) { say('Tick the people (Pending, with bank details) to pay.', 'error'); return; }
     if (!confirm('Make the bank file for ' + items.length + ' people · ' + inr(items.reduce((a, b) => a + b.amount, 0)) + '?')) return;
-    try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); download(r.name, r.csv); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
+    try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); dlBank(r); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
   };
   $('markPaid').onclick = async () => {
     const ids = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'in_bank').map((r) => r.pkey);
