@@ -46,6 +46,12 @@ jobs:
           echo "business day $today (starts $start), now " . date('Y-m-d H:i:s') . "\n";
           $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $nm[(int)$e['employee_id']] = $e['full_name'];
           $q = $d->prepare("SELECT employee_id, full_name, status FROM employees WHERE full_name LIKE ?"); $q->execute(['%' . $argv[2] . '%']); $emps = $q->fetchAll();
+          if (strtolower(trim($argv[2])) === 'recent') {   // every chat resolved in the last 2 hours by someone who does not hold it (Admin / Sales Head), and its holder
+            $q = $d->prepare("SELECT DISTINCT c.assigned_emp FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone WHERE m.dir = 'sys' AND m.mtype = 'event' AND m.ts >= ? AND m.body LIKE 'Resolved by%' AND c.assigned_emp > 0");
+            $q->execute([date('Y-m-d H:i:s', time() - 7200)]); $emps = [];
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $id) { $emps[] = ['employee_id' => (int)$id, 'full_name' => $nm[(int)$id] ?? '#' . $id, 'status' => '']; }
+            $emps = array_values(array_filter($emps, function ($em) use ($d) { $q = $d->prepare("SELECT COUNT(*) FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone WHERE m.dir = 'sys' AND m.mtype = 'event' AND m.ts >= ? AND m.body LIKE 'Resolved by%' AND c.assigned_emp = ? AND m.body NOT LIKE ?"); $q->execute([date('Y-m-d H:i:s', time() - 7200), $em['employee_id'], 'Resolved by ' . $em['full_name'] . '%']); return (int)$q->fetchColumn() > 0; }));
+          }
           echo "matches: " . json_encode($emps) . "\n";
           try { echo "wq_res_minus columns: " . implode(',', array_column($d->query("SHOW COLUMNS FROM wq_res_minus")->fetchAll(), 'Field')) . "\n"; } catch (Throwable $e) { echo "wq_res_minus: NOT THERE (" . $e->getMessage() . ")\n"; }
           $ty = function ($id) use ($d) { try { $t = $d->prepare("SELECT type FROM wq_qtype WHERE query_id = ?"); $t->execute([$id]); return (string)($t->fetchColumn() ?: 'unclear'); } catch (Throwable $e) { return '?'; } };
