@@ -48,6 +48,14 @@
   .r7-lp { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b692f6; border-radius: 8px; font: inherit; font-size: 12.5px; background: #faf5ff; }
   .r7-lw { font-size: 11.5px; color: #667085; line-height: 1.35; } .r7-lw.bad { color: #b42318; font-weight: 600; } .r7-lw.ok { color: #067647; font-weight: 600; }
   .r7-plan { padding: 9px 12px; background: #f5f3ff; border-top: 1px solid #e4dcfb; font-size: 12.5px; line-height: 1.5; color: #3e1c96; } .r7-plan a { color: #6941c6; }
+  .r7-np { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; min-width: 0; } .r7-np .r7-lp { flex: 1; min-width: 0; width: auto; }
+  .r7-npb { flex: none; padding: 6px 9px; border: 1px solid #12b76a; border-radius: 8px; background: #ecfdf3; color: #067647; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .r7-np.on { padding: 6px 8px; border: 1px solid #12b76a; border-radius: 8px; background: #ecfdf3; font-size: 12px; color: #054f31; } .r7-npc { flex: 1; min-width: 150px; }
+  .r7-np.on a { color: #067647; font-weight: 700; font-size: 11.5px; white-space: nowrap; }
+  .r7-npp { padding: 6px 8px; border: 1px dashed #a6f4c5; border-radius: 8px; background: #fbfffd; font-size: 12px; } .r7-npt { width: 100%; border-collapse: collapse; }
+  .r7-npt td { padding: 4px 4px; border-bottom: 1px solid #ecfdf3; vertical-align: top; overflow-wrap: anywhere; } .r7-npt td:first-child { width: 30%; white-space: nowrap; }
+  .r7-nps { margin-top: 6px; padding: 7px 9px; background: #ecfdf3; border: 1px solid #a6f4c5; border-radius: 8px; color: #054f31; }
+  .r7-nps input { width: 64px; padding: 3px 5px; border: 1px solid #12b76a; border-radius: 6px; font: inherit; font-weight: 700; }
   .r7-atall { padding: 8px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 13px; background: #fffbeb; max-width: 190px; }
   .r7-row.on .r7-sel, .r7-row.on .r7-lsel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
@@ -111,7 +119,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r14"></script>
+<script src="assets/js/wa_round_ui.js?v=r15"></script>
 <script>
   (function () {
     const host = document.getElementById('app');
