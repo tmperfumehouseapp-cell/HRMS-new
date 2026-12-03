@@ -76,7 +76,10 @@
           <button class="btn" type="button" id="chPdf" style="background:#b91c1c;border-color:#b91c1c" disabled>⬇ Chain PDF</button></div>
         <div id="chOut" style="margin-top:8px;font-size:13px"></div>
       </div>
-      <div id="bcBox" style="flex:1 1 440px;min-width:0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px"></div>      <!-- 🏷 barcode generator: assets/js/sku_barcode.js -->
+      <div style="flex:1 1 440px;min-width:0;display:flex;flex-direction:column;gap:12px">
+      <div id="bcBox" style="min-width:0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px"></div>      <!-- 🏷 barcode generator: assets/js/sku_barcode.js -->
+      <div id="rxBox" style="min-width:0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px"></div>      <!-- ↩ Return & Exchange orders (4P): assets/js/sku_rx4p.js -->
+      </div>
       </div>
       <div class="sk-sr"><input type="search" id="skQ" placeholder="Search an order number or a perfume name…" autocomplete="off" aria-label="Search the SKU sheet"></div>
       <div id="skFound"></div>
@@ -121,7 +124,7 @@
   }
   let skT = 0; $('skQ').addEventListener('input', () => { clearTimeout(skT); skT = setTimeout(renderRows, 200); });
   function draw(d) {
-    D = d; $('bXlsx').disabled = !d.rows.length; if (window.SkuBC) window.SkuBC.refresh();
+    D = d; $('bXlsx').disabled = !d.rows.length; if (window.SkuBC) window.SkuBC.refresh(); if (window.SkuRX) window.SkuRX.day(d.day);
     // ---- on top: everything that could not be put in the sheet
     let top = '';
     (d.errors || []).forEach((e) => { top += '<div class="box bad"><b>Some orders could not be read.</b> ' + esc(e) + ' — the sheet below is NOT complete. Press Refresh.</div>'; });
@@ -313,6 +316,7 @@
 <script src="assets/js/jsbarcode.code128.min.js"></script>
 <script src="assets/js/bc_label.js?v=1"></script>
 <script src="assets/js/sku_barcode.js?v=8"></script>
+<script src="assets/js/sku_rx4p.js?v=1"></script>
 <script src="assets/js/min_text.js?v=3"></script>
 </body>
 </html>

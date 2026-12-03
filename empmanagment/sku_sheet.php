@@ -445,6 +445,21 @@ function sku_route(PDO $pdo, string $action): void
         }
         json_response(['error' => 'Unknown action.'], 404);
     }
+    // ---------------------------------------------------------------- ↩ Return & Exchange orders = the orders of the 4P panel (MySales 4P), by date (owner, 3 Dec)
+    if ($action === 'sku.rx4p') {
+        $today = gmdate('Y-m-d', time() + 19800); $f = (string)($_GET['from'] ?? ''); $t = (string)($_GET['to'] ?? '');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $f)) $f = $today; if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $t) || $t < $f) $t = $f;
+        if ((strtotime($t) - strtotime($f)) / 86400 > 92) json_response(['error' => 'Pick at most 3 months.'], 422);
+        $cs = function_exists('custom_stores') ? (custom_stores()['mysales4p'] ?? null) : null; if (!$cs || !function_exists('fetch_custom_store')) json_response(['error' => 'The 4P panel is not set up in the HRMS.'], 500);
+        @set_time_limit(90); $res = fetch_custom_store($cs, $f, $t); if (isset($res['error'])) json_response(['error' => (string)$res['error']], 502);
+        $rows = []; $sum = 0.0; $pcs = 0;
+        foreach ((array)($res['orders'] ?? []) as $o) {
+            $at = (string)($o['created_at'] ?? ''); $tot = (float)($o['total'] ?? 0); $sum += $tot; $pcs += (int)($o['items'] ?? 0);
+            $rows[] = ['order' => (string)($o['order_name'] ?? ''), 'date' => (string)($o['biz_date'] ?? ''), 'time' => preg_match('/T(\d\d:\d\d)/', $at, $m) ? $m[1] : '', 'customer' => (string)($o['customer'] ?? ''), 'phone' => (string)($o['phone'] ?? ''),
+                'qty' => (int)($o['items'] ?? 0), 'total' => round($tot, 2), 'payment' => (string)($o['financial_status'] ?? ''), 'paid' => $o['paid'] ?? null, 'cod' => $o['outstanding'] ?? null, 'status' => (string)($o['fulfillment_status'] ?? ''), 'salesman' => (string)($o['panel_salesman'] ?? '')];
+        }
+        json_response(['from' => $f, 'to' => $t, 'rows' => $rows, 'count' => count($rows), 'pieces' => $pcs, 'amount' => round($sum, 2)]);
+    }
     if ($action === 'sku.list') json_response(['rows' => sku_list(), 'custom' => sku_list_file() !== '']);
     if ($action === 'sku.list_save') {
         if (!in_array($role, ['Admin', 'HR'], true)) json_response(['error' => 'Only Admin / HR can replace the SKU list.'], 403);
