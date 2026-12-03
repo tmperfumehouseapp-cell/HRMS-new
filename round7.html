@@ -25,6 +25,8 @@
   .r7-how { margin: 10px 0 4px; padding: 9px 12px; border-radius: 10px; background: #f0f9ff; border: 1px solid #b9e6fe; font-size: 12.5px; line-height: 1.5; color: #0b4a6f; }
   .r7-g { margin-top: 12px; border: 1px solid #d5e3dc; border-radius: 14px; overflow: hidden; background: #fff; }
   .r7-warn.amber { background: #fffaeb; border-color: #fedf89; color: #93370d; }
+  .r7-mode { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 13.5px; }
+  .r7-mode.on { background: #ecfdf3; border-color: #6ce9a6; }
   .r7-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-top: 12px; }
   .r7-day { display: flex; flex-direction: column; gap: 2px; align-items: center; padding: 8px 4px; border: 1px solid #cbd5d0; border-radius: 12px; background: #fff; font: inherit; font-size: 13px; cursor: pointer; color: #1b2430; }
   .r7-day i { font-style: normal; font-size: 10.5px; color: #0b7a5a; font-weight: 700; }
@@ -59,7 +61,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r3"></script>
+<script src="assets/js/wa_round_ui.js?v=r4"></script>
 <script>
   (function () {
     const host = document.getElementById('app');

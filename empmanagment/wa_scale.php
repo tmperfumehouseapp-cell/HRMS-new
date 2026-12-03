@@ -328,6 +328,7 @@ function wa_aud_where(string $src, array $f, string $q = ''): array
         if (function_exists('wr7_segs_sql')) { $b7 = isset($f['r7date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$f['r7date']) ? (string)$f['r7date'] : wr7_bizdate(($GLOBALS['pdo'] ?? null) instanceof PDO ? $GLOBALS['pdo'] : null, $now); $x7 = wr7_segs_sql((string)$f['r7seg'], wr7_day0($b7)); }
         if ($x7 === null) $w[] = '1 = 0'; else { $from .= " LEFT JOIN wa_cfun x7 ON x7.phone = $P"; $w[] = $x7; }
     }
+    if (isset($f['r7quiet']) && (int)$f['r7quiet'] > 0) $w[] = "(c.last_in_at IS NULL OR c.last_in_at < '" . date('Y-m-d H:i:s', $now - min(30, (int)$f['r7quiet']) * 86400) . "')";   // 🖐 the 2-module rule (owner, 3 Dec): whoever wrote to us in the last N days is in the short lineup, not in the 7-Day Round
     if (isset($f['r7day']) && (string)$f['r7day'] !== '') { $d7 = (int)$f['r7day']; if ($d7 >= 1 && $d7 <= 7) $w[] = "MOD(CRC32($P), 7) = " . ($d7 - 1); else $w[] = '1 = 0'; }
     $st = (string)($f['st'] ?? '');
     if ($st === 'waiting') $w[] = "(c.last_in_at IS NOT NULL AND c.last_in_at > COALESCE(c.last_out_at, '1970-01-01') AND c.optout = 0 AND c.status = 'open')";
