@@ -6,13 +6,33 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, npPrev = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, npPrev = {}, msgOpen = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
   // 📋 the picker (owner, 3 Dec 2026): a button; it opens "No campaign" and under it two buttons, 📢 Marketing | 🔧 Utility - a click shows all the templates of that kind
   //    (with a search box: there are 1,600+). 📋 = a copy of one of his own campaigns. Value: minus the template id, or the campaign id, 0 = nothing.
   const mIcon = (m) => (m === 'image' ? '📷 ' : m === 'video' ? '🎬 ' : m === 'document' ? '📄 ' : '');
+  // 👁 THE MESSAGE ITSELF (owner, 3 Dec 2026: "I chose a message, I must see what goes in it"): as the customer gets it - photo / heading, text with the fill-ins (an example,
+  //    marked), footer, buttons. From the server (wa.r7_msg), kept per value + {{2}} line. In the picker: 👁 beside every message; in a Lineup row: "👁 See the message".
+  const MSG = {}, LIB = {};
+  function msgLoad(c, p) {
+    const k = c + '|' + (p || ''); if (MSG[k]) return; MSG[k] = { load: 1 };
+    api.post('wa.r7_msg', { camp: c, p: p || '' }).then((r) => { MSG[k] = { m: r.m }; }).catch((e) => { MSG[k] = { err: e.message }; }).then(() => { if (pk && pk.repaint) pk.repaint(); else draw(); });   // an open picker is not redrawn under the hand
+  }
+  function msgHtml(c, p) {
+    const X = MSG[c + '|' + (p || '')]; if (!X || X.load) { msgLoad(c, p); return '<div class="r7-msg r7-n">Loading the message…</div>'; } if (X.err) return `<div class="r7-msg r7-lw bad">⚠ ${esc(X.err)}</div>`;
+    const m = X.m, vs = m.vars || [];
+    let b = esc(m.body || '').replace(/\{\{\s*(\d+)\s*\}\}/g, (all, n) => { const v = vs[n - 1]; return v ? `<span class="r7-mv${v[2] ? ' a' : ''}" title="{{${n}}} = ${esc(v[1])}">${esc(v[0])}</span>` : all; });
+    b = b.replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, '$1<i>$2</i>').replace(/~([^~\n]+)~/g, '<s>$1</s>').replace(/\n/g, '<br>');
+    const hd = m.head === 'IMAGE' ? (m.lib ? `<div class="r7-mh" data-lib="${m.lib}">📷 photo on top</div>` : '<div class="r7-mh">📷 photo on top (none chosen yet)</div>') : m.head === 'VIDEO' ? '<div class="r7-mh">🎬 video on top</div>' : m.head === 'DOCUMENT' ? '<div class="r7-mh">📄 PDF on top</div>' : (m.head_text ? `<div class="r7-mt">${esc(m.head_text)}</div>` : '');
+    return `<div class="r7-msg"><div class="r7-mk">${m.cat === 'UTILITY' ? '🔧 Utility' : '📢 Marketing'} · <b>${esc(m.name)}</b>${m.camp ? ' · ' + esc(m.camp) : ''}</div><div class="r7-mbub">${hd}<div class="r7-mx">${b}</div>${m.footer ? `<div class="r7-mf">${esc(m.footer)}</div>` : ''}</div>${(m.buttons || []).length ? '<div class="r7-mb">' + m.buttons.map((x) => `<span>${esc(x)}</span>`).join('') + '</div>' : ''}${vs.length ? '<div class="r7-ml">' + vs.map((v, i) => `<span><b>{{${i + 1}}}</b> = ${esc(v[1])}</span>`).join('') + '</div>' : ''}</div>`;
+  }
+  function libImgs(root) {
+    (root || document).querySelectorAll('[data-lib]:not([data-ld])').forEach((el) => { el.dataset.ld = '1'; const id = el.dataset.lib;
+      (LIB[id] ? Promise.resolve(LIB[id]) : Promise.resolve().then(() => fetch(api.buildUrl('wa.lib_file', { id }), { headers: { Authorization: 'Bearer ' + api.token() } })).then((r) => { if (!r.ok) throw new Error('x'); return r.blob(); }).then((bl) => (LIB[id] = URL.createObjectURL(bl))))
+        .then((u) => { el.innerHTML = `<img src="${u}" alt="photo">`; }).catch(() => { /* the label stays */ }); });
+  }
   let pk = null, pkCat = '';
   const pickBtn = (cls, data, cur, first, off, style) => `<button type="button" class="r7-pkb ${cls}${cur ? ' set' : ''}" ${data} data-v="${cur || 0}" data-first="${esc(first)}"${off ? ' disabled' : ''}${style ? ' style="' + style + '"' : ''}><span>${esc(cur ? campName(cur) : first)}</span><i>▾</i></button>`;
   function closePick() { if (!pk) return; pk.el.remove(); document.removeEventListener('mousedown', pk.out, true); document.removeEventListener('keydown', pk.key, true); pk = null; }
@@ -20,6 +40,8 @@
     const again = pk && pk.btn === btn; closePick(); if (again) return;
     const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [], ln = btn.classList.contains('r7-lsel');   // a Lineup picker has the {{2}} box beside it: messages with 2 fill-ins can be chosen there
     const can = (t) => t.ok || (ln && !!t.p2);
+    const lpOf = (t) => (!ln ? '' : (((cellOf(btn.dataset.t) || {}).c === -t.id && (cellOf(btn.dataset.t) || {}).p) || (t.p2 && !t.ok && t.px ? '@price' : '')));   // the {{2}} of a Lineup message: the row's line, else the automatic price for a price line (as choosing it sets)
+    let pv = 0;   // 👁 the message shown in the picker
     let cat = cur < 0 ? ((T.find((t) => -t.id === cur) || {}).cat || pkCat) : (cur > 0 ? 'CAMP' : pkCat), qs = '';
     const cnt = (c) => T.filter((t) => t.cat === c && can(t)).length;
     const list = () => {
@@ -30,16 +52,22 @@
       if (w) L = L.filter((x) => (x.name + ' ' + x.sub).toLowerCase().indexOf(w) >= 0);
       L.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0));
       if (!L.length) return '<div class="r7-pop-hint">Nothing found.</div>';
-      return L.map((x) => `<button type="button" class="r7-pop-it${x.v === cur ? ' sel' : ''}" data-v="${x.v}"${x.ok ? '' : ' disabled'}>${mIcon(x.media)}${esc(x.name)}${x.sub ? '<small>' + esc(x.sub) + '</small>' : ''}</button>`).join('');
+      return L.map((x) => `<div class="r7-pop-row${pv === x.v ? ' on' : ''}"><button type="button" class="r7-pop-it${x.v === cur ? ' sel' : ''}" data-v="${x.v}"${x.ok ? '' : ' disabled'}>${mIcon(x.media)}${esc(x.name)}${x.sub ? '<small>' + esc(x.sub) + '</small>' : ''}</button><button type="button" class="r7-pop-eye" data-e="${x.v}" title="See the message">👁</button></div>`).join('');
     };
     const el = document.createElement('div'); el.className = 'r7-pop';
     const paint = () => {
       el.innerHTML = `<button type="button" class="r7-pop-it none${cur ? '' : ' sel'}" data-v="0">${esc(btn.dataset.first)}</button>
         <div class="r7-pop-tabs"><button type="button" data-c="MARKETING"${cat === 'MARKETING' ? ' class="on"' : ''}>📢 Marketing <b>${fmt(cnt('MARKETING'))}</b></button><button type="button" data-c="UTILITY"${cat === 'UTILITY' ? ' class="on"' : ''}>🔧 Utility <b>${fmt(cnt('UTILITY'))}</b></button>${C.length ? `<button type="button" data-c="CAMP" class="sm${cat === 'CAMP' ? ' on' : ''}" title="A copy of one of your campaigns">📋 Campaigns</button>` : ''}</div>
-        ${cat ? `<input type="search" class="r7-pop-q" placeholder="Search ${cat === 'CAMP' ? 'your campaigns' : cat === 'UTILITY' ? 'utility templates' : 'marketing templates'}…" value="${esc(qs)}">` : ''}<div class="r7-pop-list">${list()}</div>`;
+        ${cat ? `<input type="search" class="r7-pop-q" placeholder="Search ${cat === 'CAMP' ? 'your campaigns' : cat === 'UTILITY' ? 'utility templates' : 'marketing templates'}…" value="${esc(qs)}">` : ''}${view()}<div class="r7-pop-list">${list()}</div>`;
+      libImgs(el);
     };
+    const view = () => { if (!pv) return ''; const t = pv < 0 ? T.find((x) => -x.id === pv) : null, ok = pv > 0 || (t && can(t));
+      return `<div class="r7-pop-view">${msgHtml(pv, pv < 0 && t && t.nvars >= 2 ? lpOf(t) : '')}<div class="r7-pop-vb">${ok ? `<button type="button" class="wp-btn p" data-pick="${pv}">✓ Choose this</button>` : '<span class="r7-n">Cannot be chosen here.</span>'}<button type="button" class="wp-btn" data-close="1">✕ Close</button></div></div>`; };
     el.onclick = (e) => {
-      const tb = e.target.closest('[data-c]'); if (tb) { cat = tb.dataset.c; if (cat !== 'CAMP') pkCat = cat; qs = ''; paint(); const i = el.querySelector('.r7-pop-q'); if (i && window.matchMedia && matchMedia('(pointer: fine)').matches) i.focus(); return; }
+      const ey = e.target.closest('.r7-pop-eye'); if (ey) { const v = parseInt(ey.dataset.e, 10) || 0; pv = pv === v ? 0 : v; const sc = el.querySelector('.r7-pop-list').scrollTop; paint(); el.querySelector('.r7-pop-list').scrollTop = sc; const vw = el.querySelector('.r7-pop-view'); if (vw) vw.scrollIntoView({ block: 'nearest' }); return; }
+      const ch = e.target.closest('[data-pick]'); if (ch) { const v = parseInt(ch.dataset.pick, 10) || 0; closePick(); onPick(v); return; }
+      if (e.target.closest('[data-close]')) { pv = 0; paint(); return; }
+      const tb = e.target.closest('[data-c]'); if (tb) { cat = tb.dataset.c; if (cat !== 'CAMP') pkCat = cat; qs = ''; pv = 0; paint(); const i = el.querySelector('.r7-pop-q'); if (i && window.matchMedia && matchMedia('(pointer: fine)').matches) i.focus(); return; }
       const it = e.target.closest('.r7-pop-it'); if (it && !it.disabled) { const v = parseInt(it.dataset.v, 10) || 0; closePick(); onPick(v); }
     };
     el.oninput = (e) => { if (e.target.classList.contains('r7-pop-q')) { qs = e.target.value; el.querySelector('.r7-pop-list').innerHTML = list(); } };
@@ -47,14 +75,15 @@
     const r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, wd = Math.min(Math.max(r.width, 400), vw - 16);
     let left = r.left + window.scrollX; if (left + wd > window.scrollX + vw - 8) left = window.scrollX + vw - 8 - wd; left = Math.max(window.scrollX + 8, left);
     el.style.width = wd + 'px'; el.style.left = left + 'px'; el.style.top = (r.bottom + window.scrollY + 4) + 'px';
-    pk = { el, btn, out: (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closePick(); }, key: (e) => { if (e.key === 'Escape') closePick(); } };
+    pk = { el, btn, repaint: () => { const L0 = el.querySelector('.r7-pop-list'), sc = L0 ? L0.scrollTop : 0; paint(); const L1 = el.querySelector('.r7-pop-list'); if (L1) L1.scrollTop = sc; }, out: (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closePick(); }, key: (e) => { if (e.key === 'Escape') closePick(); } };
     document.addEventListener('mousedown', pk.out, true); document.addEventListener('keydown', pk.key, true);
   }
   function setPick(b, v) {
     if (b.classList.contains('r7-lsel')) {
       const t = b.dataset.t;
-      if (lnDay >= 0) { const old = cellOf(t), nt = tplOf(v); savePlan({ day: lnDay, type: t, camp: v, p: old && old.p && nt && nt.nvars >= 2 ? old.p : '' }); return; }   // a day of the plan: saved at once
-      if (v) lnCamp[t] = v; else delete lnCamp[t]; delete lnP[t];
+      const old = cellOf(t), nt = tplOf(v), np = old && old.p && nt && nt.nvars >= 2 ? old.p : (nt && nt.p2 && !nt.ok && nt.px ? '@price' : '');   // a message whose {{2}} is a price line starts with 🤖 his next price
+      if (lnDay >= 0) { savePlan({ day: lnDay, type: t, camp: v, p: np }); return; }   // a day of the plan: saved at once
+      if (v) lnCamp[t] = v; else delete lnCamp[t]; if (np) lnP[t] = np; else delete lnP[t];
     }
     else if (b.classList.contains('r7-sel')) { if (v) campOf[b.dataset.k] = v; else delete campOf[b.dataset.k]; }
     else if (b.classList.contains('r7-gsel')) (D.segs || []).filter((x) => x.group === b.dataset.g && nOf(x) > 0).forEach((x) => { if (v) campOf[x.key] = v; else delete campOf[x.key]; });
@@ -181,6 +210,8 @@
       const x = cellOf(t), bad = cellBad(x), sent = lnDay >= 0 ? lnSentOf(t, lnDay) : 0, df = lnDay >= 0 ? defOf(t, lnDay) : null, on = !!x && n > 0 && !bad && !sent; let note = '';
       if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>`;
       else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
+      const mo = !!x && !!msgOpen[t + '|' + lnDay];
+      if (x) note += `<a href="#" class="r7-eye" data-t="${t}">👁 ${mo ? 'Hide the message' : 'See the message'}</a>` + (mo ? msgHtml(x.c, x.p || '') : '');
       if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
       h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
         <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div></div>`;
@@ -303,6 +334,8 @@
     if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; lnP = {}; draw(); };
     if (q('#r7LnEvery')) q('#r7LnEvery').onclick = () => startEvery();
     qa('.r7-lp').forEach((el) => { el.onchange = () => setLine(el.dataset.t, el.value.trim()); });
+    qa('.r7-eye').forEach((el) => { el.onclick = (e) => { e.preventDefault(); const k = el.dataset.t + '|' + lnDay; if (msgOpen[k]) delete msgOpen[k]; else msgOpen[k] = 1; draw(); }; });
+    libImgs(host);
     qa('.r7-npb').forEach((el) => { el.onclick = () => setLine(el.dataset.t, AUTO); });
     qa('.r7-npo').forEach((el) => { el.onclick = (e) => { e.preventDefault(); delete npPrev[el.dataset.t + '|' + lnDay]; setLine(el.dataset.t, ''); }; });
     qa('.r7-npv').forEach((el) => { el.onclick = (e) => { e.preventDefault(); npLoad(el.dataset.t); }; });
