@@ -190,6 +190,7 @@ function wr7_ln_sort(PDO $pdo, int $d0, int $maxSec = 90): array
     $t0 = microtime(true); $o = ['n' => 0, 'left' => 0, 'by' => []];
     $my = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
     $pdo->exec("CREATE TABLE IF NOT EXISTS wa_r7_ln (phone VARCHAR(12) NOT NULL PRIMARY KEY, typ VARCHAR(10) NOT NULL DEFAULT '', at DATETIME NULL" . ($my ? ', KEY k_typ (typ)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : ')'));
+    $sc = wr7_ln_cols($pdo);   // 🪜 since = the start of his stay in the Lineup (the ladder counts from there), li = his last message at this sorting
     $ld = max(1, wr7_ln_days($pdo)); $since = date('Y-m-d H:i:s', $d0 - $ld * 86400); $nowS = date('Y-m-d H:i:s');
     $q = $pdo->prepare("SELECT c.phone, COALESCE(s.n, 0) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone WHERE c.last_in_at >= ? LIMIT 200000"); $q->execute([$since]);
     $bought = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $bought[(string)$r['phone']] = (int)$r['n'] > 0;
@@ -204,10 +205,16 @@ function wr7_ln_sort(PDO $pdo, int $d0, int $maxSec = 90): array
         if (microtime(true) - $t0 > $maxSec) { $o['left'] = (count($chunks) - $i) * 1000; break; }
         $ch = array_map('strval', $ch); $in = implode(',', array_fill(0, count($ch), '?'));
         $m = $pdo->prepare("SELECT phone, body, ts FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN ($in) ORDER BY id"); $m->execute(array_merge([$since], $ch));
-        $tx = []; $li = []; foreach ($m->fetchAll(PDO::FETCH_ASSOC) as $r) { $p1 = (string)$r['phone']; if (!isset($tx[$p1])) $tx[$p1] = []; if (count($tx[$p1]) < 40) $tx[$p1][] = mb_substr((string)$r['body'], 0, 300); if ((string)$r['ts'] > ($li[$p1] ?? '')) $li[$p1] = (string)$r['ts']; }
+        $tx = []; $li = []; $fi = []; foreach ($m->fetchAll(PDO::FETCH_ASSOC) as $r) { $p1 = (string)$r['phone']; if (!isset($tx[$p1])) $tx[$p1] = []; if (count($tx[$p1]) < 40) $tx[$p1][] = mb_substr((string)$r['body'], 0, 300); if ((string)$r['ts'] > ($li[$p1] ?? '')) $li[$p1] = (string)$r['ts']; if (!isset($fi[$p1]) || (string)$r['ts'] < $fi[$p1]) $fi[$p1] = (string)$r['ts']; }
+        // 🪜 his stay goes on when his last message at the previous sorting is less than the lineup's days before his first message now; else a new stay starts with that message
+        $old = []; if ($sc) { try { $oq = $pdo->prepare("SELECT phone, since, li FROM wa_r7_ln WHERE phone IN ($in)"); $oq->execute($ch); foreach ($oq->fetchAll(PDO::FETCH_ASSOC) as $r) $old[(string)$r['phone']] = $r; } catch (Throwable $e) { $old = []; } }
         $vals = []; $args = [];
-        foreach ($ch as $p1) { $ty = wr7_ln_type($tx[$p1] ?? [], !empty($bought[$p1]), isset($lnAt[$p1]) && ($li[$p1] ?? '') > $lnAt[$p1]); $o['by'][$ty] = ($o['by'][$ty] ?? 0) + 1; $vals[] = '(?, ?, ?)'; $args[] = $p1; $args[] = $ty; $args[] = $nowS; $o['n']++; }
-        if ($vals) $pdo->prepare("REPLACE INTO wa_r7_ln (phone, typ, at) VALUES " . implode(', ', $vals))->execute($args);
+        foreach ($ch as $p1) { $ty = wr7_ln_type($tx[$p1] ?? [], !empty($bought[$p1]), isset($lnAt[$p1]) && ($li[$p1] ?? '') > $lnAt[$p1]); $o['by'][$ty] = ($o['by'][$ty] ?? 0) + 1; $o['n']++;
+            if (!$sc) { $vals[] = '(?, ?, ?)'; array_push($args, $p1, $ty, $nowS); continue; }
+            $f1 = $fi[$p1] ?? ($li[$p1] ?? $nowS); $o1 = $old[$p1] ?? null;
+            $sn = ($o1 && !empty($o1['since']) && !empty($o1['li']) && (int)strtotime((string)$o1['li']) >= (int)strtotime($f1) - $ld * 86400) ? (string)$o1['since'] : $f1;
+            $vals[] = '(?, ?, ?, ?, ?)'; array_push($args, $p1, $ty, $nowS, $sn, $li[$p1] ?? $f1); }
+        if ($vals) $pdo->prepare("REPLACE INTO wa_r7_ln (phone, typ, at" . ($sc ? ', since, li' : '') . ") VALUES " . implode(', ', $vals))->execute($args);
     }
     try { $pdo->prepare("DELETE FROM wa_r7_ln WHERE at < ?")->execute([date('Y-m-d H:i:s', time() - ($ld + 3) * 86400)]); } catch (Throwable $e) { }
     $o['sec'] = round(microtime(true) - $t0, 1); $o['at'] = date('Y-m-d H:i');
@@ -353,7 +360,7 @@ function wr7_job_make(PDO $pdo, array $job, string $biz, int $now): array
 {
     $cfg = wr7_cfg($pdo); $cfg['by'] = (int)($job['by'] ?? 0); $cfg['p'] = (string)($job['p'] ?? ''); $from = (int)($job['camp'] ?? 0); $kind = (string)($job['kind'] ?? 'round');
     if ($kind === 'new') return wr7_make_new($pdo, (array)($job['files'] ?? []), $from, $cfg, $biz, $now);
-    if ($kind === 'ln') return wr7_make_ln($pdo, (array)($job['types'] ?? []), (array)($job['days'] ?? []), $from, $cfg, $biz, $now);
+    if ($kind === 'ln') return wr7_make_ln($pdo, (array)($job['types'] ?? []), (array)($job['days'] ?? []), $from, $cfg, $biz, $now, (string)($job['step'] ?? ''));
     return wr7_make($pdo, (array)($job['segs'] ?? []), $from, $cfg, $biz, (int)($job['part'] ?? 0), $now);
 }
 /** ⏰ TIMED STARTS (owner, 3 Dec 2026: "put a timing in every section: which section starts at what time"). The owner picks a start time beside a part / type / file; the start is
@@ -419,15 +426,16 @@ function wr7_make_new(PDO $pdo, array $files, int $from, array $cfg, string $biz
     return wr7_make_f($pdo, ['gtags' => $files, 'r7date' => $bizdate], ['imp' => $files, 'part' => 0], $name, $from, $cfg, $now);
 }
 /** 🧵 The same for the 7-Day LINEUP: the writers of these types ($types, keys of wr7_ln_types) whose last message was $days days ago ([] = all the lineup's days). */
-function wr7_make_ln(PDO $pdo, array $types, array $days, int $from, array $cfg, string $bizdate, int $now): array
+function wr7_make_ln(PDO $pdo, array $types, array $days, int $from, array $cfg, string $bizdate, int $now, string $step = ''): array
 {
     $T = wr7_ln_types(); $ld = max(1, wr7_ln_days($pdo)); $types = array_values(array_unique(array_map('strval', $types))); if (!$types) return ['st' => 'error', 'note' => 'no type chosen'];
+    if ($step !== '' && (count($types) !== 1 || !preg_match('/^(0|-?[0-9]{1,9}(>-?[0-9]{1,9}){0,8})$/', $step))) return ['st' => 'error', 'note' => 'unknown step of the ladder'];   // 🪜 one step = one type
     foreach ($types as $k) if (!isset($T[$k])) return ['st' => 'error', 'note' => 'unknown type ' . $k];
     $days = array_values(array_unique(array_map('intval', $days))); sort($days); foreach ($days as $d) if ($d < 0 || $d >= $ld) return ['st' => 'error', 'note' => 'unknown day'];
     $dt = !$days ? 'all ' . $ld . ' days' : (count($days) === 1 ? ($days[0] === 0 ? 'today' : ($days[0] === 1 ? 'yesterday' : $days[0] . ' days ago')) : count($days) . ' days');
-    $name = mb_substr('🔄 Lineup · ' . (count($types) === 1 ? $T[$types[0]] : count($types) . ' types (' . $T[$types[0]] . ' …)'), 0, 60) . ' · ' . $dt;
+    $name = mb_substr('🔄 Lineup · ' . (count($types) === 1 ? $T[$types[0]] : count($types) . ' types (' . $T[$types[0]] . ' …)'), 0, 56) . ' · ' . $dt . ($step !== '' ? ' · 🪜 step ' . ($step === '0' ? 1 : substr_count($step, '>') + 2) : '');
     $f = ['r7ln' => implode(',', $types), 'r7lndays' => $ld, 'r7date' => $bizdate]; if ($days) $f['r7lnd'] = implode(',', $days);
-    return wr7_make_f($pdo, $f, ['ln' => 1, 'types' => $types, 'days' => $days, 'part' => 0], $name, $from, $cfg, $now);
+    return wr7_make_f($pdo, $f, ['ln' => 1, 'types' => $types, 'days' => $days, 'part' => 0] + ($step !== '' ? ['lstep' => $step] : []), $name, $from, $cfg, $now);
 }
 /** The making itself: a copy of the owner's campaign #$from for the people of filter $f, with the rules of the page on top (nobody who ordered in the last 15 days;
  *  nobody who wrote in the last 7 days - he is the Lineup's - unless the campaign is FOR the Lineup; nobody of the automatic lineup while the tick is on). */
@@ -461,6 +469,9 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
         $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid;
         [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']);
         if (!empty($meta['ln']) && $send) { $g0 = wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now); if ($g0) { $k0 = []; foreach ($send as $r0) { if (isset($g0[(string)$r0['phone']])) { $st['today'] = ($st['today'] ?? 0) + 1; continue; } $k0[] = $r0; } $send = $k0; } }
+        // 🪜 a step of the ladder: only who is on exactly that step now (what this page's Lineup campaigns of his type sent him in his stay) and got nothing in this sales day
+        if (!empty($meta['ln']) && isset($meta['lstep']) && $send) { $lm = wr7_lad_map($pdo, (string)($f['r7date'] ?? ''), $now, (array)($meta['types'] ?? []))['ph']; $k0 = [];
+            foreach ($send as $r0) { $x0 = $lm[(string)$r0['phone']] ?? null; if ($x0 && !$x0['today'] && $x0['k'] === (string)$meta['lstep']) $k0[] = $r0; else $st['step'] = ($st['step'] ?? 0) + 1; } $send = $k0; }
         if (!$send) {
             $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ?")->execute([$nowS, '7-Day Round: nobody left to message', $cid]);
             return ['st' => 'empty', 'from' => $from, 'cid' => $cid, 'n' => 0, 'matched' => (int)($st['matched'] ?? 0), 'note' => (int)($st['matched'] ?? 0) > 0 ? 'everybody of them already got this message, or is left out by the campaign\'s own rules - choose another campaign' : 'nobody is in it on this day'];
@@ -473,6 +484,7 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
             catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
         }
         $pdo->prepare("UPDATE wa_campaigns SET status = 'running', started_at = ?, note = '' WHERE id = ?")->execute([$nowS, $cid]);
+        if (!empty($meta['ln'])) { try { setting_set($pdo, 'wa_r7_lad_c', ''); } catch (Throwable $e) { } }   // 🪜 the ladder shows the new step at once
     } catch (Throwable $e) {   // half made: stopped, nothing of it is sent
         try { $pdo->prepare("DELETE FROM wa_camp_items WHERE camp_id = ? AND status = 'queued'")->execute([$cid]); $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ? AND status = 'draft'")->execute([$nowS, '7-Day Round: could not be made', $cid]); } catch (Throwable $e2) { }
         return ['st' => 'error', 'from' => $from, 'cid' => $cid, 'note' => mb_substr($e->getMessage(), 0, 160)];
@@ -490,6 +502,92 @@ function wr7_got_today(PDO $pdo, string $biz, int $now): array
     try { $q = $pdo->prepare("SELECT DISTINCT phone FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'campaign' AND status <> 'failed' AND ts >= ?"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $o[(string)$ph] = 1; } catch (Throwable $e) { }
     try { $q = $pdo->prepare("SELECT DISTINCT i.phone FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.created_at >= ? AND i.status = 'queued' AND c.status IN ('running', 'scheduled', 'paused')"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $o[(string)$ph] = 1; } catch (Throwable $e) { }
     return $o;
+}
+/** 🪜 wa_r7_ln keeps since (the start of his current stay in the 7-Day Lineup) and li (his last message at the sorting). true = the columns are there (added once). */
+function wr7_ln_cols(PDO $pdo): bool
+{
+    static $ok = false; if ($ok) return true;
+    try {
+        $my = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $cols = $my ? $pdo->query("SHOW COLUMNS FROM wa_r7_ln")->fetchAll(PDO::FETCH_COLUMN) : array_column($pdo->query("PRAGMA table_info(wa_r7_ln)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+        if (!in_array('since', $cols, true)) $pdo->exec("ALTER TABLE wa_r7_ln ADD COLUMN since DATETIME NULL");
+        if (!in_array('li', $cols, true)) $pdo->exec("ALTER TABLE wa_r7_ln ADD COLUMN li DATETIME NULL");
+        return $ok = true;
+    } catch (Throwable $e) { return false; }
+}
+/** 🪜 THE LADDER of the 7-Day Lineup (owner, 3 Dec 2026: "who asked for 20 ml got the 20 ml offer; the next day show me apart who already got it and who did not, so I send
+ *  him something else - excitement - and on the third day a heavy offer; steps inside every type, so I can justify to everybody what went to whom").
+ *  Per writer of the Lineup: what this page's Lineup campaigns sent him, in order - only campaigns made for his CURRENT type (owner: his type changes = a new ladder), only in his
+ *  current stay in the Lineup (wa_r7_ln.since; owner: he writes again inside the 7 days = the ladder goes on). A message counts when it reached him: sent and not failed, or
+ *  failed and re-sent as utility by the rescue (wa_arsc ok = 1, owner: "a failed one - rescue it as utility"); else he stays on his step. Who got a message of ours in this sales
+ *  day, or waits in a campaign, is "today" (he moves up tomorrow). k = the picker values of what he got, in order, joined by '>' ('0' = nothing from this page yet), u = how many
+ *  of them went as the utility rescue, d = the day of his last message (0 = today). $types = only these types (null = all). Reads only. */
+function wr7_lad_map(PDO $pdo, string $biz, int $now, ?array $types = null): array
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $biz)) $biz = wr7_bizdate($pdo, $now);
+    $ld = max(1, wr7_ln_days($pdo)); $z = wr7_day0($biz); $lo = date('Y-m-d H:i:s', $z - ($ld - 1) * 86400); $rd = wr7_rest_days($pdo); $rc = date('Y-m-d H:i:s', $z - max(0, $rd - 1) * 86400);
+    $hm = '10:00'; if (function_exists('day_start_for')) { try { $x = (string)day_start_for($pdo, $biz); if (preg_match('/^\d{2}:\d{2}$/', $x)) $hm = $x; } catch (Throwable $e) { } }
+    $bs = date('Y-m-d H:i:s', min($now, (int)strtotime($biz . ' ' . $hm . ':00')));
+    $sc = wr7_ln_cols($pdo); $args = [$lo]; $w = '';
+    if ($types !== null) { $types = array_values(array_filter(array_map('strval', $types), function ($t) { return preg_match('/^[a-z0-9]{2,10}$/', $t) === 1; })); if (!$types) return ['ph' => [], 'names' => []]; $w = ' AND l.typ IN (' . implode(',', array_fill(0, count($types), '?')) . ')'; $args = array_merge($args, $types); }
+    $rest = ''; if ($rd > 0) { wr7_ord_tables($pdo); $rest = " AND (s.last_order IS NULL OR s.last_order < '$rc') AND NOT EXISTS (SELECT 1 FROM wa_r7_ord o7 WHERE o7.phone = c.phone AND o7.last_at >= '$rc')"; }
+    $q = $pdo->prepare("SELECT l.phone, l.typ, c.last_in_at, " . ($sc ? 'l.since' : 'NULL') . " AS since FROM wa_r7_ln l JOIN wa_contacts c ON (c.phone COLLATE utf8mb4_unicode_ci) = (l.phone COLLATE utf8mb4_unicode_ci) LEFT JOIN wa_cust s ON s.phone = c.phone WHERE c.last_in_at >= ? AND COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0" . $w . $rest);
+    $q->execute($args); $P = [];
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $li = (int)strtotime((string)$r['last_in_at']); $P[(string)$r['phone']] = ['t' => (string)$r['typ'], 'd' => $li >= $z ? 0 : (int)floor(($z - $li - 1) / 86400) + 1, 's' => (string)($r['since'] ?? ''), 'g' => [], 'today' => false]; }
+    $C = [];
+    $cq = $pdo->prepare("SELECT id, audience FROM wa_campaigns WHERE name LIKE ? AND created_at >= ? AND status <> 'cancelled'"); $cq->execute(['🔄 Lineup%', date('Y-m-d H:i:s', $now - 21 * 86400)]);
+    foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $r) { $a = json_decode((string)$r['audience'], true); $m = is_array($a) && is_array($a['r7'] ?? null) ? $a['r7'] : []; $ts = array_map('strval', (array)($m['types'] ?? [])); if (!$ts || !isset($m['from'])) continue; $C[(int)$r['id']] = ['t' => array_flip($ts), 'f' => (int)$m['from']]; }
+    $used = [];
+    foreach (array_chunk(array_keys($C), 200) as $ids) {
+        $in = implode(',', array_map('intval', $ids)); $res = [];
+        try { foreach ($pdo->query("SELECT x.item_id FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1")->fetchAll(PDO::FETCH_COLUMN) as $iid) $res[(int)$iid] = 1; } catch (Throwable $e) { }
+        foreach ($pdo->query("SELECT id, phone, camp_id, status, COALESCE(last_status, '') AS ls, sent_at FROM wa_camp_items WHERE camp_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $ph = (string)$r['phone']; if (!isset($P[$ph])) continue; $c = $C[(int)$r['camp_id']]; if (!isset($c['t'][$P[$ph]['t']])) continue;   // a campaign for another type of his: not his ladder now
+            $st = (string)$r['status']; $at = (string)($r['sent_at'] ?? '');
+            if (in_array($st, ['queued', 'sending', 'retry'], true)) { $P[$ph]['today'] = true; continue; }   // waits in a campaign: he gets it soon
+            $u = isset($res[(int)$r['id']]); if (!(($st === 'sent' && (string)$r['ls'] !== 'failed') || $u) || $at === '') continue;   // it did not reach him: he stays on his step
+            if ($at >= $bs) $P[$ph]['today'] = true;
+            if ($P[$ph]['s'] !== '' && $at < $P[$ph]['s']) continue;   // before his current stay in the Lineup
+            $P[$ph]['g'][] = [$at, $c['f'], $u ? 1 : 0]; $used[$c['f']] = 1;
+        }
+    }
+    $o = [];
+    foreach ($P as $ph => $x) { usort($x['g'], function ($a, $b) { return strcmp($a[0], $b[0]); }); $g = array_slice($x['g'], 0, 9);
+        $o[$ph] = ['t' => $x['t'], 'd' => $x['d'], 'k' => $g ? implode('>', array_column($g, 1)) : '0', 'u' => array_sum(array_column($g, 2)), 'today' => $x['today']]; }
+    $nm = []; foreach (array_keys($used) as $f) $nm[$f] = (string)(wr7_src_name($pdo, (int)$f) ?? ($f < 0 ? 'message #' . -$f : 'campaign #' . $f));
+    return ['ph' => $o, 'names' => $nm];
+}
+/** 🪜 A step in words: "nothing from this page yet" / "2 got: 📢 20ml offer → 📢 excitement". */
+function wr7_lad_label(PDO $pdo, string $k): string
+{
+    if ($k === '0') return 'nothing from this page yet';
+    $n = []; foreach (explode('>', $k) as $f) $n[] = (string)(wr7_src_name($pdo, (int)$f) ?? '#' . $f);
+    return count($n) . ' got: ' . implode(' → ', $n);
+}
+/** 🪜 The ladder for the page: per type its steps [k, n, d = per day of his last message, u = of them reached by the utility rescue, names] and "today" (got / waits for a
+ *  message in this sales day). Kept 10 minutes (wa_r7_lad_c); a start from the page drops it. */
+function wr7_lad_info(PDO $pdo, string $biz, int $now): array
+{
+    $c = json_decode((string)setting_get($pdo, 'wa_r7_lad_c', ''), true);
+    if (is_array($c) && (string)($c['biz'] ?? '') === $biz && (int)($c['at'] ?? 0) > $now - 600) return $c;
+    $o = ['at' => $now, 'biz' => $biz, 'types' => []];
+    try {
+        $m = wr7_lad_map($pdo, $biz, $now); $T = [];
+        foreach ($m['ph'] as $x) {
+            $t = $x['t']; if (!isset($T[$t])) $T[$t] = ['steps' => [], 'today' => ['n' => 0, 'd' => []]];
+            if ($x['today']) { $T[$t]['today']['n']++; $T[$t]['today']['d'][$x['d']] = ($T[$t]['today']['d'][$x['d']] ?? 0) + 1; continue; }
+            $k = $x['k']; if (!isset($T[$t]['steps'][$k])) $T[$t]['steps'][$k] = ['k' => $k, 'n' => 0, 'u' => 0, 'd' => []];
+            $T[$t]['steps'][$k]['n']++; $T[$t]['steps'][$k]['d'][$x['d']] = ($T[$t]['steps'][$k]['d'][$x['d']] ?? 0) + 1; if ($x['u'] > 0) $T[$t]['steps'][$k]['u']++;
+        }
+        foreach ($T as $t => $y) {
+            $st = array_values($y['steps']); foreach ($st as $i => $s1) { $st[$i]['names'] = $s1['k'] === '0' ? [] : array_map(function ($f) use ($m) { return (string)($m['names'][(int)$f] ?? '#' . $f); }, explode('>', $s1['k'])); $st[$i]['d'] = (object)$s1['d']; }
+            usort($st, function ($a, $b) { return [count($a['names']), $b['n']] <=> [count($b['names']), $a['n']]; });
+            $o['types'][$t] = ['steps' => $st, 'today' => ['n' => $y['today']['n'], 'd' => (object)$y['today']['d']]];
+        }
+    } catch (Throwable $e) { $o['err'] = mb_substr($e->getMessage(), 0, 160); }
+    $o['types'] = (object)$o['types'];
+    try { setting_set($pdo, 'wa_r7_lad_c', json_encode($o, JSON_UNESCAPED_UNICODE)); } catch (Throwable $e) { }
+    return json_decode(json_encode($o, JSON_UNESCAPED_UNICODE), true);
 }
 /** The minute job: ONLY the daily count (after 03:00, the first time, or when the owner asks; never twice within 30 minutes). It sends and makes nothing. Never throws. */
 function wr7_tick(PDO $pdo, ?int $nowTs = null): ?array
@@ -770,7 +868,7 @@ function wr7_report(PDO $pdo, array $log): array
     if ($tids) { try { foreach ($pdo->query("SELECT id, name, category FROM wa_templates WHERE id IN (" . implode(',', $tids) . ")")->fetchAll(PDO::FETCH_ASSOC) as $r) $tn[(int)$r['id']] = (strtoupper((string)$r['category']) === 'UTILITY' ? '🔧 ' : '📢 ') . (string)$r['name']; } catch (Throwable $e) { } }
     foreach ($log as $x) {
         $c = (int)($x['cid'] ?? 0); $ks = array_values(array_map('strval', (array)($x['segs'] ?? [])));
-        $lab = $ks ? (strpos($ks[0], 'imp:') === 0 ? 'New customers · file ' . substr($ks[0], 11) : (strpos($ks[0], 'new:') === 0 ? 'New customers · ' . substr($ks[0], 4) : (strpos($ks[0], 'ln:') === 0 ? 'Lineup · ' . (wr7_ln_types()[explode(':', $ks[0])[1] ?? ''] ?? $ks[0]) . ((explode(':', $ks[0])[2] ?? 'all') === 'all' ? '' : ' · days ago: ' . explode(':', $ks[0])[2]) : ($S[$ks[0]][0] ?? $ks[0])))) . (count($ks) > 1 ? ' + ' . (count($ks) - 1) . ' more' : '') : '';
+        $lab = $ks ? (strpos($ks[0], 'imp:') === 0 ? 'New customers · file ' . substr($ks[0], 11) : (strpos($ks[0], 'new:') === 0 ? 'New customers · ' . substr($ks[0], 4) : (strpos($ks[0], 'ln:') === 0 ? 'Lineup · ' . (wr7_ln_types()[explode(':', $ks[0])[1] ?? ''] ?? $ks[0]) . ((explode(':', $ks[0])[2] ?? 'all') === 'all' ? '' : ' · days ago: ' . explode(':', $ks[0])[2]) . (isset(explode(':', $ks[0])[3]) ? ' · 🪜 ' . wr7_lad_label($pdo, explode(':', $ks[0])[3]) : '') : ($S[$ks[0]][0] ?? $ks[0])))) . (count($ks) > 1 ? ' + ' . (count($ks) - 1) . ' more' : '') : '';
         $out[] = ['d' => (string)($x['d'] ?? ''), 'at' => (string)($x['at'] ?? ''), 'segs' => $ks, 'label' => $lab, 'part' => (int)($x['part'] ?? 0), 'st' => (string)($x['st'] ?? ''), 'note' => (string)($x['note'] ?? ''), 'timed' => (string)($x['timed'] ?? ''), 'cid' => $c, 'from' => (int)($x['from'] ?? 0), 'n' => (int)($x['n'] ?? 0),
             'src' => ((int)($x['from'] ?? 0) < 0 ? ($tn[-(int)$x['from']] ?? 'pre-made message #' . -(int)$x['from']) : '') . (!empty($x['p']) ? ' · {{2}} = ' . ((string)$x['p'] === '@price' ? '🤖 his next price' : (string)$x['p']) : ''), 'camp' => isset($cs[$c]) ? (string)$cs[$c]['status'] : '', 'nums' => $st[$c] ?? null];
     }
@@ -793,7 +891,7 @@ function wr7_overview(PDO $pdo): array
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'imp_from' => (string)($cn['imp_from'] ?? ''), 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? '')]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
-        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
+        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
 /** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
  *  chose - not the general price offer. null = not such a customer (the usual offer goes). Only campaigns started from the Round, in the last 4 days. */
@@ -866,7 +964,9 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
         $T7 = wr7_ln_types(); $part = 0; $types = array_values(array_unique(array_filter(array_map('strval', (array)($in['types'] ?? [])), function ($k) use ($T7) { return isset($T7[$k]); })));
         $lnDays = array_values(array_unique(array_filter(array_map('intval', (array)($in['days'] ?? [])), function ($d) { return $d >= 0 && $d < 30; }))); sort($lnDays);
         if (!$types) json_response(['error' => 'Choose a campaign for at least one type.'], 422);
-        $sc = $lnDays ? implode('.', $lnDays) : 'all'; $keys = array_map(function ($k) use ($sc) { return 'ln:' . $k . ':' . $sc; }, $types); foreach ($types as $k) $lab['ln:' . $k . ':' . $sc] = 'Lineup · ' . $T7[$k];
+        $step = (string)($in['step'] ?? '');   // 🪜 one step of the ladder of ONE type
+        if ($step !== '' && (count($types) !== 1 || !preg_match('/^(0|-?[0-9]{1,9}(>-?[0-9]{1,9}){0,8})$/', $step))) json_response(['error' => 'A step of the ladder is started for one type at a time.'], 422);
+        $sc = ($lnDays ? implode('.', $lnDays) : 'all') . ($step !== '' ? ':' . $step : ''); $keys = array_map(function ($k) use ($sc) { return 'ln:' . $k . ':' . $sc; }, $types); foreach ($types as $k) $lab['ln:' . $k . ':' . $sc] = 'Lineup · ' . $T7[$k] . ($step !== '' ? ' · 🪜 ' . wr7_lad_label($pdo, $step) : '');
     } else {
         $keys = array_values(array_unique(array_filter(array_map('strval', (array)($in['segs'] ?? [])), function ($k) use ($S) { return isset($S[$k]); })));
         $part = (int)($in['day'] ?? 0); if ($part < 1 || $part > 7) $part = wr7_part($biz);
@@ -882,7 +982,7 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
     $log = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($log)) $log = [];
     if (empty($in['again'])) { $dup = []; foreach ($log as $x) if ((string)($x['d'] ?? '') === $biz && (int)($x['part'] ?? 0) === $part && (string)($x['st'] ?? '') === 'done') foreach ((array)($x['segs'] ?? []) as $k) if (in_array((string)$k, $keys, true)) $dup[(string)$k] = $lab[(string)$k];
         if ($dup) json_response(['error' => 'Already sent in this sales day: ' . implode(' · ', array_slice(array_values($dup), 0, 4)) . (count($dup) > 4 ? ' …' : ''), 'need' => 'again'], 409); }
-    $job = ['kind' => $kind, 'camp' => $from, 'by' => (int)($auth['employee_id'] ?? 0), 'keys' => $keys, 'segs' => $kind === 'round' ? $keys : [], 'part' => $part, 'files' => $kind === 'new' ? $dates : [], 'types' => $types, 'days' => $lnDays, 'p' => $pl];
+    $job = ['kind' => $kind, 'camp' => $from, 'by' => (int)($auth['employee_id'] ?? 0), 'keys' => $keys, 'segs' => $kind === 'round' ? $keys : [], 'part' => $part, 'files' => $kind === 'new' ? $dates : [], 'types' => $types, 'days' => $lnDays, 'p' => $pl, 'step' => $kind === 'ln' ? $step : ''];
     // ⏰ a start time was chosen: nothing is made now - the minute job makes the campaign at that time, with the people of that moment
     $atS = trim((string)($in['at'] ?? ''));
     if ($atS !== '') {
