@@ -2562,6 +2562,58 @@ function wag_q_forget(PDO $pdo, string $key, int $days = 95, string $why = ''): 
         $pdo->exec("DELETE FROM wa_queries WHERE id IN ($in)");
     } catch (Throwable $e) { }
 }
+/** ✅ owner (3 Dec 2026): "when the Sales Head or Admin RESOLVES a query in a salesperson's chats, it must come off his count — Manav has 13, I resolve 3 useless ones, he shows 10".
+ *  Fresh and campaign queries alike. Only TODAY's business-day query (owner's choice: older days, their figures and ratios stay as they were), only the query the holder
+ *  had, never one that ended in an order (an order with its query taken away would push the ratio up). The query row is kept but loses its person (emp_id 0 = in nobody's
+ *  count, nor the team's); wq_res_minus remembers who had it, so Re-open gives it back and Team performance shows "Got − resolved = counted". */
+function wag_rsm_table(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try { $pdo->exec("CREATE TABLE IF NOT EXISTS wq_res_minus (query_id INT NOT NULL PRIMARY KEY, phone VARCHAR(12) NOT NULL, emp_id INT NOT NULL, kind VARCHAR(6) NOT NULL DEFAULT 'fresh', day DATE NOT NULL, by_emp INT NOT NULL DEFAULT 0, at DATETIME NOT NULL, KEY k_day (day, emp_id), KEY k_phone (phone)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $ok = true; }
+    catch (Throwable $e) { error_log('wag_rsm_table: ' . $e->getMessage()); $ok = false; }
+    return $ok;
+}
+/** Takes the chat's query of today off its holder's count (see above). Returns '' when nothing was taken, else the reason it was taken (for the chat's event line). */
+function wag_q_resolve_minus(PDO $pdo, string $key, int $holder, int $by): string
+{
+    if ($holder <= 0 || $holder === $by || !wag_rsm_table($pdo)) return '';
+    try {
+        $q = $pdo->prepare("SELECT id, opened_at, emp_id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $r = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$r || (int)$r['emp_id'] !== $holder) return '';
+        $ts = (int)strtotime((string)$r['opened_at']); $day = function_exists('biz_day_of') ? (string)biz_day_of($pdo, $ts) : date('Y-m-d', $ts - 10 * 3600);
+        $today = function_exists('biz_today') ? (string)biz_today($pdo) : date('Y-m-d', time() - 10 * 3600); if ($day !== $today) return '';   // today's query only
+        $o = $pdo->prepare("SELECT COUNT(*) FROM wa_outcomes WHERE phone = ? AND code = 'order' AND at >= ?"); $o->execute([$key, (string)$r['opened_at']]); if ((int)$o->fetchColumn() > 0) return '';
+        try { $o = $pdo->prepare("SELECT orders FROM wq_qstat WHERE query_id = ?"); $o->execute([(int)$r['id']]); if ((int)$o->fetchColumn() > 0) return ''; } catch (Throwable $e) { }
+        try { $o = $pdo->prepare("SELECT last_order FROM wa_cust WHERE phone = ? AND n > 0"); $o->execute([$key]); $lo = substr((string)$o->fetchColumn(), 0, 10); if ($lo !== '' && $lo >= date('Y-m-d', $ts)) return ''; } catch (Throwable $e) { }
+        $ty = 'unclear'; try { $t = $pdo->prepare("SELECT type FROM wq_qtype WHERE query_id = ?"); $t->execute([(int)$r['id']]); $ty = (string)($t->fetchColumn() ?: 'unclear'); } catch (Throwable $e) { }
+        $kind = in_array($ty, ['campaign', 'community'], true) ? 'camp' : 'fresh';
+        $u = $pdo->prepare("UPDATE wa_queries SET emp_id = 0 WHERE id = ? AND emp_id = ?"); $u->execute([(int)$r['id'], $holder]); if ($u->rowCount() < 1) return '';
+        $pdo->prepare("INSERT INTO wq_res_minus (query_id, phone, emp_id, kind, day, by_emp, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE emp_id = VALUES(emp_id), kind = VALUES(kind), day = VALUES(day), by_emp = VALUES(by_emp), at = VALUES(at)")
+            ->execute([(int)$r['id'], $key, $holder, $kind, $day, $by, date('Y-m-d H:i:s')]);
+        wag_rsm_cp($pdo, $holder, $kind, -1);
+        return $kind;
+    } catch (Throwable $e) { error_log('wag_q_resolve_minus: ' . $e->getMessage()); return ''; }
+}
+/** Re-open: the queries a resolve took off a person's count go back to that person (only while nobody else got them since). Returns how many. */
+function wag_q_resolve_back(PDO $pdo, string $key): int
+{
+    if (!wag_rsm_table($pdo)) return 0; $n = 0;
+    try {
+        $q = $pdo->prepare("SELECT query_id, emp_id, kind FROM wq_res_minus WHERE phone = ?"); $q->execute([$key]);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $u = $pdo->prepare("UPDATE wa_queries SET emp_id = ? WHERE id = ? AND emp_id = 0"); $u->execute([(int)$r['emp_id'], (int)$r['query_id']]);
+            if ($u->rowCount() > 0) { $n++; wag_rsm_cp($pdo, (int)$r['emp_id'], (string)$r['kind'], 1); }
+            $pdo->prepare("DELETE FROM wq_res_minus WHERE query_id = ?")->execute([(int)$r['query_id']]);
+        }
+    } catch (Throwable $e) { error_log('wag_q_resolve_back: ' . $e->getMessage()); }
+    return $n;
+}
+/** The Team performance table reads a 45-second copy of the day's rows (waa_cp): move it at once, so the number changes the moment the chat is resolved / re-opened. */
+function wag_rsm_cp(PDO $pdo, int $emp, string $kind, int $d): void
+{
+    try { $j = json_decode((string)setting_get($pdo, 'waa_cp', ''), true); $e = (string)$emp; $k = $kind === 'camp' ? 'cq' : 'q';
+        if (!is_array($j) || !isset($j['rows'][$e])) return; $j['rows'][$e][$k] = max(0, (int)($j['rows'][$e][$k] ?? 0) + $d); setting_set($pdo, 'waa_cp', json_encode($j)); } catch (Throwable $e2) { }
+}
 /** THE QUERY LEDGER — one row per query ("episode"):
  *  • A query opens when a customer writes and has no query that was active in the last 24 hours (the same 24 h that moves a chat to History). Writing again inside 24 h is the SAME query.
  *  • Its type is fixed at that moment: Meta ad > campaign reply > community > other. A customer who was here before (an earlier query, or an order) is marked "back again" — still counted in his type, shown separately.
