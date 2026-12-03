@@ -115,7 +115,8 @@ $cb = $c2; $sm = $s2;
 $tg = function (int $ago, string $hm) use ($d0) { return 'import_' . strtolower(date('jMy', $d0 - $ago * 86400)) . '_' . $hm; }; $fA = $tg(0, '0900'); $fB = $tg(1, '2300'); $fOld = $tg(9, '1200');
 $pdo->exec("CREATE TABLE IF NOT EXISTS wa_ctags (phone TEXT, tag TEXT, src TEXT DEFAULT 'person', at TEXT, PRIMARY KEY (phone, tag))"); $pdo->exec("CREATE TABLE IF NOT EXISTS wa_tagidx (phone TEXT, tag TEXT, PRIMARY KEY (phone, tag))");
 foreach ([['9111111111', $fA, 0, 9], ['9111111112', $fB, 1, 23], ['9111111113', $fOld, 9, 12], [$panP, $fA, 0, 9], ['9111111111', 'campaign', 0, 9]] as [$ph1, $t1, $ag, $hr]) { $pdo->prepare("INSERT INTO wa_ctags (phone, tag, src, at) VALUES (?, ?, 'import', ?)")->execute([$ph1, $t1, date('Y-m-d H:i:s', $d0 - $ag * 86400 + $hr * 3600)]); $pdo->prepare("INSERT OR IGNORE INTO wa_tagidx (phone, tag) VALUES (?, ?)")->execute([$ph1, $t1]); }
-$c3 = wr7_count($pdo, 'contacts', $biz); $im = array_column($c3['imp'], null, 'b');
+$c0 = wr7_count($pdo, 'contacts', $biz); if ($c0['imp'] !== [] || ($S['wa_r7_new_from'] ?? '') === '') $fail('the files inserted before the start moment are not new customers (0 at the start): ' . json_encode($c0['imp']));
+$S['wa_r7_new_from'] = '2000-01-01 00:00:00'; $c3 = wr7_count($pdo, 'contacts', $biz); $im = array_column($c3['imp'], null, 'b');
 if (count($c3['imp']) !== 2 || ($im[$fA]['n'] ?? 0) !== 2 || ($im[$fA]['free'] ?? 0) !== 1 || ($im[$fA]['rest'] ?? 0) !== 1 || ($im[$fB]['free'] ?? 0) !== 1 || $c3['imp'][0]['b'] !== $fA) $fail('new customers = the inserted files of the last 7 days: ' . json_encode([$c3['imp'], $c3['imp_err'] ?? '']));
 // the campaign filter cuts the same people as the count
 $inF = function (array $f) use ($pdo) { [$fq, $pq] = wa_aud_where('contacts', $f); $q = $pdo->prepare("SELECT COUNT(*) AS n FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($pq); return (int)$q->fetch()['n']; };

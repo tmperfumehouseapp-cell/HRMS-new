@@ -45,7 +45,7 @@ jobs:
           foreach (['wa_contacts', 'wa_cust', 'wa_cfun'] as $t) { try { echo "rows         " . $t . " " . (int)$d->query("SELECT COUNT(*) FROM " . $t)->fetchColumn() . "\n"; } catch (Throwable $e) { echo "rows         " . $t . " ? " . substr($e->getMessage(), 0, 80) . "\n"; } }
           $c = json_decode($set('wa_r7_counts'), true);
           if (is_array($c)) { echo "boxes        " . json_encode($c['sum'] ?? 'no boxes yet') . " · rest days " . ($c['rest_days'] ?? '?') . " · lineup days " . ($c['ln_days'] ?? '?') . " · old err " . ($c['old_err'] ?? '-') . " · types err " . ($c['lnt_err'] ?? '-') . "\n";
-            echo "rest by day  " . json_encode($c['rest'] ?? null) . "\n"; echo "lineup days  " . json_encode($c['ln'] ?? null) . "\n"; echo "order book   " . json_encode($c['ord'] ?? null) . " · rest err " . ($c['rest_err'] ?? '-') . "\n"; echo "inserted     " . json_encode($c['imp'] ?? null) . " · err " . ($c['imp_err'] ?? '-') . "\n";
+            echo "rest by day  " . json_encode($c['rest'] ?? null) . "\n"; echo "lineup days  " . json_encode($c['ln'] ?? null) . "\n"; echo "order book   " . json_encode($c['ord'] ?? null) . " · rest err " . ($c['rest_err'] ?? '-') . "\n"; echo "inserted     " . json_encode($c['imp'] ?? null) . " · from " . ($c['imp_from'] ?? '?') . " · err " . ($c['imp_err'] ?? '-') . "\n";
             $ty = []; foreach ((array)($c['lnt'] ?? []) as $x) $ty[$x[0]] = ($ty[$x[0]] ?? 0) + (int)$x[2]; arsort($ty); echo "lineup types " . json_encode($ty) . "\n"; }
           echo "sorting      " . $set('wa_r7_ln_sort') . "\n";
           if (!is_array($c)) echo "count        not done yet\n";
