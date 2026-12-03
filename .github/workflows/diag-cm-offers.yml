@@ -1,0 +1,45 @@
+# READ-ONLY (owner, 3 Dec 2026: "Money → Commission → Offers & boosts: I press Delete and the offer is still there"): every row of cm_offers (active / hidden /
+# stopped), the table's columns, the last offer actions in bd_log (added / stopped / removed / deleted), whether the live commission_new.html has the Delete
+# code, and the PHP error lines about the offers. Changes nothing.
+name: Diag - commission offers delete (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          echo "== live commission_new.html: Delete code (data-od / cm_offer_delete) =="
+          grep -c "data-od" "$P/commission_new.html"; grep -c "cm_offer_delete" "$P/commission_new.html" "$P/empmanagment/budget_cm.php"
+          cat > /tmp/cmo.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          echo "\n== cm_offers columns ==\n" . implode(',', array_column($d->query("SHOW COLUMNS FROM cm_offers")->fetchAll(), 'Field')) . "\n";
+          echo "\n== cm_offers rows ==\nid|ml|price|pct|from|to|active|hidden|stopped_at|created_by|created_at\n";
+          foreach ($d->query("SELECT * FROM cm_offers ORDER BY id DESC LIMIT 300")->fetchAll() as $r) echo $r['id'] . '|' . $r['ml'] . '|' . $r['price'] . '|' . $r['pct'] . '|' . $r['from_date'] . '|' . ($r['to_date'] ?? '-') . '|' . $r['active'] . '|' . ($r['hidden'] ?? 'NO COLUMN') . '|' . ($r['stopped_at'] ?? '-') . '|' . $r['created_by'] . '|' . $r['created_at'] . "\n";
+          echo "\n== bd_log: offer actions (last 15 days) ==\n";
+          try { $q = $d->prepare("SELECT at, actor, ref, detail FROM bd_log WHERE kind = 'commission' AND ref LIKE 'offer%' AND at >= ? ORDER BY at DESC LIMIT 60"); $q->execute([date('Y-m-d', time() - 15 * 86400)]); foreach ($q->fetchAll() as $r) echo $r['at'] . '|' . $r['actor'] . '|' . $r['ref'] . '|' . $r['detail'] . "\n"; } catch (Throwable $e) { echo "bd_log: " . $e->getMessage() . "\n"; }
+          PHP
+          php /tmp/cmo.php "$P"; rm -f /tmp/cmo.php
+          echo "\n== PHP / web error lines about offers (last ones) =="
+          for f in /var/log/nginx/error.log /var/log/php*-fpm.log /var/log/apache2/error.log "$P/empmanagment/error_log" "$P/error_log"; do [ -r "$f" ] && grep -i "cm_offer\|cm_offers\|offer_delete" "$f" | tail -15; done
+          REMOTE
