@@ -249,9 +249,11 @@
   }
 
   /* ---------- OFFERS & BOOSTS ---------- */
+  // an offer's status — used by the Offers table AND by its Delete popup (bind), so it lives out here (it was inside rOffers: the Delete click stopped with "st is not defined")
+  const offSt = (o, t) => { t = t || today(); return !Number(o.active) ? ['Stopped', ''] : o.to_date && o.to_date < t ? ['Ended', ''] : o.from_date > t ? ['Starts ' + o.from_date, 'info'] : ['Running', 'ok']; };
   function rOffers() {
     const t = today(), nm = {}; (D.people || []).forEach((p) => nm[p.id] = p.name);
-    const st = (o) => !Number(o.active) ? ['Stopped', ''] : o.to_date && o.to_date < t ? ['Ended', ''] : o.from_date > t ? ['Starts ' + o.from_date, 'info'] : ['Running', 'ok'];
+    const st = (o) => offSt(o, t);
     let h = card('🧴 Add-ons for every order', 'Type an add-on once (ML:amount, e.g. 80:750, 50:450) and it works on EVERY order and EVERY ML: an order with the offer (3299) + the add-on (750) = 4049 for 480 ml earns the offer\'s % (6%) on the whole amount, and an order on the price chart earns its size\'s % the same way. Add as many as you like.',
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input id="gAd" value="' + esc((D.addons || []).map((a) => a.ml + ':' + a.amount).join(', ')) + '" placeholder="ML:amount, ML:amount" style="flex:1;min-width:220px"><button class="bd-btn pri" id="gAdSave" type="button">Save add-ons</button></div>')
     + card('🎂 Birthday rule', 'On a Sales person\'s birthday (the date of birth on the Employees page), EVERY order of that business day pays one flat commission % on the whole order amount: no price chart, no offer, no code rule. Add-ons count in the amount. Switch it off to go back to the normal rules.',
@@ -328,15 +330,17 @@
     if ($('gAdSave')) $('gAdSave').onclick = () => act('budget.cm_addons_set', { addons: val('gAd') || '' });
     document.querySelectorAll('[data-os]').forEach((b) => b.onclick = () => act('budget.cm_offer_stop', { id: Number(b.dataset.os) }));
     // 🗑 Delete (owner, 1 Dec 2026): take it off the list (the days it ran keep their commission) or delete it completely (made by mistake: those days go back to the chart)
+    // owner (3 Dec 2026): Delete first asks "Are you sure you want to delete this offer?" — Yes, delete takes it off the Offers list at once
     document.querySelectorAll('[data-od]').forEach((b) => b.onclick = () => {
       const o = (D.offers || []).find((x) => Number(x.id) === Number(b.dataset.od)); if (!o) return;
+      const run = offSt(o)[0] === 'Running';
       const opt = (v, t, d, on) => '<label style="display:flex;gap:10px;align-items:flex-start;border:1.5px solid #e2e8f0;border-radius:12px;padding:10px;margin-bottom:8px;cursor:pointer"><input type="radio" name="odMode" value="' + v + '"' + (on ? ' checked' : '') + ' style="margin-top:3px"><span><b style="display:block">' + t + '</b><span style="font-size:12.5px;color:#475569">' + d + '</span></span></label>';
-      const m = BD.modal('<h3>Delete ' + esc(String(o.ml)) + ' ml · ' + money(Number(o.price)) + ' · ' + Number(o.pct) + '%?</h3><p style="font-size:13px;color:#4a505c;margin:0 0 10px">From ' + esc(o.from_date) + ' to ' + esc(o.to_date || '— (open)') + '.</p>'
-        + opt('hide', 'Only remove it from the list', 'The days it already ran keep their commission. ' + (st(o)[0] === 'Running' ? 'It stops from now.' : 'Use this to clean old / stopped offers.'), true)
+      const m = BD.modal('<h3>Are you sure you want to delete this offer?</h3><p style="font-size:14px;color:#1f2937;margin:0 0 4px"><b>' + esc(String(o.ml)) + ' ml · ' + money(Number(o.price)) + ' · ' + Number(o.pct) + '%</b></p><p style="font-size:13px;color:#4a505c;margin:0 0 10px">From ' + esc(o.from_date) + ' to ' + esc(o.to_date || '— (open)') + '.</p>'
+        + opt('hide', 'Remove it from the list', 'The days it already ran keep their commission. ' + (run ? 'It stops from now.' : 'Use this to clean old / stopped offers.'), true)
         + opt('delete', 'Delete it completely (made by mistake)', 'The orders of the days it ran are paid by the price chart again — their commission can change.', false)
-        + '<div class="acts"><button class="bd-btn" id="odNo" type="button">Cancel</button><button class="bd-btn bad" id="odYes" type="button">Delete</button></div>', { sticky: true });
+        + '<div class="acts"><button class="bd-btn" id="odNo" type="button">Cancel</button><button class="bd-btn bad" id="odYes" type="button">Yes, delete</button></div>', { sticky: true });
       m.querySelector('#odNo').onclick = () => BD.close();
-      m.querySelector('#odYes').onclick = () => { const v = (m.querySelector('input[name="odMode"]:checked') || {}).value || 'hide'; BD.close(); act('budget.cm_offer_delete', { id: Number(o.id), mode: v }); };
+      m.querySelector('#odYes').onclick = (e) => { e.currentTarget.disabled = true; const v = (m.querySelector('input[name="odMode"]:checked') || {}).value || 'hide'; BD.close(); act('budget.cm_offer_delete', { id: Number(o.id), mode: v }, 'Offer deleted.'); };
     });
     if ($('bScope')) $('bScope').onchange = () => { $('bPpl').style.display = val('bScope') === 'people' ? 'flex' : 'none'; };
     if ($('bAdd2')) $('bAdd2').onclick = () => act('budget.cm_boost_add', { name: val('bName'), from_date: val('bFrom'), to_date: val('bTo'), scope: val('bScope'), emp_ids: [].map.call(document.querySelectorAll('#bPpl input:checked'), (i) => Number(i.value)), tiers: tiersFrom('#bTiers') });
