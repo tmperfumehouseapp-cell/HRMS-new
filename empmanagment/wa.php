@@ -1694,7 +1694,8 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
         case 'wa.close': case 'wa.reopen': {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $key = wa_key(json_input()['phone'] ?? ''); $c = $key !== '' ? wa_contact($pdo, $key) : null; if (!$c) json_response(['error' => 'Chat not found.'], 404);
-            if (!wa_can_chat($pdo, $auth, $c)) json_response(['error' => 'This chat is assigned to someone else.'], 403);
+            $__boss = wa_boss_ok($pdo, $auth);   // ✅ owner (3 Dec 2026): a Sales Head may resolve / re-open any salesperson's chat from 👥 Team (not a complaint chat — that is Customer Care's)
+            if (!wa_can_chat($pdo, $auth, $c) && !($__boss && (int)($c['cx_id'] ?? 0) === 0 && (string)($c['tag'] ?? '') !== 'complaint')) json_response(['error' => 'This chat is assigned to someone else.'], 403);
             $nm0 = employee_names_by_id($pdo)[(int)($auth['employee_id'] ?? 0)] ?? 'Admin';
             if ($__wa === 'wa.close' && empty(json_input()['quick']) && function_exists('wag_close_guard') && ($why = wag_close_guard($pdo, $auth, $c)) !== '') json_response(['error' => $why, 'need_result' => true], 422);   // every chat ends with a result
             if ($__wa === 'wa.close') {
@@ -1705,8 +1706,13 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 if ($__keep) $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ?, assigned_emp = ?, assigned_at = ?, state = 'human' WHERE phone = ? AND assigned_emp = 0")->execute([date('Y-m-d H:i:s'), $__me, date('Y-m-d H:i:s'), $key]);
                 else $pdo->prepare("UPDATE wa_contacts SET status = 'closed', closed_at = ? WHERE phone = ?")->execute([date('Y-m-d H:i:s'), $key]);
                 wa_event($pdo, $key, 'Resolved by ' . $nm0 . ($__keep ? ' — if the customer writes again, the chat comes back to ' . $nm0 : ''));
+                // ✅ owner (3 Dec 2026): Admin / Sales Head resolving a SALESPERSON's chat takes today's query off that person's count (fresh or campaign; not when it ended in an order)
+                $__h = (int)($c['assigned_emp'] ?? 0);
+                if ($__boss && $__h > 0 && $__h !== $__me && (int)($c['cx_id'] ?? 0) === 0 && function_exists('wag_q_resolve_minus') && ($__k = wag_q_resolve_minus($pdo, $key, $__h, $__me)) !== '')
+                    wa_event($pdo, $key, '➖ Today\'s ' . ($__k === 'camp' ? 'campaign ' : '') . 'query taken off ' . (employee_names_by_id($pdo)[$__h] ?? 'the salesperson') . '\'s count (resolved by ' . $nm0 . '). Re-open gives it back.');
             }
-            else { $pdo->prepare("UPDATE wa_contacts SET status = 'open', closed_at = NULL WHERE phone = ?")->execute([$key]); wa_event($pdo, $key, 'Re-opened by ' . $nm0); }
+            else { $pdo->prepare("UPDATE wa_contacts SET status = 'open', closed_at = NULL WHERE phone = ?")->execute([$key]); wa_event($pdo, $key, 'Re-opened by ' . $nm0);
+                if (function_exists('wag_q_resolve_back') && wag_q_resolve_back($pdo, $key) > 0) wa_event($pdo, $key, '➕ The query is back in ' . (employee_names_by_id($pdo)[(int)($c['assigned_emp'] ?? 0)] ?? 'the salesperson') . '\'s count (re-opened).'); }
             json_response(['ok' => true]);
         }
         case 'wa.tag': {   // Claude's tag + summary for one chat (re-reads only when something new arrived, unless force)
