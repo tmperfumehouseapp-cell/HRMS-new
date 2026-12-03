@@ -1,0 +1,61 @@
+# READ-ONLY (owner, 3 Dec 2026: "from which date were Rudra Boricha and Dhruv … in Sales?"): for every employee whose name matches one of the words:
+# the employee record (joining date, department, designation, status) and the first day of each Sales activity — first WhatsApp message written,
+# first chat query held, first order allocated, first manual order, first commission day, panel. Changes nothing.
+name: Diag - when did an employee start in Sales (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: 'Name words, comma separated'
+        required: true
+        default: 'boricha,dhruv'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          NAMES: ${{ github.event.inputs.names }}
+        run: |
+          N=$(printf '%s' "$NAMES" | tr -cd 'A-Za-z, ')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$N" <<'REMOTE' || true
+          P="$1"; N="$2"
+          cat > /tmp/est.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $one = function ($sql, $args) use ($d) { try { $q = $d->prepare($sql); $q->execute($args); $v = $q->fetchColumn(); return $v === false || $v === null ? '-' : (string)$v; } catch (Throwable $e) { return 'n/a (' . mb_substr($e->getMessage(), 0, 60) . ')'; } };
+          foreach (array_filter(array_map('trim', explode(',', $argv[2]))) as $w) {
+            $q = $d->prepare("SELECT e.*, dp.department_name FROM employees e LEFT JOIN departments dp ON dp.department_id = e.department_id WHERE e.full_name LIKE ?"); $q->execute(['%' . $w . '%']);
+            foreach ($q->fetchAll() as $e) { $id = (int)$e['employee_id'];
+              echo "\n================ #$id " . $e['full_name'] . " ================\n";
+              foreach (['employee_code', 'department_name', 'designation', 'status', 'joining_date', 'created_at', 'updated_at', 'exit_date', 'relieving_date'] as $k) if (array_key_exists($k, $e)) echo str_pad($k, 16) . ': ' . ($e[$k] ?? '-') . "\n";
+              echo "first WhatsApp message written : " . $one("SELECT MIN(ts) FROM wa_messages WHERE emp_id = ? AND dir = 'out'", [$id]) . "\n";
+              echo "first chat query held          : " . $one("SELECT MIN(opened_at) FROM wa_queries WHERE emp_id = ?", [$id]) . "\n";
+              echo "first chat given to them       : " . $one("SELECT MIN(at) FROM wa_mkt WHERE emp_id = ? AND kind = 'taken'", [$id]) . "\n";
+              echo "first order allocated (Shopify): " . $one("SELECT MIN(allocated_at) FROM order_allocations WHERE employee_id = ?", [$id]) . "\n";
+              echo "first manual order             : " . $one("SELECT MIN(order_date) FROM manual_orders WHERE employee_id = ?", [$id]) . "\n";
+              echo "first order outcome in chats   : " . $one("SELECT MIN(at) FROM wa_outcomes WHERE emp_id = ? AND code = 'order'", [$id]) . "\n";
+              echo "first attendance punch         : " . $one("SELECT MIN(attendance_date) FROM attendance WHERE employee_id = ?", [$id]) . "\n";
+              try { $g = $d->prepare("SELECT * FROM employee_store_groups WHERE employee_id = ?"); $g->execute([$id]); echo "panels                         : " . json_encode($g->fetchAll()) . "\n"; } catch (Throwable $x) { echo "panels: n/a\n"; }
+              try { $m = $d->prepare("SELECT DATE_FORMAT(ts, '%Y-%m') mo, COUNT(*) n FROM wa_messages WHERE emp_id = ? AND dir = 'out' GROUP BY mo ORDER BY mo"); $m->execute([$id]); echo "WhatsApp messages per month    : " . json_encode($m->fetchAll(PDO::FETCH_KEY_PAIR)) . "\n"; } catch (Throwable $x) { }
+              try { $m = $d->prepare("SELECT DATE(ts) dd, COUNT(*) n FROM wa_messages WHERE emp_id = ? AND dir = 'out' GROUP BY dd ORDER BY dd LIMIT 5"); $m->execute([$id]); echo "first 5 days with messages     : " . json_encode($m->fetchAll(PDO::FETCH_KEY_PAIR)) . "\n"; } catch (Throwable $x) { }
+            }
+          }
+          PHP
+          php /tmp/est.php "$P" "$N"; rm -f /tmp/est.php
+          REMOTE
