@@ -43,6 +43,11 @@
   .r7-sel, .r7-gsel, .r7-lsel { width: 100%; min-width: 0; padding: 7px 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fff; }
   .r7-gsel { width: 230px; max-width: 45%; }
   .r7-pick { display: flex; gap: 6px; min-width: 0; } .r7-pick .r7-sel, .r7-pick .r7-lsel { flex: 2; } .r7-at, .r7-lat { flex: 1.2; min-width: 0; padding: 7px 4px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fffbeb; }
+  @media (max-width: 760px) { .r7-ldays { grid-template-columns: repeat(4, 1fr) !important; } }   /* the Lineup's 8 day buttons: 2 rows on a phone */
+  .r7-lpk { flex-direction: column; align-items: stretch; gap: 4px; } .r7-pl1 { display: flex; gap: 6px; min-width: 0; } .r7-pl1 .r7-lsel { flex: 2; }
+  .r7-lp { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b692f6; border-radius: 8px; font: inherit; font-size: 12.5px; background: #faf5ff; }
+  .r7-lw { font-size: 11.5px; color: #667085; line-height: 1.35; } .r7-lw.bad { color: #b42318; font-weight: 600; } .r7-lw.ok { color: #067647; font-weight: 600; }
+  .r7-plan { padding: 9px 12px; background: #f5f3ff; border-top: 1px solid #e4dcfb; font-size: 12.5px; line-height: 1.5; color: #3e1c96; } .r7-plan a { color: #6941c6; }
   .r7-atall { padding: 8px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 13px; background: #fffbeb; max-width: 190px; }
   .r7-row.on .r7-sel, .r7-row.on .r7-lsel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
@@ -106,7 +111,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r13"></script>
+<script src="assets/js/wa_round_ui.js?v=r14"></script>
 <script>
   (function () {
     const host = document.getElementById('app');

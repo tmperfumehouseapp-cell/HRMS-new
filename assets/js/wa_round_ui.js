@@ -6,7 +6,7 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = -1, lnCamp = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
@@ -18,14 +18,15 @@
   function closePick() { if (!pk) return; pk.el.remove(); document.removeEventListener('mousedown', pk.out, true); document.removeEventListener('keydown', pk.key, true); pk = null; }
   function openPick(btn, onPick) {
     const again = pk && pk.btn === btn; closePick(); if (again) return;
-    const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [];
+    const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [], ln = btn.classList.contains('r7-lsel');   // a Lineup picker has the {{2}} box beside it: messages with 2 fill-ins can be chosen there
+    const can = (t) => t.ok || (ln && !!t.p2);
     let cat = cur < 0 ? ((T.find((t) => -t.id === cur) || {}).cat || pkCat) : (cur > 0 ? 'CAMP' : pkCat), qs = '';
-    const cnt = (c) => T.filter((t) => t.cat === c && t.ok).length;
+    const cnt = (c) => T.filter((t) => t.cat === c && can(t)).length;
     const list = () => {
       if (!cat) return '<div class="r7-pop-hint">Click <b>📢 Marketing</b> or <b>🔧 Utility</b> to see the templates.</div>';
       const w = qs.trim().toLowerCase();
       let L = cat === 'CAMP' ? C.map((c) => ({ v: c.id, name: '#' + c.id + ' ' + c.name, sub: (c.tpl ? c.tpl + ' · ' : '') + c.status, media: c.media, ok: true }))
-        : T.filter((t) => t.cat === cat).map((t) => ({ v: -t.id, name: t.name, sub: t.ok ? '' : t.why, media: t.media, ok: t.ok }));
+        : T.filter((t) => t.cat === cat).map((t) => ({ v: -t.id, name: t.name, sub: t.ok ? '' : (ln && t.p2 ? '✎ 2 fill-ins: you type the line for {{2}} beside it' : t.why), media: t.media, ok: can(t) }));
       if (w) L = L.filter((x) => (x.name + ' ' + x.sub).toLowerCase().indexOf(w) >= 0);
       L.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0));
       if (!L.length) return '<div class="r7-pop-hint">Nothing found.</div>';
@@ -50,7 +51,11 @@
     document.addEventListener('mousedown', pk.out, true); document.addEventListener('keydown', pk.key, true);
   }
   function setPick(b, v) {
-    if (b.classList.contains('r7-lsel')) { if (v) lnCamp[b.dataset.t] = v; else delete lnCamp[b.dataset.t]; }
+    if (b.classList.contains('r7-lsel')) {
+      const t = b.dataset.t;
+      if (lnDay >= 0) { const old = cellOf(t), nt = tplOf(v); savePlan({ day: lnDay, type: t, camp: v, p: old && old.p && nt && nt.nvars >= 2 ? old.p : '' }); return; }   // a day of the plan: saved at once
+      if (v) lnCamp[t] = v; else delete lnCamp[t]; delete lnP[t];
+    }
     else if (b.classList.contains('r7-sel')) { if (v) campOf[b.dataset.k] = v; else delete campOf[b.dataset.k]; }
     else if (b.classList.contains('r7-gsel')) (D.segs || []).filter((x) => x.group === b.dataset.g && nOf(x) > 0).forEach((x) => { if (v) campOf[x.key] = v; else delete campOf[x.key]; });
     else if (b.id === 'r7NewCamp') newCamp = v;
@@ -122,23 +127,53 @@
   // 🧵 7-Day Lineup: who wrote to us, cut into TYPES (the night's sorting) x the day of his last message; a campaign beside every type; under it the automatic follow-up as it runs now
   const lnMatrix = () => { const M = {}, days = {}; (((D.lnt || {}).m) || []).forEach((x) => { const k = Math.max(0, ago(x[1])); (M[x[0]] = M[x[0]] || {})[k] = ((M[x[0]] || {})[k] || 0) + x[2]; days[k] = (days[k] || 0) + x[2]; }); return { M, days }; };
   const lnN = (M, t) => { const r = M[t] || {}; if (lnDay >= 0) return r[lnDay] || 0; let n = 0; Object.keys(r).forEach((k) => { n += r[k]; }); return n; };
-  const lnChosen = (M) => Object.keys((D.lnt || {}).types || {}).filter((t) => lnCamp[t] && lnN(M, t) > 0);
+  // 🗓 THE PLAN (owner, 3 Dec 2026: "fill in every type x day by itself; I look, change what I want, and start it"): on a day (Today … 6 days ago) the pickers ARE the plan,
+  //    kept on the server (wa.r7_ln_plan, first filled from the suggestion of wr7_ln_plan_def) - a change is saved at once and holds for the next days too (every day the people
+  //    move one day on, so the same plan fits every day). On "All 7 days" the pickers are a one-time choice, as before. p = the line for {{2}} of a message with 2 fill-ins.
+  const LP = () => D.lnplan || { d: {}, def: {} };
+  const cellOf = (t, k) => { if (k === undefined) k = lnDay; if (k < 0) return lnCamp[t] ? { c: lnCamp[t], p: lnP[t] || '' } : null; const x = (LP().d[k] || {})[t]; return x && x.c ? x : null; };
+  const defOf = (t, k) => ((LP().def || {})[k] || {})[t] || null;
+  const tplOf = (c) => (c < 0 ? (D.tpls || []).find((x) => -x.id === c) || null : null);
+  const cellBad = (x) => { if (!x) return ''; const t = tplOf(x.c); if (x.c < 0 && !t) return 'not approved on a sales number now - choose another'; if (!t || t.ok) return ''; return t.p2 ? (x.p ? '' : 'type the line for {{2}} first') : t.why; };
+  const needLine = (x) => { const t = x ? tplOf(x.c) : null; return !!(t && t.nvars >= 2 && (t.p2 || t.ok)); };
+  const lnSentOf = (t, k) => { const S = D.lnsent || {}; return S['ln:' + t + ':' + k] || S['ln:' + t + ':all'] || 0; };
+  const lnChosen = (M) => Object.keys((D.lnt || {}).types || {}).filter((t) => { const x = cellOf(t); return x && lnN(M, t) > 0 && !cellBad(x) && !(lnDay >= 0 && lnSentOf(t, lnDay)); });
+  // ▶ every day of the plan at once: one campaign per day x message (x line x start time), only types with people on that day, not sent yet in this sales day
+  function lnEvery(M) {
+    const TY = (D.lnt || {}).types || {}, N = (D.ln || {}).days || 7, by = {}, days = {}; let n = 0;
+    for (let k = 0; k < N; k++) Object.keys(TY).forEach((t) => { const x = cellOf(t, k), m = (M[t] || {})[k] || 0; if (!x || !m || cellBad(x) || lnSentOf(t, k)) return; const at = okAt(lnAt[t]), id = k + '|' + x.c + '|' + (x.p || '') + '|' + at; (by[id] = by[id] || { day: k, camp: x.c, p: x.p || '', at, keys: [], n: 0 }).keys.push(t); by[id].n += m; n += m; days[k] = (days[k] || 0) + m; });
+    return { jobs: Object.values(by).sort((a, b) => a.day - b.day), n, days };
+  }
+  function savePlan(body) {
+    if (!body.reset) { const P = LP(), d = Object.assign({}, P.d[body.day] || {}); if (body.camp) d[body.type] = { c: body.camp, p: body.p || '' }; else delete d[body.type]; P.d[body.day] = d; P.own = true; D.lnplan = P; }
+    draw();
+    api.post('wa.r7_ln_plan', body).then((r) => { if (r && r.lnplan) D.lnplan = r.lnplan; if (body.reset) toast('Back to the suggestion.'); if (!pk) draw(); }).catch((e) => { toast(e.message, true); load(); });
+  }
   function lnHtml() {
     const L = D.ln || {}, N = L.days || 7, TY = (D.lnt || {}).types || {}, mx = lnMatrix(), M = mx.M, so = (D.lnt || {}).sort || null; let tot = 0; Object.keys(mx.days).forEach((k) => { tot += mx.days[k]; });
     const dname = (k) => (k === 0 ? 'Today' : k === 1 ? 'Yesterday' : k + ' days ago');
-    let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day (or all ${N}), choose a campaign beside each type, press <b>Start all</b>. People who ordered are not here (🛍 rest).${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
-    h += '<div class="r7-days" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>';
+    let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day: <b>its plan is already filled in</b> (a message beside each type) — change what you want, then press <b>▶ Start</b> for that day or <b>▶ Start every day</b>. People who ordered are not here (🛍 rest).${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
+    h += '<div class="r7-days r7-ldays" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>';
     h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 Types — ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}</b><span class="r7-n"><b>${fmt(lnDay < 0 ? tot : (mx.days[lnDay] || 0))}</b> people</span></div></div>`;
     if (!tot) h += `<div class="r7-n" style="padding:10px 12px">${D.count_wait ? 'Being counted and sorted now — a minute or two.' : 'Not counted yet. Press Count again.'}</div>`;
+    const PL = LP();
+    h += lnDay >= 0
+      ? `<div class="r7-plan">🗓 <b>Plan for ${esc(dname(lnDay).toLowerCase())}</b>: ${PL.own ? 'your plan' + (PL.at ? ' (last changed ' + esc(PL.at) + ')' : '') : 'filled in by itself from the suggestion (chosen on the results of the last 30 days of campaigns: utility and marketing take turns, the price goes down day by day)'}. Change any picker and it is kept for this day — every day the people move one day on, so the same plan works every day. Nothing starts before you press Start.${lnDay === 0 ? ' <b>Today</b>: their chat is open (24 hours), so nothing is planned here.' : ''}${(PL.miss || []).length ? ' <b>Not approved now, left empty:</b> ' + esc(PL.miss.join(', ')) + '.' : ''}${PL.own ? ' <a href="#" id="r7LnResetAll">put every day back to the suggestion</a>' : ''}</div>`
+      : '<div class="r7-plan">One-time choice for all days together. <b>Choose a day</b> (Yesterday, 2 days ago …) to see and change the plan of that day.</div>';
     Object.keys(TY).forEach((t) => {
       const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
       const week = Array.from({ length: N }, (x, k) => dname(k) + ' ' + fmt((M[t] || {})[k] || 0)).join(' · ');
-      h += `<div class="r7-row${lnCamp[t] && n > 0 ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
-        <div class="r7-pick">${pickBtn('r7-lsel', `data-t="${t}"`, lnCamp[t] || 0, 'No campaign', !(n > 0))}${lnCamp[t] && n > 0 ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div></div>`;
+      const x = cellOf(t), bad = cellBad(x), sent = lnDay >= 0 ? lnSentOf(t, lnDay) : 0, df = lnDay >= 0 ? defOf(t, lnDay) : null, on = !!x && n > 0 && !bad && !sent; let note = '';
+      if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>`;
+      else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
+      if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
+      h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
+        <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? `<input type="text" class="r7-lp" data-t="${t}" maxlength="300" value="${esc(x.p || '')}" placeholder="{{2}} line, e.g. 4 x 50 ml (200 ml) combo sirf Rs 2,200" title="The text for {{2}} - {{1}} is his first name">` : ''}${note}</div></div>`;
     });
     h += '</div>';
-    const ch = lnChosen(M), nCamp = new Set(ch.map((t) => lnCamp[t])).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
-    h += `<div class="r7-save"><div class="r7-pk" style="flex:1;min-width:220px"><b>${ch.length}</b> type${ch.length === 1 ? '' : 's'} with a campaign · <b>${fmt(chN)}</b> people · ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}${nCamp > 1 ? ' · ' + nCamp + ' different campaigns' : ''}</div><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a>${ch.length ? '<select id="r7LnAtAll" class="r7-atall" title="One start time for every chosen type">' + timeOpts('', 'Time for all…') + '</select><button type="button" class="wp-btn" id="r7LnClear">Clear</button>' : ''}<button type="button" class="wp-btn p" id="r7LnGo"${ch.length && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start all' + (ch.length ? ' (' + ch.length + ')' : '')}</button></div>`;
+    const ch = lnChosen(M), nCamp = new Set(ch.map((t) => { const x = cellOf(t); return x.c + '|' + (x.p || ''); })).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
+    const nBad = Object.keys(TY).filter((t) => cellBad(cellOf(t)) && lnN(M, t) > 0).length, ev = lnDay >= 0 ? lnEvery(M) : null;
+    h += `<div class="r7-save"><div class="r7-pk" style="flex:1;min-width:220px"><b>${ch.length}</b> type${ch.length === 1 ? '' : 's'} ready · <b>${fmt(chN)}</b> people · ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}${nCamp > 1 ? ' · ' + nCamp + ' different messages' : ''}${nBad ? ' · <b style="color:#b42318">⚠ ' + nBad + ' to fix</b>' : ''}</div><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a>${lnDay >= 0 ? '<button type="button" class="wp-btn" id="r7LnReset" title="This day back to the suggestion">↺ Suggested</button>' : ''}${ch.length || (ev && ev.jobs.length) ? '<select id="r7LnAtAll" class="r7-atall" title="One start time for every type">' + timeOpts('', 'Time for all…') + '</select>' : ''}${lnDay < 0 && ch.length ? '<button type="button" class="wp-btn" id="r7LnClear">Clear</button>' : ''}<button type="button" class="wp-btn p" id="r7LnGo"${ch.length && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start ' + (lnDay < 0 ? 'all' : dname(lnDay).toLowerCase()) + (ch.length ? ' (' + ch.length + ')' : '')}</button>${ev ? `<button type="button" class="wp-btn p" id="r7LnEvery"${ev.jobs.length && !busy ? '' : ' disabled'} title="The plan of every day at once">▶ Start every day (${ev.jobs.length} campaign${ev.jobs.length === 1 ? '' : 's'} · ${fmt(ev.n)} people)</button>` : ''}</div>`;
     h += '<details class="r7-g" style="padding:10px 12px"><summary style="cursor:pointer;font-weight:800">The automatic follow-up that runs by itself now (the old lineup)</summary><div style="margin-top:8px">' + lineBox() + '</div></details>';
     return h;
   }
@@ -250,7 +285,11 @@
     qa('.r7-lday').forEach((el) => { el.onclick = () => { lnDay = parseInt(el.dataset.k, 10); draw(); }; });
     qa('.r7-pkb').forEach((el) => { el.onclick = (e) => { e.stopPropagation(); openPick(el, (v) => setPick(el, v)); }; });
     if (q('#r7LnGo')) q('#r7LnGo').onclick = () => startLn();
-    if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; draw(); };
+    if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; lnP = {}; draw(); };
+    if (q('#r7LnEvery')) q('#r7LnEvery').onclick = () => startEvery();
+    qa('.r7-lp').forEach((el) => { el.onchange = () => { const t = el.dataset.t, v = el.value.trim(); if (lnDay >= 0) { const x = cellOf(t); if (x) savePlan({ day: lnDay, type: t, camp: x.c, p: v }); } else { if (v) lnP[t] = v; else delete lnP[t]; draw(); } }; });
+    if (q('#r7LnReset')) q('#r7LnReset').onclick = () => { const dn = lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago'; if (confirm(`Put the plan of "${dn}" back to the suggestion?\n\nYour changes of this day are lost; the other days stay as they are.`)) savePlan({ reset: 1, day: lnDay }); };
+    if (q('#r7LnResetAll')) q('#r7LnResetAll').onclick = (e) => { e.preventDefault(); if (confirm('Put EVERY day of the plan back to the suggestion?\n\nAll your changes are lost.')) savePlan({ reset: 1, day: -1 }); };
     qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.b] = el.checked; draw(); }; });
     qa('.r7-ndall').forEach((el) => { el.onchange = () => { (D.imp || []).forEach((x) => { if (String(x.at || '').slice(0, 10) === el.dataset.d && x.free > 0) newPick[x.b] = el.checked; }); draw(); }; });
     const ng = q('#r7NewGo'); if (ng) ng.onclick = () => startNew({});
@@ -265,7 +304,7 @@
     qa('.r7-at').forEach((el) => { el.onchange = () => { if (el.value) atOf[el.dataset.k] = el.value; else delete atOf[el.dataset.k]; draw(); }; });
     if (q('#r7AtAll')) q('#r7AtAll').onchange = (e) => { chosen().forEach((x) => { if (e.target.value) atOf[x.key] = e.target.value; else delete atOf[x.key]; }); draw(); };
     qa('.r7-lat').forEach((el) => { el.onchange = () => { if (el.value) lnAt[el.dataset.t] = el.value; else delete lnAt[el.dataset.t]; draw(); }; });
-    if (q('#r7LnAtAll')) q('#r7LnAtAll').onchange = (e) => { Object.keys(lnCamp).forEach((t) => { if (e.target.value) lnAt[t] = e.target.value; else delete lnAt[t]; }); draw(); };
+    if (q('#r7LnAtAll')) q('#r7LnAtAll').onchange = (e) => { Object.keys((D.lnt || {}).types || {}).forEach((t) => { if (e.target.value) lnAt[t] = e.target.value; else delete lnAt[t]; }); draw(); };
     if (q('#r7NewAt')) q('#r7NewAt').onchange = (e) => { newAt = e.target.value; draw(); };
     qa('.r7-pdel').forEach((el) => { el.onclick = () => { if (!confirm('Take this timed start back? Nothing of it was sent.')) return; api.post('wa.r7_plan_del', { id: el.dataset.id }).then((d) => { D = d; toast('Taken back.'); draw(); }).catch((e) => toast(e.message, true)); }; });
     const cl = q('#r7Clear'); if (cl) cl.onclick = () => { campOf = {}; draw(); };
@@ -304,10 +343,18 @@
   // ▶ the same for the 7-Day Lineup: the chosen types of the chosen day (or of all its days)
   function startLn() {
     const M = lnMatrix().M, ch = lnChosen(M); if (!ch.length || busy) return;
-    const by = {}; ch.forEach((t) => { const c = lnCamp[t], at = okAt(lnAt[t]), id = c + '|' + at; (by[id] = by[id] || { camp: c, at, keys: [], n: 0 }).keys.push(t); by[id].n += lnN(M, t); });
+    const by = {}; ch.forEach((t) => { const x = cellOf(t), at = okAt(lnAt[t]), id = x.c + '|' + (x.p || '') + '|' + at; (by[id] = by[id] || { camp: x.c, p: x.p || '', at, keys: [], n: 0 }).keys.push(t); by[id].n += lnN(M, t); });
     const jobs = Object.values(by), TY = (D.lnt || {}).types || {}; let all = 0; jobs.forEach((j) => { all += j.n; });
-    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} for the Lineup?\n\nLast message: ${lnDay < 0 ? 'all days' : lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago'}\n` + jobs.map((j) => `• ${atText(j.at)} · ${campName(j.camp)} → ${j.keys.map((t) => TY[t] || t).join(', ')}: about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. "now" starts sending at once; a timed one starts by itself at its time, for the people who are in the type then. They cost money like any campaign.`)) return;
-    runJobs(jobs, (j) => ({ kind: 'ln', types: j.keys, days: lnDay < 0 ? [] : [lnDay], camp: j.camp, at: j.at }), (j) => { j.keys.forEach((t) => { delete lnCamp[t]; delete lnAt[t]; }); });
+    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} for the Lineup?\n\nLast message: ${lnDay < 0 ? 'all days' : lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago'}\n` + jobs.map((j) => `• ${atText(j.at)} · ${campName(j.camp)}${j.p ? ' [' + j.p + ']' : ''} → ${j.keys.map((t) => TY[t] || t).join(', ')}: about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. "now" starts sending at once; a timed one starts by itself at its time, for the people who are in the type then. They cost money like any campaign.`)) return;
+    const plan = lnDay >= 0;
+    runJobs(jobs, (j) => ({ kind: 'ln', types: j.keys, days: lnDay < 0 ? [] : [lnDay], camp: j.camp, p: j.p, at: j.at }), (j) => { if (!plan) j.keys.forEach((t) => { delete lnCamp[t]; delete lnP[t]; delete lnAt[t]; }); });
+  }
+  // ▶ the plan of every day at once (one campaign per day x message), after one question
+  function startEvery() {
+    const M = lnMatrix().M, ev = lnEvery(M); if (!ev.jobs.length || busy) return;
+    const dn = (k) => (k === 0 ? 'Today' : k === 1 ? 'Yesterday' : k + ' days ago'), per = {}; ev.jobs.forEach((j) => { per[j.day] = (per[j.day] || 0) + 1; });
+    if (!confirm(`Start the Lineup plan of EVERY day?\n\n` + Object.keys(per).map((k) => `• ${dn(+k)}: ${per[k]} campaign${per[k] > 1 ? 's' : ''}, about ${fmt(ev.days[k] || 0)} people`).join('\n') + `\n\nAll together ${ev.jobs.length} campaigns, about ${fmt(ev.n)} people. Types already sent in this sales day are left out. They cost money like any campaign.`)) return;
+    runJobs(ev.jobs, (j) => ({ kind: 'ln', types: j.keys, days: [j.day], camp: j.camp, p: j.p, at: j.at }), () => {});
   }
   // ▶ a campaign for the new customers of the ticked days
   function startNew(extra) {
@@ -327,7 +374,7 @@
     });
   }
   function load() {
-    if (busy || pk || (D && document.activeElement && document.activeElement.tagName === 'SELECT' && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
+    if (busy || pk || (D && document.activeElement && (document.activeElement.tagName === 'SELECT' || (document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text')) && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
     return api.get('wa.r7_get', { fresh: 1 }).then((d) => { D = d; if (!day) day = d.part; draw(); }).catch((e) => { if (!D) host.innerHTML = errBox(e.message); });
   }
   window.WaRound = { mount(el, sideEl) { host = el; side = sideEl || null; host.innerHTML = loading; load(); return load; } };
