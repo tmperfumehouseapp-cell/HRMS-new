@@ -45,13 +45,17 @@ jobs:
           foreach (['wa_contacts', 'wa_cust', 'wa_cfun'] as $t) { try { echo "rows         " . $t . " " . (int)$d->query("SELECT COUNT(*) FROM " . $t)->fetchColumn() . "\n"; } catch (Throwable $e) { echo "rows         " . $t . " ? " . substr($e->getMessage(), 0, 80) . "\n"; } }
           $c = json_decode($set('wa_r7_counts'), true);
           if (is_array($c)) { echo "boxes        " . json_encode($c['sum'] ?? 'no boxes yet') . " · rest days " . ($c['rest_days'] ?? '?') . " · lineup days " . ($c['ln_days'] ?? '?') . " · old err " . ($c['old_err'] ?? '-') . " · types err " . ($c['lnt_err'] ?? '-') . "\n";
-            echo "rest by day  " . json_encode($c['rest'] ?? null) . "\n"; echo "lineup days  " . json_encode($c['ln'] ?? null) . "\n"; echo "new by day   " . json_encode($c['new'] ?? null) . "\n";
+            echo "rest by day  " . json_encode($c['rest'] ?? null) . "\n"; echo "lineup days  " . json_encode($c['ln'] ?? null) . "\n"; echo "order book   " . json_encode($c['ord'] ?? null) . " · rest err " . ($c['rest_err'] ?? '-') . "\n"; echo "inserted     " . json_encode($c['imp'] ?? null) . " · err " . ($c['imp_err'] ?? '-') . "\n";
             $ty = []; foreach ((array)($c['lnt'] ?? []) as $x) $ty[$x[0]] = ($ty[$x[0]] ?? 0) + (int)$x[2]; arsort($ty); echo "lineup types " . json_encode($ty) . "\n"; }
           echo "sorting      " . $set('wa_r7_ln_sort') . "\n";
           if (!is_array($c)) echo "count        not done yet\n";
           else { echo "count        " . date('Y-m-d H:i', (int)$c['at']) . " · took " . ($c['sec'] ?? '?') . " s · universe " . ($c['src'] ?? '') . " · total " . (int)$c['total'] . "  · can be messaged " . (int)$c['ok'] . " · for " . ($c['for'] ?? '?') . " · per day " . implode(' ', array_map('intval', (array)($c['days'] ?? []))) . "\n";
             foreach ((array)$c['segs'] as $k => $x) echo "  part " . str_pad($k, 10) . " " . str_pad((string)(int)$x['n'], 8, ' ', STR_PAD_LEFT) . " · can " . str_pad((string)(int)$x['ok'], 8, ' ', STR_PAD_LEFT) . " · per day " . implode(' ', array_map('intval', (array)$x['parts'])) . "\n"; }
           echo "last error   " . $set('wa_r7_err', '-') . "\n";
+          $run = function (string $t, string $sql) use ($d) { $t0 = microtime(true); try { echo str_pad($t, 12) . " " . json_encode($d->query($sql)->fetchAll(PDO::FETCH_NUM)) . " · " . round(microtime(true) - $t0, 1) . " s\n"; } catch (Throwable $e) { echo str_pad($t, 12) . " ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; } };
+          $f16 = date('Y-m-d 00:00:00', time() - 16 * 86400);
+          $run('web orders', "SELECT SUBSTR(created_at, 1, 10) d, COUNT(*) FROM shop_orders WHERE created_at >= '$f16' GROUP BY d ORDER BY d");
+          $run('panel orders', "SELECT SUBSTR(order_date, 1, 10) d, COUNT(*) FROM manual_orders WHERE order_date >= '$f16' GROUP BY d ORDER BY d");
           $log = json_decode($set('wa_r7_log'), true); foreach (array_slice(is_array($log) ? $log : [], 0, 15) as $x) echo "  log " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n";
           PHP
           php /tmp/round7_state.php "$P" 2>&1 | head -120

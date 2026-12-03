@@ -4,7 +4,7 @@
 // a customer whose Round message failed gets the campaign's own message as the answer. In-memory database.
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
-foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_ord_tables', 'wr7_ord_sync', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
 if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
@@ -100,14 +100,30 @@ if ($sm['total'] !== $sm['cant'] + $sm['rest'] + $sm['ln'] + $sm['old'] + $sm['r
 if ($sm['rest'] < 1 || $sm['ln'] < 1 || $sm['old'] !== 2 || $sm['cant'] < 1 || $sm['round'] !== $cb['ok'] || array_sum($cb['days']) !== $cb['ok']) $fail('boxes: ' . json_encode($sm) . ' ' . json_encode($cb['old_err'] ?? ''));
 foreach (['b1_7', 'b1_15', 'b2_7', 'b2_15', 'hot_7', 'hello_7'] as $k) if ($cb['segs'][$k]['ok'] !== 0) $fail("$k: people who ordered in 15 days / wrote in 7 days are not the Round's");
 if (array_sum(array_column($cb['rest'], 1)) !== $sm['rest'] || array_sum(array_column($cb['ln'], 1)) !== $sm['ln']) $fail('the day lists of rest / lineup must add up to their boxes ' . json_encode([$cb['rest'], $cb['ln'], $sm]));
-$nw = array_column($cb['new'], null, 'd'); if (count($cb['new']) !== 2 || ($nw[date('Y-m-d', $d0)]['free'] ?? 0) !== 1 || ($nw[date('Y-m-d', $d0 - 86400)]['n'] ?? 0) !== 1) $fail('new customers by day: ' . json_encode($cb['new']));
+// 🛍 an order typed in the PANEL (manual_orders) counts like a website order: the customer summary does not know it, the order book of the page (wa_r7_ord) does
+$panP = $pdo->query("SELECT c.phone FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = c.phone WHERE COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0 AND s.last_order IS NULL AND (c.last_in_at IS NULL OR c.last_in_at < '" . date('Y-m-d H:i:s', $d0 - 30 * 86400) . "') AND c.phone NOT IN (SELECT phone FROM wa_line_cust) AND c.phone NOT LIKE '91111%' LIMIT 1")->fetchColumn();
+if (!$panP) $fail('test data: a quiet customer without an order is needed');
+$pdo->exec("CREATE TABLE manual_orders (manual_order_id INTEGER PRIMARY KEY, phone TEXT, order_date TEXT)"); $pdo->exec("CREATE TABLE shop_orders (phone TEXT, created_at TEXT)");
+$pdo->prepare("INSERT INTO manual_orders (phone, order_date) VALUES (?, ?), (?, ?), ('', ?)")->execute(['+91 ' . substr($panP, 0, 5) . ' ' . substr($panP, 5), date('Y-m-d H:i:s', time() - 2 * 86400), $panP, date('Y-m-d H:i:s', time() - 5 * 86400), date('Y-m-d H:i:s')]);
+$pdo->prepare("INSERT INTO shop_orders (phone, created_at) VALUES (?, ?)")->execute(['91' . $panP, date('Y-m-d H:i:s', time() - 40 * 86400)]);
+$c2 = wr7_count($pdo, 'contacts', $biz); $s2 = $c2['sum'];
+if ($s2['rest'] !== $sm['rest'] + 1 || $s2['round'] !== $sm['round'] - 1 || $s2['total'] !== $sm['total'] || ($c2['ord']['panel'] ?? 0) !== 1 || ($c2['ord']['web'] ?? 0) !== 1) $fail('an order typed in the panel puts the customer in rest: ' . json_encode([$sm, $s2, $c2['ord'] ?? null]));
+if (array_sum(array_column($c2['rest'], 1)) !== $s2['rest'] || !in_array(date('Y-m-d', time() - 2 * 86400), array_column($c2['rest'], 0), true)) $fail('rest by day with the panel order (his LAST order counts): ' . json_encode([$c2['rest'], $c2['rest_err'] ?? '']));
+if ((string)$pdo->query("SELECT last_at FROM wa_r7_ord WHERE phone = '$panP'")->fetchColumn() !== date('Y-m-d H:i:s', time() - 2 * 86400)) $fail('the order book keeps the last order of both books');
+$cb = $c2; $sm = $s2;
+// 🆕 new customers = the files the team inserted: one row per file
+$tg = function (int $ago, string $hm) use ($d0) { return 'import_' . strtolower(date('jMy', $d0 - $ago * 86400)) . '_' . $hm; }; $fA = $tg(0, '0900'); $fB = $tg(1, '2300'); $fOld = $tg(9, '1200');
+$pdo->exec("CREATE TABLE IF NOT EXISTS wa_ctags (phone TEXT, tag TEXT, src TEXT DEFAULT 'person', at TEXT, PRIMARY KEY (phone, tag))"); $pdo->exec("CREATE TABLE IF NOT EXISTS wa_tagidx (phone TEXT, tag TEXT, PRIMARY KEY (phone, tag))");
+foreach ([['9111111111', $fA, 0, 9], ['9111111112', $fB, 1, 23], ['9111111113', $fOld, 9, 12], [$panP, $fA, 0, 9], ['9111111111', 'campaign', 0, 9]] as [$ph1, $t1, $ag, $hr]) { $pdo->prepare("INSERT INTO wa_ctags (phone, tag, src, at) VALUES (?, ?, 'import', ?)")->execute([$ph1, $t1, date('Y-m-d H:i:s', $d0 - $ag * 86400 + $hr * 3600)]); $pdo->prepare("INSERT OR IGNORE INTO wa_tagidx (phone, tag) VALUES (?, ?)")->execute([$ph1, $t1]); }
+$c3 = wr7_count($pdo, 'contacts', $biz); $im = array_column($c3['imp'], null, 'b');
+if (count($c3['imp']) !== 2 || ($im[$fA]['n'] ?? 0) !== 2 || ($im[$fA]['free'] ?? 0) !== 1 || ($im[$fA]['rest'] ?? 0) !== 1 || ($im[$fB]['free'] ?? 0) !== 1 || $c3['imp'][0]['b'] !== $fA) $fail('new customers = the inserted files of the last 7 days: ' . json_encode([$c3['imp'], $c3['imp_err'] ?? '']));
 // the campaign filter cuts the same people as the count
 $inF = function (array $f) use ($pdo) { [$fq, $pq] = wa_aud_where('contacts', $f); $q = $pdo->prepare("SELECT COUNT(*) AS n FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($pq); return (int)$q->fetch()['n']; };
 if ($inF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]) !== $sm['round'] + $sm['old']) $fail('filter r7rest + r7lnout = the Round and the old lineup people: ' . $inF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]) . ' vs ' . json_encode($sm));
 if ($inF(['r7new' => date('Y-m-d', $d0) . ',' . date('Y-m-d', $d0 - 86400), 'r7date' => $biz]) !== 2 || $inF(['r7new' => 'x', 'r7date' => $biz]) !== 0) $fail('filter r7new');
-$r = wr7_make_new($pdo, [date('Y-m-d', $d0)], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $it = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = " . (int)($r['cid'] ?? 0))->fetchAll(PDO::FETCH_COLUMN);
-if ($r['st'] !== 'done' || $it !== ['9111111111'] || empty($AUD['f']['r7rest']) || empty($AUD['f']['r7lnout']) || empty($AUD['f']['exclude_lineup'])) $fail('a campaign for the new customers of a day: ' . json_encode([$r, $it, $AUD['f'] ?? null]));
-if (wr7_make_new($pdo, ['nope'], 1, $cfg, $biz, $now)['st'] !== 'error') $fail('new customers: a wrong day is refused');
+$r = wr7_make_new($pdo, [$fA], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $it = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = " . (int)($r['cid'] ?? 0))->fetchAll(PDO::FETCH_COLUMN);
+if ($r['st'] !== 'done' || $it !== ['9111111111'] || empty($AUD['f']['r7rest']) || empty($AUD['f']['r7lnout']) || empty($AUD['f']['exclude_lineup']) || ($AUD['f']['gtags'] ?? null) !== [$fA]) $fail('a campaign for an inserted file (the one who ordered in the panel is left out): ' . json_encode([$r, $it, $AUD['f'] ?? null]));
+if (wr7_make_new($pdo, ['nope'], 1, $cfg, $biz, $now)['st'] !== 'error' || wr7_make_new($pdo, ["import_x' OR 1=1"], 1, $cfg, $biz, $now)['st'] !== 'error') $fail('new customers: a wrong file name is refused');
 $r = wr7_make($pdo, ['b1_60'], 1, ['skip_lineup' => 0, 'src' => 'contacts'], $biz, $today, $now); if (($AUD['f']['r7rest'] ?? 0) !== 15 || ($AUD['f']['r7lnout'] ?? 0) !== 7) $fail('every Round campaign carries the 15-day and the 7-day rule');
 
 // ---- the TYPES of the 7-Day Lineup: one type per writer from what he wrote; sorted at night into wa_r7_ln; counted type x day; a campaign per type (and day)
@@ -131,4 +147,4 @@ foreach ([[['nope'], []], [[], []], [['ml50'], [7]]] as $bad) if (wr7_make_ln($p
 // the Round does not take the lineup's people
 if (array_intersect(['9222222221', '9222222222', '9222222223', '9222222224'], $phF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]))) $fail('the writers of the last 7 days are not in the Round');
 
-echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, new customers by day, lineup types sorted and sent by type)\n";
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, panel orders rest too, new customers = inserted files, lineup types sorted and sent by type)\n";

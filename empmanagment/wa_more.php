@@ -875,6 +875,8 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             ['cust_segs', fn() => function_exists('wcs_tick') ? wcs_tick($pdo) : null],   // live segments take in new matches (hourly)
             ['round7', fn() => function_exists('wr7_tick') ? wr7_tick($pdo) : null],   // 🔄 7-Day Round: ONLY its daily count (about 7 s, once a day); it sends and makes nothing by itself
         ];
+        // 🔄 a person pressed "Count again" on the 7-Day Round page (or inserted a file of new customers): the count goes first of the rotating jobs. In its place at the end of the rotation it waited up to 55 minutes on a busy day (3 Dec 2026).
+        try { if ((string)setting_get($pdo, 'wa_r7_count_ask', '') === '1' && function_exists('wr7_tick')) { $__v = $__T('round7_asked', fn() => wr7_tick($pdo)); if ($__v !== null) $r['round7'] = $__v; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'round7: ' . $e->getMessage()); }
         $__rot = 0; try { $__rot = (int)setting_get($pdo, 'wa_cron_rot', '0'); setting_set($pdo, 'wa_cron_rot', (string)($__rot + 1)); } catch (Throwable $e) { }
         for ($__i = 0; $__i < count($__heavy); $__i++) {
             [$__k, $__f] = $__heavy[($__rot + $__i) % count($__heavy)];
@@ -1095,6 +1097,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
                 $log = json_decode((string)setting_get($pdo, 'wa_imp_log', ''), true); if (!is_array($log)) $log = [];
                 $log[$batch] = ['at' => $now, 'total' => (int)($S['total'] ?? 0), 'kept' => (int)($S['kept'] ?? 0), 'left' => (int)($S['left'] ?? 0), 'groups' => $g]; if (count($log) > 40) $log = array_slice($log, -40, null, true);
                 setting_set($pdo, 'wa_imp_log', json_encode($log)); } catch (Throwable $e) { } }
+            try { if ($tagged > 0) setting_set($pdo, 'wa_r7_count_ask', '1'); } catch (Throwable $e) { }   // 🆕 the 7-Day Round page shows the inserted files: count again soon (the minute job does it, at most every 10 minutes)
             json_response(['ok' => true, 'added' => $add, 'already' => $dup, 'invalid' => $bad, 'tagged' => $tagged, 'released' => $released, 'left' => $leftN, 'batch_tag' => $batch, 'tags' => array_values(array_unique($common))]);
         }
         case 'wa.contact_fix': {   // rows the import could not read: Claude finds the Indian mobile number + name in each, the server checks every number again
