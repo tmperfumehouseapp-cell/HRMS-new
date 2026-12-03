@@ -6,6 +6,7 @@
  *   lr.get    GET  date_from, date_to (max 93 days)     → one row per day: ad spend, collection, ROAS, suggested %, each leader's % and pay
  *   lr.rules  POST {cut, base, start, step, leaders[]}   → the rule (Admin only)
  *   lr.set    POST {date, leader, amount, pct?}          → the amount (₹) YOU type for one leader on one day and "Set" (amount null/'' = un-set the day) (Admin only)
+ *   lr.note   POST {date, note}                          → 📝 the Details box of one day (owner, 3 Dec 2026): free text beside the leaders' amounts ('' = clear it) (Admin only)
  *
  * The page only SUGGESTS. Nothing is paid until an amount is typed and Set:
  *   ROAS below the cut-off (default 2.95)  → suggestion = the fixed base (default ₹1,000) for the day
@@ -49,6 +50,13 @@ if (!function_exists('lr_rules')) {
         } catch (PDOException $e) { $ok = false; }
         return $ok;
     }
+    /** 📝 Details of a day (owner, 3 Dec 2026): one free-text note per day, typed in the Details box beside the leaders. */
+    function lr_note_table(PDO $pdo): bool
+    {
+        static $ok = null; if ($ok !== null) return $ok;
+        try { $pdo->exec("CREATE TABLE IF NOT EXISTS leader_roas_note (rep_date DATE NOT NULL PRIMARY KEY, note TEXT NOT NULL, updated_by VARCHAR(100) NULL, updated_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); $ok = true; } catch (PDOException $e) { $ok = false; }
+        return $ok;
+    }
     /** ROAS rounded to 1 decimal, halves up (2.95 → 3.0). */
     function lr_r1(float $x): float { return floor($x * 10 + 0.5 + 1e-9) / 10; }
     /** The suggested % for a ROAS (null when the ROAS is below the cut-off). */
@@ -83,6 +91,8 @@ if ($__lr === 'lr.get') {
     if (lr_table($pdo)) {
         try { $st = $pdo->prepare("SELECT rep_date, leader, pct, amount, updated_by, updated_at FROM leader_roas_manual WHERE rep_date BETWEEN ? AND ?"); $st->execute([$from, $to]); foreach ($st->fetchAll() as $r) $man[substr((string)$r['rep_date'], 0, 10)][(string)$r['leader']] = $r; } catch (PDOException $e) {}
     }
+    $notes = [];      // 📝 the Details box of each day
+    if (lr_note_table($pdo)) { try { $st = $pdo->prepare("SELECT rep_date, note, updated_by, updated_at FROM leader_roas_note WHERE rep_date BETWEEN ? AND ?"); $st->execute([$from, $to]); foreach ($st->fetchAll() as $r) $notes[substr((string)$r['rep_date'], 0, 10)] = $r; } catch (PDOException $e) {} }
     $adAll = [];      // days where the "All orders" ad-spend box was typed (otherwise the ad spend is the sum of the panels)
     try { $st = $pdo->prepare("SELECT spend_date FROM panel_ad_spend WHERE panel = 'all' AND spend_date BETWEEN ? AND ?"); $st->execute([$from, $to]); foreach ($st->fetchAll() as $r) $adAll[substr((string)$r['spend_date'], 0, 10)] = true; } catch (PDOException $e) {}
     $rows = []; $tot = array_fill_keys($L, 0.0); $notSet = 0;
@@ -103,7 +113,8 @@ if ($__lr === 'lr.get') {
             $tot[$n] += $amt;
         }
         $rows[] = ['date' => $day, 'dow' => date('D', strtotime($day)), 'coll' => round($coll, 0), 'ad' => $ad === null ? null : round($ad, 0), 'ad_all' => isset($adAll[$day]), 'roas' => $roas === null ? null : round($roas, 2), 'status' => $status,
-            'sug' => $sug, 'sug_kind' => $status === 'ok' ? 'pct' : ($status === 'below' ? 'base' : null), 'sug_amt' => $sugAmt, 'set' => (object)$set];
+            'sug' => $sug, 'sug_kind' => $status === 'ok' ? 'pct' : ($status === 'below' ? 'base' : null), 'sug_amt' => $sugAmt, 'set' => (object)$set,
+            'note' => (string)($notes[$day]['note'] ?? ''), 'note_by' => (string)($notes[$day]['updated_by'] ?? ''), 'note_at' => (string)($notes[$day]['updated_at'] ?? '')];
     }
     foreach ($tot as $k => $x) $tot[$k] = round($x, 0);
     json_response(['from' => $from, 'to' => $to, 'today' => $today, 'rules' => $R, 'rows' => array_reverse($rows), 'totals' => (object)$tot, 'not_set' => $notSet, 'can_edit' => convo_is_admin($auth)]);
@@ -133,5 +144,18 @@ if ($__lr === 'lr.set') {
     $pdo->prepare("INSERT INTO leader_roas_manual (rep_date, leader, pct, amount, updated_by, updated_at) VALUES (?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE pct = VALUES(pct), amount = VALUES(amount), updated_by = VALUES(updated_by), updated_at = NOW()")
         ->execute([$day, $who, round($p, 3), round((float)$a, 2), (string)($auth['username'] ?? $auth['name'] ?? '')]);
     json_response(['ok' => true]);
+}
+if ($__lr === 'lr.note') {   // 📝 the Details box of one day ('' clears it)
+    $auth = require_auth();
+    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can write the details.'], 403);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
+    if (!lr_note_table($pdo)) json_response(['error' => 'Could not prepare the table.'], 500);
+    $in = json_input(); $day = trim((string)($in['date'] ?? '')); $t = trim(str_replace("\r", '', (string)($in['note'] ?? '')));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) json_response(['error' => 'Bad date.'], 422);
+    if (mb_strlen($t) > 2000) json_response(['error' => 'The details can be at most 2,000 letters.'], 422);
+    if ($t === '') { $pdo->prepare("DELETE FROM leader_roas_note WHERE rep_date = ?")->execute([$day]); json_response(['ok' => true, 'cleared' => true, 'note' => '', 'note_by' => '', 'note_at' => '']); }
+    $by = (string)($auth['username'] ?? $auth['name'] ?? ''); $at = date('Y-m-d H:i:s');
+    $pdo->prepare("INSERT INTO leader_roas_note (rep_date, note, updated_by, updated_at) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE note = VALUES(note), updated_by = VALUES(updated_by), updated_at = VALUES(updated_at)")->execute([$day, $t, $by, $at]);
+    json_response(['ok' => true, 'note' => $t, 'note_by' => $by, 'note_at' => $at]);
 }
 json_response(['error' => 'Unknown action.'], 404);

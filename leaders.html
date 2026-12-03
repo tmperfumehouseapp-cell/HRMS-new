@@ -51,6 +51,12 @@
 #lr .sb{padding:6px 12px; border-radius:9px; border:0; background:#16a34a; color:#fff; font:inherit; font-weight:800; font-size:12px; cursor:pointer;} #lr .sb:disabled{background:#e5e7eb; color:#9ca3af; cursor:default;}
 #lr .xb{border:0; background:#f3f4f6; border-radius:50%; width:22px; height:22px; line-height:20px; padding:0; cursor:pointer; font-weight:800; color:#6b7280;}
 #lr .fin{font-size:11.5px; color:var(--muted); margin-top:3px;} #lr .fin b{color:var(--ink); font-size:12.5px;} #lr .fin .ok{color:#15803d;} #lr .fin .ns{color:#b45309; font-weight:700;}
+/* 📝 Details of a day (owner, 3 Dec 2026) */
+#lr .nt{display:flex; align-items:flex-start; gap:5px;}
+#lr .ntx{width:100%; min-width:200px; min-height:44px; resize:vertical; border:1.5px solid #e5e7eb; border-radius:9px; padding:6px 8px; font:inherit; font-size:12.5px; line-height:1.4; color:var(--ink); background:#fff;}
+#lr .ntx:focus{outline:none; border-color:#60a5fa;} #lr .ntx.has{border-color:#bfdbfe; background:#f8fbff;} #lr .ntx:disabled{background:#f9fafb;}
+#lr .ntv{white-space:pre-wrap; font-size:12.5px; line-height:1.4; max-width:280px;}
+#lr .dc .lrow.ntr{flex-direction:column; align-items:stretch;} #lr .dc .lrow.ntr .ntx{min-width:0;}
 #lr .adb{border:1.5px dashed #fbbf24; background:#fffbeb; color:#92400e; border-radius:9px; padding:5px 10px; font:inherit; font-weight:800; font-size:12px; cursor:pointer; white-space:nowrap;}
 #lr .ade{border:1px solid var(--line,#e5e7eb); background:#fff; cursor:pointer; font:inherit; font-size:12px; font-weight:800; padding:0 10px; margin-left:6px; min-height:36px; min-width:44px; border-radius:9px; color:#374151; vertical-align:middle;}
 #lr .adin{width:92px; border:1.5px solid #fbbf24; border-radius:9px; padding:5px 8px; font:inherit; font-weight:800; font-size:13px; text-align:right;}
@@ -175,19 +181,26 @@ html.in-sales .topbar{display:none;}
     if (r.ad == null) return ed ? `<button type="button" class="adb" data-act="adedit" data-day="${r.date}">＋ Add ad spend</button>` : '—';
     return inr(r.ad) + (ed ? `<button type="button" class="ade" data-act="adedit" data-day="${r.date}" title="Change this day's ad spend" aria-label="Edit ad spend">✎ Edit</button>` : '') + (r.ad_all ? '' : '<div class="sub" style="font-size:11px;">sum of the panels</div>');
   };
+  // 📝 the Details box of a day: type anything, press Save (an empty box + Save clears it)
+  const fmtAt = (t) => { if (!t) return ''; const d = new Date(String(t).replace(' ', 'T') + '+05:30'); return isNaN(d) ? String(t) : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }); };
+  const noteBox = (r, ed) => {
+    const n = String(r.note || ''), who = r.note_by ? `<span class="ok">✓ Saved by ${esc(r.note_by)}${r.note_at ? ' · ' + esc(fmtAt(r.note_at)) : ''}</span>` : '';
+    if (!ed) return n ? `<div class="ntv">${esc(n)}</div><div class="fin">${who}</div>` : '<span class="sub">—</span>';
+    return `<div class="nt"><textarea class="ntx${n ? ' has' : ''}" data-day="${r.date}" rows="2" maxlength="2000" placeholder="Write the details of this day…">${esc(n)}</textarea><button type="button" class="sb" data-act="notesave" data-day="${r.date}" disabled>Save</button></div><div class="fin">${who}</div>`;
+  };
   const dayLab = (r) => `${r.dow} ${Number(r.date.slice(8))} ${new Date(r.date + 'T00:00:00Z').toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' })}`;
 
   function tableHtml() {
     const ed = D.can_edit, L = R.leaders;
-    const rows = D.rows.map(r => `<tr data-d="${r.date}"><td><b>${esc(dayLab(r))}</b></td><td>${adCell(r, ed)}</td><td>${inr(r.coll)}</td><td><span class="roas ${r.status}">${r.roas == null ? '—' : r.roas.toFixed(2)}</span></td><td>${statusChip(r)}</td><td>${sugBox(r, ed)}</td>${L.map(n => { const c = cell(r, n, ed); return `<td style="min-width:190px;">${c.box}</td>`; }).join('')}</tr>`).join('');
+    const rows = D.rows.map(r => `<tr data-d="${r.date}"><td><b>${esc(dayLab(r))}</b></td><td>${adCell(r, ed)}</td><td>${inr(r.coll)}</td><td><span class="roas ${r.status}">${r.roas == null ? '—' : r.roas.toFixed(2)}</span></td><td>${statusChip(r)}</td><td>${sugBox(r, ed)}</td>${L.map(n => { const c = cell(r, n, ed); return `<td style="min-width:190px;">${c.box}</td>`; }).join('')}<td style="min-width:260px;">${noteBox(r, ed)}</td></tr>`).join('');
     const cards = D.rows.map(r => `<div class="dc"><div class="top"><b style="font-size:14px;">${esc(dayLab(r))}</b><span style="flex:1"></span>${statusChip(r)}</div>
       <div class="nums"><div class="sub">Ad spend <b style="color:var(--ink)">${adCell(r, ed)}</b></div><div class="sub">Collection <b style="color:var(--ink)">${inr(r.coll)}</b></div><div class="sub">ROAS <b class="roas ${r.status}">${r.roas == null ? '—' : r.roas.toFixed(2)}</b></div><div>${sugBox(r, ed)}</div></div>
-      ${L.map(n => { const c = cell(r, n, ed); return `<div class="lrow" style="align-items:flex-start;"><span class="who">${esc(n)}</span><div>${c.box}</div></div>`; }).join('')}</div>`).join('');
-    const foot = `<tr><td colspan="6">${esc(monthLabel())} so far — amounts you have Set</td>${L.map(n => `<td>${inr(D.totals[n])}</td>`).join('')}</tr>`;
+      ${L.map(n => { const c = cell(r, n, ed); return `<div class="lrow" style="align-items:flex-start;"><span class="who">${esc(n)}</span><div>${c.box}</div></div>`; }).join('')}<div class="lrow ntr"><span class="who">📝 Details</span><div>${noteBox(r, ed)}</div></div></div>`).join('');
+    const foot = `<tr><td colspan="6">${esc(monthLabel())} so far — amounts you have Set</td>${L.map(n => `<td>${inr(D.totals[n])}</td>`).join('')}<td></td></tr>`;
     return `<div class="card"><div class="hd"><button class="arr" data-act="pm">‹</button><h2>${esc(monthLabel())}</h2><button class="arr" data-act="nm" ${month >= D.today.slice(0, 7) ? 'disabled' : ''}>›</button><span class="sub">${ed ? 'Tap 💡 to fill the boxes with the suggestion, or type your own ₹ amount (or a % like 0.31%) — then press Set. Days you have not Set are not counted.' : 'View only.'}</span></div>
       ${D.oldServer ? '<div class="note">⚠ The server still has the OLD leader_roas.php, so Set will not work. Upload the new leader_roas.php to public_html/empmanagment/ and refresh.</div>' : ''}
       ${D.not_set > 0 ? `<div class="note">⚠ ${D.not_set} leader-day${D.not_set === 1 ? '' : 's'} in this month have a suggestion but no amount Set yet.</div>` : ''}
-      ${D.rows.length ? `<div class="tw" style="overflow-x:auto;"><table><thead><tr><th>Day</th><th>Ad spend</th><th>Collection</th><th>ROAS</th><th>Status</th><th>Suggested</th>${L.map(n => `<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
+      ${D.rows.length ? `<div class="tw" style="overflow-x:auto;"><table><thead><tr><th>Day</th><th>Ad spend</th><th>Collection</th><th>ROAS</th><th>Status</th><th>Suggested</th>${L.map(n => `<th>${esc(n)}</th>`).join('')}<th>Details</th></tr></thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>
       <div class="cards">${cards}<div class="dc" style="background:#fafbfc;"><b>${esc(monthLabel())} so far</b>${L.map(n => `<div class="lrow"><span class="who">${esc(n)}</span><b>${inr(D.totals[n])}</b></div>`).join('')}</div></div>` : '<div class="empty">No days in this month yet.</div>'}</div>`;
   }
   const monthLabel = () => new Date(month + '-01T00:00:00Z').toLocaleString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -204,8 +217,13 @@ html.in-sales .topbar{display:none;}
     const sl = $('slab'); if (sl) sl.innerHTML = slabHtml();
   });
   // keep what was typed but not Set yet when the page re-draws
-  const typedNow = () => Array.from(document.querySelectorAll('#lr .fld')).filter(i => i.value !== i.dataset.orig).map(i => [i.dataset.day, i.dataset.who, i.value]);
-  const restoreTyped = (list) => list.forEach(([d, w, v]) => document.querySelectorAll('#lr .fld').forEach(i => { if (i.dataset.day === d && i.dataset.who === w) { i.value = v; const b = i.closest('.in').querySelector('[data-act=set]'); if (b) b.disabled = false; } }));
+  const noteOf = (day) => { const r = D && D.rows.find(x => x.date === day); return r ? String(r.note || '') : ''; };
+  const typedNow = () => Array.from(document.querySelectorAll('#lr .fld')).filter(i => i.value !== i.dataset.orig).map(i => [i.dataset.day, i.dataset.who, i.value])
+    .concat(Array.from(document.querySelectorAll('#lr .ntx')).filter(t => t.offsetParent !== null && t.value !== noteOf(t.dataset.day)).map(t => [t.dataset.day, '📝', t.value]));   // 📝 a Details text not saved yet is kept too
+  const restoreTyped = (list) => list.forEach(([d, w, v]) => {
+    if (w === '📝') { document.querySelectorAll('#lr .ntx').forEach(t => { if (t.dataset.day === d) { t.value = v; const b = t.closest('.nt').querySelector('[data-act=notesave]'); if (b) b.disabled = false; } }); return; }
+    document.querySelectorAll('#lr .fld').forEach(i => { if (i.dataset.day === d && i.dataset.who === w) { i.value = v; const b = i.closest('.in').querySelector('[data-act=set]'); if (b) b.disabled = false; } });
+  });
   async function reloadKeep() { const keep = typedNow(); await load(); restoreTyped(keep); }
   $('lr').addEventListener('input', (e) => {
     const t = e.target; if (!t.classList || !t.classList.contains('fld')) return;
@@ -214,6 +232,20 @@ html.in-sales .topbar{display:none;}
     b.disabled = p.empty || p.bad || t.value === t.dataset.orig;
 
   });
+  $('lr').addEventListener('input', (e) => {   // 📝 Save lights up when the Details text changed
+    const t = e.target; if (!t.classList || !t.classList.contains('ntx')) return;
+    const b = t.closest('.nt').querySelector('[data-act=notesave]'); if (b) b.disabled = t.value.trim() === noteOf(t.dataset.day).trim();
+  });
+  async function noteSave(b) {
+    const t = b.closest('.nt').querySelector('.ntx'); if (!t) return; const day = t.dataset.day, v = t.value.trim();
+    b.disabled = true; b.textContent = 'Saving…';
+    try {
+      const x = await api.post('lr.note', { date: day, note: v });
+      const r = D.rows.find(y => y.date === day); if (r) { r.note = x.note || ''; r.note_by = x.note_by || ''; r.note_at = x.note_at || ''; }
+      const keep = typedNow().filter(k => !(k[1] === '📝' && k[0] === day)); render(); restoreTyped(keep);
+      showAlert(v ? 'Details saved for ' + day + '.' : 'Details cleared for ' + day + '.', 'success');
+    } catch (err) { showAlert(err.message); b.disabled = false; b.textContent = 'Save'; }
+  }
   async function doSet(inp) {
     const p = parseAmt(inp.value, inp.dataset.day);
     if (p.empty) return;
@@ -233,6 +265,7 @@ html.in-sales .topbar{display:none;}
     if (a === 'pm') { month = addMonth(month, -1); await load(); }
     else if (a === 'nm') { month = addMonth(month, 1); await load(); }
     else if (a === 'set') { doSet(b.closest('.in').querySelector('.fld')); }
+    else if (a === 'notesave') { noteSave(b); }
     else if (a === 'unset') {
       const i = b.closest('.in').querySelector('.fld');
       try { await api.post('lr.set', { date: i.dataset.day, leader: i.dataset.who, amount: null }); await reloadKeep(); } catch (err) { showAlert(err.message); }
