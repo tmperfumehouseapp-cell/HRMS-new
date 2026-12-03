@@ -15,14 +15,22 @@
 <style>
   /* Role popup: the tick list sits inside ".field", so the shared label / input rules made every page name huge, upper-case and grey,
      and stretched the tick boxes to full width. These rules give each page its own tidy row. */
-  #permGrid{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-top:8px;}
+  #permGrid{margin-top:8px;}
+  #permGrid .pg-list{display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px;}
+  /* owner, 3 Dec: the ticks in sections (Sales, Customer care, Dispatch …), A to Z inside each, a short name + one line of what it opens, a search box and a count of the ticks */
+  #permTools{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;} #permTools input{flex:1; min-width:180px; text-transform:none; letter-spacing:0;} #permTools span{font-size:12.5px; font-weight:700; color:var(--muted); white-space:nowrap;}
+  #permGrid .pg-h{display:flex; align-items:center; gap:8px; margin:14px 0 7px; padding-bottom:5px; border-bottom:2px solid var(--line); font-size:13px; font-weight:800; color:var(--ink); text-transform:none; letter-spacing:0;} #permGrid .pg-h:first-child{margin-top:4px;}
+  #permGrid .pg-h i{font-style:normal; font-weight:700; font-size:11.5px; color:var(--muted); background:#f1f5f9; border-radius:99px; padding:2px 8px;} #permGrid .pg-h i.on{background:#dbeafe; color:#1e3a8a;}
+  #permGrid .pg-h button{margin-left:auto; border:1px solid var(--line); background:#fff; color:var(--ink); border-radius:99px; padding:3px 10px; font:inherit; font-size:11.5px; font-weight:700; cursor:pointer;}
+  #permGrid .perm b{display:block; font-weight:700;} #permGrid .perm small{display:block; font-size:11.5px; font-weight:400; color:var(--muted); line-height:1.35; margin-top:1px; text-transform:none; letter-spacing:0;}
+  #permGrid .perm{align-items:flex-start;} #permGrid .perm input{margin-top:1px;} #permGrid [hidden]{display:none !important;}
   #permGrid .perm{display:flex; align-items:center; gap:10px; margin:0; padding:10px 12px; min-height:44px; border:1px solid var(--line); border-radius:12px; background:#fff; font-size:13.5px; font-weight:500; line-height:1.35; text-transform:none; letter-spacing:0; color:var(--ink); cursor:pointer;}
   #permGrid .perm:has(input:checked){background:#f3f7ff; border-color:#9db9f0;}
   #permGrid .perm input{flex:none; width:20px; height:20px; margin:0; padding:0; border-radius:5px; accent-color:var(--accent-dark);}
   #permGrid .perm span{min-width:0; overflow-wrap:anywhere;}
   /* Save / Cancel stay in view while the long list scrolls */
   #roleModal .actions{position:sticky; bottom:-26px; z-index:2; background:#fff; padding:12px 0 2px; margin-top:16px; border-top:1px solid var(--line);}
-  @media (max-width:820px){ #permGrid{grid-template-columns:1fr;} #roleModal .actions{bottom:-20px;} }
+  @media (max-width:820px){ #permGrid .pg-list{grid-template-columns:1fr;} #roleModal .actions{bottom:-20px;} }
 </style>
 </head>
 <body>
@@ -64,6 +72,7 @@
     </div>
     <div class="field">
       <label>Access — tick the pages this role can use</label>
+      <div id="permTools"><input type="search" id="permQ" placeholder="Search a page, e.g. complaints, orders, salary" autocomplete="off"><span id="permN"></span></div>
       <div id="permGrid"></div>
     </div>
     <div class="actions">
@@ -100,10 +109,33 @@
     nameInput.value = role ? role.role_name : '';
     nameInput.disabled = !!(role && Number(role.is_system));
 
-    document.getElementById('permGrid').innerHTML = Object.entries(allPerms).map(([key, label]) => `
-      <label class="perm">
-        <input type="checkbox" class="perm-cb" value="${esc(key)}" ${role && role.permissions.includes(key) ? 'checked' : ''}><span>${esc(label)}</span>
-      </label>`).join('');
+    // sections in the order of the work; inside each, A to Z. A page not listed here (a new one) lands in "Other".
+    const GROUPS = [
+      ['🛒 Sales and orders', ['orders', 'allocation', 'order_codes', 'order_code_lock', 'order_targets', 'manual_orders', 'store_orders', 'sku_sheet', 'rto_reship', 'assign_queries', 'control_tower', 'targets', 'performance', 'detailed_report', 'analytics', 'whatsapp_groups']],
+      ['🎧 Customer care', ['complaints', 'feedback']],
+      ['📦 Dispatch and stock', ['inventory', 'dispatch_restock']],
+      ['🏬 Retail store and shops', ['retail', 'visit_approval', 'retail_store', 'rs_counter', 'rs_tasks', 'rs_manage', 'store_pos']],
+      ['💰 Money', ['finance', 'salary', 'commission', 'commission_rules', 'penalties']],
+      ['👥 People and HR', ['employees', 'departments', 'attendance', 'offices', 'punch', 'leave_requests', 'leave', 'documents', 'agreements', 'decline_history', 'approvals']],
+      ['⚙ Admin and system', ['dashboard', 'users', 'excel_files', 'server_load']],
+    ];
+    const split = (label) => { const t = String(label), m = t.match(/^(.+?)(?:\s+\(|:\s+|\s+[—–]\s+)(.*)$/); if (!m) return [t.trim(), '']; const ds = m[2].replace(/\)\s*[:—–]\s*/g, '. ').replace(/\)\s*$/, '').replace(/\s+[—–]\s+/g, '. ').trim(); return [m[1].trim(), ds]; };
+    const seen = {}, secs = GROUPS.map(([t, keys]) => [t, keys.filter((k) => k in allPerms && !seen[k] && (seen[k] = 1))]);
+    const rest = Object.keys(allPerms).filter((k) => !seen[k]); if (rest.length) secs.push(['➕ Other', rest]);
+    const has = (k) => !!(role && role.permissions.includes(k));
+    document.getElementById('permGrid').innerHTML = secs.filter((x) => x[1].length).map(([t, keys]) => {
+      const rows = keys.map((k) => [k].concat(split(allPerms[k]))).sort((a, b) => a[1].localeCompare(b[1]));
+      return `<div class="pg-sec"><div class="pg-h"><span>${esc(t)}</span><i></i><button type="button" class="pg-all">Tick all</button></div><div class="pg-list">` + rows.map(([k, nm, ds]) => `
+      <label class="perm" data-s="${esc((nm + ' ' + ds + ' ' + k).toLowerCase())}">
+        <input type="checkbox" class="perm-cb" value="${esc(k)}" ${has(k) ? 'checked' : ''}><span><b>${esc(nm)}</b>${ds ? '<small>' + esc(ds.charAt(0).toUpperCase() + ds.slice(1)) + '</small>' : ''}</span>
+      </label>`).join('') + '</div></div>';
+    }).join('');
+    const grid = document.getElementById('permGrid'), pq = document.getElementById('permQ');
+    const count = () => { let all = 0; grid.querySelectorAll('.pg-sec').forEach((sec) => { const n = sec.querySelectorAll('.perm-cb:checked').length, tot = sec.querySelectorAll('.perm-cb').length, i = sec.querySelector('.pg-h i'); all += n; i.textContent = n + ' of ' + tot; i.classList.toggle('on', n > 0); sec.querySelector('.pg-all').textContent = n === tot ? 'Untick all' : 'Tick all'; }); document.getElementById('permN').textContent = all + ' ticked'; };
+    const filter = () => { const q = pq.value.trim().toLowerCase(); grid.querySelectorAll('.pg-sec').forEach((sec) => { let vis = 0; sec.querySelectorAll('.perm').forEach((l) => { const ok = !q || l.dataset.s.indexOf(q) > -1; l.hidden = !ok; if (ok) vis++; }); sec.hidden = !vis; }); };
+    pq.value = ''; pq.oninput = filter; grid.onchange = count;
+    grid.querySelectorAll('.pg-all').forEach((b) => { b.onclick = () => { const cbs = [...b.closest('.pg-sec').querySelectorAll('.perm:not([hidden]) .perm-cb')], on = !cbs.every((c) => c.checked); cbs.forEach((c) => { c.checked = on; }); count(); }; });
+    count();
     modal.classList.add('open');
   }
 
