@@ -194,7 +194,7 @@
   function draw() {
     const bx = boxes(); if (!bx.length || !T) return;
     css(); const put = (h) => bx.forEach((b) => { b.innerHTML = h; });
-    if (!A) { if (MINE) return; put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2><span class="dw-team">Loading…</span></div></div>'); return; }
+    if (!A) { if (MINE) return; put('<div class="card dw"><div class="dw-h"><h2>🚦 આજે ટીમ સામે</h2><span class="dw-team">Loading…</span></div></div>'); return; }
     const order = { r2: 0, r1: 1, y: 2, g1: 3, g2: 4, n: 5 };
     const all = (T.emps_all || T.emps || []).filter((e) => !e.role_kind || e.role_kind === 'executive').map(judge).filter((o) => o.a || o.n > 0 || o.q > 0 || o.why === 'off');      // sales executives only (a head or a helper has no selling line)
     const offs = all.filter((o) => o.why === 'off'), list = all.filter((o) => o.why !== 'off');
@@ -210,6 +210,9 @@
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
     // 🎯 owner, 3 Dec 2026: the colour is against TODAY's team (not the own last 5 days); no stripes for the old 5-day team line
     if (tToday != null && tToday > 0) list.forEach((o) => { o.belowT = false; if ((o.why && o.why !== 'new') || o.q < MINQ) return; o.why = ''; o.ratio = Math.round(o.today / tToday * 100); o.lv = 'n'; for (let i = LV.length - 1; i >= 0; i--) if (o.ratio >= LV[i][1]) { o.lv = LV[i][0]; break; } const g = Math.ceil(tToday * o.q / 100 - 1e-9) - o.n; if (g > 0 && (o.lv === 'g1' || o.lv === 'g2')) o.lv = 'y'; });
+    // counts AFTER the colours above; below the team = still orders short of today's team; in the cut = 2+ orders short (a fraction of .4 counts as the next order)
+    Object.keys(cnt).forEach((k) => { delete cnt[k]; }); list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
+    let bT = 0, bCut = 0, bOrd = 0; if (tToday != null && tToday > 0) list.forEach((o) => { if (o.q < MINQ || (o.why && o.why !== 'new')) return; const ex = o.q * tToday / 100 - o.n, g = Math.ceil(ex - 1e-9); if (g > 0) { bT++; bOrd += g; } const f = Math.floor(ex), c = ex <= 0 ? 0 : (ex - f >= 0.4 - 1e-9 ? f + 1 : f); if (c >= 2) bCut++; });
     NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
     if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
@@ -226,11 +229,11 @@
     if (MINE) { put(mine(all, ranked, tToday)); return; }
     const sum = LV.map((l) => '<span title="' + l[2] + '"><i class="dw-dot dw-' + l[0] + '"></i>' + (cnt[l[0]] || 0) + '</span>').join('')
       + '<span title="under ' + MINQ + ' queries so far, or no line yet"><i class="dw-dot dw-n"></i>' + (cnt.n || 0) + '</span>'
-      + (tm.c5 != null ? '<span title="below the team line"><i class="dw-dot dw-n dw-bt"></i>' + belowT + ' below team</span>' : '')
+      + (tToday != null ? '<span title="orders short of today\'s team ratio"><i class="dw-dot dw-n dw-bt"></i>' + bT + ' ટીમથી પાછળ</span><span title="2 or more orders behind today\'s team: their day commission is cut">⚠️ ' + bCut + ' કાપમાં</span>' : '')
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
-    put('<div class="card dw"><div class="dw-h"><h2>🚦 Today vs own line</h2>'
-      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · Team today <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> · team line <b>' + (tm.c5 != null ? p1(tm.c5) + '%' : '–') + '</b>' + (needN > 0 ? ' · to own line <b>+' + needN + ' ≈ ' + kk(needRs) + '</b>' : '') + (needT > 0 ? ' · to team line <b>+' + needT + ' ≈ ' + kk(needTRs) + '</b>' : '') + '</span>'
+    put('<div class="card dw"><div class="dw-h"><h2>🚦 આજે ટીમ સામે</h2>'
+      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (tToday != null ? ' · 🎯 સેલ્સને દેખાતો ગોલ (+' + BUF + '%) <b>' + p1(tToday * (1 + BUF / 100)) + '%</b>' : '') + (bOrd > 0 ? ' · ટીમ સુધી <b>+' + bOrd + ' ઓર્ડર</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
