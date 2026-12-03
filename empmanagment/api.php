@@ -874,6 +874,30 @@ function sync_employee_store_groups(PDO $pdo, int $employeeId, $groupKeys): void
     }
 }
 
+/** 🏷 owner (3 Dec 2026: "the Set target option does not come for Shivam Mishra"): a SALES EXECUTIVE must sit in a panel — in no panel he is under "No panel" on the Orders page,
+ *  where no target can be set, and every target-based rule (Commission page, Auto assign's share of fresh queries) sees ₹0. Shivam Mishra and Neel Tailor were saved with no
+ *  panel ticked. An active Sales executive with NO panel at all is therefore put in TM Perfume House + TM Shower Gel (the same as nearly every salesperson); a person
+ *  who has at least one panel is never touched. $empId = one person (after a save), 0 = everybody (at most every 10 minutes). Returns the ids that were filled. */
+function sg_fill_sales_exec(PDO $pdo, int $empId = 0): array
+{
+    $done = [];
+    try {
+        if ($empId === 0) { $last = (int)setting_get($pdo, 'sg_fill_at', '0'); if ($last > time() - 600) return []; setting_set($pdo, 'sg_fill_at', (string)time()); }
+        if (!ensure_store_groups_table($pdo)) return [];
+        $sql = "SELECT e.employee_id, e.full_name, e.designation, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id
+                WHERE e.status != 'ex' AND d.department_name LIKE '%sales%' AND NOT EXISTS (SELECT 1 FROM employee_store_groups g WHERE g.employee_id = e.employee_id)" . ($empId > 0 ? " AND e.employee_id = " . (int)$empId : '');
+        $ins = $pdo->prepare("INSERT IGNORE INTO employee_store_groups (employee_id, group_key) VALUES (?, ?)"); $valid = array_keys(store_group_options()); $names = [];
+        foreach ($pdo->query($sql)->fetchAll() as $r) {
+            if (sales_role_kind((string)$r['department_name'], (string)($r['designation'] ?? '')) !== 'executive') continue;
+            foreach (['tmph', 'tmsg'] as $g) if (in_array($g, $valid, true)) $ins->execute([(int)$r['employee_id'], $g]);
+            $done[] = (int)$r['employee_id']; $names[] = (string)$r['full_name'];
+        }
+        if ($names) { error_log('sg_fill_sales_exec: put in TM Perfume House + TM Shower Gel (had no panel): ' . implode(', ', $names));
+            $lg = json_decode((string)setting_get($pdo, 'sg_fill_log', '[]'), true); if (!is_array($lg)) $lg = []; $lg[] = ['at' => date('Y-m-d H:i:s'), 'who' => $names]; setting_set($pdo, 'sg_fill_log', json_encode(array_slice($lg, -50), JSON_UNESCAPED_UNICODE)); }
+    } catch (Throwable $e) { error_log('sg_fill_sales_exec: ' . $e->getMessage()); }
+    return $done;
+}
+
 /** All store-group keys assigned to one employee, e.g. ['tmph','tm4u']. */
 function employee_store_groups(PDO $pdo, int $employeeId): array
 {
@@ -11591,6 +11615,7 @@ function ct_day_targets(PDO $pdo, string $day): array
 {
     static $memo = [];
     if (isset($memo[$day])) return $memo[$day];
+    static $sgf = false; if (!$sgf) { $sgf = true; sg_fill_sales_exec($pdo); }   // 🏷 nobody in Sales stays without a panel (= without a target)
     $ck = 'ct_tgt_cache_' . $day;
     $c = json_decode((string)setting_get($pdo, $ck, ''), true);
     if (is_array($c) && isset($c['t'], $c['v']) && time() - (int)$c['t'] < 60) { $o = []; foreach ($c['v'] as $k => $v) $o[(int)$k] = (float)$v; return $memo[$day] = $o; }
@@ -20731,6 +20756,7 @@ switch ($action) {
                 sync_employee_groups($pdo, (int)$id, $whatsappGroupIds);
                 sync_employee_excel_files($pdo, (int)$id, $excelFileIds);
                 sync_employee_store_groups($pdo, (int)$id, $storeGroupKeys);
+                sg_fill_sales_exec($pdo, (int)$id);   // 🏷 a Sales executive saved with no panel ticked goes in TM Perfume House + TM Shower Gel (owner, 3 Dec 2026)
                 if ($hasGender) $pdo->prepare("UPDATE employees SET gender = ? WHERE employee_id = ?")->execute([$gender, (int)$id]);
                 json_response(['message' => 'Employee updated.', 'employee_id' => (int)$id]);
             } else {
@@ -20753,6 +20779,7 @@ switch ($action) {
                 sync_employee_groups($pdo, $newEmployeeId, $whatsappGroupIds);
                 sync_employee_excel_files($pdo, $newEmployeeId, $excelFileIds);
                 sync_employee_store_groups($pdo, $newEmployeeId, $storeGroupKeys);
+                sg_fill_sales_exec($pdo, $newEmployeeId);   // 🏷 a Sales executive saved with no panel ticked goes in TM Perfume House + TM Shower Gel (owner, 3 Dec 2026)
                 if ($hasGender) $pdo->prepare("UPDATE employees SET gender = ? WHERE employee_id = ?")->execute([$gender, $newEmployeeId]);
                 json_response([
                     'message' => $status === 'pending' ? 'Employee added — pending Admin approval.' : 'Employee added.',
@@ -26888,6 +26915,7 @@ switch ($action) {
     }
 
     case 'team.sheet': {
+        sg_fill_sales_exec($pdo);   // 🏷 a Sales executive in no panel (e.g. Shivam Mishra, Neel Tailor) is put in a panel first, so his target can be set
         // Orders page "Employee sheet" tab: one row per sales employee for a
         // date range — attendance, plus a `panels` entry for every panel the
         // person works in (TM Perfume House, TM4U, TM Shower Gel):
