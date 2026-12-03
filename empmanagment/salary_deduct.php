@@ -17,6 +17,8 @@ function sd_tables(PDO $pdo): bool
             by_name VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         // ESIC (owner 3 Dec): a ₹ amount a month for the people who have it, next to PF
         try { $pdo->exec("ALTER TABLE salary_deduct_rules ADD COLUMN esic DECIMAL(10,2) NOT NULL DEFAULT 0"); } catch (Throwable $e) { /* the column is already there */ }
+        // PF as a % of the monthly salary (owner 3 Dec: "12% fixed, so it follows the salary by itself"); when set it wins over the ₹ amount
+        try { $pdo->exec("ALTER TABLE salary_deduct_rules ADD COLUMN pf_pct DECIMAL(5,2) NOT NULL DEFAULT 0"); } catch (Throwable $e) { /* the column is already there */ }
         $ok = true;
     } catch (Throwable $e) { error_log('sd_tables: ' . $e->getMessage()); $ok = false; }
     return $ok;
@@ -30,13 +32,14 @@ function sd_cfg(PDO $pdo): array
     return ['pt' => $pt, 'from' => $from];
 }
 /** PURE: the deduction lines of one person for one month. $rule = ['pt_off' => 0/1, 'pf' => ₹], $rows = the hand-typed deductions of that month. */
-function sd_calc(array $cfg, array $rule, array $rows, string $month, float $earned): array
+function sd_calc(array $cfg, array $rule, array $rows, string $month, float $earned, float $monthly = 0.0): array
 {
     $out = [];
     if ($earned > 0 && $month >= (string)($cfg['from'] ?? '2026-11')) {
-        $pt = (float)($cfg['pt'] ?? 0); $pf = (float)($rule['pf'] ?? 0);
+        $pt = (float)($cfg['pt'] ?? 0); $pf = (float)($rule['pf'] ?? 0); $pfLabel = 'Provident Fund (PF)';
+        $pct = (float)($rule['pf_pct'] ?? 0); if ($pct > 0) { $pf = $monthly > 0 ? round($monthly * $pct / 100) : 0.0; $pfLabel = 'Provident Fund (PF) ' . rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.') . '% of ₹' . number_format($monthly, 0); }      // the % follows the monthly salary on the profile
         if ($pt > 0 && empty($rule['pt_off'])) $out[] = ['id' => 0, 'kind' => 'pt', 'label' => 'Professional Tax (PT)', 'date' => '', 'amount' => round($pt, 2)];
-        if ($pf > 0) $out[] = ['id' => 0, 'kind' => 'pf', 'label' => 'Provident Fund (PF)', 'date' => '', 'amount' => round($pf, 2)];
+        if ($pf > 0) $out[] = ['id' => 0, 'kind' => 'pf', 'label' => $pfLabel, 'date' => '', 'amount' => round($pf, 2)];
         $es = (float)($rule['esic'] ?? 0); if ($es > 0) $out[] = ['id' => 0, 'kind' => 'esic', 'label' => 'ESIC', 'date' => '', 'amount' => round($es, 2)];
     }
     foreach ($rows as $r) {
@@ -46,18 +49,18 @@ function sd_calc(array $cfg, array $rule, array $rows, string $month, float $ear
     return $out;
 }
 /** The deductions on one employee's salary month (rules and rows are read once a request, for everybody). */
-function sd_items(PDO $pdo, int $empId, string $month, float $earned): array
+function sd_items(PDO $pdo, int $empId, string $month, float $earned, float $monthly = 0.0): array
 {
     static $rules = null, $byMonth = [];
     if (!preg_match('/^\d{4}-\d{2}$/', $month) || !sd_tables($pdo)) return [];
     try {
-        if ($rules === null) { $rules = []; foreach ($pdo->query("SELECT employee_id, pt_off, pf, esic FROM salary_deduct_rules")->fetchAll() as $r) $rules[(int)$r['employee_id']] = ['pt_off' => (int)$r['pt_off'], 'pf' => (float)$r['pf'], 'esic' => (float)$r['esic']]; }
+        if ($rules === null) { $rules = []; foreach ($pdo->query("SELECT employee_id, pt_off, pf, esic, pf_pct FROM salary_deduct_rules")->fetchAll() as $r) $rules[(int)$r['employee_id']] = ['pt_off' => (int)$r['pt_off'], 'pf' => (float)$r['pf'], 'esic' => (float)$r['esic'], 'pf_pct' => (float)$r['pf_pct']]; }
         if (!isset($byMonth[$month])) {
             $byMonth[$month] = []; $q = $pdo->prepare("SELECT id, employee_id, on_date, kind, amount, reason FROM salary_deductions WHERE on_date BETWEEN ? AND ? ORDER BY on_date, id");
             $q->execute([$month . '-01', date('Y-m-t', strtotime($month . '-01'))]);
             foreach ($q->fetchAll() as $r) $byMonth[$month][(int)$r['employee_id']][] = $r;
         }
-        return sd_calc(sd_cfg($pdo), $rules[$empId] ?? [], $byMonth[$month][$empId] ?? [], $month, $earned);
+        return sd_calc(sd_cfg($pdo), $rules[$empId] ?? [], $byMonth[$month][$empId] ?? [], $month, $earned, $monthly);
     } catch (Throwable $e) { error_log('sd_items: ' . $e->getMessage()); return []; }
 }
 function sd_handle(PDO $pdo, string $action): void
@@ -71,10 +74,10 @@ function sd_handle(PDO $pdo, string $action): void
         $q->execute([$m . '-01', date('Y-m-t', strtotime($m . '-01'))]);
         $rows = array_map(fn($r) => ['id' => (int)$r['id'], 'employee_id' => (int)$r['employee_id'], 'name' => (string)($r['full_name'] ?? '—'), 'date' => (string)$r['on_date'], 'kind' => (string)$r['kind'], 'amount' => (float)$r['amount'], 'reason' => (string)$r['reason'], 'by' => (string)$r['by_name']], $q->fetchAll());
         $emps = $pdo->query("SELECT employee_id, full_name, employee_code FROM employees WHERE status != 'ex' ORDER BY full_name")->fetchAll();
-        $people = $pdo->query("SELECT r.employee_id, r.pt_off, r.pf, r.esic, e.full_name FROM salary_deduct_rules r JOIN employees e ON e.employee_id = r.employee_id WHERE (r.pt_off = 1 OR r.pf > 0 OR r.esic > 0) AND e.status != 'ex' ORDER BY e.full_name")->fetchAll();
+        $people = $pdo->query("SELECT r.employee_id, r.pt_off, r.pf, r.esic, r.pf_pct, e.full_name, e.monthly_salary FROM salary_deduct_rules r JOIN employees e ON e.employee_id = r.employee_id WHERE (r.pt_off = 1 OR r.pf > 0 OR r.esic > 0 OR r.pf_pct > 0) AND e.status != 'ex' ORDER BY e.full_name")->fetchAll();
         $cfg = sd_cfg($pdo);
         json_response(['pt' => $cfg['pt'], 'from' => $cfg['from'], 'rows' => $rows, 'total' => round(array_sum(array_column($rows, 'amount')), 2),
-            'people' => array_map(fn($p) => ['id' => (int)$p['employee_id'], 'name' => (string)$p['full_name'], 'pt_off' => (int)$p['pt_off'], 'pf' => (float)$p['pf'], 'esic' => (float)$p['esic']], $people),
+            'people' => array_map(fn($p) => ['id' => (int)$p['employee_id'], 'name' => (string)$p['full_name'], 'pt_off' => (int)$p['pt_off'], 'pf' => (float)$p['pf'], 'esic' => (float)$p['esic'], 'pf_pct' => (float)$p['pf_pct'], 'monthly' => (float)$p['monthly_salary']], $people),
             'employees' => array_map(fn($e) => ['id' => (int)$e['employee_id'], 'name' => (string)$e['full_name'], 'code' => (string)$e['employee_code']], $emps)]);
     }
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
@@ -85,12 +88,13 @@ function sd_handle(PDO $pdo, string $action): void
         json_response(['ok' => true, 'message' => $amt > 0 ? 'PT is ₹' . number_format($amt, 0) . ' a month for everybody.' : 'PT is switched off for everybody.']);
     }
     if ($action === 'salary_deduct.rule_save') {      // one person: PT on / off and the PF amount
-        $id = (int)($in['employee_id'] ?? 0); $off = !empty($in['pt_off']) ? 1 : 0; $pf = round((float)($in['pf'] ?? 0), 2); $es = round((float)($in['esic'] ?? 0), 2);
+        $id = (int)($in['employee_id'] ?? 0); $off = !empty($in['pt_off']) ? 1 : 0; $pf = round((float)($in['pf'] ?? 0), 2); $es = round((float)($in['esic'] ?? 0), 2); $pct = round((float)($in['pf_pct'] ?? 0), 2);
         $q = $pdo->prepare("SELECT full_name FROM employees WHERE employee_id = ?"); $q->execute([$id]); $name = $q->fetchColumn(); if ($name === false) json_response(['error' => 'Choose the employee.'], 422);
         if ($pf < 0 || $pf > 100000) json_response(['error' => 'Type the PF amount a month (0 = no PF).'], 422);
+        if ($pct < 0 || $pct > 50) json_response(['error' => 'Type the PF % (like 12; 0 = no %).'], 422);
         if ($es < 0 || $es > 100000) json_response(['error' => 'Type the ESIC amount a month (0 = no ESIC).'], 422);
-        $pdo->prepare("INSERT INTO salary_deduct_rules (employee_id, pt_off, pf, esic, by_name, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE pt_off = VALUES(pt_off), pf = VALUES(pf), esic = VALUES(esic), by_name = VALUES(by_name), updated_at = VALUES(updated_at)")->execute([$id, $off, $pf, $es, $by, $now]);
-        json_response(['ok' => true, 'message' => $name . ': PT ' . ($off ? 'not cut' : 'cut') . ', PF ' . ($pf > 0 ? '₹' . number_format($pf, 0) . ' a month' : 'none') . ', ESIC ' . ($es > 0 ? '₹' . number_format($es, 0) . ' a month' : 'none') . '.']);
+        $pdo->prepare("INSERT INTO salary_deduct_rules (employee_id, pt_off, pf, esic, pf_pct, by_name, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE pt_off = VALUES(pt_off), pf = VALUES(pf), esic = VALUES(esic), pf_pct = VALUES(pf_pct), by_name = VALUES(by_name), updated_at = VALUES(updated_at)")->execute([$id, $off, $pf, $es, $pct, $by, $now]);
+        json_response(['ok' => true, 'message' => $name . ': PT ' . ($off ? 'not cut' : 'cut') . ', PF ' . ($pct > 0 ? rtrim(rtrim(number_format($pct, 2, '.', ''), '0'), '.') . '% of the monthly salary' : ($pf > 0 ? '₹' . number_format($pf, 0) . ' a month' : 'none')) . ', ESIC ' . ($es > 0 ? '₹' . number_format($es, 0) . ' a month' : 'none') . '.']);
     }
     if ($action === 'salary_deduct.delete') { $pdo->prepare("DELETE FROM salary_deductions WHERE id = ?")->execute([(int)($in['id'] ?? 0)]); json_response(['ok' => true, 'message' => 'Removed.']); }
     if ($action === 'salary_deduct.add') {      // an advance (or another deduction) typed by hand
