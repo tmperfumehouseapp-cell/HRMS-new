@@ -8687,6 +8687,9 @@ function pay_off_at(PDO $pdo, int $id, string $day): bool
     if (is_array($pp) && !empty($pp['hist'])) { $g = null; foreach ($pp['hist'] as $h) if (($h['from'] ?? '9999') <= $day) $g = (string)($h['grp'] ?? ''); if ($g !== null) return in_array($g, ['retail', 'store'], true); }
     $off = pay_offline_ids($pdo); return isset($off[$id]);
 }
+/** 🎯 The daily sales (collection) target is gone from this business day (owner, 3 Dec 2026). Setting sales_target_off_from (default 2026-12-03; '' = targets come back).
+ *  From that day every target reads ₹0: no target on Blocks / My Sales / tips / alerts; the rating leaves its target part out by itself. Days before keep their targets. */
+function sales_target_off_from(PDO $pdo): string { static $v = null; if ($v === null) { try { $v = trim((string)setting_get($pdo, 'sales_target_off_from', '2026-12-03')); } catch (Throwable $e) { $v = '2026-12-03'; } if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) $v = ''; } return $v; }
 function sales_target_fn(PDO $pdo, array $emps, string $from, string $to, array $marks, bool $zeroOff = false): callable
 {
     $over = []; $noTarget = pay_offline_ids($pdo); $dayOff = pay_day_assign($pdo);
@@ -8703,7 +8706,9 @@ function sales_target_fn(PDO $pdo, array $emps, string $from, string $to, array 
         $mm->execute([substr($from, 0, 7), substr($to, 0, 7)]);
         foreach ($mm->fetchAll() as $r) $monMan[(int)$r['employee_id'] . '|' . $r['month']] = (float)$r['m'];
     } catch (Throwable $e) {}
-    return function (int $id, string $d) use ($pdo, $emps, $over, $marks, $monMan, $zeroOff, $noTarget, $dayOff): float {
+    $tgOffFrom = sales_target_off_from($pdo);
+    return function (int $id, string $d) use ($tgOffFrom, $pdo, $emps, $over, $marks, $monMan, $zeroOff, $noTarget, $dayOff): float {
+        if ($tgOffFrom !== '' && $d >= $tgOffFrom) return 0.0;   // 🎯 owner, 3 Dec 2026: no daily collection target for salespeople from this day
         if (pay_off_at($pdo, $id, $d) || isset($dayOff[$d][$id])) return 0.0;      // no sales target for retail / store people, nor on a day they were moved to the store      // retail wholesale and store people have no sales target
         $mk = $marks[$d . '|' . $id] ?? '';
         if (isset($over[$d . '|' . $id])) return $over[$d . '|' . $id];      // a target typed by hand for the day wins, even on a Leave / off-marked day
@@ -11615,6 +11620,7 @@ function ct_day_targets(PDO $pdo, string $day): array
 {
     static $memo = [];
     if (isset($memo[$day])) return $memo[$day];
+    $__off = sales_target_off_from($pdo); if ($__off !== '' && $day >= $__off) return $memo[$day] = [];   // 🎯 no targets from this day (owner, 3 Dec 2026)
     static $sgf = false; if (!$sgf) { $sgf = true; sg_fill_sales_exec($pdo); }   // 🏷 nobody in Sales stays without a panel (= without a target)
     $ck = 'ct_tgt_cache_' . $day;
     $c = json_decode((string)setting_get($pdo, $ck, ''), true);
@@ -12305,15 +12311,24 @@ function ct_eval(PDO $pdo, string $day): array
     $meet = []; foreach ($cfg['meet'] as $m) $meet[$m['id']] = $m;
     $on = fn($id) => !empty($meet[$id]['on']);
     $hourNow = (int)date('G', strtotime((string)$S['now'])); $dsH = (int)substr(day_start_for($pdo, $day), 0, 2); $clockH = $hourNow < $dsH ? $hourNow + 24 : $hourNow;
+    // 🎯 owner, 3 Dec 2026: no targets from sales_target_off_from — the "no target" alert is off, and "behind the team" takes its place (orders ÷ queries of TODAY's team)
+    $tgOff = sales_target_off_from($pdo) !== '' && $day >= sales_target_off_from($pdo); $tq0 = 0; $tn0 = 0;
+    if ($tgOff) foreach ($S['emps'] as $e0) { if (!empty($e0['role_kind']) && $e0['role_kind'] !== 'executive') continue; if (isset($e0['working']) && $e0['working'] === false) continue; $tq0 += (int)($e0['queries'] ?? 0) + (int)($e0['cq'] ?? 0); $tn0 += (int)($e0['orders'] ?? 0); }
+    $teamR = $tq0 >= 100 ? $tn0 / $tq0 : 0.0;
     foreach ($S['emps'] as $id => $e) {
         $nm = trim(preg_replace('/\s+/', ' ', (string)$e['name']));      // FULL name in alerts (2-3 people can share a first name)
         // Selling or taking queries = working = must have a target. Tell the Admin at once.
-        if (!($e['target'] > 0) && ($e['mark'] ?? '') !== 'leave' && ($e['orders'] > 0 || $e['sales'] > 0 || $e['queries'] > 0)) $add("no_target|$id|$day", ['kind' => 'no_target', 'sev' => 'red', 'emp' => $id, 'meet' => 1,
+        if (!$tgOff && !($e['target'] > 0) && ($e['mark'] ?? '') !== 'leave' && ($e['orders'] > 0 || $e['sales'] > 0 || $e['queries'] > 0)) $add("no_target|$id|$day", ['kind' => 'no_target', 'sev' => 'red', 'emp' => $id, 'meet' => 1,
             'title' => "$nm is working but has no target — assign a target now", 'body' => $e['orders'] . ' order(s), ' . $e['queries'] . ' queries today and no target is set, so he is not measured. Set the target (Targets page) or switch him to "not working" if this was a mistake.']);
+        if ($tgOff && $teamR > 0 && (empty($e['role_kind']) || $e['role_kind'] === 'executive') && ($e['working'] ?? true) !== false) {
+            $q0 = (int)($e['queries'] ?? 0) + (int)($e['cq'] ?? 0); $beh = $q0 * $teamR - (int)($e['orders'] ?? 0);
+            if ($q0 >= 10 && $beh >= 2.4) $add("team_behind|$id|$day", ['kind' => 'team_behind', 'sev' => 'warn', 'emp' => $id, 'meet' => 0,
+                'title' => "$nm is " . number_format($beh, 1) . ' orders behind the team', 'body' => $q0 . ' queries, ' . (int)$e['orders'] . ' orders (' . round((int)$e['orders'] / max(1, $q0) * 100, 1) . '%) while the team is at ' . round($teamR * 100, 1) . '%. Talk to him: follow-ups, codes, bigger packs.']);
+        }
         // On leave but a sale came in: is he live (give a target) or not (move his orders to someone else)? Admin confirms; "live" = the Live switch ON.
         if (($e['mark'] ?? '') === 'leave' && ($e['wm'] ?? '') !== 'on' && ($e['orders'] > 0 || $e['sales'] > 0)) $add("leave_sale|$id|$day", ['kind' => 'leave_sale', 'sev' => 'red', 'emp' => $id, 'meet' => 1,
             'title' => "$nm is on leave but has a sale — " . ct_money($e['sales']) . ' (' . $e['orders'] . ' order' . ($e['orders'] === 1 ? '' : 's') . ')',
-            'body' => 'Is he live today? If yes, switch him on and give him a target. If not, move his orders to another person (Order Allocation).']);
+            'body' => 'Is he live today? If yes, switch him on' . ($tgOff ? '' : ' and give him a target') . '. If not, move his orders to another person (Order Allocation).']);
         // Selling but never punched in: tell the Admin now (also when the target is already reached — "why is he not punched in?").
         if ($day === biz_today($pdo) && ($e['orders'] > 0 || $e['sales'] > 0) && ($e['arrive'] ?? null) === null && !in_array(($e['mark'] ?? ''), ['wfh', 'leave'], true)) {
             $pc = ($e['target'] ?? 0) > 0 ? (int)round((float)($e['pct'] ?? 0)) : null;
@@ -12409,6 +12424,13 @@ function ct_run(PDO $pdo, bool $force = false): array
         foreach ($q->fetchAll() as $a) {
             ct_push($pdo, ct_admin_emp_ids($pdo), '🚨 ' . $a['title'], 'Open the Control Tower', 'control_tower.html', 'hrms-ct');
             if ((int)$a['meet_admin'] === 1 && (int)$a['employee_id'] > 0) ct_push($pdo, [(int)$a['employee_id']], 'Meet admin 🙋', 'Please meet the admin now — ' . $a['title'], 'my_sales.html', 'hrms-ct-me');
+            $pdo->prepare("UPDATE ct_alerts SET pushed_at = NOW() WHERE id = ?")->execute([$a['id']]);
+        }
+        // 🎯 owner, 3 Dec 2026: "behind the team" goes to that salesperson's phone once a day, in Gujarati, with what to do
+        $q = $pdo->query("SELECT id, employee_id, title, body FROM ct_alerts WHERE kind = 'team_behind' AND pushed_at IS NULL AND employee_id > 0 ORDER BY id LIMIT 30");
+        foreach ($q->fetchAll() as $a) {
+            $bh = preg_match('/is ([0-9.]+) orders behind/', (string)$a['title'], $mm) ? $mm[1] : '';
+            ct_push($pdo, [(int)$a['employee_id']], '⚠️ ટીમથી ' . $bh . ' ઓર્ડર પાછળ', 'આમ જ રહે તો આજના કમિશનમાંથી કાપ આવી શકે. 👉 હાથમાંની queries પર follow-up કરો, દરેક ઓર્ડરમાં કોડ લો.', 'my_app.html', 'hrms-team-behind');
             $pdo->prepare("UPDATE ct_alerts SET pushed_at = NOW() WHERE id = ?")->execute([$a['id']]);
         }
     } catch (Throwable $e) { error_log('ct_run eval: ' . $e->getMessage()); $out['err'] = $e->getMessage(); }

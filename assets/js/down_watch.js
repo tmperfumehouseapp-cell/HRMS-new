@@ -9,6 +9,8 @@
 // 🏅 My Sales (owner, 1 Dec 2026): on the salesperson's home (#dwMine) the same board comes from dw.team — his place today, his colour, what he still needs, and the whole team under one tap.
 (function () {
   'use strict';
+  const BUF = 25, TKB = 2700;
+  function cutOf(o) { if (!NOW.team || (o.why && o.why !== 'new') || o.q < MINQ) return 0; const b = o.q * NOW.team / 100 - o.n; if (b <= 0) return 0; const c = b - Math.floor(b) >= 0.4 - 1e-9 ? Math.floor(b) + 1 : Math.floor(b); return c <= 1 ? 0 : Math.min(30, (c - 1) * 10); }   // the team-average cut this person would get now      // 🎯 goal = team ratio + 25% (shown only) · 🎫 ticket bonus from ₹2,700 (owner, 3 Dec 2026)
   const BOXES = '#dwBox, [data-dwbox]', MINQ = 10;      // the strip is drawn in every box of the page (Queries, and Blocks under the tiles) · under 10 queries today a percentage says nothing yet
   const boxes = () => Array.from(document.querySelectorAll(BOXES));
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
@@ -93,11 +95,11 @@
     return '<div class="dw-abx"><div class="dw-g">🔵 Absent / Leave · ' + L.length + ' <small>· not working today (marked Absent, leave, week off, holiday, no punch-in) — not ranked, not in the team line</small></div><div class="dw-grid">' + L.map(absChip).join('') + '</div></div>';
   }
   function chip(o) {
-    const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = o.why === 'off' ? '' : (o.base != null ? p1(o.base) : 'new');
+    const main = o.why === 'off' ? 'off' : (o.why === 'early' ? '–' : p1(o.today)), sub = '';   // 🎯 owner, 3 Dec 2026: only today counts (no own 5-day line on the chip)
     const say = o.ratio != null ? 'today ' + p1(o.today) + '%, own line ' + p1(o.base) + '%' + (o.team != null ? ', team line ' + p1(o.team) + '% (' + (o.belowT ? 'below' : 'above') + ')' : '') : (o.why === 'off' ? 'not working today' : o.why === 'early' ? 'under ' + MINQ + ' queries so far' : 'today ' + p1(o.today) + '%, no own line yet');
     // third line: orders still needed today — first to the own line, then (A) to today's TEAM AVERAGE; ✓ = already there. The collection and the 5-day team line are in the tap detail.
     const gA = (NOW.team != null && NOW.team > 0 && o.q >= MINQ && o.why !== 'off') ? Math.max(0, Math.ceil(NOW.team * o.q / 100 - 1e-9) - o.n) : null;
-    const third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : [o.ratio != null ? (o.need > 0 ? '+' + o.need : '✓') : '', gA == null ? '' : 'A' + (gA > 0 ? '+' + gA : '✓')].filter(Boolean).join(' · ') || '&nbsp;';
+    const ct = cutOf(o), third = (o.why === 'off' || o.why === 'early') ? '&nbsp;' : ((gA == null ? '' : (gA > 0 ? '+' + gA + ' ઓર્ડર' : '✓ ટીમ')) + (ct ? ' · −' + ct + '%' : '')) || '&nbsp;';
     const tk = o.why === 'off' ? null : tkOf(o), tb = o.why === 'off' ? '' : '<var class="dw-tk-' + tkBand(tk) + '" title="Ticket today (₹ per order)">🎫' + tkS(tk) + '</var>';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + (MINE && ME === Number(o.e.id) ? ' me' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + (o.a && o.a.watch > 0 ? '<span class="dw-w" title="On the watch list (lowest 20 of the last 30 days)">👀</span>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
@@ -167,16 +169,21 @@
       if (my.why === 'off') L.push('આજે તમે કામ પર નથી.');
       else if (my.q < MINQ) L.push('હજી ' + MINQ + ' query થઈ નથી (અત્યારે ' + my.q + ') — ' + MINQ + ' થાય પછી નંબર મળશે.');
       else {
-        L.push('આજનો ratio <b>' + p1(my.today) + '%</b> · ટીમ એવરેજ ' + p1(NOW.team) + '%');
-        L.push(gA > 0 ? '👉 ટીમ એવરેજ સુધી પહોંચવા હજી <b>' + gA + ' ઓર્ડર</b> જોઈએ' : '✅ ટીમ એવરેજ પહોંચી ગયા');
-        if (my.ratio != null) L.push(my.need > 0 ? '👉 તમારા 5 દિવસના ' + p1(my.base) + '% સુધી હજી <b>' + my.need + ' ઓર્ડર</b>' : '✅ તમારા 5 દિવસના ' + p1(my.base) + '% થી ઉપર');
+        // 🎯 owner, 3 Dec 2026: no collection target. The goal = today's team ratio + 25% (the buffer, shown only); the cut is worked out on the real team ratio:
+        // behind = queries × team − orders; .4 or more counts as the next order; 1 is free; 2 = 10%, 3 = 20%, 4 or more = 30%.
+        const tr = NOW.team / 100, goalN = Math.ceil(my.q * tr * (1 + BUF / 100) - 1e-9), left = Math.max(0, goalN - my.n), beh = my.q * tr - my.n;
+        const cnt = beh <= 0 ? 0 : (beh - Math.floor(beh) >= 0.4 - 1e-9 ? Math.floor(beh) + 1 : Math.floor(beh)), cut = cnt <= 1 ? 0 : Math.min(30, (cnt - 1) * 10);
+        const toFree = cnt <= 1 ? 0 : Math.max(1, Math.ceil(beh - 1.4 + 1e-9));
+        L.push('📥 Queries <b>' + my.q + '</b> · 📦 ઓર્ડર <b>' + my.n + '</b> · ratio <b>' + p1(my.today) + '%</b> (ટીમ ' + p1(NOW.team) + '%)');
+        L.push(left > 0 ? '🎯 આજનું લક્ષ્ય <b>' + goalN + ' ઓર્ડર</b> → હજી <b>' + left + ' બાકી</b>' : '🏆 આજનું લક્ષ્ય (' + goalN + ' ઓર્ડર) પૂરું!');
+        L.push(cut > 0 ? '⚠️ ટીમથી <b>' + beh.toFixed(1) + ' ઓર્ડર પાછળ</b> → આમ જ રહે તો કમિશનમાંથી <b>−' + cut + '%</b> · 👉 ' + toFree + ' ઓર્ડર વધુ = કાપ ઓછો' : (beh > 0 ? '🟡 ટીમથી ' + beh.toFixed(1) + ' પાછળ, હજી કાપ નહીં' : '✅ ટીમ જેટલા કે વધારે, કોઈ કાપ નહીં'));
       }
       if (my.why !== 'off') L.push('💰 તમારું કલેક્શન <b>₹' + Math.round(Number(my.e.sales) || 0).toLocaleString('en-IN') + '</b>');
-      if (my.why !== 'off') L.push('🎫 Ticket ' + (tk == null ? 'હજી ઓર્ડર નથી' : '<b>' + inr(tk) + '</b> · ટીમ ' + (NOW.tk ? inr(NOW.tk) : '–') + ' · ' + ({ g: '🟢 ટીમથી વધારે', y: '🟡 ટીમ જેટલો', r: '🔴 ટીમથી ઓછો', n: '' }[bd])));
+      if (my.why !== 'off') L.push('🎫 Ticket ' + (tk == null ? 'હજી ઓર્ડર નથી' : '<b>' + inr(tk) + '</b> · ' + (tk >= TKB ? '🟢 ₹' + TKB.toLocaleString('en-IN') + '+ → +10% બોનસ' : '₹' + TKB.toLocaleString('en-IN') + ' થાય તો +10% બોનસ (હજી ' + inr(TKB - tk) + ')')));
       top = '<div class="dw-my">' + chip(my) + '<div><div class="dw-big">' + (my.rank ? '#' + my.rank + ' <small>/ ' + my.rankOf + '</small>' : '–') + '</div><div class="dw-ln" style="opacity:.75">આજનો નંબર (1 = સૌથી સારો ratio)</div></div></div><div class="dw-ln">' + L.join('<br>') + '</div>';
     }
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
-    const key = 'મોટો આંકડો = આજનો ratio (ઓર્ડર ÷ query, %) · નાનો = પોતાના છેલ્લા 5 દિવસ · <b>રંગ</b> = પોતાના 5 દિવસ સામે (લીલો ઉપર, પીળો થોડો નીચે, લાલ નીચે, ઘેરો લાલ અડધાથી નીચે) · <b>પટ્ટા</b> = ટીમ લાઇનથી નીચે · ખૂણાનો નંબર = આજનો નંબર · <b>+2</b> = પોતાની લાઇન માટે હજી 2 ઓર્ડર · <b>A+3</b> = ટીમ એવરેજ માટે હજી 3 ઓર્ડર · ✓ = પહોંચી ગયા · <b>🎫</b> = આજનો ticket (એક ઓર્ડરના ₹): લીલો ટીમથી વધારે, પીળો ટીમ જેટલો, લાલ ટીમથી ઓછો · કોઈના નામ પર tap કરો તો એની વિગત દેખાશે.';
+    const key = 'મોટો આંકડો = આજનો ratio (ઓર્ડર ÷ query, %) · <b>રંગ</b> = આજની ટીમ સામે (ઘેરો લીલો ઘણું આગળ, લીલો ટીમ જેટલું, પીળો થોડું પાછળ, લાલ પાછળ, ઘેરો લાલ ઘણું પાછળ) · <b>+2 ઓર્ડર</b> = ટીમ જેટલું થવા હજી કેટલા ઓર્ડર · <b>−10%</b> = આમ જ રહે તો કાપ · 🎫 = આજનો ticket · કોઈના નામ પર tap કરો તો વિગત દેખાશે.';
     return '<div class="card dw"><div class="dw-h"><h2>🏅 આજે મારું સ્થાન</h2><span class="dw-team">💰 કુલ કલેક્શન <b>₹' + Math.round(all.reduce((x, o) => x + (o.why === 'off' ? 0 : (Number(o.e.sales) || 0)), 0)).toLocaleString('en-IN') + '</b> · ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (NOW.tk ? ' · ticket <b>' + inr(NOW.tk) + '</b>' : '') + '</span></div>' + top
       + (open && !ALL ? '<div class="dw-d">' + detail(open) + '</div>' : '')
       + '<button type="button" class="dw-all" data-dwall="1">' + (ALL ? 'આખી ટીમ બંધ કરો ▴' : '👥 આખી ટીમ જુઓ ▾') + '</button>'
@@ -201,6 +208,8 @@
     const cnt = {}; list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let tn = 0, tq = 0, needN = 0, needRs = 0, needT = 0, needTRs = 0, belowT = 0, outN = 0; list.forEach((o) => { tn += o.n; tq += o.q; outN += o.cqOut; needN += o.need; needRs += o.needRs; if (o.ratio != null && o.belowT) { belowT++; needT += o.needT; needTRs += o.needTRs; } });
     const tm = A.team || {}, tToday = tq > 0 ? tn / tq * 100 : null;
+    // 🎯 owner, 3 Dec 2026: the colour is against TODAY's team (not the own last 5 days); no stripes for the old 5-day team line
+    if (tToday != null && tToday > 0) list.forEach((o) => { o.belowT = false; if ((o.why && o.why !== 'new') || o.q < MINQ) return; o.why = ''; o.ratio = Math.round(o.today / tToday * 100); o.lv = 'n'; for (let i = LV.length - 1; i >= 0; i--) if (o.ratio >= LV[i][1]) { o.lv = LV[i][0]; break; } const g = Math.ceil(tToday * o.q / 100 - 1e-9) - o.n; if (g > 0 && (o.lv === 'g1' || o.lv === 'g2')) o.lv = 'y'; });
     NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
     if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
