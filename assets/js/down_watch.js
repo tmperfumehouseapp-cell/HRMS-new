@@ -10,7 +10,7 @@
 (function () {
   'use strict';
   const BUF = 25, TKB = 2700;
-  function cutOf(o) { if (!NOW.team || (o.why && o.why !== 'new') || o.q < MINQ) return 0; const b = o.q * NOW.team / 100 - o.n; if (b <= 0) return 0; const c = b - Math.floor(b) >= 0.4 - 1e-9 ? Math.floor(b) + 1 : Math.floor(b); return c <= 1 ? 0 : Math.min(30, (c - 1) * 10); }   // the team-average cut this person would get now      // 🎯 goal = team ratio + 25% (shown only) · 🎫 ticket bonus from ₹2,700 (owner, 3 Dec 2026)
+  function cutOf(o) { if (!NOW.team || (o.why && o.why !== 'new') || o.q < MINQ) return 0; const b = o.q * NOW.team / 100 - o.n; if (b <= 0) return 0; const c = b - Math.floor(b) >= 0.4 - 1e-9 ? Math.floor(b) + 1 : Math.floor(b); return c <= 1 ? 0 : Math.min(100, (c - 1) * 10); }   // the team-average cut this person would get now      // 🎯 goal = team ratio + 25% (shown only) · 🎫 ticket bonus from ₹2,700 (owner, 3 Dec 2026)
   const BOXES = '#dwBox, [data-dwbox]', MINQ = 10;      // the strip is drawn in every box of the page (Queries, and Blocks under the tiles) · under 10 queries today a percentage says nothing yet
   const boxes = () => Array.from(document.querySelectorAll(BOXES));
   const LV = [   // from the worst to the best: [key, lowest % of his own line, label]
@@ -170,9 +170,9 @@
       else if (my.q < MINQ) L.push('હજી ' + MINQ + ' query થઈ નથી (અત્યારે ' + my.q + ') — ' + MINQ + ' થાય પછી નંબર મળશે.');
       else {
         // 🎯 owner, 3 Dec 2026: no collection target. The goal = today's team ratio + 25% (the buffer, shown only); the cut is worked out on the real team ratio:
-        // behind = queries × team − orders; .4 or more counts as the next order; 1 is free; 2 = 10%, 3 = 20%, 4 or more = 30%.
+        // behind = queries × team − orders; .4 or more counts as the next order; 1 is free; 2 = 10% … 10 = 90%, 11 or more = 100%.
         const tr = NOW.team / 100, goalN = Math.ceil(my.q * tr * (1 + BUF / 100) - 1e-9), left = Math.max(0, goalN - my.n), beh = my.q * tr - my.n;
-        const cnt = beh <= 0 ? 0 : (beh - Math.floor(beh) >= 0.4 - 1e-9 ? Math.floor(beh) + 1 : Math.floor(beh)), cut = cnt <= 1 ? 0 : Math.min(30, (cnt - 1) * 10);
+        const cnt = beh <= 0 ? 0 : (beh - Math.floor(beh) >= 0.4 - 1e-9 ? Math.floor(beh) + 1 : Math.floor(beh)), cut = cnt <= 1 ? 0 : Math.min(100, (cnt - 1) * 10);
         const toFree = cnt <= 1 ? 0 : Math.max(1, Math.ceil(beh - 1.4 + 1e-9));
         L.push('📥 Queries <b>' + my.q + '</b> · 📦 ઓર્ડર <b>' + my.n + '</b> · ratio <b>' + p1(my.today) + '%</b> (ટીમ ' + p1(NOW.team) + '%)');
         L.push(left > 0 ? '🎯 આજનું લક્ષ્ય <b>' + goalN + ' ઓર્ડર</b> → હજી <b>' + left + ' બાકી</b>' : '🏆 આજનું લક્ષ્ય (' + goalN + ' ઓર્ડર) પૂરું!');
