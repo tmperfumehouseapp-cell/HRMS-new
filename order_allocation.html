@@ -113,6 +113,7 @@
   .mlv{font-weight:800; font-size:13px; white-space:nowrap;}
   .mlx{display:inline-block; background:#fef3c7; color:#b45309; font-size:11px; font-weight:800; padding:1px 6px; border-radius:99px; margin-left:2px;}
   .mlt{color:var(--muted); font-weight:600; font-size:11px;}
+  .mla{display:inline-block; background:#ede9fe; color:#5b2bbd; font-size:11px; font-weight:800; padding:1px 6px; border-radius:99px; margin-left:2px;}
   .mlp{display:inline-block; margin-top:3px; font-size:11px; font-weight:800; padding:2px 7px; border-radius:99px; background:#ede9fe; color:#6d28d9; white-space:nowrap;}
   .mlp.lo{background:#fee2e2; color:#b91c1c;} .mlp.hi{background:#dcfce7; color:#15803d;}
   .mln{font-size:11px; color:var(--muted); margin-top:2px; white-space:nowrap;}
@@ -969,11 +970,11 @@
 
   // ---------- Add-on: extra products sold onto an order ----------
   // Saved in the same place as the Performance page's Add-on (so it shows there too, under the order's employee and
-  // day). Not for the Employee role — no column, and the server refuses it as well.
+  // day). The Employee role has no Add-on column (cannot add or delete), but SEES the add-ons of his own orders: the
+  // total with the add-on, its perfumes and its ML (the server gives him only his own rows).
   let addonRows = [];
   async function loadAddons(from, to) {
     addonRows = [];
-    if (IS_EMP) return;
     try { addonRows = (await api.get('addons.list', { date_from: from, date_to: to })).addons || []; } catch (err) { addonRows = []; }
   }
   const adNm = (s) => String(s == null ? '' : s).replace(/^#/, '').trim().toLowerCase();
@@ -993,6 +994,10 @@
   // Add-on money and products also show on the order itself: Total = order amount + add-on (₹2,000 + ₹3,000 = ₹5,000),
   // and the add-on products are listed under the order's Items.
   const addonSum = (o) => adGroups(o).reduce((t, x) => t + x.price, 0);
+  // ➕ the add-on's ML (size × qty of its products), counted with the order as the Commission page does: 200 ml + 100 ml add-on = 300 ml, at ₹2,000 + ₹500
+  const addonMl = (o) => Math.round(adGroups(o).reduce((t, x) => t + x.items.reduce((s, it) => s + (parseFloat(it.size_ml) || 0) * (Number(it.qty) || 0), 0), 0));
+  // The ML and the amount the chart is read at: the order's own + its add-on (the add-on ML only when the order's ML is known, like the server)
+  const mlAll = (o, m) => { const ad = m && m.total > 0 ? addonMl(o) : 0; return { ad, total: (m ? m.total : 0) + ad, amt: Number(o.total || 0) + addonSum(o) }; };
   // ML column: "180 ml +10 ml extra = 190 ml" and the ML price slab % · ₹ (before the daily-target check — the Commission page
   // caps it at the slab's limit on a day the target is not complete). MySales orders have no product sizes: "—".
   let ML_CHART = null, CM_OFFERS = [], CM_WIN = 110, TB_OFF = '';
@@ -1001,10 +1006,11 @@
   function mlCell(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
     if (!m) return '<span class="sub">—</span>';
-    const top = `<span class="mlv">${m.base} ml${m.extra ? ` <span class="mlx">+${m.extra} ml free</span> <span class="mlt">= ${m.total} ml</span>` : ''}</span>`;
-    if (!ML_CHART || !m.total) return top;
-    const r = MLSLAB.offerCom(CM_OFFERS, CM_WIN, ML_CHART, { ml: m.total, extra: m.extra, day: o.biz_date || '', amt: Number(o.total || 0), pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }) || MLSLAB.orderCom(MLSLAB.preview(ML_CHART), { ml: m.total, day: o.biz_date || '', emp: o.employee_id, amt: Number(o.total || 0), pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }, null);      // daily target not known here: chart % only (+ bonus on the Commission page when achieved)
-    if (!r) return top + `<div class="mln">${!MLSLAB.activeOn(ML_CHART, o.biz_date) ? 'ML slab not active on this date' : m.total + ' ml not in chart'} · normal commission</div>`;
+    const A = mlAll(o, m);
+    const top = `<span class="mlv">${m.base} ml${m.extra ? ` <span class="mlx">+${m.extra} ml free</span>` : ''}${A.ad ? ` <span class="mla" title="The add-on's perfumes">+${A.ad} ml add-on</span>` : ''}${m.extra || A.ad ? ` <span class="mlt">= ${A.total} ml</span>` : ''}</span>`;
+    if (!ML_CHART || !A.total) return top;
+    const r = MLSLAB.offerCom(CM_OFFERS, CM_WIN, ML_CHART, { ml: A.total, extra: m.extra, day: o.biz_date || '', amt: A.amt, pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }) || MLSLAB.orderCom(MLSLAB.preview(ML_CHART), { ml: A.total, day: o.biz_date || '', emp: o.employee_id, amt: A.amt, pre: MLSLAB.isPre(o.financial_status), code: o.code || (o.web ? 'WEB' : '') }, null);      // daily target not known here: chart % only (+ bonus on the Commission page when achieved)
+    if (!r) return top + `<div class="mln">${!MLSLAB.activeOn(ML_CHART, o.biz_date) ? 'ML slab not active on this date' : A.total + ' ml not in chart'} · normal commission</div>`;
     const tip = r.steps.join(' · ') + (MLSLAB.on(ML_CHART) ? '' : ' · (ML price slab is OFF — preview only)') + (Number(r.bonusPct) > 0 && !(TB_OFF && new Date().toISOString().slice(0, 10) >= TB_OFF) ? ' · daily target achieved → +' + r.bonusPct + '% bonus on the Commission page' : '') + (r.special ? ' · 📅 special day: ' + r.special.join(', ') : '');
     return top + `<div><span class="mlp ${r.pct < 2 ? 'lo' : r.pct >= 6 ? 'hi' : ''}" title="${esc(tip)}">${Math.round(r.pct * 100) / 100}% · ${inr(Math.round(r.v))}</span></div>` + mlXLine(o);
   }
@@ -1013,12 +1019,12 @@
   function mlXLine(o) {
     const m = window.MLSLAB ? MLSLAB.parts(o) : null;
     if (!m || !m.total || !ML_CHART) return '';
-    const pre = MLSLAB.isPre(o.financial_status), x = MLSLAB.extraByPrice(ML_CHART, m.total, Number(o.total || 0), pre, o.biz_date || '');
+    const A = mlAll(o, m), pre = MLSLAB.isPre(o.financial_status), x = MLSLAB.extraByPrice(ML_CHART, A.total, A.amt, pre, o.biz_date || '');
     if (!x) return '';
     if (effType(o, pending[key(o)] || {}) === 'campaign') return '<div class="mlz mlxl" title="Campaign price is the set price — extra ML not counted">0 ml extra · campaign</div>';
     const r1 = (v) => Math.round(v * 10) / 10;
     return x.extra > 0.05
-      ? `<div class="mle mlxl" title="${esc('Chart ' + inr(x.chart) + ' ÷ ' + m.total + ' ml = ₹' + x.per.toFixed(2) + ' per ml · ' + inr(Math.round(x.look)) + (pre ? ' (prepaid, before the discount)' : '') + ' pays for ' + r1(x.paid) + ' ml')}">${r1(x.extra)} ml extra · ${inr(Math.round(x.value))}</div>`
+      ? `<div class="mle mlxl" title="${esc('Chart ' + inr(x.chart) + ' ÷ ' + A.total + ' ml = ₹' + x.per.toFixed(2) + ' per ml · ' + inr(Math.round(x.look)) + (pre ? ' (prepaid, before the discount)' : '') + ' pays for ' + r1(x.paid) + ' ml')}">${r1(x.extra)} ml extra · ${inr(Math.round(x.value))}</div>`
       : '<div class="mlz mlxl">0 ml extra</div>';
   }
   function totalCell(o) {
