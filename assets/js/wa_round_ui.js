@@ -6,7 +6,7 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, campOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, campOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
@@ -37,18 +37,74 @@
     h += `<a href="lineup.html" data-wa="lineup" class="r7-more">all details of the lineup ›</a></div>`;
     return h;
   }
+  // dates of the lists ('Y-m-d'): how many days before the sales day, and a short name
+  const dnum = (d) => Math.round(Date.parse(d + 'T00:00:00Z') / 86400000), ago = (d) => dnum(D.bizdate) - dnum(d);
+  const dshow = (d) => { const t = new Date(d + 'T00:00:00Z'); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][t.getUTCDay()] + ' ' + t.getUTCDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][t.getUTCMonth()]; };
+  const agoText = (d) => { const a = ago(d); return a <= 0 ? 'today' : a === 1 ? 'yesterday' : a + ' days ago'; };
+  const dplus = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
   function draw() {
-    const segs = D.segs || [], G = D.groups || {}, byG = {}; segs.forEach((s) => { (byG[s.group] = byG[s.group] || []).push(s); });
-    let h = '';
-    h += `<div class="r7-top"><div style="flex:1;min-width:240px"><div style="font-size:17px;font-weight:800">🔄 7-Day Round</div>
-      <div class="r7-sub">Sales day <b>${esc(D.day)} ${esc(D.bizdate)}</b> (10 AM to 10 AM) = day <b>${D.part}</b> of 7. ${D.total === null ? 'Customers are not counted yet (the count runs by itself in a minute or two).' : `<b>${fmt(D.total)}</b> customers in all · <b>${fmt(D.can)}</b> can be messaged${D.counted_at ? ' · counted ' + esc(D.counted_at) : ''}`}</div></div>
+    const S = D.sum, nw = D.new || []; let newFree = 0; nw.forEach((x) => { newFree += x.free || 0; });
+    let h = `<div class="r7-top"><div style="flex:1;min-width:240px"><div style="font-size:17px;font-weight:800">🔄 7-Day Round + 🧵 Lineup</div>
+      <div class="r7-sub">Sales day <b>${esc(D.day)} ${esc(D.bizdate)}</b> (10 AM to 10 AM) = day <b>${D.part}</b> of 7. ${D.total === null ? 'Customers are not counted yet (the count runs by itself in a minute or two).' : `Counted ${esc(D.counted_at || '')} · the count runs every night at 3 and when you press Count again.`}</div></div>
       <div><button type="button" class="wp-btn" id="r7Count"${D.count_wait ? ' disabled' : ''}>${D.count_wait ? 'Counting…' : 'Count again'}</button></div></div>`;
-    h += '<div class="r7-days">' + [1, 2, 3, 4, 5, 6, 7].map((d) => { const done = segs.some((s) => s.sent && s.sent[d] && s.sent[d].length); return `<button type="button" class="r7-day${d === day ? ' sel' : ''}${d === D.part ? ' today' : ''}" data-d="${d}"><b>${DAYS[d]}</b>${d === D.part ? ' <i>today</i>' : ''}<span>${D.days ? fmt(D.days[d] || 0) : '—'}</span>${done ? '<em>✓ sent</em>' : ''}</button>`; }).join('') + '</div>';
-    if (day !== D.part) h += `<div class="r7-warn amber">You are looking at <b>${DAYS[day]}</b>, not today's slice (<b>${DAYS[D.part]}</b>). You can still start it, but then those customers get their turn early.</div>`;
+    // 📊 every customer is in ONE box; the boxes add up to everybody
+    const T = [['round', '🔄 7-Day Round', S ? S.round : D.can, 'everybody else · you start the campaigns'], ['ln', '🧵 7-Day Lineup', S ? S.ln : null, `wrote to us in the last ${(D.ln || {}).days || 7} days`], ['new', '🆕 New customers', S ? newFree : null, 'first seen in the last 7 days'], ['rest', '🛍 Ordered · rest', S ? S.rest : null, `ordered in the last ${(D.rest || {}).days || 15} days · no campaign`]];
+    h += '<div class="r7-tiles">' + T.map((t) => `<button type="button" class="r7-tile${tab === t[0] ? ' sel' : ''} t-${t[0]}" data-tab="${t[0]}"><span>${t[1]}</span><b>${t[2] === null || t[2] === undefined ? '…' : fmt(t[2])}</b><small>${esc(t[3])}</small></button>`).join('') + '</div>';
+    h += S ? `<div class="r7-sum"><b>${fmt(S.total)}</b> customers in all = 🔄 Round <b>${fmt(S.round)}</b> + 🧵 Lineup <b>${fmt(S.ln)}</b> + 🛍 ordered (rest) <b>${fmt(S.rest)}</b>${S.old ? ' + in the automatic follow-up from before <b>' + fmt(S.old) + '</b>' : ''} + cannot be messaged <b>${fmt(S.cant)}</b>. <span class="r7-n">Everybody is in one box only. 🆕 New customers (${fmt(newFree)}) are part of the Round's number.</span></div>` : `<div class="r7-sum">${D.count_wait ? 'The boxes are being counted now — a minute or two.' : 'The boxes are not counted yet.'}</div>`;
     if (D.held) h += `<div class="r7-warn">⏸ ${esc(D.held)} A campaign you start here is still made — you are asked once more before it starts.</div>`;
     const off = (D.rescue || []).filter((x) => !x.on).map((x) => x.name), onR = (D.rescue || []).filter((x) => x.on).map((x) => x.name);
     if (off.length) h += `<div class="r7-warn amber">⚠ Switched OFF right now: <b>${esc(off.join(' · '))}</b>. What is off does not send failed messages again until it is put back.${onR.length ? ' Working now: <b>' + esc(onR.join(' · ')) + '</b>.' : ''}</div>`;
     if (D.err) h += `<div class="r7-warn">⚠ ${esc(D.err)}</div>`;
+    h += tab === 'ln' ? lnHtml() : tab === 'new' ? newHtml() : tab === 'rest' ? restHtml() : roundHtml();
+    h += report();
+    host.innerHTML = h; waLinks(host); bind();
+  }
+
+  // 🧵 7-Day Lineup: who wrote to us, by the day of the last message; under it the automatic follow-up as it runs now
+  function lnHtml() {
+    const L = D.ln || {}, by = L.by || []; let tot = 0; by.forEach((x) => { tot += x[1]; });
+    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 7-Day Lineup — people who wrote to us</b><span class="r7-n"><b>${fmt(tot)}</b> people · they are not in the Round's campaigns</span></div></div>`;
+    h += `<div class="r7-how" style="margin:10px 12px">Whoever writes to us is here for ${L.days || 7} days, counted from his LAST message: when he writes again he starts at "today" again. After ${L.days || 7} quiet days he goes back to the 7-Day Round. People who ordered are not here (they are in 🛍 Ordered · rest).</div>`;
+    if (!by.length) h += '<div class="r7-n" style="padding:10px 12px">Not counted yet.</div>';
+    else h += '<div class="r7-lds" style="padding:0 12px 12px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">' + by.map((x) => `<div class="r7-ld"><small>${esc(agoText(x[0]))} · ${esc(dshow(x[0]))}</small><b>${fmt(x[1])}</b></div>`).join('') + '</div>';
+    h += '</div><div class="r7-g" style="padding:12px">' + lineBox() + '</div>';
+    return h;
+  }
+
+  // 🆕 New customers: the numbers we first saw in the last 7 days, day by day; tick days, choose a campaign, start
+  function newHtml() {
+    const nw = D.new || []; let pickN = 0, pk = 0; nw.forEach((x) => { if (newPick[x.d] && x.free > 0) { pickN += x.free; pk++; } });
+    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🆕 New customers — first seen in the last 7 days</b></div></div>`;
+    h += `<div class="r7-how" style="margin:10px 12px">Tick the days, choose your campaign and press Start. The campaign goes only to the people in the column <b>Can get a campaign</b>: a new customer who already wrote to us is in the 🧵 Lineup, one who already ordered is in 🛍 rest. These new people are also in their part of the 7-Day Round on their day of the week.</div>`;
+    if (!nw.length) h += '<div class="r7-n" style="padding:10px 12px">No new customer in the last 7 days (or not counted yet).</div>';
+    else {
+      h += '<div style="overflow:auto"><table class="r7-rep"><tr><th></th><th>Day</th><th>New in all</th><th>Can get a campaign</th><th>Wrote to us (Lineup)</th><th>Ordered (rest)</th></tr>';
+      let a = 0, b = 0, c = 0, e = 0;
+      nw.forEach((x) => { a += x.n; b += x.free; c += x.ln; e += x.rest; h += `<tr><td><input type="checkbox" class="r7-npick" data-d="${esc(x.d)}"${newPick[x.d] && x.free > 0 ? ' checked' : ''}${x.free > 0 ? '' : ' disabled'} style="width:18px;height:18px"></td><td><b>${esc(agoText(x.d))}</b> <span class="r7-n">${esc(dshow(x.d))}</span></td><td>${fmt(x.n)}</td><td><b style="color:#067647">${fmt(x.free)}</b></td><td>${fmt(x.ln)}</td><td>${fmt(x.rest)}</td></tr>`; });
+      h += `<tr class="tot"><td></td><td>7 days</td><td>${fmt(a)}</td><td>${fmt(b)}</td><td>${fmt(c)}</td><td>${fmt(e)}</td></tr></table></div>`;
+    }
+    h += `</div><div class="r7-save"><div class="r7-pk" style="flex:1;min-width:200px"><b>${pk}</b> day${pk === 1 ? '' : 's'} ticked · <b>${fmt(pickN)}</b> people</div><select id="r7NewCamp" style="flex:1;min-width:200px;max-width:340px;padding:8px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;font-size:13px">${campOpts(newCamp, 'Choose your campaign…')}</select><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a><button type="button" class="wp-btn p" id="r7NewGo"${pk && newCamp && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start campaign'}</button></div>`;
+    return h;
+  }
+
+  // 🛍 Ordered · rest: who ordered in the last 15 days gets no campaign; day by day they come out and go to the Round
+  function restHtml() {
+    const R = D.rest || {}, N = R.days || 15, by = (R.by || []).slice().sort((a, b) => (a[0] < b[0] ? -1 : 1)); let tot = 0, tom = 0, wk = 0;
+    by.forEach((x) => { tot += x[1]; const inDays = N - ago(x[0]); if (inDays <= 1) tom += x[1]; if (inDays <= 7) wk += x[1]; });
+    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🛍 Ordered in the last ${N} days — rest, no campaign</b><span class="r7-n"><b>${fmt(tot)}</b> people now</span></div></div>`;
+    h += `<div class="r7-how" style="margin:10px 12px">Who ordered gets no campaign from this page for ${N} days (order, tracking and after-order messages go as always). After ${N} days he comes out by himself and is in the 7-Day Round again — or in the 🧵 Lineup if he wrote to us in the last days.</div>`;
+    h += `<div class="r7-lds" style="padding:0 12px 10px"><div class="r7-ld keep"><small>In rest now</small><b>${fmt(tot)}</b></div><div class="r7-ld late"><small>Come out tomorrow</small><b>${fmt(tom)}</b></div><div class="r7-ld late"><small>Come out in the next 7 days</small><b>${fmt(wk)}</b></div></div>`;
+    if (by.length) { h += '<div style="overflow:auto"><table class="r7-rep"><tr><th>Ordered on</th><th>People</th><th>Come out on</th><th></th></tr>'; by.forEach((x) => { const inDays = N - ago(x[0]); h += `<tr><td>${esc(dshow(x[0]))} <span class="r7-n">${esc(agoText(x[0]))}</span></td><td><b>${fmt(x[1])}</b></td><td>${esc(dshow(dplus(x[0], N)))}</td><td class="r7-n">${inDays <= 1 ? 'tomorrow' : 'in ' + inDays + ' days'}</td></tr>`; }); h += '</table></div>'; }
+    else h += '<div class="r7-n" style="padding:10px 12px">Not counted yet.</div>';
+    return h + '</div>';
+  }
+
+  function roundHtml() {
+    const segs = D.segs || [], G = D.groups || {}, byG = {}; segs.forEach((s) => { (byG[s.group] = byG[s.group] || []).push(s); });
+    let h = '';
+    h += '<div class="r7-days">' + [1, 2, 3, 4, 5, 6, 7].map((d) => { const done = segs.some((s) => s.sent && s.sent[d] && s.sent[d].length); return `<button type="button" class="r7-day${d === day ? ' sel' : ''}${d === D.part ? ' today' : ''}" data-d="${d}"><b>${DAYS[d]}</b>${d === D.part ? ' <i>today</i>' : ''}<span>${D.days ? fmt(D.days[d] || 0) : '—'}</span>${done ? '<em>✓ sent</em>' : ''}</button>`; }).join('') + '</div>';
+    if (day !== D.part) h += `<div class="r7-warn amber">You are looking at <b>${DAYS[day]}</b>, not today's slice (<b>${DAYS[D.part]}</b>). You can still start it, but then those customers get their turn early.</div>`;
     h += `<label class="r7-chk"><input type="checkbox" id="r7Skip"${D.skip_lineup ? ' checked' : ''}> Leave out people who are in the lineup (follow-up) right now — they get their messages there</label>`;
     h += `<div class="r7-how"><b>How it works:</b> every customer is in ONE part and has ONE fixed day of the week, so 7 days = everybody once. <b>1.</b> Make your campaigns on the Campaigns page (a draft is enough; 📷 = with a photo). <b>2.</b> Here, choose a campaign beside each part you want to send to (or one for a whole group, in the group's line). <b>3.</b> Press <b>Start all</b> at the bottom: a copy of each campaign (same message, photo, speed, utility share, rules) goes to its parts of that day. Nothing starts by itself. Failed marketing messages go out again as utility; when such a customer answers, he gets your campaign message itself as the reply.</div>`;
     Object.keys(G).forEach((g) => {
@@ -70,9 +126,7 @@
     h += `<div style="margin-top:8px"><label class="r7-n"><input type="checkbox" id="r7Empty"${showEmpty ? ' checked' : ''}> show the parts that have nobody on this day too</label></div>`;
     const ch = chosen(), nCamp = new Set(ch.map((x) => campOf[x.key])).size; let chN = 0; ch.forEach((x) => { chN += nOf(x); });
     h += `<div class="r7-save"><div class="r7-pk" style="flex:1;min-width:220px"><b>${ch.length}</b> part${ch.length === 1 ? '' : 's'} with a campaign · <b>${fmt(chN)}</b> people · ${DAYS[day]}${nCamp > 1 ? ' · ' + nCamp + ' different campaigns' : ''}</div><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new" title="Make a new campaign on the Campaigns page (a draft is enough), then come back and choose it here">＋ New campaign</a>${ch.length ? '<button type="button" class="wp-btn" id="r7Clear">Clear</button>' : ''}<button type="button" class="wp-btn p" id="r7Go"${ch.length && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start all' + (ch.length ? ' (' + ch.length + ')' : '')}</button></div>`;
-    h += report();
-    if (side) { side.innerHTML = lineBox(); waLinks(side); } else h += '<div style="margin-top:12px">' + lineBox() + '</div>';
-    host.innerHTML = h; waLinks(host); bind();
+    return h;
   }
 
   function report() {
@@ -93,14 +147,18 @@
   function bind() {
     const q = (s) => host.querySelector(s), qa = (s) => Array.from(host.querySelectorAll(s));
     q('#r7Count').onclick = () => { api.post('wa.r7_count', {}).then(() => { D.count_wait = true; toast('The count starts within a minute.'); draw(); }).catch((e) => toast(e.message, true)); };
-    q('#r7Skip').onchange = (e) => { api.post('wa.r7_save', { skip_lineup: e.target.checked ? 1 : 0 }).then((d) => { D = d; toast('Saved.'); draw(); }).catch((er) => toast(er.message, true)); };
+    qa('.r7-tile').forEach((el) => { el.onclick = () => { tab = el.dataset.tab; draw(); }; });
+    const np = q('#r7NewCamp'); if (np) np.onchange = () => { newCamp = parseInt(np.value, 10) || 0; draw(); };
+    qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.d] = el.checked; draw(); }; });
+    const ng = q('#r7NewGo'); if (ng) ng.onclick = () => startNew({});
+    if (q('#r7Skip')) q('#r7Skip').onchange = (e) => { api.post('wa.r7_save', { skip_lineup: e.target.checked ? 1 : 0 }).then((d) => { D = d; toast('Saved.'); draw(); }).catch((er) => toast(er.message, true)); };
     const md = (side || host).querySelector('#r7Mode') || q('#r7Mode'); if (md) md.onclick = (ev) => { ev.preventDefault();
       const on = !(D.short && D.short.days);
       if (!confirm(on ? 'Switch the 2-module mode ON?\n\n- The lineup becomes 5 days of UTILITY messages only (no paid price message).\n- Everybody who is past day 5 leaves the lineup and is in this Round from tomorrow.\n- Whoever wrote to us in the last 5 days is not in the Round.\n\nThe steps that are cancelled do not come back when you switch it off.' : 'Switch the 2-module mode OFF?\n\nThe long lineup runs again for people who come in from now. The steps that were cancelled do not come back.')) return;
       api.post('wa.r7_mode', { on: on ? 1 : 0, sure: 1 }).then((d) => { D = d; toast(on ? '2-module mode is ON. The numbers are counted again in a few minutes.' : '2-module mode is off.'); draw(); }).catch((e) => toast(e.message, true));
     };
-    q('#r7Empty').onchange = (e) => { showEmpty = e.target.checked; draw(); };
-    q('#r7Go').onclick = () => startAll();
+    if (q('#r7Empty')) q('#r7Empty').onchange = (e) => { showEmpty = e.target.checked; draw(); };
+    if (q('#r7Go')) q('#r7Go').onclick = () => startAll();
     const cl = q('#r7Clear'); if (cl) cl.onclick = () => { campOf = {}; draw(); };
     qa('.r7-sel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) campOf[el.dataset.k] = v; else delete campOf[el.dataset.k]; draw(); }; });
     qa('.r7-gsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; (D.segs || []).filter((s) => s.group === el.dataset.g && nOf(s) > 0).forEach((s) => { if (v) campOf[s.key] = v; else delete campOf[s.key]; }); draw(); }; });
@@ -128,6 +186,22 @@
       busy = `Starting ${i + 1} of ${jobs.length}…`; draw(); const j = jobs[i++]; one(j, {}).then(next);
     };
     next();
+  }
+  // ▶ a campaign for the new customers of the ticked days
+  function startNew(extra) {
+    const dates = (D.new || []).filter((x) => newPick[x.d] && x.free > 0).map((x) => x.d); if (!dates.length || !newCamp || busy) return;
+    const c = (D.camps || []).find((x) => x.id === newCamp); let n = 0; (D.new || []).forEach((x) => { if (newPick[x.d]) n += x.free || 0; });
+    if (!extra.again && !extra.force && !confirm(`Start a campaign for the new customers now?\n\nCampaign: #${newCamp} ${c ? c.name : ''}\nDays: ${dates.length}\nPeople: about ${fmt(n)}\n\nIt starts sending at once and costs money like any campaign.`)) return;
+    busy = 'Making the campaign…'; draw();
+    api.post('wa.r7_start', Object.assign({ kind: 'new', dates, camp: newCamp }, extra)).then((d) => {
+      busy = false; const m = d.made || {}; D = d; newPick = {};
+      toast(m.st === 'done' ? `Started: campaign #${m.cid} for ${fmt(m.n)} new customers.` : 'Nobody left to message: ' + (m.note || ''), m.st !== 'done'); draw();
+    }).catch((e) => {
+      busy = false; const need = e && e.data && e.data.need;
+      if (need === 'again' && confirm(e.message + '\n\nSend to them again in the same sales day?')) return startNew(Object.assign({}, extra, { again: 1 }));
+      if (need === 'force' && confirm(e.message + '\n\nStart this campaign anyway?')) return startNew(Object.assign({}, extra, { force: 1 }));
+      if (!need) toast(e.message, true); draw();
+    });
   }
   function load() {
     if (busy || (D && document.activeElement && document.activeElement.tagName === 'SELECT' && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger

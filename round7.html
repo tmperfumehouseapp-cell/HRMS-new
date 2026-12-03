@@ -54,7 +54,7 @@
   @media (max-width: 760px) { .r7-row { grid-template-columns: 1fr; gap: 4px 10px; } .r7-gsel { width: 100%; max-width: 100%; } .r7-gh { flex-wrap: wrap; } .r7-days { grid-template-columns: repeat(4, 1fr); } }
   .ver { margin: 8px 2px 0; font-size: 12px; color: #6b7a73; }
   /* 🧵 the lineup beside the Round (owner 3 Dec 2026): two columns on a wide screen, under the Round on a narrow one */
-  main { max-width: 1680px; }
+  main { max-width: 1240px; }
   .r7-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 12px; align-items: start; }
   .r7-aside { position: sticky; top: 8px; border: 2px solid #c4b5fd; background: linear-gradient(180deg, #faf5ff, #fff); }
   @media (max-width: 1040px) { .r7-cols { grid-template-columns: 1fr; } .r7-aside { position: static; order: -1; } }   /* narrow screen: the lineup box comes first, so it is not lost under the 46 parts */
@@ -62,6 +62,13 @@
   .r7-ld.keep { background: #ecfdf3; border-color: #6ce9a6; }
   .r7-go5 { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: #f5f3ff; border: 1px solid #c4b5fd; font-size: 13.5px; }
   .r7-more { display: inline-block; margin-top: 10px; font-size: 12.5px; color: #6d28d9; font-weight: 700; }
+  .r7-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .r7-tile { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border: 2px solid #d5e3dc; border-radius: 14px; background: #fff; font: inherit; cursor: pointer; color: #1b2430; }
+  .r7-tile span { font-size: 13.5px; font-weight: 800; } .r7-tile b { font-size: 24px; } .r7-tile small { font-size: 11.5px; color: #5b6b63; }
+  .r7-tile.sel { border-color: #0b7a5a; background: #ecfdf3; box-shadow: 0 2px 10px rgba(11, 122, 90, .18); }
+  .r7-tile.t-ln.sel { border-color: #7c3aed; background: #faf5ff; } .r7-tile.t-new.sel { border-color: #0284c7; background: #f0f9ff; } .r7-tile.t-rest.sel { border-color: #c2410c; background: #fff7ed; }
+  .r7-sum { margin: 8px 0 0; padding: 9px 12px; border-radius: 10px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 13.5px; line-height: 1.55; }
+  @media (max-width: 760px) { .r7-tiles { grid-template-columns: repeat(2, 1fr); } }
   .r7-lmode { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: #fffaeb; border: 1px solid #fedf89; font-size: 13px; line-height: 1.45; }
   .r7-lmode.on { background: #ecfdf3; border-color: #6ce9a6; }
   .r7-lbig { margin-top: 10px; font-size: 14px; } .r7-lbig b { font-size: 26px; color: #5b21b6; }
@@ -77,18 +84,13 @@
 <script>if (/[?&]in=sales/.test(location.search)) document.documentElement.classList.add('in-wa');</script>
 <header><a href="dashboard.html">‹ HRMS</a><h1>🔄 7-Day Round</h1><a href="whatsapp.html">WhatsApp ›</a></header>
 <main>
-  <div class="r7-cols">
-    <div>
-      <div class="wp big" id="app"><div style="padding:8px 0">Loading the Round…</div></div>
-      <div class="ver">7-Day Round · updates itself every minute · a campaign starts only when you press Start campaign</div>
-    </div>
-    <aside class="wp big r7-aside" id="side"><div style="padding:8px 0">Loading the Lineup…</div></aside>
-  </div>
+  <div class="wp big" id="app"><div style="padding:8px 0">Loading…</div></div>
+  <div class="ver">7-Day Round + Lineup · updates itself every minute · a campaign starts only when you press Start</div>
 </main>
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r6"></script>
+<script src="assets/js/wa_round_ui.js?v=r7"></script>
 <script>
   (function () {
     const host = document.getElementById('app');
@@ -96,7 +98,7 @@
     try {
       if (typeof api === 'undefined' || !window.WaPanels || !window.WaRound || !WaRound.mount) return fail('A script did not load (api / panels / round). Close this tab and open it again.');
       if (!api.token()) { location.href = 'index.html'; return; }
-      const reload = WaRound.mount(host, document.getElementById('side'));
+      const reload = WaRound.mount(host);
       setInterval(() => { if (!document.hidden) { try { reload(); } catch (e) { } } }, 60000);
     } catch (e) { fail(e && e.message ? e.message : e); }
   })();

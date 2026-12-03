@@ -4,11 +4,11 @@
 // a customer whose Round message failed gets the campaign's own message as the answer. In-memory database.
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
-foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
 if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
-$S = []; function setting_get($p, $k, $d = '') { global $S; return $S[$k] ?? $d; } function setting_set($p, $k, $v) { global $S; $S[$k] = (string)$v; }
+$S = ['wa_r7_rest_days' => '0', 'wa_r7_ln_days' => '0'];   /* the first checks are about the parts alone; the boxes (rest 15 days, lineup 7 days) are checked at the end */ function setting_get($p, $k, $d = '') { global $S; return $S[$k] ?? $d; } function setting_set($p, $k, $v) { global $S; $S[$k] = (string)$v; }
 function wa_lock($p, $n, $s) { return true; } function wa_log($p, $k, $ok, $i) { global $LOG; $LOG[] = $i; }
 $fail = function ($m) { echo "FAIL: $m\n"; exit(1); };
 $pdo = new PDO('sqlite::memory:'); $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
@@ -21,7 +21,7 @@ $pdo->exec("CREATE TABLE wa_camp_items (id INTEGER PRIMARY KEY AUTOINCREMENT, ca
 $now = strtotime('2026-12-03 10:50:00'); $biz = wr7_bizdate(null, $now); $d0 = wr7_day0($biz);
 if ($biz !== '2026-12-03' || wr7_bizdate(null, strtotime('2026-12-03 09:59:00')) !== '2026-12-02' || wr7_part('2026-12-03') !== 4 || wr7_part('2026-12-06') !== 7) $fail('the sales day runs 10 AM to 10 AM; Thursday = day 4'); $ago = fn($days, $h = 12) => date('Y-m-d H:i:s', $d0 - $days * 86400 + $h * 3600);
 // ---- 1) every part has a condition, the keys are unique, and a set of made-up customers falls into exactly one part each
-$segs = wr7_segs(); if (count($segs) !== 46) $fail('parts: ' . count($segs)); foreach ($segs as $k => $x) { if (wr7_seg_sql($k, $d0) === null) $fail("no sql for $k"); if (!isset(wr7_groups()[$x[1]])) $fail("group of $k"); }
+$segs = wr7_segs(); if (count($segs) !== 48) $fail('parts: ' . count($segs)); foreach ($segs as $k => $x) { if (wr7_seg_sql($k, $d0) === null) $fail("no sql for $k"); if (!isset(wr7_groups()[$x[1]])) $fail("group of $k"); }
 if (wr7_seg_sql('nope', $d0) !== null) $fail('unknown part must be null');
 $n = 0; $ph = function () use (&$n) { return (string)(9000000000 + (++$n)); }; $exp = [];
 $add = function (?float $ord, int $on, ?float $in, array $fx, string $want, int $opt = 0) use ($pdo, $ph, $ago, &$exp) {
@@ -35,7 +35,7 @@ $add(60, 1, 2, [], 'b1_90'); $add(100, 2, 2, [], 'b2_180'); $add(200, 1, 2, [], 
 $add(null, 0, 3, ['ord' => 2, 'in' => 5], 'bx');
 $add(null, 0, 0, ['in' => 6, 'intent' => 'hot'], 'hot_7'); $add(null, 0, 10, ['in' => 1, 'intent' => 'hot'], 'hot_30'); $add(null, 0, 45, ['in' => 4, 'intent' => 'interested'], 'int_60'); $add(null, 0, 300, ['in' => 4, 'intent' => 'considering'], 'con_old');
 $add(null, 0, 6, ['in' => 3], 'talk_7'); $add(null, 0, 7, ['in' => 9], 'talk_30'); $add(null, 0, 2, ['in' => 2], 'hello_7'); $add(null, 0, 31, ['in' => 1], 'hello_60'); $add(null, 0, 61, [], 'hello_old'); $add(null, 0, 20, ['in' => 7, 'intent' => 'not_interested'], 'not_30');
-$add(null, 0, null, ['out' => 3, 'del' => 2], 'n_s3'); $add(null, 0, null, ['out' => 1, 'del' => 1], 'n_s1'); $add(null, 0, null, ['out' => 9, 'del' => 4], 'n_s4'); $add(null, 0, null, ['out' => 2], 'n_notdel'); $add(null, 0, null, [], 'n_untried'); $add(null, 0, null, ['out' => 0], 'n_untried', 1);
+$add(null, 0, null, ['out' => 3, 'del' => 2], 'n_s3'); $add(null, 0, null, ['out' => 1, 'del' => 1], 'n_s1'); $add(null, 0, null, ['out' => 9, 'del' => 4], 'n_s4'); $add(null, 0, null, ['out' => 2], 'n_f3'); $add(null, 0, null, ['out' => 1], 'n_f1'); $add(null, 0, null, ['out' => 6], 'n_f4'); $add(null, 0, null, [], 'n_untried'); $add(null, 0, null, ['out' => 0], 'n_untried', 1);
 foreach ($exp as $p => $want) {
     $hit = []; foreach ($segs as $k => $x) { $q = $pdo->query("SELECT COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone WHERE c.phone = '$p' AND " . wr7_seg_sql($k, $d0)); if ((int)$q->fetch()['n'] === 1) $hit[] = $k; }
     if ($hit !== [$want]) $fail("customer $p should be in $want, is in " . json_encode($hit));
@@ -89,5 +89,25 @@ if ($rec < 1 || $cOn['quiet_days'] !== 5 || $cOn['ok'] !== $cOff['ok'] - $rec ||
 [$fq, $pq] = wa_aud_where('contacts', ['r7quiet' => 5]); $nq = $pdo->prepare("SELECT COUNT(*) FROM $fq"); $nq->execute($pq); $all = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts")->fetchColumn(); $recAll = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE last_in_at >= '" . date('Y-m-d H:i:s', time() - 5 * 86400) . "'")->fetchColumn();
 if ((int)$nq->fetchColumn() !== $all - $recAll) $fail('the campaign filter r7quiet must leave out exactly the people who wrote in the last 5 days');
 unset($S['wl_max_days']);
+// ---- the boxes (owner, 3 Dec): ordered in the last 15 days = no campaign · wrote in the last 7 days = the Lineup's · the automatic lineup's people out while the tick is on · the rest = the Round. They add up.
+$S['wa_r7_rest_days'] = '15'; $S['wa_r7_ln_days'] = '7'; $pdo->sqliteCreateCollation('utf8mb4_unicode_ci', 'strcmp');
+$pdo->exec("CREATE TABLE wa_line_cust (phone TEXT PRIMARY KEY, status TEXT)");
+$oldP = $pdo->query("SELECT c.phone FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone WHERE COALESCE(c.optout, 0) = 0 AND c.last_in_at IS NOT NULL AND c.last_in_at < '" . date('Y-m-d H:i:s', $d0 - 20 * 86400) . "' AND s.last_order IS NULL LIMIT 3")->fetchAll(PDO::FETCH_COLUMN);
+if (count($oldP) < 3) $fail('test data: 3 old writers are needed'); foreach ($oldP as $i => $ph1) $pdo->prepare("INSERT INTO wa_line_cust (phone, status) VALUES (?, ?)")->execute([$ph1, $i === 2 ? 'done' : 'active']);
+$pdo->prepare("INSERT INTO wa_contacts (phone, name, first_seen) VALUES (?, 'New A', ?), (?, 'New B', ?), (?, 'New C', ?)")->execute(['9111111111', date('Y-m-d 09:00:00', $d0), '9111111112', date('Y-m-d 23:00:00', $d0 - 86400), '9111111113', date('Y-m-d 12:00:00', $d0 - 9 * 86400)]);
+$S['wa_r7_cfg'] = json_encode(['skip_lineup' => 1, 'src' => 'contacts']); $cb = wr7_count($pdo, 'contacts', $biz); $sm = $cb['sum'];
+if ($sm['total'] !== $sm['cant'] + $sm['rest'] + $sm['ln'] + $sm['old'] + $sm['round'] || $sm['total'] !== (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_contacts")->fetch()['n']) $fail('the boxes must add up to everybody: ' . json_encode($sm));
+if ($sm['rest'] < 1 || $sm['ln'] < 1 || $sm['old'] !== 2 || $sm['cant'] < 1 || $sm['round'] !== $cb['ok'] || array_sum($cb['days']) !== $cb['ok']) $fail('boxes: ' . json_encode($sm) . ' ' . json_encode($cb['old_err'] ?? ''));
+foreach (['b1_7', 'b1_15', 'b2_7', 'b2_15', 'hot_7', 'hello_7'] as $k) if ($cb['segs'][$k]['ok'] !== 0) $fail("$k: people who ordered in 15 days / wrote in 7 days are not the Round's");
+if (array_sum(array_column($cb['rest'], 1)) !== $sm['rest'] || array_sum(array_column($cb['ln'], 1)) !== $sm['ln']) $fail('the day lists of rest / lineup must add up to their boxes ' . json_encode([$cb['rest'], $cb['ln'], $sm]));
+$nw = array_column($cb['new'], null, 'd'); if (count($cb['new']) !== 2 || ($nw[date('Y-m-d', $d0)]['free'] ?? 0) !== 1 || ($nw[date('Y-m-d', $d0 - 86400)]['n'] ?? 0) !== 1) $fail('new customers by day: ' . json_encode($cb['new']));
+// the campaign filter cuts the same people as the count
+$inF = function (array $f) use ($pdo) { [$fq, $pq] = wa_aud_where('contacts', $f); $q = $pdo->prepare("SELECT COUNT(*) AS n FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($pq); return (int)$q->fetch()['n']; };
+if ($inF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]) !== $sm['round'] + $sm['old']) $fail('filter r7rest + r7lnout = the Round and the old lineup people: ' . $inF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]) . ' vs ' . json_encode($sm));
+if ($inF(['r7new' => date('Y-m-d', $d0) . ',' . date('Y-m-d', $d0 - 86400), 'r7date' => $biz]) !== 2 || $inF(['r7new' => 'x', 'r7date' => $biz]) !== 0) $fail('filter r7new');
+$r = wr7_make_new($pdo, [date('Y-m-d', $d0)], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $it = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = " . (int)($r['cid'] ?? 0))->fetchAll(PDO::FETCH_COLUMN);
+if ($r['st'] !== 'done' || $it !== ['9111111111'] || empty($AUD['f']['r7rest']) || empty($AUD['f']['r7lnout']) || empty($AUD['f']['exclude_lineup'])) $fail('a campaign for the new customers of a day: ' . json_encode([$r, $it, $AUD['f'] ?? null]));
+if (wr7_make_new($pdo, ['nope'], 1, $cfg, $biz, $now)['st'] !== 'error') $fail('new customers: a wrong day is refused');
+$r = wr7_make($pdo, ['b1_60'], 1, ['skip_lineup' => 0, 'src' => 'contacts'], $biz, $today, $now); if (($AUD['f']['r7rest'] ?? 0) !== 15 || ($AUD['f']['r7lnout'] ?? 0) !== 7) $fail('every Round campaign carries the 15-day and the 7-day rule');
 
-echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers)\n";
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, new customers by day)\n";
