@@ -1,0 +1,62 @@
+# READ-ONLY (owner, 3 Dec 2026: "study the Lineup types and tell me which of my Marketing / Utility templates fit which type, day by day"):
+# dumps the approved pre-made messages (body, buttons, category, photo), how each did in campaigns (the prepared message ranking: delivered,
+# replies, orders), which templates the Lineup / Round already use, and the ml price chart. Printed as one gzip+base64 JSON block. Changes nothing.
+name: Diag - template study for the Lineup types (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tst.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $d->exec("SET SESSION TRANSACTION READ ONLY"); $d->exec("SET SESSION max_execution_time = 60000");
+          $o = ['at' => date('Y-m-d H:i'), 'err' => []];
+          $try = function ($k, $f) use (&$o) { try { $o[$k] = $f(); } catch (Throwable $e) { $o['err'][$k] = mb_substr($e->getMessage(), 0, 200); } };
+          $set = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); try { $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? null : $v; } catch (Throwable $e) { return null; } };
+          $try('numbers', fn() => $d->query("SELECT id, label, waba_id, camp_ok FROM wa_numbers ORDER BY id")->fetchAll());
+          $try('store', fn() => $d->query("SELECT svalue FROM st_cs_settings WHERE skey = 'swa'")->fetchColumn());
+          $try('tpls', fn() => $d->query("SELECT t.id, t.name, t.language, t.category, t.header_format, t.header_text, t.header_lib_id, t.body, t.footer, t.buttons, t.star, t.used, t.created_at, t.folder, t.version, t.family_id, t.extra, t.lto,
+              (SELECT GROUP_CONCAT(CONCAT(w.waba_id, ':', w.status)) FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AS st FROM wa_templates t WHERE EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED')")->fetchAll());
+          $try('rank_keys', fn() => $d->query("SELECT k, at, LENGTH(v) AS len FROM wa_cp_cache WHERE k LIKE 'msg_rank4_%' OR k LIKE 'msg_orders_%' ORDER BY at DESC")->fetchAll());
+          $try('rank', function () use ($d) { $out = [];
+              foreach ($d->query("SELECT k, at, v FROM wa_cp_cache WHERE k LIKE 'msg_rank4_%' AND k NOT LIKE '%\\_%\\_%\\_%\\_%' ORDER BY at DESC")->fetchAll() as $r) { $v = json_decode((string)$r['v'], true); if (!is_array($v)) continue;
+                  $out[$r['k']] = ['at' => $r['at'], 'days' => $v['days'] ?? null, 'win' => $v['win'] ?? null, 'orders_ok' => $v['orders_ok'] ?? null, 'overall' => $v['overall'] ?? null, 'tips' => $v['tips'] ?? [],
+                      'rows' => array_map(fn($x) => array_intersect_key($x, array_flip(['id', 'name', 'n', 'dn', 'd', 'rd', 'held', 'rep', 'rep_n', 'ord', 'rev', 'cost', 'roi', 'cpo', 'o1k', 'score', 'topic', 'category'])), (array)($v['rows'] ?? []))]; }
+              return $out; });
+          $try('orders_cache', function () use ($d) { $out = []; foreach ($d->query("SELECT k, at, v FROM wa_cp_cache WHERE k LIKE 'msg_orders_%'")->fetchAll() as $r) $out[$r['k']] = ['at' => $r['at'], 'v' => json_decode((string)$r['v'], true)]; return $out; });
+          // how much each template was sent in campaigns, last 30 days (light: per campaign, no join to contacts / orders)
+          $try('use30', fn() => $d->query("SELECT tpl_id, COUNT(*) AS camps, MAX(created_at) AS last_at, SUM(name LIKE '🔄 %') AS r7 FROM wa_campaigns WHERE created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) GROUP BY tpl_id")->fetchAll());
+          $try('r7camps', fn() => $d->query("SELECT c.id, c.name, c.tpl_id, c.status, c.created_at, JSON_EXTRACT(c.audience, '$.r7') AS r7,
+              (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id) AS n, (SELECT SUM(i.last_status IN ('delivered','read')) FROM wa_camp_items i WHERE i.camp_id = c.id) AS dn,
+              (SELECT SUM(i.last_status = 'read') FROM wa_camp_items i WHERE i.camp_id = c.id) AS rd FROM wa_campaigns c WHERE c.name LIKE '🔄 %' ORDER BY c.id DESC LIMIT 80")->fetchAll());
+          foreach (['wl_tpls', 'wl_cfg', 'ml_slab_chart', 'wa_r7_counts', 'wl_topics_extra', 'wa_team'] as $k) $o['set'][$k] = $set($k);
+          $try('line_steps', fn() => $d->query("SELECT topic, step, tpl_key, tpl_id, status, COUNT(*) AS n FROM wa_line_plan WHERE due_at >= DATE_SUB(NOW(), INTERVAL 30 DAY) GROUP BY topic, step, tpl_key, tpl_id, status")->fetchAll());
+          $try('ln_types', fn() => $d->query("SELECT typ, COUNT(*) AS n FROM wa_r7_ln GROUP BY typ")->fetchAll());
+          $j = gzencode(json_encode($o, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), 9);
+          echo "templates: " . count($o['tpls'] ?? []) . " · rank windows: " . implode(', ', array_keys($o['rank'] ?? [])) . " · errors: " . json_encode($o['err']) . "\n";
+          echo "BEGIN-BLOB\n" . chunk_split(base64_encode($j), 3000, "\n") . "END-BLOB\n";
+          PHP
+          php /tmp/tst.php "$P"; rm -f /tmp/tst.php
+          REMOTE
