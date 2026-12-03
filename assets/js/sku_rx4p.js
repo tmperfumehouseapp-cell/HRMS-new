@@ -24,6 +24,12 @@
       $('rxXl').disabled = !r.rows.length;
     } catch (e) { if (my === seq) { R = null; $('rxOut').innerHTML = '<span style="color:#b91c1c">' + E(e.message) + '</span>'; } }
   }
+  // 🔎 one order searched in every table of the 4P panel: shows WHERE its name / address is kept, as text to copy and send to Claude
+  box.insertAdjacentHTML('beforeend', '<details style="margin-top:10px;font-size:12px"><summary style="cursor:pointer;font-weight:700">🔎 Address missing? Find where the panel keeps one order</summary><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="rxPi" placeholder="Order id, e.g. 4P_175835" style="flex:1;min-width:170px"><button type="button" class="btn" id="rxPg" style="background:#fff;color:#111;border:1px solid var(--line)">Find</button><button type="button" class="btn" id="rxPc" style="background:#fff;color:#111;border:1px solid var(--line)" disabled>Copy</button></div><textarea id="rxPo" readonly rows="8" style="width:100%;box-sizing:border-box;margin-top:6px;font:11px monospace" placeholder="The result comes here. Press Copy and paste it to Claude."></textarea></details>');
+  $('rxPg').onclick = async function () { const v = $('rxPi').value.trim(); if (!v) return; this.disabled = true; $('rxPo').value = 'Searching every table of the panel… this can take up to a minute.';
+    try { const r = await api.get('sku.rx4p_probe', { order: v }); $('rxPo').value = JSON.stringify(r); $('rxPc').disabled = false; } catch (e) { $('rxPo').value = 'Error: ' + e.message; }
+    this.disabled = false; };
+  $('rxPc').onclick = async function () { const t = $('rxPo'); try { await navigator.clipboard.writeText(t.value); this.textContent = '✓ Copied'; } catch (e) { t.select(); try { document.execCommand('copy'); this.textContent = '✓ Copied'; } catch (e2) { } } setTimeout(() => { this.textContent = 'Copy'; }, 2000); };
   $('rxGo').onclick = load;
   $('rxF').onchange = () => { if ($('rxT').value < $('rxF').value) $('rxT').value = $('rxF').value; load(); };
   $('rxT').onchange = load;

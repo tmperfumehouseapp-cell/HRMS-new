@@ -546,6 +546,27 @@ function sku_route(PDO $pdo, string $action): void
         }
         json_response(['from' => $f, 'to' => $t, 'rows' => $rows, 'count' => count($rows), 'pieces' => $pcs, 'amount' => round($sum, 2), 'addr_cols' => $addrHow !== '' ? [$addrHow] : [], 'addr_how' => $addrHow, 'cols' => $diag]);
     }
+    // 🔎 WHERE does the 4P panel keep the details of ONE order? (Admin / HR; owner, 3 Dec: 24 of 38 orders had no address and the place could not be guessed.)
+    //    The order's id, its number without "4P_" and the customer's mobile number are searched in EVERY table of the panel; each hit comes back with its table, the columns that matched
+    //    and the row (long values cut). Read-only, one order at a time, each table gets at most 8 seconds.
+    if ($action === 'sku.rx4p_probe') {
+        if (!in_array($role, ['Admin', 'HR'], true)) json_response(['error' => 'Only Admin / HR can run this check.'], 403);
+        $id = trim((string)($_GET['order'] ?? '')); $id = ltrim($id, '#'); if ($id === '' || strlen($id) > 40) json_response(['error' => 'Type one order id, e.g. 4P_175835'], 422);
+        $cs = function_exists('custom_stores') ? (custom_stores()['mysales4p'] ?? null) : null; $db = function_exists('sales_db') ? sales_db() : null; if (!$cs || !$db) json_response(['error' => 'The 4P panel database cannot be reached.'], 502);
+        @set_time_limit(120); $tb = str_replace('`', '', (string)$cs['table']); $bt = fn($c) => '`' . str_replace('`', '', (string)$c) . '`'; $cut = fn($v) => $v === null ? null : mb_substr((string)$v, 0, 90);
+        $q = $db->prepare("SELECT * FROM " . $bt($tb) . " WHERE id = ? LIMIT 1"); $q->execute([$id]); $ord = $q->fetch(PDO::FETCH_ASSOC); if (!$ord) json_response(['error' => 'No 4P order with the id ' . $id], 404);
+        $ph = substr(preg_replace('/\D+/', '', (string)($ord['customerNumber'] ?? '')), -10); $num = preg_match('/(\d{4,})$/', $id, $m) ? $m[1] : '';
+        $terms = array_values(array_unique(array_filter([$id, $num, strlen($ph) === 10 ? $ph : '', strlen((string)($ord['paymentFormId'] ?? '')) >= 4 ? (string)$ord['paymentFormId'] : '']))); $hits = []; $skipped = []; $t0 = microtime(true);
+        foreach (array_map('strval', $db->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN)) as $x) {
+            if (microtime(true) - $t0 > 75) { $skipped[] = $x; continue; }
+            try { $cols = []; foreach ($db->query("SHOW COLUMNS FROM " . $bt($x))->fetchAll(PDO::FETCH_ASSOC) as $c) if (preg_match('/char|text|int|decimal|json|enum/i', (string)$c['Type'])) $cols[] = (string)$c['Field']; $cols = array_slice($cols, 0, 45); if (!$cols) continue;
+                $w = []; $a = []; foreach ($cols as $c) foreach ($terms as $tm) { $w[] = 'CAST(' . $bt($c) . ' AS CHAR) LIKE ?'; $a[] = '%' . $tm . '%'; }
+                try { $st = $db->prepare("SELECT /*+ MAX_EXECUTION_TIME(8000) */ * FROM " . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); } catch (Throwable $e) { $st = $db->prepare("SELECT * FROM " . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); }
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $mc = []; foreach ($r as $c => $v) foreach ($terms as $tm) if ($v !== null && stripos((string)$v, $tm) !== false) $mc[] = $c . ' has ' . $tm; $hits[] = ['table' => $x, 'matched' => array_values(array_unique($mc)), 'row' => array_map($cut, $r)]; }
+            } catch (Throwable $e) { $skipped[] = $x . ' (' . mb_substr($e->getMessage(), 0, 60) . ')'; }
+        }
+        json_response(['order' => array_map($cut, $ord), 'searched_for' => $terms, 'hits' => $hits, 'skipped' => $skipped, 'seconds' => round(microtime(true) - $t0, 1)]);
+    }
     if ($action === 'sku.list') json_response(['rows' => sku_list(), 'custom' => sku_list_file() !== '']);
     if ($action === 'sku.list_save') {
         if (!in_array($role, ['Admin', 'HR'], true)) json_response(['error' => 'Only Admin / HR can replace the SKU list.'], 403);
