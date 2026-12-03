@@ -174,7 +174,7 @@
         const tr = NOW.team / 100, goalN = Math.ceil(my.q * tr * (1 + BUF / 100) - 1e-9), left = Math.max(0, goalN - my.n), beh = my.q * tr - my.n;
         const cnt = beh <= 0 ? 0 : (beh - Math.floor(beh) >= 0.4 - 1e-9 ? Math.floor(beh) + 1 : Math.floor(beh)), cut = cnt <= 1 ? 0 : Math.min(100, (cnt - 1) * 10);
         const toFree = cnt <= 1 ? 0 : Math.max(1, Math.ceil(beh - 1.4 + 1e-9));
-        L.push('📥 Queries <b>' + my.q + '</b> · 📦 ઓર્ડર <b>' + my.n + '</b> · ratio <b>' + p1(my.today) + '%</b> (ટીમ ' + p1(NOW.team) + '%)');
+        L.push('📥 Queries <b>' + my.q + '</b> · 📦 ઓર્ડર <b>' + my.n + '</b> · ratio <b>' + p1(my.today) + '%</b> (<u>ટીમ રેશિયો</u> ' + p1(NOW.team * (1 + BUF / 100)) + '%)');
         L.push(left > 0 ? '🎯 આજનું લક્ષ્ય <b>' + goalN + ' ઓર્ડર</b> → હજી <b>' + left + ' બાકી</b>' : '🏆 આજનું લક્ષ્ય (' + goalN + ' ઓર્ડર) પૂરું!');
         L.push(cut > 0 ? '⚠️ ટીમથી <b>' + beh.toFixed(1) + ' ઓર્ડર પાછળ</b> → આમ જ રહે તો કમિશનમાંથી <b>−' + cut + '%</b> · 👉 ' + toFree + ' ઓર્ડર વધુ = કાપ ઓછો' : (beh > 0 ? '🟡 ટીમથી ' + beh.toFixed(1) + ' પાછળ, હજી કાપ નહીં' : '✅ ટીમ જેટલા કે વધારે, કોઈ કાપ નહીં'));
       }
@@ -184,7 +184,7 @@
     }
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     const key = 'મોટો આંકડો = આજનો ratio (ઓર્ડર ÷ query, %) · <b>રંગ</b> = આજની ટીમ સામે (ઘેરો લીલો ઘણું આગળ, લીલો ટીમ જેટલું, પીળો થોડું પાછળ, લાલ પાછળ, ઘેરો લાલ ઘણું પાછળ) · <b>+2 ઓર્ડર</b> = ટીમ જેટલું થવા હજી કેટલા ઓર્ડર · <b>−10%</b> = આમ જ રહે તો કાપ · 🎫 = આજનો ticket · કોઈના નામ પર tap કરો તો વિગત દેખાશે.';
-    return '<div class="card dw"><div class="dw-h"><h2>🏅 આજે મારું સ્થાન</h2><span class="dw-team">💰 કુલ કલેક્શન <b>₹' + Math.round(all.reduce((x, o) => x + (o.why === 'off' ? 0 : (Number(o.e.sales) || 0)), 0)).toLocaleString('en-IN') + '</b> · ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (NOW.tk ? ' · ticket <b>' + inr(NOW.tk) + '</b>' : '') + '</span></div>' + top
+    return '<div class="card dw"><div class="dw-h"><h2>🏅 આજે મારું સ્થાન</h2><span class="dw-team">💰 કુલ કલેક્શન <b>₹' + Math.round(all.reduce((x, o) => x + (o.why === 'off' ? 0 : (Number(o.e.sales) || 0)), 0)).toLocaleString('en-IN') + '</b> · <u>ટીમ રેશિયો અત્યારે</u> <b>' + (tToday != null ? p1(tToday * (1 + BUF / 100)) + '%' : '–') + '</b>' + (NOW.tk ? ' · <u>ટીમ ટિકિટ સાઇઝ અત્યારે</u> <b>' + inr(NOW.tk) + '</b>' : '') + '</span></div>' + top
       + (open && !ALL ? '<div class="dw-d">' + detail(open) + '</div>' : '')
       + '<button type="button" class="dw-all" data-dwall="1">' + (ALL ? 'આખી ટીમ બંધ કરો ▴' : '👥 આખી ટીમ જુઓ ▾') + '</button>'
       + (ALL ? (ranked.length ? '<div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '<div class="dw-ln">હજી કોઈ કામ પર નથી.</div>') + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '') + '<div class="dw-k">' + key + '</div>' : '')
@@ -233,7 +233,7 @@
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     put('<div class="card dw"><div class="dw-h"><h2>🚦 આજે ટીમ સામે</h2>'
-      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · ટીમ આજે <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b>' + (tToday != null ? ' · 🎯 સેલ્સને દેખાતો ગોલ (+' + BUF + '%) <b>' + p1(tToday * (1 + BUF / 100)) + '%</b>' : '') + (bOrd > 0 ? ' · ટીમ સુધી <b>+' + bOrd + ' ઓર્ડર</b>' : '') + '</span>'
+      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · 📊 <u>ટીમ રેશિયો અત્યારે</u> <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> (ખરેખર, કાપ આનાથી)' + (tToday != null ? ' · 👀 સેલ્સને દેખાય <b>' + p1(tToday * (1 + BUF / 100)) + '%</b> (+' + BUF + '%)' : '') + ' · 🎫 <u>ટીમ ટિકિટ સાઇઝ અત્યારે</u> <b>' + (NOW.tk ? inr(NOW.tk) : '–') + '</b>' + (bOrd > 0 ? ' · ટીમ સુધી <b>+' + bOrd + ' ઓર્ડર</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
