@@ -20,14 +20,14 @@
  *
  *   wa.r7_get    GET  (admin)   the parts, how many customers each has per day, the campaigns to choose from, what was sent, the report
  *   wa.r7_start  POST (admin)   {segs: [keys], camp: id, day: 1-7, again?: 1, force?: 1}   make + start one campaign for these parts x that day
- *                               {kind: 'new', dates: ['Y-m-d'], camp: id}   the same for the new customers of these days
+ *                               {kind: 'new', files: ['import_3dec26_1520'], camp: id}   the same for the new customers of these inserted files
  *                               {kind: 'ln', types: [keys], days: [0-6] | [], camp: id}   the same for these types of the 7-Day Lineup (days ago of the last message; [] = all)
  *   wa.r7_save   POST (admin)   {skip_lineup}
  *   wa.r7_count  POST (admin)   count the parts again (at most every 30 minutes; done by the minute job)
  *
  * Other code: wr7_segs_sql() is used by wa_aud_where() (filters r7seg + r7day + r7date), wr7_tick($pdo) runs from the minute job (wa_more.php),
  *             wr7_camp_ids($pdo, $since) gives the campaigns this module made (Sales Live cost panel), wr7_reply_body() / wr7_reply_send() by wa_offer.php.
- * Settings: wa_r7_cfg · wa_r7_counts · wa_r7_log · wa_r7_tick_at · wa_r7_count_ask · wa_r7_err · wa_r7_load_max · wa_r7_reply (0 = the usual offer answers)
+ * Settings: wa_r7_ord_at (order book wa_r7_ord) · wa_r7_cfg · wa_r7_counts · wa_r7_log · wa_r7_tick_at · wa_r7_count_ask · wa_r7_err · wa_r7_load_max · wa_r7_reply (0 = the usual offer answers)
  */
 if (!isset($pdo) || !function_exists('json_response')) { return; }
 
@@ -194,6 +194,36 @@ function wr7_ln_sort(PDO $pdo, int $d0, int $maxSec = 90): array
     $o['sec'] = round(microtime(true) - $t0, 1); $o['at'] = date('Y-m-d H:i');
     return $o;
 }
+/** 🛍 WHO ORDERED LATELY, from EVERY order book: the website's orders (shop_orders) AND the orders typed in the panel (manual_orders — since 24 Nov 2026 nearly all orders, about 300 a day;
+ *  the customer summary wa_cust knows only the website's, so the rest box showed 3-7 people for a day with 300 orders). Table wa_r7_ord: one row per customer (10 digits) with his LAST order of
+ *  the last 62 days. Two small date-range reads, so it is brought up to date before every count and before every campaign of this page. */
+function wr7_ord_tables(PDO $pdo): bool
+{
+    static $ok = null; if ($ok !== null) return $ok;
+    try {
+        $my = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'; $coll = '';
+        if ($my) { try { $cn = (string)$pdo->query("SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'wa_contacts' AND COLUMN_NAME = 'phone'")->fetchColumn(); if (preg_match('/^utf8mb4_[a-z0-9_]+$/', $cn)) $coll = ' COLLATE ' . $cn; } catch (Throwable $e) { } }   // the collation of wa_contacts, so the joins need no conversion
+        $pdo->exec("CREATE TABLE IF NOT EXISTS wa_r7_ord (phone VARCHAR(12) NOT NULL PRIMARY KEY, last_at DATETIME NOT NULL" . ($my ? ", KEY k_last (last_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4" . $coll : ")"));
+        return $ok = true;
+    } catch (Throwable $e) { return $ok = false; }
+}
+function wr7_ord_sync(PDO $pdo, int $maxAge = 60): array
+{
+    if (!wr7_ord_tables($pdo)) return ['err' => 'no table'];
+    $now = time(); if ($maxAge > 0 && (int)setting_get($pdo, 'wa_r7_ord_at', '0') > $now - $maxAge) return ['skip' => 1];
+    $from = date('Y-m-d 00:00:00', $now - 62 * 86400); $L = []; $o = ['web' => 0, 'panel' => 0];
+    $key = "SUBSTR(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), -10)";
+    $Q = ['web' => "SELECT $key AS k, MAX(created_at) AS d FROM shop_orders WHERE created_at >= ? AND phone IS NOT NULL AND phone <> '' GROUP BY 1",
+        'panel' => "SELECT $key AS k, MAX(order_date) AS d FROM manual_orders WHERE order_date >= ? AND phone IS NOT NULL AND phone <> '' GROUP BY 1"];
+    foreach ($Q as $src => $sql) {
+        try { $q = $pdo->prepare($sql); $q->execute([$from]);
+            foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) { $k = (string)$r[0]; $d = substr((string)$r[1], 0, 19); if (!preg_match('/^[6-9]\d{9}$/', $k) || $d === '') continue; $o[$src]++; if (!isset($L[$k]) || $d > $L[$k]) $L[$k] = $d; }
+        } catch (Throwable $e) { $o[$src . '_err'] = mb_substr($e->getMessage(), 0, 100); }
+    }
+    foreach (array_chunk(array_keys($L), 500) as $ch) { $v = []; foreach ($ch as $k) { $v[] = (string)$k; $v[] = $L[$k]; } $pdo->prepare("REPLACE INTO wa_r7_ord (phone, last_at) VALUES " . implode(',', array_fill(0, count($ch), '(?, ?)')))->execute($v); }
+    try { $pdo->prepare("DELETE FROM wa_r7_ord WHERE last_at < ?")->execute([$from]); } catch (Throwable $e) { }
+    setting_set($pdo, 'wa_r7_ord_at', (string)$now); $o['n'] = count($L); $o['at'] = date('Y-m-d H:i', $now); return $o;
+}
 /** The count (about 8 s on a million customers; made once a night and when asked). Every customer is in ONE box, in this order:
  *  cannot be messaged -> ordered in the last 15 days (rest) -> wrote in the last 7 days (7-Day Lineup) -> in the automatic lineup (only when the tick is on) -> the 7-Day Round.
  *  'ok' of a part = the Round's people of it. sum = the boxes (they add up to total); rest / ln / new = the day lists of the other boxes. */
@@ -204,18 +234,20 @@ function wr7_count(PDO $pdo, string $src, string $bizdate): array
     $case .= " ELSE 'x' END";
     if (function_exists('wa_cust_ready')) wa_cust_ready($pdo);
     if (function_exists('cfun_tables')) { try { cfun_tables($pdo); } catch (Throwable $e) { } }
-    if ($src === 'all') { $from = "wa_cust s LEFT JOIN wa_contacts c ON c.phone = s.phone LEFT JOIN wa_cfun x7 ON x7.phone = s.phone WHERE s.phone REGEXP '^[6-9][0-9]{9}$'"; $P = 's.phone'; }
-    else { $from = "wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone"; $P = 'c.phone'; }
+    $o7 = []; try { $o7 = wr7_ord_sync($pdo, 0); } catch (Throwable $e) { $o7 = ['err' => mb_substr($e->getMessage(), 0, 100)]; wr7_ord_tables($pdo); }   // the orders of every book (website + panel), fresh for this count
+    if ($src === 'all') { $from = "wa_cust s LEFT JOIN wa_contacts c ON c.phone = s.phone LEFT JOIN wa_cfun x7 ON x7.phone = s.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = s.phone WHERE s.phone REGEXP '^[6-9][0-9]{9}$'"; $P = 's.phone'; }
+    else { $from = "wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = c.phone"; $P = 'c.phone'; }
     $o = ['at' => time(), 'for' => $bizdate, 'src' => $src, 'total' => 0, 'ok' => 0, 'days' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0], 'segs' => []];
     foreach (wr7_segs() as $k => $x) $o['segs'][$k] = ['n' => 0, 'ok' => 0, 'parts' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0]];
     $md = wr7_short_days($pdo); $cfg = wr7_cfg($pdo); $rd = wr7_rest_days($pdo); $ld = wr7_ln_days($pdo);
     $dt = function (int $n) use ($d0) { return "'" . date('Y-m-d H:i:s', $d0 - $n * 86400) . "'"; };
     $able = '(COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0)';
-    $rest = $rd > 0 ? '(s.last_order IS NOT NULL AND s.last_order >= ' . $dt($rd - 1) . ')' : '(1 = 0)';
+    $rest = $rd > 0 ? '((s.last_order IS NOT NULL AND s.last_order >= ' . $dt($rd - 1) . ') OR (o7.last_at IS NOT NULL AND o7.last_at >= ' . $dt($rd - 1) . '))' : '(1 = 0)';   // an order in ANY book: website (wa_cust) or panel (wa_r7_ord)
+    $J7 = ' LEFT JOIN wa_r7_ord o7 ON o7.phone = c.phone';
     $lw = []; if ($ld > 0) $lw[] = 'c.last_in_at >= ' . $dt($ld - 1);
     $o['quiet_days'] = ($md > 0 && !empty($cfg['skip_lineup'])) ? $md : 0; if ($o['quiet_days'] > 0) $lw[] = "c.last_in_at >= '" . date('Y-m-d H:i:s', time() - $md * 86400) . "'";   // 2-module mode: whoever wrote in the last N days is in the short lineup
     $ln = $lw ? '(c.last_in_at IS NOT NULL AND (' . implode(' OR ', $lw) . '))' : '(1 = 0)';
-    $o['rest_days'] = $rd; $o['ln_days'] = $ld; $sum = ['total' => 0, 'cant' => 0, 'rest' => 0, 'ln' => 0, 'old' => 0, 'round' => 0];
+    $o['rest_days'] = $rd; $o['ln_days'] = $ld; $o['ord'] = $o7; $sum = ['total' => 0, 'cant' => 0, 'rest' => 0, 'ln' => 0, 'old' => 0, 'round' => 0];
     $q = $pdo->query("SELECT $case AS seg, MOD(CRC32($P), 7) AS part, COUNT(*) AS n, SUM(CASE WHEN $able AND NOT $rest AND NOT $ln THEN 1 ELSE 0 END) AS ok, SUM(CASE WHEN $able AND $rest THEN 1 ELSE 0 END) AS rs, SUM(CASE WHEN $able AND NOT $rest AND $ln THEN 1 ELSE 0 END) AS ln, SUM(CASE WHEN $able THEN 0 ELSE 1 END) AS cant FROM $from GROUP BY 1, 2");
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $k = (string)$r['seg']; $n = (int)$r['n']; $ok = (int)$r['ok']; $o['total'] += $n; $o['ok'] += $ok; $o['days'][(int)$r['part'] + 1] += $ok;
@@ -228,7 +260,7 @@ function wr7_count(PDO $pdo, string $src, string $bizdate): array
     if (!empty($cfg['skip_lineup'])) {
         try {
             $sj = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? 'STRAIGHT_JOIN' : 'JOIN';
-            $q = $pdo->query("SELECT $case AS seg, MOD(CRC32(c.phone), 7) AS part, COUNT(*) AS n FROM wa_line_cust lc $sj wa_contacts c ON (c.phone COLLATE utf8mb4_unicode_ci) = (lc.phone COLLATE utf8mb4_unicode_ci) LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone WHERE lc.status IN ('active', 'replied') AND $able AND NOT $rest AND NOT $ln GROUP BY 1, 2");
+            $q = $pdo->query("SELECT $case AS seg, MOD(CRC32(c.phone), 7) AS part, COUNT(*) AS n FROM wa_line_cust lc $sj wa_contacts c ON (c.phone COLLATE utf8mb4_unicode_ci) = (lc.phone COLLATE utf8mb4_unicode_ci) LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone$J7 WHERE lc.status IN ('active', 'replied') AND $able AND NOT $rest AND NOT $ln GROUP BY 1, 2");
             foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $k = (string)$r['seg']; $n = (int)$r['n']; $d = (int)$r['part'] + 1; $sum['old'] += $n; $o['ok'] -= $n; $o['days'][$d] -= $n;
                 if (isset($o['segs'][$k])) { $o['segs'][$k]['ok'] -= $n; $o['segs'][$k]['parts'][$d] -= $n; }
@@ -238,16 +270,24 @@ function wr7_count(PDO $pdo, string $src, string $bizdate): array
     $sum['round'] = $o['ok']; $o['sum'] = $sum;
     // 🛍 the rest box by order day (who ordered on day D comes out on D + rest days)
     $o['rest'] = [];
-    if ($rd > 0) { try { foreach ($pdo->query("SELECT SUBSTR(s.last_order, 1, 10) AS d, COUNT(*) AS n FROM wa_cust s " . ($src === 'all' ? 'LEFT JOIN' : 'JOIN') . " wa_contacts c ON c.phone = s.phone WHERE s.last_order >= " . $dt($rd - 1) . " AND $able GROUP BY 1 ORDER BY 1")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['rest'][] = [(string)$r['d'], (int)$r['n']]; } catch (Throwable $e) { } }
+    if ($rd > 0) { try {
+        $L7 = 'CASE WHEN o7.last_at IS NOT NULL AND (s.last_order IS NULL OR o7.last_at >= s.last_order) THEN o7.last_at ELSE s.last_order END';   // his last order of both books
+        foreach ($pdo->query("SELECT SUBSTR($L7, 1, 10) AS d, COUNT(*) AS n FROM (SELECT phone FROM wa_cust WHERE last_order >= " . $dt($rd - 1) . " UNION SELECT phone FROM wa_r7_ord WHERE last_at >= " . $dt($rd - 1) . ") u " . ($src === 'all' ? 'LEFT JOIN' : 'JOIN') . " wa_contacts c ON c.phone = u.phone LEFT JOIN wa_cust s ON s.phone = u.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = u.phone WHERE $able GROUP BY 1 ORDER BY 1")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['rest'][] = [(string)$r['d'], (int)$r['n']];
+    } catch (Throwable $e) { $o['rest_err'] = mb_substr($e->getMessage(), 0, 120); } }
     // 🧵 the 7-Day Lineup by the day of his last message
     $o['ln'] = [];
-    if ($ld > 0) { try { foreach ($pdo->query("SELECT SUBSTR(c.last_in_at, 1, 10) AS d, COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone WHERE c.last_in_at >= " . $dt($ld - 1) . " AND $able AND NOT $rest GROUP BY 1 ORDER BY 1 DESC")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['ln'][] = [(string)$r['d'], (int)$r['n']]; } catch (Throwable $e) { } }
+    if ($ld > 0) { try { foreach ($pdo->query("SELECT SUBSTR(c.last_in_at, 1, 10) AS d, COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone$J7 WHERE c.last_in_at >= " . $dt($ld - 1) . " AND $able AND NOT $rest GROUP BY 1 ORDER BY 1 DESC")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['ln'][] = [(string)$r['d'], (int)$r['n']]; } catch (Throwable $e) { } }
     // 🧵 the same people by TYPE x day (the type is the night's sorting, table wa_r7_ln; nobody sorted yet = 'fresh')
     $o['lnt'] = [];
-    if ($ld > 0) { try { foreach ($pdo->query("SELECT COALESCE(t.typ, 'fresh') AS typ, SUBSTR(c.last_in_at, 1, 10) AS d, COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_r7_ln t ON (t.phone COLLATE utf8mb4_unicode_ci) = (c.phone COLLATE utf8mb4_unicode_ci) WHERE c.last_in_at >= " . $dt($ld - 1) . " AND $able AND NOT $rest GROUP BY 1, 2")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['lnt'][] = [(string)$r['typ'], (string)$r['d'], (int)$r['n']]; } catch (Throwable $e) { $o['lnt_err'] = mb_substr($e->getMessage(), 0, 120); } }
-    // 🆕 new customers by the day we first saw them (the last 7 days): all · free for a campaign · in the lineup (wrote) · ordered · cannot be messaged
-    $o['new'] = [];
-    try { foreach ($pdo->query("SELECT SUBSTR(c.first_seen, 1, 10) AS d, COUNT(*) AS n, SUM(CASE WHEN $able AND NOT $rest AND NOT $ln THEN 1 ELSE 0 END) AS fr, SUM(CASE WHEN $able AND NOT $rest AND $ln THEN 1 ELSE 0 END) AS ln, SUM(CASE WHEN $able AND $rest THEN 1 ELSE 0 END) AS rs FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone WHERE c.first_seen >= " . $dt(6) . " GROUP BY 1 ORDER BY 1 DESC")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['new'][] = ['d' => (string)$r['d'], 'n' => (int)$r['n'], 'free' => (int)$r['fr'], 'ln' => (int)$r['ln'], 'rest' => (int)$r['rs']]; } catch (Throwable $e) { }
+    if ($ld > 0) { try { foreach ($pdo->query("SELECT COALESCE(t.typ, 'fresh') AS typ, SUBSTR(c.last_in_at, 1, 10) AS d, COUNT(*) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone$J7 LEFT JOIN wa_r7_ln t ON (t.phone COLLATE utf8mb4_unicode_ci) = (c.phone COLLATE utf8mb4_unicode_ci) WHERE c.last_in_at >= " . $dt($ld - 1) . " AND $able AND NOT $rest GROUP BY 1, 2")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['lnt'][] = [(string)$r['typ'], (string)$r['d'], (int)$r['n']]; } catch (Throwable $e) { $o['lnt_err'] = mb_substr($e->getMessage(), 0, 120); } }
+    // 🆕 NEW CUSTOMERS = the files the team inserted (owner, 3 Dec: "new customers are the ones WE insert, the ones we run ads for"), not everybody we saw for the first time.
+    //    One row per inserted file of the last 7 days (tag import_<day>_<time> of wa.contact_import): numbers · free for a campaign · of them never messaged · wrote to us (Lineup) · ordered (rest).
+    $o['imp'] = [];
+    try {
+        $rg = []; for ($i = -1; $i <= 6; $i++) { $b = 'import_' . strtolower(date('jMy', $d0 - $i * 86400)); $rg[] = "(t.tag >= '{$b}_0000' AND t.tag <= '{$b}_2359')"; }
+        foreach ($pdo->query("SELECT t.tag AS b, MIN(t.at) AS at, COUNT(*) AS n, SUM(CASE WHEN $able AND NOT $rest AND NOT $ln THEN 1 ELSE 0 END) AS fr, SUM(CASE WHEN $able AND NOT $rest AND NOT $ln AND COALESCE(x7.out_n, 0) = 0 THEN 1 ELSE 0 END) AS nv, SUM(CASE WHEN $able AND NOT $rest AND $ln THEN 1 ELSE 0 END) AS ln, SUM(CASE WHEN $able AND $rest THEN 1 ELSE 0 END) AS rs FROM wa_ctags t JOIN wa_contacts c ON c.phone = t.phone LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone$J7 WHERE t.src = 'import' AND (" . implode(' OR ', $rg) . ") GROUP BY t.tag ORDER BY 2 DESC, 1 DESC")->fetchAll(PDO::FETCH_ASSOC) as $r)
+            $o['imp'][] = ['b' => (string)$r['b'], 'at' => substr((string)$r['at'], 0, 16), 'n' => (int)$r['n'], 'free' => (int)$r['fr'], 'nv' => (int)$r['nv'], 'ln' => (int)$r['ln'], 'rest' => (int)$r['rs']];
+    } catch (Throwable $e) { $o['imp_err'] = mb_substr($e->getMessage(), 0, 120); }
     return $o;
 }
 /** 🖐 2-MODULE MODE (owner, 3 Dec 2026: "only the 7-Day Round and a 5-day utility lineup"): the days of the short lineup (setting wl_max_days of wa_line.php; 0 = off, the long lineup). */
@@ -296,12 +336,12 @@ function wr7_make(PDO $pdo, array $keys, int $from, array $cfg, string $bizdate,
     return wr7_make_f($pdo, ['r7seg' => implode(',', $keys), 'r7day' => $part, 'r7date' => $bizdate], ['segs' => $keys, 'part' => $part], $name, $from, $cfg, $now);
 }
 /** 🆕 The same for NEW customers: the people we first saw on these days ('Y-m-d', at most the last 7). */
-function wr7_make_new(PDO $pdo, array $dates, int $from, array $cfg, string $bizdate, int $now): array
+function wr7_make_new(PDO $pdo, array $files, int $from, array $cfg, string $bizdate, int $now): array
 {
-    $dates = array_values(array_unique(array_filter(array_map('strval', $dates), function ($d) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1; }))); sort($dates);
-    if (!$dates) return ['st' => 'error', 'note' => 'no day chosen'];
-    $name = '🔄 New customers · ' . (count($dates) === 1 ? date('j M', (int)strtotime($dates[0])) : date('j M', (int)strtotime($dates[0])) . ' - ' . date('j M', (int)strtotime($dates[count($dates) - 1])) . ' (' . count($dates) . ' days)');
-    return wr7_make_f($pdo, ['r7new' => implode(',', $dates), 'r7date' => $bizdate], ['new' => $dates, 'part' => 0], $name, $from, $cfg, $now);
+    $files = array_values(array_unique(array_filter(array_map('strval', $files), function ($b) { return preg_match('/^import_[a-z0-9]{4,10}_[0-9]{4}$/', $b) === 1; }))); sort($files);
+    if (!$files) return ['st' => 'error', 'note' => 'no file chosen']; if (count($files) > 30) return ['st' => 'error', 'note' => 'at most 30 files in one campaign'];
+    $name = '🔄 New customers · ' . (count($files) === 1 ? 'file ' . substr($files[0], 7) : count($files) . ' files (' . substr($files[0], 7) . ' …)');
+    return wr7_make_f($pdo, ['gtags' => $files, 'r7date' => $bizdate], ['imp' => $files, 'part' => 0], $name, $from, $cfg, $now);
 }
 /** 🧵 The same for the 7-Day LINEUP: the writers of these types ($types, keys of wr7_ln_types) whose last message was $days days ago ([] = all the lineup's days). */
 function wr7_make_ln(PDO $pdo, array $types, array $days, int $from, array $cfg, string $bizdate, int $now): array
@@ -324,6 +364,7 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
     if (!$t) return ['st' => 'error', 'from' => $from, 'note' => 'the message of campaign #' . $from . ' cannot be sent now (not approved, or its photo is missing)'];
     $aud = json_decode((string)$p['audience'], true); if (!is_array($aud)) $aud = [];
     foreach (['f', 'cf', 'paste', 'plus_paste', 'paste_n', 'smart', 'got_tpl', 'got_cid'] as $x) unset($aud[$x]);
+    try { wr7_ord_sync($pdo, 60); } catch (Throwable $e) { wr7_ord_tables($pdo); }   // the orders of the last minutes too: who ordered an hour ago must not get this campaign
     $rd = wr7_rest_days($pdo); if ($rd > 0) $f['r7rest'] = $rd;
     if (empty($meta['ln'])) {
         $ld = wr7_ln_days($pdo); if ($ld > 0) $f['r7lnout'] = $ld;
@@ -364,8 +405,8 @@ function wr7_tick(PDO $pdo, ?int $nowTs = null): ?array
         if ((int)setting_get($pdo, 'wa_r7_tick_at', '0') > $now - 55) return null;
         setting_set($pdo, 'wa_r7_tick_at', (string)$now);
         $cfg = wr7_cfg($pdo); $cn = json_decode((string)setting_get($pdo, 'wa_r7_counts', ''), true); $cAt = is_array($cn) ? (int)($cn['at'] ?? 0) : 0; $ask = (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1';
-        $due = $cAt === 0 || $ask || !isset($cn['days']) || !isset($cn['sum']) || (date('Y-m-d', $cAt) !== date('Y-m-d', $now) && (int)date('G', $now) >= 3);
-        if (!$due || $cAt >= $now - 1800) return $o;
+        $due = $cAt === 0 || $ask || !isset($cn['days']) || !isset($cn['sum']) || !isset($cn['imp']) || (date('Y-m-d', $cAt) !== date('Y-m-d', $now) && (int)date('G', $now) >= 3);
+        if (!$due || $cAt >= $now - ($ask ? 600 : 1800)) return $o;   // asked by a person (Count again, a new file inserted): at most every 10 minutes
         $la = function_exists('sys_getloadavg') ? @sys_getloadavg() : null;
         if (is_array($la) && (float)$la[0] > (float)setting_get($pdo, 'wa_r7_load_max', '14')) { $o['count'] = 'server busy'; return $o; }
         if (function_exists('wa_lock') && !wa_lock($pdo, 'r7count', 600)) return $o;
@@ -402,7 +443,7 @@ function wr7_report(PDO $pdo, array $log): array
     $S = wr7_segs(); $out = [];
     foreach ($log as $x) {
         $c = (int)($x['cid'] ?? 0); $ks = array_values(array_map('strval', (array)($x['segs'] ?? [])));
-        $lab = $ks ? (strpos($ks[0], 'new:') === 0 ? 'New customers · ' . substr($ks[0], 4) : (strpos($ks[0], 'ln:') === 0 ? 'Lineup · ' . (wr7_ln_types()[explode(':', $ks[0])[1] ?? ''] ?? $ks[0]) . ((explode(':', $ks[0])[2] ?? 'all') === 'all' ? '' : ' · days ago: ' . explode(':', $ks[0])[2]) : ($S[$ks[0]][0] ?? $ks[0]))) . (count($ks) > 1 ? ' + ' . (count($ks) - 1) . ' more' : '') : '';
+        $lab = $ks ? (strpos($ks[0], 'imp:') === 0 ? 'New customers · file ' . substr($ks[0], 11) : (strpos($ks[0], 'new:') === 0 ? 'New customers · ' . substr($ks[0], 4) : (strpos($ks[0], 'ln:') === 0 ? 'Lineup · ' . (wr7_ln_types()[explode(':', $ks[0])[1] ?? ''] ?? $ks[0]) . ((explode(':', $ks[0])[2] ?? 'all') === 'all' ? '' : ' · days ago: ' . explode(':', $ks[0])[2]) : ($S[$ks[0]][0] ?? $ks[0])))) . (count($ks) > 1 ? ' + ' . (count($ks) - 1) . ' more' : '') : '';
         $out[] = ['d' => (string)($x['d'] ?? ''), 'at' => (string)($x['at'] ?? ''), 'segs' => $ks, 'label' => $lab, 'part' => (int)($x['part'] ?? 0), 'st' => (string)($x['st'] ?? ''), 'note' => (string)($x['note'] ?? ''), 'cid' => $c, 'from' => (int)($x['from'] ?? 0), 'n' => (int)($x['n'] ?? 0),
             'camp' => isset($cs[$c]) ? (string)$cs[$c]['status'] : '', 'nums' => $st[$c] ?? null];
     }
@@ -411,7 +452,7 @@ function wr7_report(PDO $pdo, array $log): array
 function wr7_overview(PDO $pdo): array
 {
     $now = time(); $cfg = wr7_cfg($pdo); $biz = wr7_bizdate($pdo, $now); $cn = json_decode((string)setting_get($pdo, 'wa_r7_counts', ''), true); if (!is_array($cn) || !isset($cn['days'])) $cn = null;
-    if ($cn && !isset($cn['sum']) && (string)setting_get($pdo, 'wa_r7_count_ask', '') !== '1') setting_set($pdo, 'wa_r7_count_ask', '1');   // an old count (before the boxes): counted again by the minute job
+    if ($cn && (!isset($cn['sum']) || !isset($cn['imp'])) && (string)setting_get($pdo, 'wa_r7_count_ask', '') !== '1') setting_set($pdo, 'wa_r7_count_ask', '1');   // an old count (before the boxes): counted again by the minute job
     $log = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($log)) $log = [];
     // what was started in the last 7 sales days, per part and per day of the week (so the page shows "done" on a part / a day)
     $since = date('Y-m-d', wr7_day0($biz) - 6 * 86400); $sent = [];
@@ -421,7 +462,7 @@ function wr7_overview(PDO $pdo): array
     try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl, UPPER(COALESCE(t.header_format, '')) AS hf FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'media' => in_array((string)$r['hf'], ['IMAGE', 'VIDEO'], true) ? strtolower((string)$r['hf']) : '', 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
     $fu = []; foreach (['wa_arsc' => 'Utility re-send on the spot (Module A rescue)', 'wa_ru_on' => 'Module B', 'wa_rc_on' => 'Module C', 'wa_rec_on' => 'Second try from another number'] as $k => $nm) $fu[] = ['name' => $nm, 'on' => (string)setting_get($pdo, $k, '1') !== '0'];
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
-        'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'new' => $cn['new'] ?? [], 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
+        'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'camps' => $camps, 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
 /** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
@@ -476,10 +517,9 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
     // wa.r7_start: the owner starts ONE campaign - for the parts he chose x the day he looks at, or (kind 'new') for the new customers of the days he ticked
     $S = wr7_segs(); $from = (int)($in['camp'] ?? 0); $now = time(); $biz = wr7_bizdate($pdo, $now); $kind = in_array((string)($in['kind'] ?? ''), ['new', 'ln'], true) ? (string)$in['kind'] : 'round'; $lab = []; $types = []; $lnDays = [];
     if ($kind === 'new') {
-        $min = date('Y-m-d', wr7_day0($biz) - 6 * 86400); $max = date('Y-m-d', wr7_day0($biz) + 86400); $part = 0;
-        $dates = array_values(array_unique(array_filter(array_map('strval', (array)($in['dates'] ?? [])), function ($d) use ($min, $max) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1 && $d >= $min && $d <= $max; })));
-        if (!$dates) json_response(['error' => 'Tick at least one day.'], 422);
-        $keys = array_map(function ($d) { return 'new:' . $d; }, $dates); foreach ($dates as $d) $lab['new:' . $d] = 'New customers of ' . $d;
+        $part = 0; $dates = array_values(array_unique(array_filter(array_map('strval', (array)($in['files'] ?? [])), function ($b) { return preg_match('/^import_[a-z0-9]{4,10}_[0-9]{4}$/', $b) === 1; })));
+        if (!$dates) json_response(['error' => 'Tick at least one inserted file.'], 422); if (count($dates) > 30) json_response(['error' => 'At most 30 files in one campaign - start a second one for the others.'], 422);
+        $keys = array_map(function ($b) { return 'imp:' . $b; }, $dates); foreach ($dates as $b) $lab['imp:' . $b] = 'Inserted file ' . substr($b, 7);
     } elseif ($kind === 'ln') {
         $T7 = wr7_ln_types(); $part = 0; $types = array_values(array_unique(array_filter(array_map('strval', (array)($in['types'] ?? [])), function ($k) use ($T7) { return isset($T7[$k]); })));
         $lnDays = array_values(array_unique(array_filter(array_map('intval', (array)($in['days'] ?? [])), function ($d) { return $d >= 0 && $d < 30; }))); sort($lnDays);

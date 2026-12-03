@@ -44,14 +44,14 @@
   const dplus = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
   function draw() {
-    const S = D.sum, nw = D.new || []; let newFree = 0; nw.forEach((x) => { newFree += x.free || 0; });
+    const S = D.sum, nw = D.imp || []; let newFree = 0; nw.forEach((x) => { newFree += x.free || 0; });
     let h = `<div class="r7-top"><div style="flex:1;min-width:240px"><div style="font-size:17px;font-weight:800">🔄 7-Day Round + 🧵 Lineup</div>
       <div class="r7-sub">Sales day <b>${esc(D.day)} ${esc(D.bizdate)}</b> (10 AM to 10 AM) = day <b>${D.part}</b> of 7. ${D.total === null ? 'Customers are not counted yet (the count runs by itself in a minute or two).' : `Counted ${esc(D.counted_at || '')} · the count runs every night at 3 and when you press Count again.`}</div></div>
       <div><button type="button" class="wp-btn" id="r7Count"${D.count_wait ? ' disabled' : ''}>${D.count_wait ? 'Counting…' : 'Count again'}</button></div></div>`;
     // 📊 every customer is in ONE box; the boxes add up to everybody
-    const T = [['round', '🔄 7-Day Round', S ? S.round : D.can, 'everybody else · you start the campaigns'], ['ln', '🧵 7-Day Lineup', S ? S.ln : null, `wrote to us in the last ${(D.ln || {}).days || 7} days`], ['new', '🆕 New customers', S ? newFree : null, 'first seen in the last 7 days'], ['rest', '🛍 Ordered · rest', S ? S.rest : null, `ordered in the last ${(D.rest || {}).days || 15} days · no campaign`]];
+    const T = [['round', '🔄 7-Day Round', S ? S.round : D.can, 'everybody else · you start the campaigns'], ['ln', '🧵 7-Day Lineup', S ? S.ln : null, `wrote to us in the last ${(D.ln || {}).days || 7} days`], ['new', '🆕 New customers', S && D.imp ? newFree : null, 'numbers you inserted in the last 7 days'], ['rest', '🛍 Ordered · rest', S ? S.rest : null, `ordered in the last ${(D.rest || {}).days || 15} days · no campaign`]];
     h += '<div class="r7-tiles">' + T.map((t) => `<button type="button" class="r7-tile${tab === t[0] ? ' sel' : ''} t-${t[0]}" data-tab="${t[0]}"><span>${t[1]}</span><b>${t[2] === null || t[2] === undefined ? '…' : fmt(t[2])}</b><small>${esc(t[3])}</small></button>`).join('') + '</div>';
-    h += S ? `<div class="r7-sum"><b>${fmt(S.total)}</b> customers in all = 🔄 Round <b>${fmt(S.round)}</b> + 🧵 Lineup <b>${fmt(S.ln)}</b> + 🛍 ordered (rest) <b>${fmt(S.rest)}</b>${S.old ? ' + in the automatic follow-up from before <b>' + fmt(S.old) + '</b>' : ''} + cannot be messaged <b>${fmt(S.cant)}</b>. <span class="r7-n">Everybody is in one box only. 🆕 New customers (${fmt(newFree)}) are part of the Round's number.</span></div>` : `<div class="r7-sum">${D.count_wait ? 'The boxes are being counted now — a minute or two.' : 'The boxes are not counted yet.'}</div>`;
+    h += S ? `<div class="r7-sum"><b>${fmt(S.total)}</b> customers in all = 🔄 Round <b>${fmt(S.round)}</b> + 🧵 Lineup <b>${fmt(S.ln)}</b> + 🛍 ordered (rest) <b>${fmt(S.rest)}</b>${S.old ? ' + in the automatic follow-up from before <b>' + fmt(S.old) + '</b>' : ''} + cannot be messaged <b>${fmt(S.cant)}</b>. <span class="r7-n">Everybody is in one box only. 🆕 New customers (${fmt(newFree)}, the files you inserted) are part of the Round's number.</span></div>` : `<div class="r7-sum">${D.count_wait ? 'The boxes are being counted now — a minute or two.' : 'The boxes are not counted yet.'}</div>`;
     if (D.held) h += `<div class="r7-warn">⏸ ${esc(D.held)} A campaign you start here is still made — you are asked once more before it starts.</div>`;
     const off = (D.rescue || []).filter((x) => !x.on).map((x) => x.name), onR = (D.rescue || []).filter((x) => x.on).map((x) => x.name);
     if (off.length) h += `<div class="r7-warn amber">⚠ Switched OFF right now: <b>${esc(off.join(' · '))}</b>. What is off does not send failed messages again until it is put back.${onR.length ? ' Working now: <b>' + esc(onR.join(' · ')) + '</b>.' : ''}</div>`;
@@ -86,18 +86,26 @@
   }
 
   // 🆕 New customers: the numbers we first saw in the last 7 days, day by day; tick days, choose a campaign, start
+  // 🆕 New customers = the files the team inserted (Contacts → Add customers), one row per file, grouped by the day it was inserted
   function newHtml() {
-    const nw = D.new || []; let pickN = 0, pk = 0; nw.forEach((x) => { if (newPick[x.d] && x.free > 0) { pickN += x.free; pk++; } });
-    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🆕 New customers — first seen in the last 7 days</b></div></div>`;
-    h += `<div class="r7-how" style="margin:10px 12px">Tick the days, choose your campaign and press Start. The campaign goes only to the people in the column <b>Can get a campaign</b>: a new customer who already wrote to us is in the 🧵 Lineup, one who already ordered is in 🛍 rest. These new people are also in their part of the 7-Day Round on their day of the week.</div>`;
-    if (!nw.length) h += '<div class="r7-n" style="padding:10px 12px">No new customer in the last 7 days (or not counted yet).</div>';
+    const nw = D.imp || [], days = [], byDay = {}; let pickN = 0, pk = 0;
+    nw.forEach((x) => { const d = String(x.at || '').slice(0, 10); if (!byDay[d]) { byDay[d] = []; days.push(d); } byDay[d].push(x); if (newPick[x.b] && x.free > 0) { pickN += x.free; pk++; } });
+    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🆕 New customers — the numbers you inserted in the last 7 days</b></div><a href="whatsapp.html#contacts" data-wa="contacts" class="r7-new">＋ Insert new customers</a></div>`;
+    h += `<div class="r7-how" style="margin:10px 12px">This box fills <b>only from the files you insert</b> (Contacts → Add customers — the numbers from your ads). Tick the files, choose your campaign and press Start. The campaign goes only to the people in the column <b>Can get a campaign</b>: who already wrote to us is in the 🧵 Lineup, who already ordered is in 🛍 rest. A newly inserted file shows here within about 10 minutes.</div>`;
+    if (!D.imp) h += '<div class="r7-n" style="padding:10px 12px">Not counted yet — a few minutes.</div>';
+    else if (!nw.length) h += '<div class="r7-n" style="padding:10px 12px">No file was inserted in the last 7 days. Insert your new numbers with <b>＋ Insert new customers</b> — they show here by themselves.</div>';
     else {
-      h += '<div style="overflow:auto"><table class="r7-rep"><tr><th></th><th>Day</th><th>New in all</th><th>Can get a campaign</th><th>Wrote to us (Lineup)</th><th>Ordered (rest)</th></tr>';
-      let a = 0, b = 0, c = 0, e = 0;
-      nw.forEach((x) => { a += x.n; b += x.free; c += x.ln; e += x.rest; h += `<tr><td><input type="checkbox" class="r7-npick" data-d="${esc(x.d)}"${newPick[x.d] && x.free > 0 ? ' checked' : ''}${x.free > 0 ? '' : ' disabled'} style="width:18px;height:18px"></td><td><b>${esc(agoText(x.d))}</b> <span class="r7-n">${esc(dshow(x.d))}</span></td><td>${fmt(x.n)}</td><td><b style="color:#067647">${fmt(x.free)}</b></td><td>${fmt(x.ln)}</td><td>${fmt(x.rest)}</td></tr>`; });
-      h += `<tr class="tot"><td></td><td>7 days</td><td>${fmt(a)}</td><td>${fmt(b)}</td><td>${fmt(c)}</td><td>${fmt(e)}</td></tr></table></div>`;
+      h += '<div style="overflow:auto"><table class="r7-rep"><tr><th></th><th>Inserted</th><th>Numbers in the file</th><th>Can get a campaign</th><th>of them: no message yet</th><th>Wrote to us (Lineup)</th><th>Ordered (rest)</th></tr>';
+      const T = [0, 0, 0, 0, 0];
+      days.forEach((d) => {
+        const fs = byDay[d], t = [0, 0, 0, 0, 0]; fs.forEach((x) => { t[0] += x.n; t[1] += x.free; t[2] += x.nv || 0; t[3] += x.ln; t[4] += x.rest; }); t.forEach((v, i) => { T[i] += v; });
+        const can = fs.filter((x) => x.free > 0), all = can.length > 0 && can.every((x) => newPick[x.b]);
+        h += `<tr style="background:#f4f7f5"><td><input type="checkbox" class="r7-ndall" data-d="${esc(d)}"${all ? ' checked' : ''}${can.length ? '' : ' disabled'} style="width:18px;height:18px"></td><td><b>${esc(agoText(d))}</b> <span class="r7-n">${esc(dshow(d))} · ${fs.length} file${fs.length === 1 ? '' : 's'}</span></td><td><b>${fmt(t[0])}</b></td><td><b style="color:#067647">${fmt(t[1])}</b></td><td>${fmt(t[2])}</td><td>${fmt(t[3])}</td><td>${fmt(t[4])}</td></tr>`;
+        fs.forEach((x) => { h += `<tr><td style="padding-left:18px"><input type="checkbox" class="r7-npick" data-b="${esc(x.b)}"${newPick[x.b] && x.free > 0 ? ' checked' : ''}${x.free > 0 ? '' : ' disabled'} style="width:16px;height:16px"></td><td style="padding-left:18px">${esc(String(x.at || '').slice(11, 16))} <span class="r7-n">${esc(String(x.b).replace(/^import_/, 'file '))}</span></td><td>${fmt(x.n)}</td><td><b style="color:#067647">${fmt(x.free)}</b></td><td>${fmt(x.nv || 0)}</td><td>${fmt(x.ln)}</td><td>${fmt(x.rest)}</td></tr>`; });
+      });
+      h += `<tr class="tot"><td></td><td>7 days · ${nw.length} files</td><td>${fmt(T[0])}</td><td>${fmt(T[1])}</td><td>${fmt(T[2])}</td><td>${fmt(T[3])}</td><td>${fmt(T[4])}</td></tr></table></div><div class="r7-n" style="padding:6px 12px 10px">A number that is in two files is counted in each file; the campaign sends to it once.</div>`;
     }
-    h += `</div><div class="r7-save"><div class="r7-pk" style="flex:1;min-width:200px"><b>${pk}</b> day${pk === 1 ? '' : 's'} ticked · <b>${fmt(pickN)}</b> people</div><select id="r7NewCamp" style="flex:1;min-width:200px;max-width:340px;padding:8px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;font-size:13px">${campOpts(newCamp, 'Choose your campaign…')}</select><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a><button type="button" class="wp-btn p" id="r7NewGo"${pk && newCamp && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start campaign'}</button></div>`;
+    h += `</div><div class="r7-save"><div class="r7-pk" style="flex:1;min-width:200px"><b>${pk}</b> file${pk === 1 ? '' : 's'} ticked · about <b>${fmt(pickN)}</b> people</div><select id="r7NewCamp" style="flex:1;min-width:200px;max-width:340px;padding:8px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;font-size:13px">${campOpts(newCamp, 'Choose your campaign…')}</select><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a><button type="button" class="wp-btn p" id="r7NewGo"${pk && newCamp && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start campaign'}</button></div>`;
     return h;
   }
 
@@ -166,7 +174,8 @@
     if (q('#r7LnGo')) q('#r7LnGo').onclick = () => startLn();
     if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; draw(); };
     const np = q('#r7NewCamp'); if (np) np.onchange = () => { newCamp = parseInt(np.value, 10) || 0; draw(); };
-    qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.d] = el.checked; draw(); }; });
+    qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.b] = el.checked; draw(); }; });
+    qa('.r7-ndall').forEach((el) => { el.onchange = () => { (D.imp || []).forEach((x) => { if (String(x.at || '').slice(0, 10) === el.dataset.d && x.free > 0) newPick[x.b] = el.checked; }); draw(); }; });
     const ng = q('#r7NewGo'); if (ng) ng.onclick = () => startNew({});
     if (q('#r7Skip')) q('#r7Skip').onchange = (e) => { api.post('wa.r7_save', { skip_lineup: e.target.checked ? 1 : 0 }).then((d) => { D = d; toast('Saved.'); draw(); }).catch((er) => toast(er.message, true)); };
     const md = (side || host).querySelector('#r7Mode') || q('#r7Mode'); if (md) md.onclick = (ev) => { ev.preventDefault();
@@ -218,11 +227,12 @@
   }
   // ▶ a campaign for the new customers of the ticked days
   function startNew(extra) {
-    const dates = (D.new || []).filter((x) => newPick[x.d] && x.free > 0).map((x) => x.d); if (!dates.length || !newCamp || busy) return;
-    const c = (D.camps || []).find((x) => x.id === newCamp); let n = 0; (D.new || []).forEach((x) => { if (newPick[x.d]) n += x.free || 0; });
-    if (!extra.again && !extra.force && !confirm(`Start a campaign for the new customers now?\n\nCampaign: #${newCamp} ${c ? c.name : ''}\nDays: ${dates.length}\nPeople: about ${fmt(n)}\n\nIt starts sending at once and costs money like any campaign.`)) return;
+    const files = (D.imp || []).filter((x) => newPick[x.b] && x.free > 0).map((x) => x.b); if (!files.length || !newCamp || busy) return;
+    if (files.length > 30) { toast('At most 30 files in one campaign — untick some and start a second campaign for them.', true); return; }
+    const c = (D.camps || []).find((x) => x.id === newCamp); let n = 0; (D.imp || []).forEach((x) => { if (newPick[x.b]) n += x.free || 0; });
+    if (!extra.again && !extra.force && !confirm(`Start a campaign for the new customers now?\n\nCampaign: #${newCamp} ${c ? c.name : ''}\nInserted files: ${files.length}\nPeople: about ${fmt(n)}\n\nIt starts sending at once and costs money like any campaign.`)) return;
     busy = 'Making the campaign…'; draw();
-    api.post('wa.r7_start', Object.assign({ kind: 'new', dates, camp: newCamp }, extra)).then((d) => {
+    api.post('wa.r7_start', Object.assign({ kind: 'new', files, camp: newCamp }, extra)).then((d) => {
       busy = false; const m = d.made || {}; D = d; newPick = {};
       toast(m.st === 'done' ? `Started: campaign #${m.cid} for ${fmt(m.n)} new customers.` : 'Nobody left to message: ' + (m.note || ''), m.st !== 'done'); draw();
     }).catch((e) => {

@@ -335,7 +335,8 @@ function wa_aud_where(string $src, array $f, string $q = ''): array
     if (isset($f['r7rest']) || isset($f['r7lnout']) || isset($f['r7new']) || isset($f['r7ln'])) {
         $b7 = isset($f['r7date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$f['r7date']) ? (string)$f['r7date'] : (function_exists('wr7_bizdate') ? wr7_bizdate(($GLOBALS['pdo'] ?? null) instanceof PDO ? $GLOBALS['pdo'] : null, $now) : date('Y-m-d', $now - 36000));
         $z7 = (int)strtotime($b7 . ' 00:00:00'); $c7 = fn(int $n) => "'" . date('Y-m-d H:i:s', $z7 - $n * 86400) . "'";
-        if (isset($f['r7rest']) && (int)$f['r7rest'] > 0) $w[] = '(s.last_order IS NULL OR s.last_order < ' . $c7(min(60, (int)$f['r7rest']) - 1) . ')';
+        if (isset($f['r7rest']) && (int)$f['r7rest'] > 0) { $w[] = '(s.last_order IS NULL OR s.last_order < ' . $c7(min(60, (int)$f['r7rest']) - 1) . ')';
+            $w[] = "NOT EXISTS (SELECT 1 FROM wa_r7_ord o7 WHERE o7.phone = $P AND o7.last_at >= " . $c7(min(60, (int)$f['r7rest']) - 1) . ")"; }   // the panel's orders too (wa_r7_ord of wa_round.php: every order book; wa_cust knows only the website's)
         if (isset($f['r7lnout']) && (int)$f['r7lnout'] > 0) $w[] = '(c.last_in_at IS NULL OR c.last_in_at < ' . $c7(min(30, (int)$f['r7lnout']) - 1) . ')';
         // 🧵 r7ln "type,type" = only the writers of the 7-Day Lineup of these types (the night's sorting, table wa_r7_ln; 'fresh' = not sorted yet); r7lnd "0,1,3" = only whose last
         //    message was that many days ago (none = all the lineup's days, r7lndays). A wrong type or day = nobody.
