@@ -139,12 +139,24 @@ function wr7_count(PDO $pdo, string $src, string $bizdate): array
     else { $from = "wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone"; $P = 'c.phone'; }
     $o = ['at' => time(), 'for' => $bizdate, 'src' => $src, 'total' => 0, 'ok' => 0, 'days' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0], 'segs' => []];
     foreach (wr7_segs() as $k => $x) $o['segs'][$k] = ['n' => 0, 'ok' => 0, 'parts' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0]];
-    $q = $pdo->query("SELECT $case AS seg, MOD(CRC32($P), 7) AS part, COUNT(*) AS n, SUM(CASE WHEN COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0 THEN 1 ELSE 0 END) AS ok FROM $from GROUP BY 1, 2");
+    $md = wr7_short_days($pdo); $cfg = wr7_cfg($pdo); $quiet = ($md > 0 && !empty($cfg['skip_lineup'])) ? " AND (c.last_in_at IS NULL OR c.last_in_at < '" . date('Y-m-d H:i:s', time() - $md * 86400) . "')" : ''; $o['quiet_days'] = $quiet !== '' ? $md : 0;   // 2-module mode: whoever wrote in the last N days is in the short lineup, so he is not counted as audience here
+    $q = $pdo->query("SELECT $case AS seg, MOD(CRC32($P), 7) AS part, COUNT(*) AS n, SUM(CASE WHEN COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0" . $quiet . " THEN 1 ELSE 0 END) AS ok FROM $from GROUP BY 1, 2");
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
         $k = (string)$r['seg']; $n = (int)$r['n']; $ok = (int)$r['ok']; $o['total'] += $n; $o['ok'] += $ok; $o['days'][(int)$r['part'] + 1] += $ok;
         if (!isset($o['segs'][$k])) continue;
         $o['segs'][$k]['n'] += $n; $o['segs'][$k]['ok'] += $ok; $o['segs'][$k]['parts'][(int)$r['part'] + 1] += $ok;
     }
+    return $o;
+}
+/** 🖐 2-MODULE MODE (owner, 3 Dec 2026: "only the 7-Day Round and a 5-day utility lineup"): the days of the short lineup (setting wl_max_days of wa_line.php; 0 = off, the long lineup). */
+function wr7_short_days(PDO $pdo): int { try { return max(0, min(30, (int)setting_get($pdo, 'wl_max_days', '0'))); } catch (Throwable $e) { return 0; } }
+/** What the switch shows: the lineup in numbers now (and what the short lineup already did). Cheap (one grouped query on the status index). */
+function wr7_short_info(PDO $pdo): array
+{
+    $o = ['days' => wr7_short_days($pdo), 'active' => 0, 'replied' => 0, 'keep' => null, 'tot' => null, 'since' => (string)setting_get($pdo, 'wl_max_days_at', '')];
+    try { foreach ($pdo->query("SELECT status, COUNT(*) n FROM wa_line_cust WHERE status IN ('active', 'replied') GROUP BY status")->fetchAll(PDO::FETCH_ASSOC) as $r) $o[(string)$r['status']] = (int)$r['n']; } catch (Throwable $e) { }
+    try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_contacts WHERE last_in_at >= ?"); $q->execute([date('Y-m-d H:i:s', time() - 5 * 86400)]); $o['keep'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }   // who wrote in the last 5 days = who the short lineup is for
+    $t = json_decode((string)setting_get($pdo, 'wl_short_tot', ''), true); if (is_array($t)) $o['tot'] = $t;
     return $o;
 }
 function wr7_log_add(PDO $pdo, array $row): void
@@ -164,7 +176,7 @@ function wr7_make(PDO $pdo, array $keys, int $from, array $cfg, string $bizdate,
     if (!$t) return ['st' => 'error', 'from' => $from, 'note' => 'the message of campaign #' . $from . ' cannot be sent now (not approved, or its photo is missing)'];
     $aud = json_decode((string)$p['audience'], true); if (!is_array($aud)) $aud = [];
     foreach (['f', 'cf', 'paste', 'plus_paste', 'paste_n', 'smart', 'got_tpl', 'got_cid'] as $x) unset($aud[$x]);
-    $aud['src'] = $cfg['src']; $aud['f'] = ['r7seg' => implode(',', $keys), 'r7day' => $part, 'r7date' => $bizdate]; if (!empty($cfg['skip_lineup'])) $aud['f']['exclude_lineup'] = 1;
+    $aud['src'] = $cfg['src']; $aud['f'] = ['r7seg' => implode(',', $keys), 'r7day' => $part, 'r7date' => $bizdate]; if (!empty($cfg['skip_lineup'])) { $aud['f']['exclude_lineup'] = 1; $md7 = wr7_short_days($pdo); if ($md7 > 0) $aud['f']['r7quiet'] = $md7; }   // 2-module mode: also nobody who wrote to us in the last N days (he is in the short lineup)
     $aud['r7'] = ['segs' => $keys, 'part' => $part, 'from' => $from];
     $dn = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][$part];
     $name = mb_substr('🔄 ' . (count($keys) === 1 ? $S[$keys[0]][0] : count($keys) . ' parts (' . $S[$keys[0]][0] . ' …)'), 0, 62) . ' · ' . $dn . ' ' . date('j M', (int)strtotime($bizdate)); $nowS = date('Y-m-d H:i:s', $now);
@@ -255,7 +267,7 @@ function wr7_overview(PDO $pdo): array
     $camps = [];
     try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
     $fu = []; foreach (['wa_arsc' => 'Utility re-send on the spot (Module A rescue)', 'wa_ru_on' => 'Module B', 'wa_rc_on' => 'Module C', 'wa_rec_on' => 'Second try from another number'] as $k => $nm) $fu[] = ['name' => $nm, 'on' => (string)setting_get($pdo, $k, '1') !== '0'];
-    return ['groups' => wr7_groups(), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
+    return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'camps' => $camps, 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
@@ -286,7 +298,7 @@ function wr7_reply_send(PDO $pdo, array $c, array $rb): array
 
 // ------------------------------------------------------------------------------------------------------------------ router
 $__wr7 = (string)($action ?? ($_GET['action'] ?? ''));
-if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start'], true)) {
+if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode'], true)) {
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth();
     if (!function_exists('wa_tables') || !wa_tables($pdo)) json_response(['error' => 'Storage is not available.'], 500);
     if (function_exists('wa_more_tables')) { try { wa_more_tables($pdo); } catch (Throwable $e) { } }
@@ -294,6 +306,14 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start'], 
     if ($__wr7 === 'wa.r7_get') json_response(['ok' => true] + wr7_overview($pdo));
     if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input();
+    if ($__wr7 === 'wa.r7_mode') {   // 🖐 the ONE switch of the 2-module mode: on = the lineup is the short one (5 days, utility), off = the long lineup as before (what was cancelled meanwhile stays cancelled)
+        $on = !empty($in['on']); $was = wr7_short_days($pdo);
+        if ($on && empty($in['sure'])) json_response(['error' => 'Confirm the switch first.', 'need' => 'sure'], 409);
+        setting_set($pdo, 'wl_max_days', $on ? '5' : '0'); setting_set($pdo, 'wl_max_days_at', date('Y-m-d H:i') . ($on ? ' on' : ' off')); if ($on && $was <= 0) setting_set($pdo, 'wl_short_tot', '');
+        setting_set($pdo, 'wa_r7_count_ask', '1');   // the audience numbers change with it
+        if (function_exists('wa_log')) wa_log($pdo, 'engine', true, '2-module mode ' . ($on ? 'ON: the lineup is 5 days of utility messages; everybody else is in the 7-Day Round' : 'OFF: the long lineup again') . ' (by #' . (int)($auth['employee_id'] ?? 0) . ')');
+        json_response(['ok' => true] + wr7_overview($pdo));
+    }
     if ($__wr7 === 'wa.r7_count') { setting_set($pdo, 'wa_r7_count_ask', '1'); json_response(['ok' => true]); }
     if ($__wr7 === 'wa.r7_save') {
         $old = json_decode((string)setting_get($pdo, 'wa_r7_cfg', ''), true); if (!is_array($old)) $old = [];

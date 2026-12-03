@@ -5,6 +5,7 @@
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
 foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
 $S = []; function setting_get($p, $k, $d = '') { global $S; return $S[$k] ?? $d; } function setting_set($p, $k, $v) { global $S; $S[$k] = (string)$v; }
@@ -80,4 +81,13 @@ if (wr7_reply_body($pdo, $items[2], ['phone' => $items[2], 'name' => ''], $now +
 if (wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => ''], $now + 6 * 86400) !== null) $fail('older than 4 days: the usual offer');
 $S['wa_r7_reply'] = '0'; if (wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => ''], $now + 600) !== null) $fail('the switch wa_r7_reply = 0 brings back the usual offer'); $S['wa_r7_reply'] = '1';
 $of = file_get_contents(__DIR__ . '/../empmanagment/wa_offer.php'); if (strpos($of, 'wr7_reply_body($pdo, $ph, $c, $now)') === false || strpos($of, 'wr7_reply_body') > strpos($of, "\$why = ''; \$o = wof_make(")) $fail('the offer run asks the Round first, before it makes the usual offer');
-echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message)\n";
+// 🖐 2-module mode (wl_max_days = 5): whoever wrote to us in the last 5 days is in the short lineup - he is not counted as audience of the Round and no Round campaign takes him
+$cOff = wr7_count($pdo, 'contacts', $biz); if (($cOff['quiet_days'] ?? -1) !== 0) $fail('off: no quiet rule in the count');
+$S['wl_max_days'] = '5'; $cOn = wr7_count($pdo, 'contacts', $biz);
+$rec = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE last_in_at >= '" . date('Y-m-d H:i:s', time() - 5 * 86400) . "' AND optout = 0 AND camp_optout = 0")->fetchColumn();
+if ($rec < 1 || $cOn['quiet_days'] !== 5 || $cOn['ok'] !== $cOff['ok'] - $rec || $cOn['total'] !== $cOff['total']) $fail('2-module count ' . json_encode([$rec, $cOn['ok'], $cOff['ok'], $cOn['quiet_days']]));
+[$fq, $pq] = wa_aud_where('contacts', ['r7quiet' => 5]); $nq = $pdo->prepare("SELECT COUNT(*) FROM $fq"); $nq->execute($pq); $all = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts")->fetchColumn(); $recAll = (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE last_in_at >= '" . date('Y-m-d H:i:s', time() - 5 * 86400) . "'")->fetchColumn();
+if ((int)$nq->fetchColumn() !== $all - $recAll) $fail('the campaign filter r7quiet must leave out exactly the people who wrote in the last 5 days');
+unset($S['wl_max_days']);
+
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers)\n";

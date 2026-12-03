@@ -245,6 +245,14 @@ function wl_cfg(PDO $pdo): array
         'camp' => in_array((string)($j['camp'] ?? 'off'), ['off', 'read', 'delivered'], true) ? (string)($j['camp'] ?? 'off') : 'off', 'camp_cap' => max(0, min(20000, (int)($j['camp_cap'] ?? 2000)))];   // campaign recipients: who joins (read = opened the campaign message) and at most how many new ones a day
 }
 function wl_cfg_put(PDO $pdo, array $c): void { setting_set($pdo, 'wl_cfg', json_encode($c, JSON_UNESCAPED_UNICODE)); }
+/** 🖐 THE SHORT LINEUP (owner, 3 Dec 2026: "only 2 modules - the 7-Day Round and a 5-day utility lineup; whoever answers stays 5 days in the lineup, everybody else is in the Round").
+ *  Setting wl_max_days: 0 (default) = the long ladder as before; 5 = only the steps of the first 5 days exist. In the short lineup
+ *   · a customer is planned only up to that day, the later steps of the customers already inside are cancelled and they LEAVE the lineup ('5 days over') a day after their last message,
+ *   · he comes in again (a new Day 0) when he writes again after he left,
+ *   · no paid marketing message goes: the first message is the FREE offer text while his 24 hours are open, every other step is a UTILITY message (wl_short_util 1; 0 = the step's own messages as before). */
+function wl_max_days(PDO $pdo, ?int $set = null): int { static $v = null; if ($set !== null) $v = max(0, min(30, $set)); if ($v === null) { try { $v = max(0, min(30, (int)setting_get($pdo, 'wl_max_days', '0'))); } catch (Throwable $e) { $v = 0; } } return $v; }
+/** The last step that exists: 12, or in the short lineup the last step whose day is inside wl_max_days (the days of the steps are the setting wl_days). */
+function wl_last_step(PDO $pdo): int { $m = wl_max_days($pdo); if ($m <= 0) return wl_steps(); static $ld = false; if (!$ld) { $ld = true; if (function_exists('wl_days_load')) { try { wl_days_load($pdo); } catch (Throwable $e) { } } } $n = 0; foreach (wl_days() as $st => $d) if ((int)$d <= $m) $n = max($n, (int)$st); return max(1, $n); }
 function wl_offer_text(PDO $pdo): string { $o = trim(wl_cfg($pdo)['offer']); return $o !== '' ? $o : "Aapke liye final details ye hain 🙏 Aapko kaunsa perfume chahiye, bata dein to hum is hafte ki sabse achhi kimat bata dete hain."; }
 function wln_tables(PDO $pdo): bool
 {
@@ -291,7 +299,7 @@ function wl_log(PDO $pdo, string $phone, string $what): void { try { $pdo->prepa
 function wln_plan(PDO $pdo, string $phone, string $topic, int $anchor, array $skipKeys = [], int $now = 0): int
 {
     $cfg = wl_cfg($pdo); $now = $now ?: time(); $ins = $pdo->prepare("INSERT INTO wa_line_plan (phone, topic, step, tpl_key, due_at) VALUES (?, ?, ?, ?, ?)"); $n = 0; $day = 0; $last = 0;
-    for ($s = 1; $s <= wl_steps(); $s++) {
+    for ($s = 1, $__ls = wl_last_step($pdo); $s <= $__ls; $s++) {
         $k = wl_key($topic, $s); if (isset($skipKeys[$k]) || isset($skipKeys[wln_pref_key($s)])) continue; $day = $last === 0 ? 1 : $day + wl_gap_sum($last, $s); $last = $s;   // the first step still to go = 24 h after the end of his conversation, the rest by the 30-day gaps
         $due = wl_due_ts($anchor - (86400 - wl_quiet($pdo)), $day, $cfg['from'], $cfg['to']); if ($due < $now - 86400 * 2) $due = wl_due_ts($now, 0, $cfg['from'], $cfg['to']);
         $ins->execute([$phone, $topic, $s, $k, date('Y-m-d H:i:s', $due)]); $n++;
@@ -343,6 +351,56 @@ function wl_enroll(PDO $pdo, int $since): int
         }
     }
     return $n;
+}
+/** 🖐 THE SHORT LINEUP's enrolment (wl_max_days > 0): everybody who wrote to us in the last wl_max_days days and is not in the lineup now comes in at his message - a new customer at his first message,
+ *  one who was in it before at his first message AFTER he left (after his last lineup message / his last enrolment), one who ordered at his first message wl_reenter_days (10) after the order.
+ *  Never the customers who are active / replied now, who opted out, or who left for a complaint. At most 3,000 a round. */
+function wl_enroll_short(PDO $pdo, int $since, int $now = 0): int
+{
+    $md = wl_max_days($pdo); if ($since <= 0 || $md <= 0) return 0; $now = $now ?: time(); $from = max($since, $now - $md * 86400); $n = 0;
+    $reDays = max(3, (int)setting_get($pdo, 'wl_reenter_days', '10')); $orders = wl_orders_since($pdo, $now - ($reDays + $md + 1) * 86400);
+    $q = $pdo->prepare("SELECT c.phone, c.last_in_at FROM wa_contacts c WHERE c.last_in_at >= ? AND c.optout = 0 AND c.camp_optout = 0 ORDER BY c.last_in_at DESC LIMIT 60000"); $q->execute([date('Y-m-d H:i:s', $from)]);
+    $li = []; foreach ($q->fetchAll() as $r) $li[(string)$r['phone']] = (int)strtotime((string)$r['last_in_at']);
+    foreach (array_chunk(array_keys($li), 400) as $ch) {
+        if ($n >= 3000) break; $ch = array_map('strval', $ch); $in = implode(',', array_fill(0, count($ch), '?'));
+        $h = $pdo->prepare("SELECT phone, status, left_why, created_at FROM wa_line_cust WHERE phone IN ($in)"); $h->execute($ch); $row = []; foreach ($h->fetchAll() as $r) $row[(string)$r['phone']] = $r;
+        $cand = []; foreach ($ch as $p) {   // [phone => his message must be at or after this moment]
+            $r = $row[$p] ?? null; $min = $from;
+            if ($r) { if (in_array((string)$r['status'], ['active', 'replied'], true) || in_array((string)$r['left_why'], ['complaint', 'opted out'], true)) continue; $min = max($min, (int)strtotime((string)$r['created_at']) + 1); }
+            $os = $orders[substr(preg_replace('/\D+/', '', $p), -10)] ?? []; if ($os) $min = max($min, (int)max($os) + $reDays * 86400);   // an order: only a message well after it is a new enquiry (tracking / thanks are not)
+            if ($li[$p] >= $min) $cand[$p] = $min;
+        }
+        if (!$cand) continue; $ph = array_map('strval', array_keys($cand)); $in2 = implode(',', array_fill(0, count($ph), '?'));
+        $ls = $pdo->prepare("SELECT phone, MAX(sent_at) t FROM wa_line_plan WHERE status = 'sent' AND phone IN ($in2) GROUP BY phone"); $ls->execute($ph);
+        foreach ($ls->fetchAll() as $r) { $p = (string)$r['phone']; if (!isset($row[$p])) continue; $t = (int)strtotime((string)$r['t']) + 1; if ($t > $cand[$p]) $cand[$p] = $t; if ($li[$p] < $cand[$p]) unset($cand[$p]); }   // he was in the lineup: only a message after our last lineup message brings him back
+        if (!$cand) continue; $ph = array_map('strval', array_keys($cand)); $in2 = implode(',', array_fill(0, count($ph), '?'));
+        $b = $pdo->prepare("SELECT phone, n FROM wa_cust WHERE phone IN ($in2)"); $b->execute($ph); $buy = []; foreach ($b->fetchAll() as $r) $buy[(string)$r['phone']] = (int)$r['n'] > 0;
+        $m = $pdo->prepare("SELECT phone, body, mtype, ts FROM wa_messages WHERE dir = 'in' AND phone IN ($in2) AND ts >= ? ORDER BY id"); $m->execute(array_merge($ph, [date('Y-m-d H:i:s', min($cand))])); $txt = []; $first = [];
+        foreach ($m->fetchAll() as $r) { $k = (string)$r['phone']; $t = (int)strtotime((string)$r['ts']); if (!isset($cand[$k]) || $t < $cand[$k]) continue; if (!isset($first[$k])) $first[$k] = $t;
+            if (in_array((string)$r['mtype'], ['text', 'interactive', 'button'], true)) { $txt[$k][] = (string)$r['body']; if (count($txt[$k]) > 12) array_shift($txt[$k]); } }
+        foreach ($first as $phone => $anchor) {
+            $phone = (string)$phone; if ($n >= 3000) break; if (wl_ordered_after($orders, $phone, $anchor)) continue;   // ordered since he wrote
+            $topic = wl_classify($txt[$phone] ?? [], !empty($buy[$phone]));
+            try { $pdo->prepare("DELETE FROM wa_line_plan WHERE phone = ? AND status = 'planned'")->execute([$phone]); $pdo->prepare("DELETE FROM wa_line_cust WHERE phone = ?")->execute([$phone]);
+                  $pdo->prepare("INSERT INTO wa_line_cust (phone, topic, anchor_at, status, created_at) VALUES (?, ?, ?, 'active', ?)")->execute([$phone, $topic, date('Y-m-d H:i:s', $anchor), date('Y-m-d H:i:s', $now)]); } catch (Throwable $e) { continue; }
+            wln_plan($pdo, $phone, $topic, $anchor, [], $now); $n++;
+        }
+    }
+    return $n;
+}
+/** 🖐 THE SHORT LINEUP's closing (every 3 minutes, in batches): the planned steps after the last day are cancelled, and a customer with no step left whose last lineup message is a day old LEAVES ('N days over'),
+ *  so the 7-Day Round sees him again. A customer who answered and whose message is older than the days + 5 leaves too. Returns [cancelled, left, left_replied]. */
+function wl_short_close(PDO $pdo, int $now = 0): array
+{
+    $md = wl_max_days($pdo); $o = ['cancelled' => 0, 'left' => 0, 'left_replied' => 0]; if ($md <= 0) return $o; $now = $now ?: time();
+    if ((int)setting_get($pdo, 'wl_short_at', '0') > $now - 170) return $o; setting_set($pdo, 'wl_short_at', (string)$now);
+    wl_cfg($pdo); $last = (int)wl_last_step($pdo); $why = $md . ' days over'; $my = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'; $lim = function (int $n) use ($my) { return $my ? ' LIMIT ' . $n : ''; };
+    $o['cancelled'] = (int)$pdo->exec("UPDATE wa_line_plan SET status = 'cancelled', why = 'short lineup: after day " . $md . "' WHERE status = 'planned' AND step > " . $last . $lim(40000));
+    $q = $pdo->prepare("UPDATE wa_line_cust SET status = 'done', left_why = ?, recheck_at = NULL WHERE status = 'active' AND created_at < ? AND NOT EXISTS (SELECT 1 FROM wa_line_plan p WHERE p.phone = wa_line_cust.phone AND p.status = 'planned' AND p.step <= " . $last . ") AND NOT EXISTS (SELECT 1 FROM wa_line_plan p2 WHERE p2.phone = wa_line_cust.phone AND p2.status = 'sent' AND p2.sent_at >= ?)" . $lim(10000));
+    $q->execute([$why, date('Y-m-d H:i:s', $now - 3600), date('Y-m-d H:i:s', $now - 86400)]); $o['left'] = (int)$q->rowCount();
+    $q = $pdo->prepare("UPDATE wa_line_cust SET status = 'done', left_why = ?, recheck_at = NULL WHERE status = 'replied' AND anchor_at < ?" . $lim(10000)); $q->execute([$why, date('Y-m-d H:i:s', $now - ($md + 5) * 86400)]); $o['left_replied'] = (int)$q->rowCount();
+    if (($o['cancelled'] + $o['left'] + $o['left_replied']) > 0) { try { $t = json_decode((string)setting_get($pdo, 'wl_short_tot', ''), true); if (!is_array($t)) $t = ['cancelled' => 0, 'left' => 0, 'left_replied' => 0]; foreach ($o as $k => $v) $t[$k] = (int)($t[$k] ?? 0) + (int)$v; $t['at'] = date('Y-m-d H:i:s', $now); setting_set($pdo, 'wl_short_tot', json_encode($t)); } catch (Throwable $e) { } }
+    return $o;
 }
 /** The campaign ladder is switched off (default): whoever was put on it is taken off again, so nobody who only opened a campaign gets a follow-up. Cheap: does nothing when there is nobody. */
 function wln_camp_cleanup(PDO $pdo): int
@@ -437,7 +495,8 @@ function wl_recheck(PDO $pdo, int $now): int
     foreach ($q->fetchAll() as $r) {
         $phone = (string)$r['phone']; $anchor = (int)strtotime((string)$r['anchor_at']);
         $done = function (string $why) use ($pdo, $phone) { $pdo->prepare("UPDATE wa_line_cust SET status = 'done', left_why = ?, recheck_at = NULL WHERE phone = ?")->execute([$why, $phone]); };
-        if ($now > $anchor + max(32, (int)setting_get($pdo, 'wl_replied_days', '62')) * 86400) { $done('60 days over'); continue; }   // owner 2 Dec 2026: a customer who replied can come back into the Lineup for 60 days (was 32), so nobody is missed
+        if (($__md = wl_max_days($pdo)) > 0) { if ($now > $anchor + ($__md + 5) * 86400) { $done($__md . ' days over'); continue; } }
+        elseif ($now > $anchor + max(32, (int)setting_get($pdo, 'wl_replied_days', '62')) * 86400) { $done('60 days over'); continue; }   // owner 2 Dec 2026: a customer who replied can come back into the Lineup for 60 days (was 32), so nobody is missed
         $c = function_exists('wa_contact') ? wa_contact($pdo, $phone) : null; if (!$c) { $done('no contact'); continue; }
         if (wl_block($pdo, $c, date('Y-m-d H:i:s', $anchor)) === 'ordered') { $done('ordered'); continue; }
         $li = !empty($c['last_in_at']) ? (int)strtotime((string)$c['last_in_at']) : 0;
@@ -447,6 +506,7 @@ function wl_recheck(PDO $pdo, int $now): int
         $topic = wl_classify(array_reverse($m->fetchAll(PDO::FETCH_COLUMN)), $bought); $sw = (int)$r['switches'];
         if ($topic !== (string)$r['topic']) { if ($sw >= 2) { $done('topic changed too often'); continue; } $sw++; wl_log($pdo, $phone, 'topic ' . $r['topic'] . ' -> ' . $topic); }
         $sent = []; $s = $pdo->prepare("SELECT tpl_key FROM wa_line_plan WHERE phone = ? AND status = 'sent'"); $s->execute([$phone]); foreach ($s->fetchAll(PDO::FETCH_COLUMN) as $k) $sent[(string)$k] = 1;
+        if (wl_max_days($pdo) > 0) { $s = $pdo->prepare("SELECT DISTINCT step FROM wa_line_plan WHERE phone = ? AND status IN ('sent', 'skipped')"); $s->execute([$phone]); foreach ($s->fetchAll(PDO::FETCH_COLUMN) as $st) $sent[wl_key($topic, (int)$st)] = 1; }   // 🖐 the short lineup counts STEPS (a step that went as a utility message carries that message's key): after his answer only the steps he did not get yet are planned
         $pdo->prepare("DELETE FROM wa_line_plan WHERE phone = ? AND status = 'planned'")->execute([$phone]);
         $rows = wln_plan($pdo, $phone, $topic, $now - 86400, $sent, $now);   // his 24 quiet hours are already over: the new ladder's first step is due NOW, the next ones 24 h after each message that goes
         if ($rows < 1) { $done('all messages sent'); continue; }
@@ -578,6 +638,7 @@ function wln_price_info(PDO $pdo, string $phone, int $ml = 200): ?array
 /** One time per customer (idempotent): the old seven-step ladder becomes the 30-day one. The planned steps keep their next time, every later step is re-timed by the new gaps and the missing steps 8-12 are added. 300 customers a round. */
 function wln_ladder30(PDO $pdo): int
 {
+    if (wl_max_days($pdo) > 0) return 0;   // the short lineup has no later steps to add
     $q = $pdo->query("SELECT c.phone, c.topic FROM wa_line_cust c WHERE c.status = 'active' AND EXISTS (SELECT 1 FROM wa_line_plan p WHERE p.phone = c.phone AND p.status IN ('planned','sent')) AND NOT EXISTS (SELECT 1 FROM wa_line_plan p2 WHERE p2.phone = c.phone AND p2.step = 12) LIMIT 300"); $n = 0;
     $ins = $pdo->prepare("INSERT INTO wa_line_plan (phone, topic, step, tpl_key, due_at) VALUES (?, ?, ?, ?, ?)"); $upd = $pdo->prepare("UPDATE wa_line_plan SET due_at = ? WHERE id = ?");
     foreach ($q->fetchAll() as $c) {
@@ -750,7 +811,7 @@ function wl_tick(PDO $pdo, array $opt = []): array
     $now = time(); [, $h] = wl_ist($now); if (!$force && ($h < $cfg['from'] || $h >= $cfg['to'])) return $o;   // only inside the sending window (none unless wl_cfg.win = 1)
     if ($book) { try { wln_unwindow($pdo); wln_since_back($pdo); wln_requeue_failed($pdo); wln_ladder30($pdo); wln_since_15($pdo); wln_since_1($pdo); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup unwindow: ' . $e->getMessage()); } } $__mk('unwindow_requeue_ladder');
     $cfg = wl_cfg($pdo);   // (since may just have moved)
-    if ($book && function_exists('wa_lock') && wa_lock($pdo, 'wlenrol', 300)) { try { try { wl_recheck($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup recheck: ' . $e->getMessage()); } /* owner 2 Dec 2026: the re-read of the customers who replied runs FIRST and on its own (8,175 waited while the enrolment, which can take the whole round, went first) */ $o['entered'] = wl_enroll($pdo, $cfg['since']); $o['entered_camp'] = wln_enroll_camp($pdo, $cfg['since']); wln_camp_cleanup($pdo); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup enrol: ' . $e->getMessage()); } } $__mk('enrol_recheck');
+    if ($book && function_exists('wa_lock') && wa_lock($pdo, 'wlenrol', 300)) { try { try { wl_recheck($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup recheck: ' . $e->getMessage()); } /* owner 2 Dec 2026: the re-read of the customers who replied runs FIRST and on its own (8,175 waited while the enrolment, which can take the whole round, went first) */ if (wl_max_days($pdo) > 0) { $o['entered'] = wl_enroll_short($pdo, $cfg['since']); try { $o['short'] = wl_short_close($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'short lineup close: ' . $e->getMessage()); } } else $o['entered'] = wl_enroll($pdo, $cfg['since']); $o['entered_camp'] = wln_enroll_camp($pdo, $cfg['since']); wln_camp_cleanup($pdo); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup enrol: ' . $e->getMessage()); } } $__mk('enrol_recheck');
     if ($book) { try { $o['rescued'] = wln_rescue($pdo, $now); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup rescue: ' . $e->getMessage()); } } $__mk('rescue');
     $N = 8; $shard = -1;   // 8 groups always (owner 21 Nov: finish the day's plan before the next day's steps are added): cron_line.php runs up to 8 sending copies on the command line
       // SHARDS (owner, 21 Nov: speed): the due customers are split into N groups by their phone; every caller (the engine and the sending job) takes the first group nobody works on, so several run at once
@@ -764,7 +825,8 @@ function wln_send_round(PDO $pdo, array $opt, array $cfg, bool $force, int $now,
     $ids = wln_eff_ids($pdo); if (!$ids) return $o; if (!$force && !wl_ready($pdo)) { $o['why'] = 'waiting for Meta to approve every lineup message'; return $o; }
     $cap = $force ? (int)($opt['cap'] ?? 60) : max((int)$cfg['cap'], 400); $dl = microtime(true) + ($force ? 40 : 52);   // a shard's round may work 52 s
     $my = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'; $shsql = ($shard >= 0 && $N > 1 && $my) ? ' AND MOD(CAST(RIGHT(p.phone, 6) AS UNSIGNED), ' . (int)$N . ') = ' . (int)$shard : '';
-    $q = $pdo->prepare("SELECT p.id, p.phone, p.step, p.tpl_key, p.due_at, c.anchor_at, c.topic FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone WHERE p.status = 'planned' AND p.due_at <= ? AND c.status = 'active'" . $shsql . " ORDER BY p.phone, p.step LIMIT 3000");
+    $__short = wl_max_days($pdo) > 0; $__lsq = $__short ? ' AND p.step <= ' . (int)wl_last_step($pdo) : ''; $__sutil = $__short && (string)setting_get($pdo, 'wl_short_util', '1') !== '0';   // 🖐 the short lineup (wl_max_days): only its own steps, and no paid marketing step
+    $q = $pdo->prepare("SELECT p.id, p.phone, p.step, p.tpl_key, p.due_at, c.anchor_at, c.topic FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone WHERE p.status = 'planned' AND p.due_at <= ? AND c.status = 'active'" . $shsql . $__lsq . " ORDER BY p.phone, p.step LIMIT 3000");
     $q->execute([date('Y-m-d H:i:s', $now)]); $rows = $q->fetchAll(); if ($shard >= 0 && $N > 1 && !$my) $rows = array_values(array_filter($rows, fn($r) => ((int)substr(preg_replace('/\\D/', '', (string)$r['phone']), -6)) % $N === $shard)); if (!$rows) return $o; $byPhone = []; foreach ($rows as $r) $byPhone[(string)$r['phone']][] = $r; $sent = 0;
     /* one time (28 Nov): the first messages already planned for 24 h after his message move 3 hours earlier, so they also go while his window is open (free) */
     try { if ((string)setting_get($pdo, 'wl_q21_done', '') !== '1') { setting_set($pdo, 'wl_q21_done', '1'); $sh = 86400 - wl_quiet($pdo); if ($sh > 0) { $nq = $pdo->exec("UPDATE wa_line_plan SET due_at = DATE_SUB(due_at, INTERVAL " . (int)$sh . " SECOND) WHERE step = 1 AND status = 'planned' AND due_at > '" . date('Y-m-d H:i:s', $now) . "'"); if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'Lineup: ' . (int)$nq . ' first messages moved ' . round($sh / 3600) . ' h earlier (free while the window is open)'); } } } catch (Throwable $e) { }
@@ -829,12 +891,19 @@ function wln_send_round(PDO $pdo, array $opt, array $cfg, bool $force, int $now,
         if ((int)$row['step'] === 6 && !$freeSent && ($__s6 = wl_s6_new($pdo)) > 0 && $tid !== $__s6 && (int)(abs(crc32((string)$phone . '|s6')) % 100) < max(0, min(100, (int)setting_get($pdo, 'wl_s6_pct', '50')))) { $tid = $__s6; $__s6u = true; }   /* the test: half of step 6 gets the order-pattern message (the ledger shows orders per message, tpl_id of the plan row) */
         if (!$freeSent && $tid > 0 && ($__ct = wl_clr_tid($pdo, $tid)) > 0) { $tid = $__ct; $__s6u = true; }   /* 🚨 the clearance day (owner 30 Nov 2026): every MARKETING step of the Lineup sends the clearance; it cannot go from his number = the step's own message goes */
         if (!$freeSent && ($tid <= 0 || (!function_exists('wd_send') && !function_exists('wln_send')))) { $o['waiting']++; continue; }
+        $__su = '';
+        if ($res === null && $__sutil) {   /* 🖐 the short lineup: the step goes as a UTILITY message (the same list as the rescue: his topic's own utility wordings, the best-answered ones first, never one he already got); no paid price message */
+            $__tw = wln_twins($pdo, (string)$phone, (string)$row['topic'], (int)$row['step'], 0); $__tr = 0;
+            if (!$__tw) { $upd->execute(['skipped', 'short lineup: no utility message left for him', null, '', $row['tpl_key'], $row['id']]); $o['skipped']++; $wcn('no utility message left for him'); continue; }
+            foreach ($__tw as [$__ttid, $__tkey]) { if (++$__tr > 3) break; $__r2 = wln_send_any($pdo, $c, (int)$__ttid); $res = $__r2; $tid = (int)$__ttid; if (!empty($__r2[0])) { $key = (string)$__tkey; $__su = 'utility (short lineup)'; break; } if (preg_match('/^(No number has room|The chosen number has no room)/i', (string)($__r2[1] ?? ''))) break; }
+            $__s6u = false; $v2 = '';
+        }
         if ($res === null) $res = function_exists('wa_camp_ctx') ? wln_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0, 'v2' => $v2]) : wd_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0]);   // no Module A / B allowance (wln_send); the stub of the tests has no campaign module
         if (!$res[0] && $__s6u && $__origTid > 0 && preg_match('/not approved|No number can send|blanks/i', (string)$res[1])) { $tid = $__origTid; $res = wln_send($pdo, $c, ['tpl_id' => $tid, 'number_id' => 0, 'v2' => $v2]); $__s6u = false; }   /* the new message cannot go from this customer's number: the old step-6 message goes, he is not held back */
         /* owner 28 Nov 2026: "the offer went inside the 24 hours - then start straight from the 3rd day": after the free offer the day-2 message is not sent (the next one goes on day 3). Switch: wl_day1_skip2 (1). */
         if ($res[0] && $freeSent && (int)$row['step'] === 1 && (string)setting_get($pdo, 'wl_day1_skip2', '1') === '1') { try { $pdo->prepare("UPDATE wa_line_plan SET status = 'skipped', why = 'free offer went on day 1: day 2 is not needed' WHERE phone = ? AND status = 'planned' AND step = 2")->execute([$phone]); } catch (Throwable $e) { } }
         if ($res[0]) { $tn = time(); $rq = $pdo->prepare("SELECT id FROM wa_line_plan WHERE phone = ? AND status = 'planned' AND step > ? ORDER BY step"); $rq->execute([$phone, (int)$row['step']]); $rq = $pdo->prepare("SELECT id, step FROM wa_line_plan WHERE phone = ? AND status = 'planned' AND step > ? ORDER BY step"); $rq->execute([$phone, (int)$row['step']]); foreach ($rq->fetchAll() as $rr) $pdo->prepare("UPDATE wa_line_plan SET due_at = ? WHERE id = ?")->execute([date('Y-m-d H:i:s', wl_due_ts($tn, wl_gap_sum((int)$row['step'], (int)$rr['step']), $cfg['from'], $cfg['to'])), $rr['id']]);   // the next steps: 24 h after THIS message, 24 h after that…
-            $upd->execute(['sent', $freeSent ? 'free text (window open)' : '', date('Y-m-d H:i:s'), (string)($res[3] ?? ''), $key, $row['id']]); try { $pdo->prepare("UPDATE wa_line_plan SET tpl_id = ?, px = ? WHERE id = ?")->execute([$tid, $pxPct, $row['id']]); } catch (Throwable $e) { } $o['sent']++; $sent++; }
+            $upd->execute(['sent', $freeSent ? 'free text (window open)' : $__su, date('Y-m-d H:i:s'), (string)($res[3] ?? ''), $key, $row['id']]); try { $pdo->prepare("UPDATE wa_line_plan SET tpl_id = ?, px = ? WHERE id = ?")->execute([$tid, $pxPct, $row['id']]); } catch (Throwable $e) { } $o['sent']++; $sent++; }
         elseif (stripos((string)$res[1], 'No number has room') === 0 || stripos((string)$res[1], 'The chosen number has no room') === 0) { $o['why'] = (string)$res[1]; $o['waiting']++; break; }   // no number can send now: try again next round, nothing is written
         elseif (stripos((string)$res[1], 'not approved by Meta') !== false) { $o['why'] = (string)$res[1]; $o['waiting']++; }
         elseif (stripos((string)$res[1], 'No number can send') === 0) { $o['why'] = (string)$res[1]; $o['waiting']++; $wcn('no number can send message #' . $tid . ' (not approved on the numbers\' accounts)'); wln_push($pdo, (string)$phone, $now + 600); }   // a passing state, not a failure: the customer keeps his place and is tried again (before, he was marked failed for good and his next step went first)

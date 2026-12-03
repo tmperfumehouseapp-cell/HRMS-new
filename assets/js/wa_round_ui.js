@@ -26,7 +26,13 @@
     const off = (D.rescue || []).filter((x) => !x.on).map((x) => x.name), onR = (D.rescue || []).filter((x) => x.on).map((x) => x.name);
     if (off.length) h += `<div class="r7-warn amber">⚠ Switched OFF right now: <b>${esc(off.join(' · '))}</b>. What is off does not send failed messages again until it is put back.${onR.length ? ' Working now: <b>' + esc(onR.join(' · ')) + '</b>.' : ''}</div>`;
     if (D.err) h += `<div class="r7-warn">⚠ ${esc(D.err)}</div>`;
-    h += `<label class="r7-chk"><input type="checkbox" id="r7Skip"${D.skip_lineup ? ' checked' : ''}> Leave out people who are in the 60-Day Follow-up right now (they already get their messages there)</label>`;
+    const sh = D.short || {}, inL = (sh.active || 0) + (sh.replied || 0), leave = sh.keep === null || sh.keep === undefined ? null : Math.max(0, inL - sh.keep), tot = sh.tot || {};
+    h += `<div class="r7-mode${sh.days ? ' on' : ''}"><div style="flex:1;min-width:240px"><b>🖐 2-module mode (this Round + a ${sh.days || 5}-day utility lineup): ${sh.days ? 'ON' : 'off'}</b>
+      <div class="r7-n">${sh.days
+        ? `Whoever answers us stays ${sh.days} days in the lineup and gets only utility messages there (the offer goes free when he answers); everybody else is in this Round. In the lineup now: <b>${fmt(inL)}</b> people. Left it so far: ${fmt((tot.left || 0) + (tot.left_replied || 0))} · later steps cancelled: ${fmt(tot.cancelled || 0)}${sh.since ? ' · ' + esc(sh.since) : ''}.`
+        : `Now the long lineup runs: <b>${fmt(inL)}</b> people are in it and are left out of this Round. ON = whoever answers us stays only 5 days in the lineup and gets only utility messages there (the offer goes free when he answers); everybody else is in this Round.${leave === null ? '' : ` About <b>${fmt(sh.keep)}</b> people (wrote in the last 5 days) stay in the lineup; about <b>${fmt(leave)}</b> leave it and come into the Round.`}`}</div></div>
+      <button type="button" class="wp-btn${sh.days ? '' : ' p'}" id="r7Mode">${sh.days ? 'Switch off' : 'Switch ON'}</button></div>`;
+    h += `<label class="r7-chk"><input type="checkbox" id="r7Skip"${D.skip_lineup ? ' checked' : ''}> Leave out people who are in the lineup (follow-up) right now — they get their messages there</label>`;
     h += `<div class="r7-how"><b>How it works:</b> every customer is in ONE part and has ONE fixed day of the week, so 7 days = everybody once. Tick the parts, choose one of your campaigns (make it first on the Campaigns page — a draft is enough) and press <b>Start campaign</b>: a copy of your campaign (same message, photo, speed, utility share, rules) goes to the ticked parts of that day. Nothing starts by itself. Failed marketing messages go out again as utility; when such a customer answers, he gets your campaign message itself as the reply.</div>`;
     Object.keys(G).forEach((g) => {
       const all = byG[g] || []; if (!all.length) return; const list = all.filter((s) => showEmpty || nOf(s) > 0); const hid = all.length - list.length;
@@ -68,6 +74,11 @@
     const q = (s) => host.querySelector(s), qa = (s) => Array.from(host.querySelectorAll(s));
     q('#r7Count').onclick = () => { api.post('wa.r7_count', {}).then(() => { D.count_wait = true; toast('The count starts within a minute.'); draw(); }).catch((e) => toast(e.message, true)); };
     q('#r7Skip').onchange = (e) => { api.post('wa.r7_save', { skip_lineup: e.target.checked ? 1 : 0 }).then((d) => { D = d; toast('Saved.'); draw(); }).catch((er) => toast(er.message, true)); };
+    q('#r7Mode').onclick = () => {
+      const on = !(D.short && D.short.days);
+      if (!confirm(on ? 'Switch the 2-module mode ON?\n\n- The lineup becomes 5 days of UTILITY messages only (no paid price message).\n- Everybody who is past day 5 leaves the lineup and is in this Round from tomorrow.\n- Whoever wrote to us in the last 5 days is not in the Round.\n\nThe steps that are cancelled do not come back when you switch it off.' : 'Switch the 2-module mode OFF?\n\nThe long lineup runs again for people who come in from now. The steps that were cancelled do not come back.')) return;
+      api.post('wa.r7_mode', { on: on ? 1 : 0, sure: 1 }).then((d) => { D = d; toast(on ? '2-module mode is ON. The numbers are counted again in a few minutes.' : '2-module mode is off.'); draw(); }).catch((e) => toast(e.message, true));
+    };
     q('#r7Empty').onchange = (e) => { showEmpty = e.target.checked; draw(); };
     q('#r7Camp').onchange = (e) => { camp = parseInt(e.target.value, 10) || 0; draw(); };
     q('#r7Go').onclick = () => start({});
