@@ -157,12 +157,14 @@ function wr7_ln_days(PDO $pdo): int
 /** 🧵 The TYPES of the 7-Day Lineup (owner, 3 Dec 2026: "cut the lineup into as many kinds as there are"): key => label. Every writer is in exactly one, the first that fits. */
 function wr7_ln_types(): array
 {
-    return ['pend' => 'Was ordering · address / payment not finished', 're' => 'Bought before, wrote again', 'ml100' => 'Asked for 100 ml', 'ml50' => 'Asked for 50 ml', 'ml20' => 'Asked for 20 ml',
+    return ['pend' => 'Was ordering · address / payment not finished', 'rply' => 'Got our Lineup message, replied, did not order', 're' => 'Bought before, wrote again', 'ml100' => 'Asked for 100 ml', 'ml50' => 'Asked for 50 ml', 'ml20' => 'Asked for 20 ml',
         'season' => 'Asked for a season / occasion / gift', 'price' => 'Asked the price, did not order', 'trust' => 'Asked: original? COD? reviews?', 'size' => 'Asked about size / sample (no ml named)',
         'talk' => 'Chatted (3+ messages), no clear topic', 'hello' => 'Only hello / yes / one tap', 'notpx' => 'Asked the price, then said no', 'not' => 'Said no / not interested', 'fresh' => 'Wrote after the last sorting (sorted tonight at 3)'];
 }
-/** The type of ONE writer from what he wrote in these days ($texts oldest first) and whether he bought before. Latin words match as whole words, Gujarati / Hindi script as parts. */
-function wr7_ln_type(array $texts, bool $bought): string
+/** The type of ONE writer from what he wrote in these days ($texts oldest first) and whether he bought before. Latin words match as whole words, Gujarati / Hindi script as parts.
+ *  $replied = a Lineup message of ours reached him and he wrote AFTER it (owner, 3 Dec 2026: "he replied but did not order - the next day he must be a different type"): 'rply',
+ *  unless he said no ('not' / 'notpx') or is giving his address / payment ('pend'). Who did not reply stays in his type and moves on day by day; who ordered is left out. */
+function wr7_ln_type(array $texts, bool $bought, bool $replied = false): string
 {
     $norm = function (string $t): string { $t = mb_strtolower(trim($t)); $t = (string)preg_replace('/(?<=\d)(?=\p{L})|(?<=\p{L})(?=\d)/u', ' ', $t); return ' ' . trim((string)preg_replace('/[^\p{L}\p{N}\p{M}]+/u', ' ', $t)) . ' '; };
     $has = function (string $n, array $ws): bool { foreach ($ws as $w) { if (preg_match('/^[a-z0-9 ]+$/', $w)) { if (strpos($n, ' ' . $w . ' ') !== false) return true; } elseif (mb_strpos($n, $w) !== false) return true; } return false; };
@@ -172,6 +174,7 @@ function wr7_ln_type(array $texts, bool $bought): string
     $pw = ['price', 'rate', 'kimat', 'kitna', 'kitne', 'kitni', 'discount', 'costly', 'expensive', 'mehnga', 'mahenga', 'mahnga', 'sasta', 'cheap', 'budget', 'offer', 'ભાવ', 'કિંમત', 'કેટલા', 'સસ્તું', 'મોંઘું', 'कीमत', 'कितना', 'कितने', 'सस्ता', 'महंगा'];
     if ($has($last, ['not interested', 'no thanks', 'nahi chahiye', 'nahi chaiye', 'nhi chahiye', 'nathi joitu', 'nathi joitu', 'dont want', 'don t want', 'not now', 'stop', 'નથી જોઈતું', 'નથી જોઇતું', 'ના જોઈએ', 'नहीं चाहिए', 'नही चाहिए'])) return (!$has($last, ['stop', 'block', 'unsubscribe']) && ($has($all, $pw) || preg_match('/ (100|50|20) ?ml /', $all))) ? 'notpx' : 'not';   // owner 3 Dec: who said no AFTER talking about the price gets a lower price later; a plain no (or stop) gets nothing
     if ($has($all, ['address', 'pincode', 'pin code', 'payment', 'paid', 'upi', 'qr', 'order karna', 'order karo', 'order kar', 'order confirm', 'place order', 'એડ્રેસ', 'પેમેન્ટ', 'ઓર્ડર', 'पता', 'पेमेंट', 'ऑर्डर'])) return 'pend';
+    if ($replied) return 'rply';
     if ($bought) return 're';
     for ($i = count($T) - 1; $i >= 0; $i--) if (preg_match('/ (100|50|20) ?ml /', $T[$i], $m)) return 'ml' . $m[1];   // the size he named last
     if ($has($all, ['winter', 'summer', 'monsoon', 'season', 'wedding', 'marriage', 'shaadi', 'shadi', 'party', 'gift', 'gifting', 'festival', 'diwali', 'office', 'daily use', 'occasion', 'birthday', 'anniversary', 'શિયાળ', 'ઉનાળ', 'લગ્ન', 'ગિફ્ટ', 'ભેટ', 'सर्दी', 'गर्मी', 'शादी', 'गिफ्ट'])) return 'season';
@@ -190,14 +193,20 @@ function wr7_ln_sort(PDO $pdo, int $d0, int $maxSec = 90): array
     $ld = max(1, wr7_ln_days($pdo)); $since = date('Y-m-d H:i:s', $d0 - $ld * 86400); $nowS = date('Y-m-d H:i:s');
     $q = $pdo->prepare("SELECT c.phone, COALESCE(s.n, 0) AS n FROM wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone WHERE c.last_in_at >= ? LIMIT 200000"); $q->execute([$since]);
     $bought = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $bought[(string)$r['phone']] = (int)$r['n'] > 0;
+    // 🔁 when a Lineup message of ours last reached him in these days (its campaigns are named '🔄 Lineup · …'): who wrote AFTER it replied to it = type 'rply'
+    $lnAt = [];
+    try { $iq = $pdo->prepare("SELECT id FROM wa_campaigns WHERE created_at >= ? AND name LIKE ?"); $iq->execute([$since, '🔄 Lineup%']); $ids = array_map('intval', $iq->fetchAll(PDO::FETCH_COLUMN));
+        if ($ids) foreach ($pdo->query("SELECT phone, MAX(sent_at) AS at FROM wa_camp_items WHERE camp_id IN (" . implode(',', $ids) . ") AND status = 'sent' AND sent_at IS NOT NULL GROUP BY phone")->fetchAll(PDO::FETCH_ASSOC) as $r) $lnAt[(string)$r['phone']] = (string)$r['at']; }
+    catch (Throwable $e) { $lnAt = []; }
+    $o['lnsent'] = count($lnAt);
     $chunks = array_chunk(array_keys($bought), 1000);
     foreach ($chunks as $i => $ch) {
         if (microtime(true) - $t0 > $maxSec) { $o['left'] = (count($chunks) - $i) * 1000; break; }
         $ch = array_map('strval', $ch); $in = implode(',', array_fill(0, count($ch), '?'));
-        $m = $pdo->prepare("SELECT phone, body FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN ($in) ORDER BY id"); $m->execute(array_merge([$since], $ch));
-        $tx = []; foreach ($m->fetchAll(PDO::FETCH_ASSOC) as $r) { $p1 = (string)$r['phone']; if (!isset($tx[$p1])) $tx[$p1] = []; if (count($tx[$p1]) < 40) $tx[$p1][] = mb_substr((string)$r['body'], 0, 300); }
+        $m = $pdo->prepare("SELECT phone, body, ts FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN ($in) ORDER BY id"); $m->execute(array_merge([$since], $ch));
+        $tx = []; $li = []; foreach ($m->fetchAll(PDO::FETCH_ASSOC) as $r) { $p1 = (string)$r['phone']; if (!isset($tx[$p1])) $tx[$p1] = []; if (count($tx[$p1]) < 40) $tx[$p1][] = mb_substr((string)$r['body'], 0, 300); if ((string)$r['ts'] > ($li[$p1] ?? '')) $li[$p1] = (string)$r['ts']; }
         $vals = []; $args = [];
-        foreach ($ch as $p1) { $ty = wr7_ln_type($tx[$p1] ?? [], !empty($bought[$p1])); $o['by'][$ty] = ($o['by'][$ty] ?? 0) + 1; $vals[] = '(?, ?, ?)'; $args[] = $p1; $args[] = $ty; $args[] = $nowS; $o['n']++; }
+        foreach ($ch as $p1) { $ty = wr7_ln_type($tx[$p1] ?? [], !empty($bought[$p1]), isset($lnAt[$p1]) && ($li[$p1] ?? '') > $lnAt[$p1]); $o['by'][$ty] = ($o['by'][$ty] ?? 0) + 1; $vals[] = '(?, ?, ?)'; $args[] = $p1; $args[] = $ty; $args[] = $nowS; $o['n']++; }
         if ($vals) $pdo->prepare("REPLACE INTO wa_r7_ln (phone, typ, at) VALUES " . implode(', ', $vals))->execute($args);
     }
     try { $pdo->prepare("DELETE FROM wa_r7_ln WHERE at < ?")->execute([date('Y-m-d H:i:s', time() - ($ld + 3) * 86400)]); } catch (Throwable $e) { }
@@ -441,6 +450,9 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
         if (!empty($cfg['skip_lineup'])) { $f['exclude_lineup'] = 1; $md7 = wr7_short_days($pdo); if ($md7 > 0) $f['r7quiet'] = $md7; }   // 2-module mode: also nobody who wrote to us in the last N days (he is in the short lineup)
     }
     $aud['src'] = $cfg['src']; $aud['f'] = $f; $aud['r7'] = $meta + ['from' => $from];
+    // 🧵 the Lineup IS for the people who wrote lately, one message a day by its plan: the campaign rules "chatting with us in the last 3 days" and "got a campaign message in the
+    //    last 3 days" left out everybody of yesterday / 2 days ago and let a customer get a message only every third day. Instead: one campaign message per sales day (below).
+    if (!empty($meta['ln'])) { $aud['skip_talking'] = 0; $aud['gap_days'] = 0; }
     $nowS = date('Y-m-d H:i:s', $now);
     $pdo->prepare("INSERT INTO wa_campaigns (name, tpl_id, audience, vars, rate, win_end, start_at, freq_days, switch_after, media_lib_id, media_folder, push, retry, own_hour, def_hour, extra, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)")
         ->execute([mb_substr($name, 0, 80), (int)$p['tpl_id'], json_encode($aud, JSON_UNESCAPED_UNICODE), (string)$p['vars'], (int)$p['rate'], (int)$p['freq_days'], (int)$p['switch_after'], (int)$p['media_lib_id'], (string)$p['media_folder'], (string)$p['push'], (int)$p['retry'], (int)$p['own_hour'], (int)$p['def_hour'], (string)$p['extra'], (int)$p['created_by'], $nowS]);
@@ -448,6 +460,7 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
     try {
         $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid;
         [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']);
+        if (!empty($meta['ln']) && $send) { $g0 = wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now); if ($g0) { $k0 = []; foreach ($send as $r0) { if (isset($g0[(string)$r0['phone']])) { $st['today'] = ($st['today'] ?? 0) + 1; continue; } $k0[] = $r0; } $send = $k0; } }
         if (!$send) {
             $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ?")->execute([$nowS, '7-Day Round: nobody left to message', $cid]);
             return ['st' => 'empty', 'from' => $from, 'cid' => $cid, 'n' => 0, 'matched' => (int)($st['matched'] ?? 0), 'note' => (int)($st['matched'] ?? 0) > 0 ? 'everybody of them already got this message, or is left out by the campaign\'s own rules - choose another campaign' : 'nobody is in it on this day'];
@@ -466,6 +479,17 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
     }
     if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' ' . $name . ' started from the 7-Day Round for ' . count($send) . ' customers (' . ($from < 0 ? 'pre-made message “' . (string)($p['tpl_name'] ?? '') . '”' . (!empty($p['base']) ? ', settings of campaign #' . (int)$p['base'] : '') : 'copy of #' . $from) . ').');
     return ['st' => 'done', 'from' => $from, 'cid' => $cid, 'n' => count($send), 'matched' => (int)($st['matched'] ?? 0)] + (isset($meta['p']) ? ['p' => (string)$meta['p']] : []);
+}
+/** 🧵 Who already got a campaign message in THIS sales day (from its start, 10 AM), or waits in a campaign made since then: phone => 1. A Lineup campaign leaves them out,
+ *  so nobody gets two of our campaign messages in one day (two cells, the Round and the Lineup, a campaign of the Campaigns page). */
+function wr7_got_today(PDO $pdo, string $biz, int $now): array
+{
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $biz)) $biz = wr7_bizdate($pdo, $now);
+    $hm = '10:00'; if (function_exists('day_start_for')) { try { $x = (string)day_start_for($pdo, $biz); if (preg_match('/^\d{2}:\d{2}$/', $x)) $hm = $x; } catch (Throwable $e) { } }
+    $since = date('Y-m-d H:i:s', min($now, (int)strtotime($biz . ' ' . $hm . ':00'))); $o = [];
+    try { $q = $pdo->prepare("SELECT DISTINCT phone FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'campaign' AND status <> 'failed' AND ts >= ?"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $o[(string)$ph] = 1; } catch (Throwable $e) { }
+    try { $q = $pdo->prepare("SELECT DISTINCT i.phone FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.created_at >= ? AND i.status = 'queued' AND c.status IN ('running', 'scheduled', 'paused')"); $q->execute([$since]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $o[(string)$ph] = 1; } catch (Throwable $e) { }
+    return $o;
 }
 /** The minute job: ONLY the daily count (after 03:00, the first time, or when the owner asks; never twice within 30 minutes). It sends and makes nothing. Never throws. */
 function wr7_tick(PDO $pdo, ?int $nowTs = null): ?array
@@ -592,6 +616,9 @@ function wr7_src_name(PDO $pdo, int $from): ?string
  *  (the salesman, the bot, the price offer, an earlier Lineup price message), never below the chart's floor - so the price days go down for everyone, from where HE is.
  *  Who asked a price or a size (ml100 / ml50 / ml20 / price) gets it from DAY 1 (owner, 3 Dec 2026: "he asked the price - why a utility message again? we decided to send
  *  it lower"): day 1 price, day 2 the utility reminder, day 3 the best follow-up, day 4 price, day 5 utility, day 6 FINAL CALL price.
+ *  Who got a Lineup message and REPLIED but did not order is type 'rply' from the next sorting (owner, 3 Dec 2026: "sent - not replied, replied - not ordered, ordered: what goes
+ *  then?"): his days count again from his reply, "what happened, any confusion?" + his price (Rs 100 below the lowest he was told, the team's answer included), a utility, the
+ *  best follow-up, a price, a utility, FINAL CALL. Who did not reply goes on in his own type day by day; who ordered is left out (no order in the last 15 days).
  *  [type => [day => [template name, line for {{2}}, why]]] */
 function wr7_ln_plan_def(): array
 {
@@ -620,6 +647,9 @@ function wr7_ln_plan_def(): array
         'size' => [1 => ['ln_size_1p', '', '📷 photo of the bottles · 20 / 50 / 100 ml?'], 2 => ['pradeep_diwali_1104867', '', 'deal by ml, 20 / 50 / 100 buttons · 2.61 orders per 1,000'], 3 => $F, 4 => ['tmph_hm_3916', '', 'first time? 20 ml / 50 ml combo'], 5 => $RS, 6 => $LD],
         'talk' => [1 => $GN, 2 => $F, 3 => $RQ, 4 => $P2, 5 => $RS, 6 => $LD],
         'hello' => [1 => $GN, 3 => ['hii', '', 'short personal message · 8.8% reply'], 5 => $PR],
+        'rply' => [1 => ['ln_px_5k', $A, '🤖 he replied, no order: "what happened, the order is not confirmed yet? any confusion?" + his price, Rs 100 below the lowest he was told (also what the team told him in that chat)'],
+            2 => ['ln_all_5', '', 'utility: "did you get the answer to your question? more details - write here"'], 3 => $F,
+            4 => ['ln_px_4', $A, '🤖 "why no order yet? any confusion?" + his price, Rs 100 lower again'], 5 => ['ln_rescue_5', '', 'utility: size and details for his request'], 6 => $P3],
         'notpx' => [4 => ['ln_px_5m', $A, '🤖 he said no to the price he was told: after 3 quiet days "the biggest price drop" + his price, Rs 100 below it'], 6 => ['ln_px_12', $A, '🤖 FINAL CALL, Rs 100 lower again (never below the chart\'s floor) - nothing more after this']],
         'not' => [6 => ['tmph_fu_open_w_care', '', 'only care, no offer (you may leave it empty too)']],
     ];
@@ -643,6 +673,10 @@ function wr7_ln_plan(PDO $pdo, ?array $tpls = null): array
         foreach ($ks as [$k, $ty]) { $b = $cell($B, $k, $ty); $nw = $cell($def, $k, $ty); if ($b === $nw || $cell($d, $k, $ty) !== $b) continue;
             if ($nw === '') unset($d[$k][$ty]); else $d[$k][$ty] = ['c' => (int)$def[$k][$ty]['c'], 'p' => (string)$def[$k][$ty]['p']]; }
         foreach ($d as $k => $row) if (!$row) unset($d[$k]);
+    } elseif ($own) {   // a plan saved before it kept its suggestion: the types that came later (notpx, rply) take the suggestion while the plan has no cell of them
+        foreach (['notpx', 'rply'] as $ty) { $has = false; foreach ($d as $row) if (isset($row[$ty])) $has = true; if ($has) continue;
+            foreach ($def as $k => $row) if (isset($row[$ty])) $d[$k][$ty] = ['c' => (int)$row[$ty]['c'], 'p' => (string)$row[$ty]['p']]; }
+        ksort($d);
     }
     return ['d' => $d, 'def' => $def, 'own' => $own, 'at' => $own ? (string)($s['at'] ?? '') : '', 'miss' => array_keys($miss)];
 }
