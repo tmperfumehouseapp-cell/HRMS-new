@@ -40,9 +40,9 @@
   .r7-gc input, .r7-row input[type=checkbox] { width: 18px; height: 18px; }
   .r7-gt { flex: 1; display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; cursor: pointer; }
   .r7-row { display: grid; grid-template-columns: minmax(140px, 2fr) minmax(95px, 1fr) minmax(95px, 1fr) minmax(150px, 1.5fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; }
-  .r7-sel, .r7-gsel { width: 100%; min-width: 0; padding: 7px 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fff; }
+  .r7-sel, .r7-gsel, .r7-lsel { width: 100%; min-width: 0; padding: 7px 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fff; }
   .r7-gsel { width: 230px; max-width: 45%; }
-  .r7-row.on .r7-sel { border-color: #12b76a; font-weight: 700; }
+  .r7-row.on .r7-sel, .r7-row.on .r7-lsel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
   .r7-a b { font-size: 15px; }
   .r7-pk { font-size: 13.5px; }
@@ -90,7 +90,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r7"></script>
+<script src="assets/js/wa_round_ui.js?v=r8"></script>
 <script>
   (function () {
     const host = document.getElementById('app');

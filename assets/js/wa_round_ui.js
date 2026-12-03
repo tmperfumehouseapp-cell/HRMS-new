@@ -6,7 +6,7 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, campOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, lnDay = -1, lnCamp = {}, campOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
@@ -61,14 +61,27 @@
     host.innerHTML = h; waLinks(host); bind();
   }
 
-  // 🧵 7-Day Lineup: who wrote to us, by the day of the last message; under it the automatic follow-up as it runs now
+  // 🧵 7-Day Lineup: who wrote to us, cut into TYPES (the night's sorting) x the day of his last message; a campaign beside every type; under it the automatic follow-up as it runs now
+  const lnMatrix = () => { const M = {}, days = {}; (((D.lnt || {}).m) || []).forEach((x) => { const k = Math.max(0, ago(x[1])); (M[x[0]] = M[x[0]] || {})[k] = ((M[x[0]] || {})[k] || 0) + x[2]; days[k] = (days[k] || 0) + x[2]; }); return { M, days }; };
+  const lnN = (M, t) => { const r = M[t] || {}; if (lnDay >= 0) return r[lnDay] || 0; let n = 0; Object.keys(r).forEach((k) => { n += r[k]; }); return n; };
+  const lnChosen = (M) => Object.keys((D.lnt || {}).types || {}).filter((t) => lnCamp[t] && lnN(M, t) > 0);
   function lnHtml() {
-    const L = D.ln || {}, by = L.by || []; let tot = 0; by.forEach((x) => { tot += x[1]; });
-    let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 7-Day Lineup — people who wrote to us</b><span class="r7-n"><b>${fmt(tot)}</b> people · they are not in the Round's campaigns</span></div></div>`;
-    h += `<div class="r7-how" style="margin:10px 12px">Whoever writes to us is here for ${L.days || 7} days, counted from his LAST message: when he writes again he starts at "today" again. After ${L.days || 7} quiet days he goes back to the 7-Day Round. People who ordered are not here (they are in 🛍 Ordered · rest).</div>`;
-    if (!by.length) h += '<div class="r7-n" style="padding:10px 12px">Not counted yet.</div>';
-    else h += '<div class="r7-lds" style="padding:0 12px 12px;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">' + by.map((x) => `<div class="r7-ld"><small>${esc(agoText(x[0]))} · ${esc(dshow(x[0]))}</small><b>${fmt(x[1])}</b></div>`).join('') + '</div>';
-    h += '</div><div class="r7-g" style="padding:12px">' + lineBox() + '</div>';
+    const L = D.ln || {}, N = L.days || 7, TY = (D.lnt || {}).types || {}, mx = lnMatrix(), M = mx.M, so = (D.lnt || {}).sort || null; let tot = 0; Object.keys(mx.days).forEach((k) => { tot += mx.days[k]; });
+    const dname = (k) => (k === 0 ? 'Today' : k === 1 ? 'Yesterday' : k + ' days ago');
+    let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day (or all ${N}), choose a campaign beside each type, press <b>Start all</b>. People who ordered are not here (🛍 rest).${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
+    h += '<div class="r7-days" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>';
+    h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 Types — ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}</b><span class="r7-n"><b>${fmt(lnDay < 0 ? tot : (mx.days[lnDay] || 0))}</b> people</span></div></div>`;
+    if (!tot) h += `<div class="r7-n" style="padding:10px 12px">${D.count_wait ? 'Being counted and sorted now — a minute or two.' : 'Not counted yet. Press Count again.'}</div>`;
+    Object.keys(TY).forEach((t) => {
+      const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
+      const week = Array.from({ length: N }, (x, k) => dname(k) + ' ' + fmt((M[t] || {})[k] || 0)).join(' · ');
+      h += `<div class="r7-row${lnCamp[t] && n > 0 ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
+        <select class="r7-lsel" data-t="${t}"${n > 0 ? '' : ' disabled'}>${campOpts(lnCamp[t] || 0, 'No campaign')}</select></div>`;
+    });
+    h += '</div>';
+    const ch = lnChosen(M), nCamp = new Set(ch.map((t) => lnCamp[t])).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
+    h += `<div class="r7-save"><div class="r7-pk" style="flex:1;min-width:220px"><b>${ch.length}</b> type${ch.length === 1 ? '' : 's'} with a campaign · <b>${fmt(chN)}</b> people · ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}${nCamp > 1 ? ' · ' + nCamp + ' different campaigns' : ''}</div><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a>${ch.length ? '<button type="button" class="wp-btn" id="r7LnClear">Clear</button>' : ''}<button type="button" class="wp-btn p" id="r7LnGo"${ch.length && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start all' + (ch.length ? ' (' + ch.length + ')' : '')}</button></div>`;
+    h += '<details class="r7-g" style="padding:10px 12px"><summary style="cursor:pointer;font-weight:800">The automatic follow-up that runs by itself now (the old lineup)</summary><div style="margin-top:8px">' + lineBox() + '</div></details>';
     return h;
   }
 
@@ -148,6 +161,10 @@
     const q = (s) => host.querySelector(s), qa = (s) => Array.from(host.querySelectorAll(s));
     q('#r7Count').onclick = () => { api.post('wa.r7_count', {}).then(() => { D.count_wait = true; toast('The count starts within a minute.'); draw(); }).catch((e) => toast(e.message, true)); };
     qa('.r7-tile').forEach((el) => { el.onclick = () => { tab = el.dataset.tab; draw(); }; });
+    qa('.r7-lday').forEach((el) => { el.onclick = () => { lnDay = parseInt(el.dataset.k, 10); draw(); }; });
+    qa('.r7-lsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) lnCamp[el.dataset.t] = v; else delete lnCamp[el.dataset.t]; draw(); }; });
+    if (q('#r7LnGo')) q('#r7LnGo').onclick = () => startLn();
+    if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; draw(); };
     const np = q('#r7NewCamp'); if (np) np.onchange = () => { newCamp = parseInt(np.value, 10) || 0; draw(); };
     qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.d] = el.checked; draw(); }; });
     const ng = q('#r7NewGo'); if (ng) ng.onclick = () => startNew({});
@@ -162,30 +179,42 @@
     const cl = q('#r7Clear'); if (cl) cl.onclick = () => { campOf = {}; draw(); };
     qa('.r7-sel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) campOf[el.dataset.k] = v; else delete campOf[el.dataset.k]; draw(); }; });
     qa('.r7-gsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; (D.segs || []).filter((s) => s.group === el.dataset.g && nOf(s) > 0).forEach((s) => { if (v) campOf[s.key] = v; else delete campOf[s.key]; }); draw(); }; });
-    qa('.r7-day').forEach((el) => { el.onclick = () => { day = parseInt(el.dataset.d, 10); campOf = {}; draw(); }; });   // another day = other people: the choices start empty
+    qa('.r7-day:not(.r7-lday)').forEach((el) => { el.onclick = () => { day = parseInt(el.dataset.d, 10); campOf = {}; draw(); }; });   // another day = other people: the choices start empty
     qa('.r7-gt[data-g]').forEach((el) => { el.onclick = () => { openG[el.dataset.g] = openG[el.dataset.g] === false; draw(); }; });
   }
 
-  // ▶ Start all: one campaign is made per chosen campaign (its parts of this day together), one after the other
-  function startAll() {
-    const ch = chosen(); if (!ch.length || busy) return;
-    const by = {}; ch.forEach((s) => { const c = campOf[s.key]; (by[c] = by[c] || { camp: c, keys: [], n: 0 }).keys.push(s.key); by[c].n += nOf(s); });
-    const jobs = Object.values(by), nm = (id) => { const c = (D.camps || []).find((x) => x.id === id); return '#' + id + (c ? ' ' + c.name : ''); }; let all = 0; jobs.forEach((j) => { all += j.n; });
-    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} now?\n\nDay: ${DAYS[day]}\n` + jobs.map((j) => `• ${nm(j.camp)} → ${j.keys.length} part${j.keys.length > 1 ? 's' : ''}, about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. They start sending at once and cost money like any campaign.`)) return;
+  // ▶ Start all: one campaign is made per chosen campaign (its parts / types together), one after the other
+  const campName = (id) => { const c = (D.camps || []).find((x) => x.id === id); return '#' + id + (c ? ' ' + c.name : ''); };
+  function runJobs(jobs, payload, done) {
     const res = { ok: 0, n: 0, bad: [] }; let force = 0, i = 0;
-    const one = (j, extra) => api.post('wa.r7_start', Object.assign({ segs: j.keys, camp: j.camp, day }, force ? { force: 1 } : {}, extra)).then((d) => {
-      const m = d.made || {}; D = d; if (m.st === 'done') { res.ok++; res.n += m.n || 0; j.keys.forEach((k) => { delete campOf[k]; }); } else res.bad.push(nm(j.camp) + ': nobody left to message' + (m.note ? ' (' + m.note + ')' : ''));
+    const one = (j, extra) => api.post('wa.r7_start', Object.assign(payload(j), force ? { force: 1 } : {}, extra)).then((d) => {
+      const m = d.made || {}; D = d; if (m.st === 'done') { res.ok++; res.n += m.n || 0; done(j); } else res.bad.push(campName(j.camp) + ': nobody left to message' + (m.note ? ' (' + m.note + ')' : ''));
     }).catch((e) => {
       const need = e && e.data && e.data.need;
-      if (need === 'again' && confirm(nm(j.camp) + '\n\n' + e.message + '\n\nSend to them again in the same sales day?')) return one(j, Object.assign({}, extra, { again: 1 }));
+      if (need === 'again' && confirm(campName(j.camp) + '\n\n' + e.message + '\n\nSend to them again in the same sales day?')) return one(j, Object.assign({}, extra, { again: 1 }));
       if (need === 'force' && confirm(e.message + '\n\nStart ' + (jobs.length > 1 ? 'these campaigns' : 'this campaign') + ' anyway?')) { force = 1; return one(j, extra); }
-      res.bad.push(nm(j.camp) + ': ' + (need ? 'not started' : e.message));
+      res.bad.push(campName(j.camp) + ': ' + (need ? 'not started' : e.message));
     });
     const next = () => {
       if (i >= jobs.length) { busy = false; toast(res.ok ? `Started ${res.ok} campaign${res.ok > 1 ? 's' : ''} for ${fmt(res.n)} people.` + (res.bad.length ? ' Not started: ' + res.bad.join(' · ') : '') : 'Nothing started. ' + res.bad.join(' · '), !res.ok || res.bad.length > 0); draw(); return; }
       busy = `Starting ${i + 1} of ${jobs.length}…`; draw(); const j = jobs[i++]; one(j, {}).then(next);
     };
     next();
+  }
+  function startAll() {
+    const ch = chosen(); if (!ch.length || busy) return;
+    const by = {}; ch.forEach((s) => { const c = campOf[s.key]; (by[c] = by[c] || { camp: c, keys: [], n: 0 }).keys.push(s.key); by[c].n += nOf(s); });
+    const jobs = Object.values(by); let all = 0; jobs.forEach((j) => { all += j.n; });
+    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} now?\n\nDay: ${DAYS[day]}\n` + jobs.map((j) => `• ${campName(j.camp)} → ${j.keys.length} part${j.keys.length > 1 ? 's' : ''}, about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. They start sending at once and cost money like any campaign.`)) return;
+    runJobs(jobs, (j) => ({ segs: j.keys, camp: j.camp, day }), (j) => { j.keys.forEach((k) => { delete campOf[k]; }); });
+  }
+  // ▶ the same for the 7-Day Lineup: the chosen types of the chosen day (or of all its days)
+  function startLn() {
+    const M = lnMatrix().M, ch = lnChosen(M); if (!ch.length || busy) return;
+    const by = {}; ch.forEach((t) => { const c = lnCamp[t]; (by[c] = by[c] || { camp: c, keys: [], n: 0 }).keys.push(t); by[c].n += lnN(M, t); });
+    const jobs = Object.values(by), TY = (D.lnt || {}).types || {}; let all = 0; jobs.forEach((j) => { all += j.n; });
+    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} for the Lineup now?\n\nLast message: ${lnDay < 0 ? 'all days' : lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago'}\n` + jobs.map((j) => `• ${campName(j.camp)} → ${j.keys.map((t) => TY[t] || t).join(', ')}: about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. They start sending at once and cost money like any campaign.`)) return;
+    runJobs(jobs, (j) => ({ kind: 'ln', types: j.keys, days: lnDay < 0 ? [] : [lnDay], camp: j.camp }), (j) => { j.keys.forEach((t) => { delete lnCamp[t]; }); });
   }
   // ▶ a campaign for the new customers of the ticked days
   function startNew(extra) {
