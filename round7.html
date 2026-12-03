@@ -46,6 +46,20 @@
   .r7-atall { padding: 8px; border: 1px solid #f0b429; border-radius: 8px; font: inherit; font-size: 13px; background: #fffbeb; max-width: 190px; }
   .r7-row.on .r7-sel, .r7-row.on .r7-lsel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
+  .r7-pkb { display: flex; align-items: center; gap: 6px; text-align: left; cursor: pointer; color: #1b2430; }
+  .r7-pkb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .r7-pkb:not(.set) span { color: #475467; } .r7-pkb i { font-style: normal; font-size: 11px; color: #667085; }
+  .r7-pkb:disabled { background: #f2f4f7 !important; cursor: default; opacity: .7; }
+  .r7-pop { position: absolute; z-index: 9999; box-sizing: border-box; background: #fff; border: 1px solid #cbd5d0; border-radius: 12px; box-shadow: 0 12px 32px rgba(16, 24, 40, .18); padding: 8px; font-size: 13px; }
+  .r7-pop-it { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; font: inherit; font-size: 13px; cursor: pointer; color: #1b2430; }
+  .r7-pop-it:hover { background: #f2f4f7; } .r7-pop-it.sel { background: #e8f5ef; font-weight: 700; } .r7-pop-it.none { font-weight: 600; }
+  .r7-pop-it small { display: block; font-size: 11.5px; color: #667085; font-weight: 400; } .r7-pop-it:disabled { color: #98a2b3; cursor: default; background: none; }
+  .r7-pop-tabs { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin: 6px 0 8px; }
+  .r7-pop-tabs button { padding: 10px 8px; border: 1px solid #cbd5d0; border-radius: 10px; background: #f9fafb; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; color: #1b2430; }
+  .r7-pop-tabs button.sm { font-size: 12px; font-weight: 600; } .r7-pop-tabs button b { font-weight: 600; color: #667085; font-size: 12px; margin-left: 2px; }
+  .r7-pop-tabs button.on { background: #0b7a5a; border-color: #0b7a5a; color: #fff; } .r7-pop-tabs button.on b { color: #d1fadf; }
+  .r7-pop-q { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 13px; margin-bottom: 6px; }
+  .r7-pop-list { max-height: 320px; overflow: auto; } .r7-pop-hint { padding: 12px 10px; color: #667085; }
   .r7-a b { font-size: 15px; }
   .r7-pk { font-size: 13.5px; }
   .r7-save select { flex: 1; min-width: 200px; max-width: 100%; padding: 8px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 13px; }
@@ -92,7 +106,7 @@
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r12"></script>
+<script src="assets/js/wa_round_ui.js?v=r13"></script>
 <script>
   (function () {
     const host = document.getElementById('app');

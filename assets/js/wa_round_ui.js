@@ -10,14 +10,52 @@
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
-  // 📋 the picker: the approved pre-made messages in two parts, Marketing and Utility (value = minus the template id), then the owner's own campaigns (a copy of one)
+  // 📋 the picker (owner, 3 Dec 2026): a button; it opens "No campaign" and under it two buttons, 📢 Marketing | 🔧 Utility - a click shows all the templates of that kind
+  //    (with a search box: there are 1,600+). 📋 = a copy of one of his own campaigns. Value: minus the template id, or the campaign id, 0 = nothing.
   const mIcon = (m) => (m === 'image' ? '📷 ' : m === 'video' ? '🎬 ' : m === 'document' ? '📄 ' : '');
-  const tplGroup = (cat, label, cur) => {
-    const l = (D.tpls || []).filter((t) => t.cat === cat).sort((a, b) => (b.ok ? 1 : 0) - (a.ok ? 1 : 0)); if (!l.length) return '';
-    return `<optgroup label="${label} (${l.filter((t) => t.ok).length})">` + l.map((t) => `<option value="${-t.id}"${-t.id === cur ? ' selected' : ''}${t.ok ? '' : ' disabled'}>${cat === 'UTILITY' ? '🔧 ' : '📢 '}${mIcon(t.media)}${esc(t.name)}${t.ok ? '' : ' — ' + esc(t.why)}</option>`).join('') + '</optgroup>';
-  };
-  const campOpts = (cur, first) => `<option value="">${first}</option>` + tplGroup('MARKETING', '📢 Marketing templates', cur) + tplGroup('UTILITY', '🔧 Utility templates', cur)
-    + ((D.camps || []).length ? '<optgroup label="📋 Your campaigns (a copy of one)">' + D.camps.map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>${mIcon(c.media)}#${c.id} ${esc(c.name)}${c.tpl ? ' · ' + esc(c.tpl) : ''} (${esc(c.status)})</option>`).join('') + '</optgroup>' : '');
+  let pk = null, pkCat = '';
+  const pickBtn = (cls, data, cur, first, off, style) => `<button type="button" class="r7-pkb ${cls}${cur ? ' set' : ''}" ${data} data-v="${cur || 0}" data-first="${esc(first)}"${off ? ' disabled' : ''}${style ? ' style="' + style + '"' : ''}><span>${esc(cur ? campName(cur) : first)}</span><i>▾</i></button>`;
+  function closePick() { if (!pk) return; pk.el.remove(); document.removeEventListener('mousedown', pk.out, true); document.removeEventListener('keydown', pk.key, true); pk = null; }
+  function openPick(btn, onPick) {
+    const again = pk && pk.btn === btn; closePick(); if (again) return;
+    const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [];
+    let cat = cur < 0 ? ((T.find((t) => -t.id === cur) || {}).cat || pkCat) : (cur > 0 ? 'CAMP' : pkCat), qs = '';
+    const cnt = (c) => T.filter((t) => t.cat === c && t.ok).length;
+    const list = () => {
+      if (!cat) return '<div class="r7-pop-hint">Click <b>📢 Marketing</b> or <b>🔧 Utility</b> to see the templates.</div>';
+      const w = qs.trim().toLowerCase();
+      let L = cat === 'CAMP' ? C.map((c) => ({ v: c.id, name: '#' + c.id + ' ' + c.name, sub: (c.tpl ? c.tpl + ' · ' : '') + c.status, media: c.media, ok: true }))
+        : T.filter((t) => t.cat === cat).map((t) => ({ v: -t.id, name: t.name, sub: t.ok ? '' : t.why, media: t.media, ok: t.ok }));
+      if (w) L = L.filter((x) => (x.name + ' ' + x.sub).toLowerCase().indexOf(w) >= 0);
+      L.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0));
+      if (!L.length) return '<div class="r7-pop-hint">Nothing found.</div>';
+      return L.map((x) => `<button type="button" class="r7-pop-it${x.v === cur ? ' sel' : ''}" data-v="${x.v}"${x.ok ? '' : ' disabled'}>${mIcon(x.media)}${esc(x.name)}${x.sub ? '<small>' + esc(x.sub) + '</small>' : ''}</button>`).join('');
+    };
+    const el = document.createElement('div'); el.className = 'r7-pop';
+    const paint = () => {
+      el.innerHTML = `<button type="button" class="r7-pop-it none${cur ? '' : ' sel'}" data-v="0">${esc(btn.dataset.first)}</button>
+        <div class="r7-pop-tabs"><button type="button" data-c="MARKETING"${cat === 'MARKETING' ? ' class="on"' : ''}>📢 Marketing <b>${fmt(cnt('MARKETING'))}</b></button><button type="button" data-c="UTILITY"${cat === 'UTILITY' ? ' class="on"' : ''}>🔧 Utility <b>${fmt(cnt('UTILITY'))}</b></button>${C.length ? `<button type="button" data-c="CAMP" class="sm${cat === 'CAMP' ? ' on' : ''}" title="A copy of one of your campaigns">📋 Campaigns</button>` : ''}</div>
+        ${cat ? `<input type="search" class="r7-pop-q" placeholder="Search ${cat === 'CAMP' ? 'your campaigns' : cat === 'UTILITY' ? 'utility templates' : 'marketing templates'}…" value="${esc(qs)}">` : ''}<div class="r7-pop-list">${list()}</div>`;
+    };
+    el.onclick = (e) => {
+      const tb = e.target.closest('[data-c]'); if (tb) { cat = tb.dataset.c; if (cat !== 'CAMP') pkCat = cat; qs = ''; paint(); const i = el.querySelector('.r7-pop-q'); if (i && window.matchMedia && matchMedia('(pointer: fine)').matches) i.focus(); return; }
+      const it = e.target.closest('.r7-pop-it'); if (it && !it.disabled) { const v = parseInt(it.dataset.v, 10) || 0; closePick(); onPick(v); }
+    };
+    el.oninput = (e) => { if (e.target.classList.contains('r7-pop-q')) { qs = e.target.value; el.querySelector('.r7-pop-list').innerHTML = list(); } };
+    paint(); document.body.appendChild(el);
+    const r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth, wd = Math.min(Math.max(r.width, 400), vw - 16);
+    let left = r.left + window.scrollX; if (left + wd > window.scrollX + vw - 8) left = window.scrollX + vw - 8 - wd; left = Math.max(window.scrollX + 8, left);
+    el.style.width = wd + 'px'; el.style.left = left + 'px'; el.style.top = (r.bottom + window.scrollY + 4) + 'px';
+    pk = { el, btn, out: (e) => { if (!el.contains(e.target) && !btn.contains(e.target)) closePick(); }, key: (e) => { if (e.key === 'Escape') closePick(); } };
+    document.addEventListener('mousedown', pk.out, true); document.addEventListener('keydown', pk.key, true);
+  }
+  function setPick(b, v) {
+    if (b.classList.contains('r7-lsel')) { if (v) lnCamp[b.dataset.t] = v; else delete lnCamp[b.dataset.t]; }
+    else if (b.classList.contains('r7-sel')) { if (v) campOf[b.dataset.k] = v; else delete campOf[b.dataset.k]; }
+    else if (b.classList.contains('r7-gsel')) (D.segs || []).filter((x) => x.group === b.dataset.g && nOf(x) > 0).forEach((x) => { if (v) campOf[x.key] = v; else delete campOf[x.key]; });
+    else if (b.id === 'r7NewCamp') newCamp = v;
+    draw();
+  }
   const chosen = () => (D.segs || []).filter((s) => campOf[s.key] && nOf(s) > 0);
   const sentOf = (s) => (s.sent && s.sent[day]) ? s.sent[day] : [];
   const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>`; };
@@ -62,6 +100,7 @@
   const timeOpts = (cur, first) => `<option value="">${first || '▶ start now'}</option>` + slots().map((x) => `<option value="${x[0]}"${cur === x[0] ? ' selected' : ''}>⏰ ${x[1]}</option>`).join('');
 
   function draw() {
+    closePick();
     const S = D.sum, nw = D.imp || []; let newFree = 0; nw.forEach((x) => { newFree += x.free || 0; });
     let h = `<div class="r7-top"><div style="flex:1;min-width:240px"><div style="font-size:17px;font-weight:800">🔄 7-Day Round + 🧵 Lineup</div>
       <div class="r7-sub">Sales day <b>${esc(D.day)} ${esc(D.bizdate)}</b> (10 AM to 10 AM) = day <b>${D.part}</b> of 7. ${D.total === null ? 'Customers are not counted yet (the count runs by itself in a minute or two).' : `Counted ${esc(D.counted_at || '')} · the count runs every night at 3 and when you press Count again.`}</div></div>
@@ -95,7 +134,7 @@
       const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
       const week = Array.from({ length: N }, (x, k) => dname(k) + ' ' + fmt((M[t] || {})[k] || 0)).join(' · ');
       h += `<div class="r7-row${lnCamp[t] && n > 0 ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
-        <div class="r7-pick"><select class="r7-lsel" data-t="${t}"${n > 0 ? '' : ' disabled'}>${campOpts(lnCamp[t] || 0, 'No campaign')}</select>${lnCamp[t] && n > 0 ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div></div>`;
+        <div class="r7-pick">${pickBtn('r7-lsel', `data-t="${t}"`, lnCamp[t] || 0, 'No campaign', !(n > 0))}${lnCamp[t] && n > 0 ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div></div>`;
     });
     h += '</div>';
     const ch = lnChosen(M), nCamp = new Set(ch.map((t) => lnCamp[t])).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
@@ -124,7 +163,7 @@
       });
       h += `<tr class="tot"><td></td><td>7 days · ${nw.length} files</td><td>${fmt(T[0])}</td><td>${fmt(T[1])}</td><td>${fmt(T[2])}</td><td>${fmt(T[3])}</td><td>${fmt(T[4])}</td></tr></table></div><div class="r7-n" style="padding:6px 12px 10px">A number that is in two files is counted in each file; the campaign sends to it once.</div>`;
     }
-    h += `</div><div class="r7-save"><div class="r7-pk" style="flex:1;min-width:200px"><b>${pk}</b> file${pk === 1 ? '' : 's'} ticked · about <b>${fmt(pickN)}</b> people</div><select id="r7NewCamp" style="flex:1;min-width:200px;max-width:340px;padding:8px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;font-size:13px">${campOpts(newCamp, 'Choose a template or campaign…')}</select><select id="r7NewAt" class="r7-atall" title="When it starts">${timeOpts(okAt(newAt))}</select><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a><button type="button" class="wp-btn p" id="r7NewGo"${pk && newCamp && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start campaign'}</button></div>`;
+    h += `</div><div class="r7-save"><div class="r7-pk" style="flex:1;min-width:200px"><b>${pk}</b> file${pk === 1 ? '' : 's'} ticked · about <b>${fmt(pickN)}</b> people</div>${pickBtn('', 'id="r7NewCamp"', newCamp, 'Choose a template or campaign…', false, 'flex:1;min-width:200px;max-width:340px;padding:8px;border:1px solid #cbd5d0;border-radius:8px;font:inherit;font-size:13px;background:#fff')}<select id="r7NewAt" class="r7-atall" title="When it starts">${timeOpts(okAt(newAt))}</select><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new">＋ New campaign</a><button type="button" class="wp-btn p" id="r7NewGo"${pk && newCamp && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start campaign'}</button></div>`;
     return h;
   }
 
@@ -151,13 +190,13 @@
       const all = byG[g] || []; if (!all.length) return; const list = all.filter((s) => showEmpty || nOf(s) > 0); const hid = all.length - list.length;
       let tod = 0, tot = 0, sel = 0; all.forEach((s) => { tod += nOf(s); if (s.count) tot += s.count.ok; if (campOf[s.key] && nOf(s) > 0) sel++; });
       const open = openG[g] !== false, live = all.filter((s) => nOf(s) > 0), one = live.length && live.every((s) => campOf[s.key] === campOf[live[0].key]) ? (campOf[live[0].key] || 0) : 0;
-      h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt" data-g="${g}"><b>${open ? '▾' : '▸'} ${esc(G[g])}</b><span class="r7-n">${DAYS[day]}: <b>${fmt(tod)}</b> people · all 7 days ${fmt(tot)}${sel ? ' · <b style="color:#067647">' + sel + ' with a campaign</b>' : ''}</span></div><select class="r7-gsel" data-g="${g}" title="One campaign for every part of this group"${live.length ? '' : ' disabled'}>${campOpts(one, 'Whole group: choose…')}</select></div>`;
+      h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt" data-g="${g}"><b>${open ? '▾' : '▸'} ${esc(G[g])}</b><span class="r7-n">${DAYS[day]}: <b>${fmt(tod)}</b> people · all 7 days ${fmt(tot)}${sel ? ' · <b style="color:#067647">' + sel + ' with a campaign</b>' : ''}</span></div>${pickBtn('r7-gsel', `data-g="${g}" title="One campaign for every part of this group"`, one, 'Whole group: choose…', !live.length)}</div>`;
       if (open) {
         list.forEach((s) => {
           const week = s.count ? [1, 2, 3, 4, 5, 6, 7].map((d) => `${DAYS[d]} ${fmt(s.count.parts[d] || 0)}`).join(' · ') : '';
           h += `<div class="r7-row${campOf[s.key] ? ' on' : ''}"><div class="r7-l"><b>${esc(s.label)}</b></div>
             <div class="r7-a" title="${esc(week)}"><b>${s.count ? fmt(nOf(s)) : '—'}</b> <span class="r7-n">${DAYS[day]} · all days ${s.count ? fmt(s.count.ok) : '—'}</span></div><div class="r7-s">${sentText(s)}</div>
-            <div class="r7-pick"><select class="r7-sel" data-k="${s.key}"${nOf(s) > 0 ? '' : ' disabled'}>${campOpts(campOf[s.key] || 0, 'No campaign')}</select>${campOf[s.key] && nOf(s) > 0 ? `<select class="r7-at" data-k="${s.key}" title="When this part starts">${timeOpts(okAt(atOf[s.key]))}</select>` : ''}</div></div>`;
+            <div class="r7-pick">${pickBtn('r7-sel', `data-k="${s.key}"`, campOf[s.key] || 0, 'No campaign', !(nOf(s) > 0))}${campOf[s.key] && nOf(s) > 0 ? `<select class="r7-at" data-k="${s.key}" title="When this part starts">${timeOpts(okAt(atOf[s.key]))}</select>` : ''}</div></div>`;
         });
         if (hid > 0) h += `<div class="r7-n" style="padding:6px 12px">${hid} part${hid > 1 ? 's' : ''} with nobody on ${DAYS[day]} ${hid > 1 ? 'are' : 'is'} hidden.</div>`;
       }
@@ -209,10 +248,9 @@
     q('#r7Count').onclick = () => { api.post('wa.r7_count', {}).then(() => { D.count_wait = true; toast('The count starts within a minute.'); draw(); }).catch((e) => toast(e.message, true)); };
     qa('.r7-tile').forEach((el) => { el.onclick = () => { tab = el.dataset.tab; draw(); }; });
     qa('.r7-lday').forEach((el) => { el.onclick = () => { lnDay = parseInt(el.dataset.k, 10); draw(); }; });
-    qa('.r7-lsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) lnCamp[el.dataset.t] = v; else delete lnCamp[el.dataset.t]; draw(); }; });
+    qa('.r7-pkb').forEach((el) => { el.onclick = (e) => { e.stopPropagation(); openPick(el, (v) => setPick(el, v)); }; });
     if (q('#r7LnGo')) q('#r7LnGo').onclick = () => startLn();
     if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; draw(); };
-    const np = q('#r7NewCamp'); if (np) np.onchange = () => { newCamp = parseInt(np.value, 10) || 0; draw(); };
     qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.b] = el.checked; draw(); }; });
     qa('.r7-ndall').forEach((el) => { el.onchange = () => { (D.imp || []).forEach((x) => { if (String(x.at || '').slice(0, 10) === el.dataset.d && x.free > 0) newPick[x.b] = el.checked; }); draw(); }; });
     const ng = q('#r7NewGo'); if (ng) ng.onclick = () => startNew({});
@@ -231,8 +269,6 @@
     if (q('#r7NewAt')) q('#r7NewAt').onchange = (e) => { newAt = e.target.value; draw(); };
     qa('.r7-pdel').forEach((el) => { el.onclick = () => { if (!confirm('Take this timed start back? Nothing of it was sent.')) return; api.post('wa.r7_plan_del', { id: el.dataset.id }).then((d) => { D = d; toast('Taken back.'); draw(); }).catch((e) => toast(e.message, true)); }; });
     const cl = q('#r7Clear'); if (cl) cl.onclick = () => { campOf = {}; draw(); };
-    qa('.r7-sel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) campOf[el.dataset.k] = v; else delete campOf[el.dataset.k]; draw(); }; });
-    qa('.r7-gsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; (D.segs || []).filter((s) => s.group === el.dataset.g && nOf(s) > 0).forEach((s) => { if (v) campOf[s.key] = v; else delete campOf[s.key]; }); draw(); }; });
     qa('.r7-day:not(.r7-lday)').forEach((el) => { el.onclick = () => { day = parseInt(el.dataset.d, 10); campOf = {}; atOf = {}; draw(); }; });   // another day = other people: the choices start empty
     qa('.r7-gt[data-g]').forEach((el) => { el.onclick = () => { openG[el.dataset.g] = openG[el.dataset.g] === false; draw(); }; });
   }
@@ -291,7 +327,7 @@
     });
   }
   function load() {
-    if (busy || (D && document.activeElement && document.activeElement.tagName === 'SELECT' && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
+    if (busy || pk || (D && document.activeElement && document.activeElement.tagName === 'SELECT' && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
     return api.get('wa.r7_get', { fresh: 1 }).then((d) => { D = d; if (!day) day = d.part; draw(); }).catch((e) => { if (!D) host.innerHTML = errBox(e.message); });
   }
   window.WaRound = { mount(el, sideEl) { host = el; side = sideEl || null; host.innerHTML = loading; load(); return load; } };
