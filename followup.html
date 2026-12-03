@@ -769,6 +769,7 @@ guardPage(); renderSidebar('followup');
     const k = t ? t.kind : 'progress';
     const m = BD.modal('<h3>' + (t ? 'Edit topic' : 'New topic · ' + esc(sec().name)) + '</h3>'
       + '<div class="bd-f"><label>Topic</label><input class="bd-in" id="tT" maxlength="160" placeholder="Sales · New displays reached · New perfumes added …" value="' + esc(t ? t.title : '') + '"></div>'
+      + '<div class="bd-f"><label>📝 Summary of this topic <span style="font-weight:500;color:#6b7280">(optional — everybody who sees the topic reads it)</span></label><textarea class="bd-in" id="tSum" maxlength="4000" rows="3" placeholder="What this topic is about, where it stands, what must happen next.">' + esc(t ? (t.summary || '') : '') + '</textarea>' + (t ? '<div class="hint">✨ For Claude\'s draft of the last 7 / 30 days use “📝 Summary” on the topic.</div>' : '') + '</div>'
       + '<div class="bd-f"><label>Explain this topic to Claude</label><textarea class="bd-in" id="tN" maxlength="1000" rows="3" placeholder="What is this topic, and what must a good daily update say? Example: how many shops got the new display, which shops, and why any is left.">' + esc(t ? t.note : '') + '</textarea><div class="hint">Optional, but it helps: Claude checks every update against this, and the person sees it while writing.</div></div>'
       + '<div class="fu-row2"><div class="bd-f"><label>Kind</label><select class="bd-in" id="tK"><option value="progress"' + (k === 'progress' ? ' selected' : '') + '>Runs every day (progress)</option><option value="deadline"' + (k === 'deadline' ? ' selected' : '') + '>Has a last date (deadline)</option></select></div>'
       + '<div class="bd-f" id="tDw"><label>Last date</label><input class="bd-in" id="tD" type="date" value="' + esc(t && t.due_date ? t.due_date : '') + '"></div></div>'
@@ -828,7 +829,7 @@ guardPage(); renderSidebar('followup');
     q('#tNt').addEventListener('change', () => { ntTouched = true; });
     q('#tX').onclick = () => BD.close();
     q('#tOk').onclick = () => run(q('#tOk'), async () => {
-      await api.post('fup.topic_save', { min_words: Math.max(0, Math.min(500, Number(q('#tMw').value) || 0)), id: t ? t.id : 0, section_id: D.section, title: q('#tT').value, note: q('#tN').value, kind: q('#tK').value, due_date: q('#tD').value, assignee_emp: Number(q('#tE').value), metrics: ticks(), fields: readFields(), need_text: q('#tNt').checked ? 1 : 0, unit: q('#tU').value, lag: q('#tL').checked ? 1 : 0 });
+      await api.post('fup.topic_save', { summary: (q('#tSum') || { value: '' }).value, min_words: Math.max(0, Math.min(500, Number(q('#tMw').value) || 0)), id: t ? t.id : 0, section_id: D.section, title: q('#tT').value, note: q('#tN').value, kind: q('#tK').value, due_date: q('#tD').value, assignee_emp: Number(q('#tE').value), metrics: ticks(), fields: readFields(), need_text: q('#tNt').checked ? 1 : 0, unit: q('#tU').value, lag: q('#tL').checked ? 1 : 0 });
       BD.close(); toast('Topic saved.'); await load(true);
     });
     if (t) {
