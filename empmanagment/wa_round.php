@@ -622,7 +622,8 @@ function wr7_ln_plan(PDO $pdo, ?array $tpls = null): array
 /** One change of the plan from the page. null = saved, else the reason in a plain sentence. */
 function wr7_ln_plan_set(PDO $pdo, array $in, int $by): ?string
 {
-    $tp = wr7_tpls($pdo); $P = wr7_ln_plan($pdo, $tp);   // the list of 2 minutes ago is enough here: a start checks the message again, fresh $d = $P['d']; $ld = max(1, wr7_ln_days($pdo)); $T = wr7_ln_types(); $day = (int)($in['day'] ?? -1);
+    // the template list of 2 minutes ago is enough here: a start checks the message again, fresh
+    $tp = wr7_tpls($pdo); $P = wr7_ln_plan($pdo, $tp); $d = $P['d']; $ld = max(1, wr7_ln_days($pdo)); $T = wr7_ln_types(); $day = (int)($in['day'] ?? -1);
     if (!empty($in['reset'])) {   // back to the suggestion: one day, or every day
         if ($day < 0) $d = array_map(function ($row) { return array_map(function ($c) { return ['c' => $c['c'], 'p' => $c['p']]; }, $row); }, $P['def']);
         elseif ($day < $ld) { unset($d[$day]); foreach ($P['def'][$day] ?? [] as $ty => $c) $d[$day][$ty] = ['c' => $c['c'], 'p' => $c['p']]; }
