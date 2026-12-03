@@ -1,0 +1,65 @@
+# READ-ONLY (owner, 3 Dec 2026): the Diwali week's "Target bonus" for a few salespeople — each day's target as the Commission page saw it (the saved
+# ct_tgt_cache_<day> setting, i.e. ct_day_targets), the day's commission from cm_paid_cache (total, extra, bonus %, bonus name). Changes nothing.
+name: Diag - Diwali target bonus per day (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: 'Employee ids, comma separated'
+        required: true
+        default: '348,350,354'
+      from:
+        description: 'From (YYYY-MM-DD)'
+        required: true
+        default: '2026-11-08'
+      to:
+        description: 'To (YYYY-MM-DD)'
+        required: true
+        default: '2026-11-15'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          IDS: ${{ github.event.inputs.ids }}
+          FROM: ${{ github.event.inputs.from }}
+          TO: ${{ github.event.inputs.to }}
+        run: |
+          I=$(printf '%s' "$IDS" | tr -cd '0-9,'); F=$(printf '%s' "$FROM" | tr -cd '0-9-'); T=$(printf '%s' "$TO" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$I" "$F" "$T" <<'REMOTE' || true
+          P="$1"; I="$2"; F="$3"; T="$4"
+          cat > /tmp/dwt.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $ids = array_values(array_filter(array_map('intval', explode(',', (string)$argv[2])))); $F = (string)$argv[3]; $T = (string)$argv[4];
+          $g = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?");
+          $c = $d->prepare("SELECT data FROM cm_paid_cache WHERE day = ?");
+          $dt = $d->prepare("SELECT employee_id, amount FROM daily_targets WHERE target_date = ?");
+          echo "day|id|target (saved, when)|typed by hand|commission total|extra|bonus %|bonus name · all sales targets that day: how many > 0\n";
+          for ($t = strtotime($F); $t <= strtotime($T); $t += 86400) { $day = date('Y-m-d', $t);
+            $g->execute(['ct_tgt_cache_' . $day]); $x = json_decode((string)$g->fetchColumn(), true); $v = is_array($x) ? (array)($x['v'] ?? []) : []; $at = is_array($x) && isset($x['t']) ? date('m-d H:i', (int)$x['t']) : 'none';
+            $pos = 0; foreach ($v as $k => $a) if ((float)$a > 0) $pos++;
+            $h = []; try { $dt->execute([$day]); foreach ($dt->fetchAll() as $r) $h[(int)$r['employee_id']] = $r['amount']; } catch (Throwable $e) { }
+            $c->execute([$day]); $cd = json_decode((string)$c->fetchColumn(), true); $em = (array)($cd['emps'] ?? []);
+            foreach ($ids as $id) { $e = $em[$id] ?? $em[(string)$id] ?? null;
+              echo "$day|$id|" . (array_key_exists($id, $v) ? round((float)$v[$id]) : (array_key_exists((string)$id, $v) ? round((float)$v[(string)$id]) : 'not in list')) . " ($at)|" . ($h[$id] ?? '-') . "|" . ($e ? $e['total'] . '|' . ($e['extra'] ?? 0) . '|' . ($e['bonus'] ?? 0) . '|' . ($e['bonus_name'] ?? '') : 'no cache') . "\n"; }
+            echo "   all sales: " . count($v) . " in list, $pos with target > 0\n"; }
+          PHP
+          php /tmp/dwt.php "$P" "$I" "$F" "$T"; rm -f /tmp/dwt.php
+          REMOTE
