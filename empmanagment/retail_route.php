@@ -40,6 +40,13 @@
  *   Advance calls: the big outstanding shops of the city that are not on today's route, called every day; "visit today" puts one on today's plan.
  *   A shop visited earlier in the week is "✓ already visited (advance)" on its own day and is not walked again that week.
  *   A route made in the middle of a week does not carry the days before it was made.
+ *
+ * 🔒 CLOSE ONE PARTY, THEN THE NEXT (owner, 3 Dec evening). A 6-day route is FIXED to the week: Day 1 = Monday … Day 6 = Saturday, every week.
+ *   Morning: every shop of today's route is called and the call SCREENSHOT is attached (a shop without a number is "no phone"). Until all calls are
+ *   in, no shop can be visited. Then each stop is CLOSED in order before the next one opens:
+ *     order / payment → visit (photo at the shop) AND an order or a payment written today for the shop
+ *     no order        → call screenshot AND the display photo the shop sent
+ *     no answer / no phone → visit (photo at the shop)          · a skip (shop closed, with its photo) also closes it
  */
 if (defined('RR_LOADED')) { return; }
 define('RR_LOADED', 1);
@@ -55,6 +62,7 @@ function rr_ensure(PDO $pdo): bool
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_synced (plan_id INT NOT NULL PRIMARY KEY, city VARCHAR(60) NOT NULL DEFAULT '', plan_date DATE NOT NULL)");
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_skip (day DATE NOT NULL, shop_id INT NOT NULL, reason VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(100) NOT NULL DEFAULT '', at DATETIME NULL, PRIMARY KEY (day, shop_id))");
         $pdo->exec("CREATE TABLE IF NOT EXISTS retail_route_call (day DATE NOT NULL, shop_id INT NOT NULL, outcome VARCHAR(10) NOT NULL DEFAULT '', note VARCHAR(160) NOT NULL DEFAULT '', by_name VARCHAR(100) NOT NULL DEFAULT '', at DATETIME NULL, photo VARCHAR(255) NOT NULL DEFAULT '', photo_at DATETIME NULL, PRIMARY KEY (day, shop_id))");   // 📞 the morning call of a shop (order / no_order / no_answer) + the display photo it sent
+        foreach (['call_shot' => "VARCHAR(255) NOT NULL DEFAULT ''", 'call_shot_at' => 'DATETIME NULL'] as $col => $def) { try { if (!$pdo->query("SHOW COLUMNS FROM retail_route_call LIKE '$col'")->fetch()) $pdo->exec("ALTER TABLE retail_route_call ADD COLUMN $col $def"); } catch (PDOException $e) {} }   // 🔒 the call screenshot
         foreach (['photo' => "VARCHAR(255) NOT NULL DEFAULT ''", 'lat' => 'DECIMAL(10,7) NULL', 'lng' => 'DECIMAL(10,7) NULL', 'distance_m' => 'INT NULL'] as $col => $def) {   // 🛡 a skip has its photo at the shop
             try { if (!$pdo->query("SHOW COLUMNS FROM retail_route_skip LIKE '$col'")->fetch()) $pdo->exec("ALTER TABLE retail_route_skip ADD COLUMN $col $def"); } catch (PDOException $e) {}
         }
@@ -105,6 +113,7 @@ function rr_cfg(PDO $pdo, string $city): ?array
     $r = rr_all($pdo, "SELECT * FROM retail_route_cfg WHERE city = ?", [$city]);
     if (!$r) return null;
     $c = $r[0]; $c['start_date'] = substr((string)$c['start_date'], 0, 10); $c['days'] = max(1, (int)$c['days']);
+    if ($c['days'] === 6) { $w = rr_work($c['start_date']); $c['start_date'] = rr_add($w, -((int)date('N', strtotime($w . ' 12:00:00')) - 1)); }   // 📅 a 6-day route is the week: Day 1 = Monday … Day 6 = Saturday
     $l = json_decode((string)($c['learned'] ?? ''), true); $c['learned'] = is_array($l) ? $l : [];
     return array_merge($c, rr_opts($pdo, $city, $c));   // the raw columns are replaced by their worked-out values (defaults)
 }
@@ -538,16 +547,27 @@ function rr_line(PDO $pdo, string $city, array $cfg): array
     $ctx = null; $list = rr_plan_days($pdo, $city, $cfg, [$today], $ctx)[$today] ?? []; if (!$list) return [];
     $D = (int)$cfg['days']; $st0 = rr_work($cfg['start_date']); $cs = rr_wd_add($st0, intdiv(max(0, rr_wd_index($st0, $today)), $D) * $D);
     $skip = []; try { foreach (rr_all($pdo, "SELECT shop_id, reason FROM retail_route_skip WHERE day = ?", [$today]) as $r) $skip[(int)$r['shop_id']] = (string)$r['reason']; } catch (PDOException $e) {}
-    $out = []; $next = false;
-    foreach ($list as $i => $x) {
-        $sid = $x['shop_id']; $v = $ctx['visits'][$sid] ?? [];
-        if (!empty($x['early']) || (($ctx['call'][$sid]['outcome'] ?? '') === 'no_order')) continue;   // 📞 not walked: visited earlier this week, or "no order" on the morning call (its photo is the visit)
+    $ids = array_column($list, 'shop_id'); $deal = [];   // 🧾 an order or a payment written today for the shop
+    if ($ids) { $in = implode(',', array_map('intval', $ids));
+        try { foreach (rr_all($pdo, "SELECT DISTINCT shop_id FROM retail_orders WHERE shop_id IN ($in) AND order_date = ?", [$today]) as $r) $deal[(int)$r['shop_id']] = 1; } catch (PDOException $e) {}
+        try { foreach (rr_all($pdo, "SELECT DISTINCT shop_id FROM retail_payments WHERE shop_id IN ($in) AND pay_date = ?", [$today]) as $r) $deal[(int)$r['shop_id']] = 1; } catch (PDOException $e) {} }
+    $out = []; $next = false; $callsLeft = 0;
+    foreach ($list as $x) {
+        $sid = $x['shop_id']; $v = $ctx['visits'][$sid] ?? []; if (!empty($x['early'])) continue;   // ✓ visited earlier this week: not walked again
+        $cl = $ctx['call'][$sid] ?? null; $oc = $cl ? (string)$cl['outcome'] : ''; $shot = $cl && (string)($cl['call_shot'] ?? '') !== ''; $noPhone = trim((string)$x['mobile']) === '';
+        $called = $noPhone || ($oc !== '' && $shot); if (!$called) $callsLeft++;
         $seen = rr_seen($v, $today, $today) ?: ($x['kind'] === 'route' ? rr_seen($v, $cs, $today) : null);
-        $cleared = (bool)$seen || isset($skip[$sid]);
-        $row = ['shop_id' => $sid, 'pos' => count($out) + 1, 'name' => (string)$x['shop_name'], 'kind' => $x['kind'], 'priority' => (int)$x['priority'], 'visited' => (bool)$seen, 'skipped' => $skip[$sid] ?? null, 'cleared' => $cleared, 'next' => false];
+        if (isset($skip[$sid])) { $cleared = true; $need = ''; }
+        elseif ($oc === 'no_order') { $cleared = $shot && $cl && (string)$cl['photo'] !== ''; $need = !$shot ? 'attach the call screenshot' : 'upload the display photo the shop sent'; }
+        elseif ($oc === 'order') { $cleared = (bool)$seen && isset($deal[$sid]); $need = !$seen ? 'visit the shop (photo at the shop)' : 'write the order or the payment taken today'; }
+        else { $cleared = (bool)$seen; $need = 'visit the shop (photo at the shop)'; }
+        $row = ['shop_id' => $sid, 'pos' => count($out) + 1, 'name' => (string)$x['shop_name'], 'kind' => $x['kind'], 'priority' => (int)$x['priority'], 'visited' => (bool)$seen, 'skipped' => $skip[$sid] ?? null,
+            'call' => $oc, 'called' => $called, 'cleared' => $cleared, 'need' => $cleared ? '' : $need, 'next' => false, 'walk' => $oc !== 'no_order'];
         if (!$cleared && !$next) { $row['next'] = true; $next = true; }
         $out[] = $row;
     }
+    foreach ($out as &$r) $r['calls_left'] = $callsLeft;
+    unset($r);
     return $out;
 }
 /** 🛡 is the phone AT the shop? null = yes (or the shop has no pin yet / the rule is off); otherwise the message to show. */
@@ -571,8 +591,10 @@ function rr_order_check(PDO $pdo, int $shopId): ?string
     $line = rr_line($pdo, (string)$c[0]['city'], $cfg); $at = null;
     foreach ($line as $i => $x) if ($x['shop_id'] === $shopId) { $at = $i; break; }
     if ($at === null) return null;   // not on today's route: no order to keep
+    if (($line[$at]['calls_left'] ?? 0) > 0) return '📞 First the morning calls: ' . $line[$at]['calls_left'] . ' shop' . ($line[$at]['calls_left'] === 1 ? '' : 's') . ' of today\'s route still to call (with the call screenshot). Then the visits open.';
     for ($i = 0; $i < $at; $i++) if (!$line[$i]['cleared'])
-        return 'Go in route order: stop ' . $line[$i]['pos'] . ' · ' . $line[$i]['name'] . ' comes first (this shop is stop ' . $line[$at]['pos'] . '). Visit it, or if it is closed press "Skip" on it with the reason.';
+        return '🔒 Close stop ' . $line[$i]['pos'] . ' · ' . $line[$i]['name'] . ' first: ' . $line[$i]['need'] . '. (This shop is stop ' . $line[$at]['pos'] . '.) If it is closed, press "Skip" on it with the reason.';
+    if ($line[$at]['call'] === 'no_order') return 'This shop said "no order" on the call: no visit — upload the display photo it sent instead.';
     return null;
 }
 
@@ -622,7 +644,7 @@ function rr_annotate(PDO $pdo, array $day): array
     $miss = []; if ($date === rr_today() && $line) { try { foreach (rr_shop_facts($pdo, array_keys($line), $date, $date) as $msid => $mf) $miss[$msid] = $mf['missing']; } catch (Throwable $e) {} }   // 🧴 what to put on the display
     foreach ($day['rows'] as &$row) { $row['route_missing'] = $miss[(int)$row['shop_id']] ?? []; }
     unset($row);
-    foreach ($day['rows'] as &$row) { $lx = $line[(int)$row['shop_id']] ?? null; $row['route_next'] = $lx ? $lx['next'] : false; $row['route_skip'] = $lx ? $lx['skipped'] : null; $row['route_locked'] = $lx ? (!$lx['cleared'] && !$lx['next']) : false; }
+    foreach ($day['rows'] as &$row) { $lx = $line[(int)$row['shop_id']] ?? null; $row['route_need'] = $lx ? $lx['need'] : ''; $row['route_calls_left'] = $lx ? (int)$lx['calls_left'] : 0; $row['route_next'] = $lx ? $lx['next'] : false; $row['route_skip'] = $lx ? $lx['skipped'] : null; $row['route_locked'] = $lx ? (!$lx['cleared'] && !$lx['next']) : false; }
     unset($row);
     $calls = []; if ($date === rr_today()) { try { foreach (rr_all($pdo, "SELECT shop_id, outcome, photo FROM retail_route_call WHERE day = ?", [$date]) as $cr) $calls[(int)$cr['shop_id']] = $cr; } catch (PDOException $e) {} }
     foreach ($day['rows'] as &$row) { $cr = $calls[(int)$row['shop_id']] ?? null; $row['route_call'] = $cr ? (string)$cr['outcome'] : ''; $row['route_call_photo'] = $cr ? (string)$cr['photo'] : ''; }   // 📞 the morning call
@@ -748,6 +770,7 @@ function rr_dispatch(PDO $pdo, string $action, array $auth): void
                 $days = (int)($in['days'] ?? 10); if ($days < 1 || $days > 31) $err('Days must be 1 to 31.');
                 $start = (string)($in['start_date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $start)) $start = rr_add(rr_today(), 1);
                 $start = rr_work($start);   // 📅 a route never starts on a Sunday
+                if ($days === 6) $start = rr_add($start, -((int)date('N', strtotime($start . ' 12:00:00')) - 1));   // 📅 the week: Day 1 is always Monday (days before today are not carried)
                 if (!rr_shops($pdo, $city)) $err('No active shop in ' . ($city ?: 'this city') . ' yet.');
                 $who = (string)($auth['username'] ?? '');
                 $r = rr_make($pdo, $city, $days, $start, !array_key_exists('keep_priority', $in) || !empty($in['keep_priority']), $who);
@@ -808,12 +831,12 @@ function rr_dispatch(PDO $pdo, string $action, array $auth): void
                 foreach (rr_cfg_all($pdo) as $cf) {
                     $cty = (string)$cf['city']; $ctx = null; $list = rr_plan_days($pdo, $cty, $cf, [$today], $ctx)[$today] ?? [];
                     $ids = array_values(array_unique(array_merge(array_column($list, 'shop_id'), array_keys($ctx['shops'])))); $facts = $ids ? rr_shop_facts($pdo, $ids, $today, $today) : [];
-                    $onToday = [];
+                    $onToday = []; $ln = []; foreach (rr_line($pdo, $cty, $cf) as $lx) $ln[$lx['shop_id']] = $lx;
                     foreach ($list as $i => $x) {
                         $sid = $x['shop_id']; $onToday[$sid] = 1; $cl = $ctx['call'][$sid] ?? null;
                         $out['morning'][] = ['shop_id' => $sid, 'city' => $cty, 'pos' => $i + 1, 'name' => (string)$x['shop_name'], 'owner' => (string)$x['owner_name'], 'mobile' => (string)$x['mobile'], 'area' => (string)$x['area'], 'kind' => $x['kind'],
                             'early' => $x['early'] ?? null, 'balance' => (float)($facts[$sid]['balance'] ?? 0), 'last_order' => $facts[$sid]['last_order'] ?? null,
-                            'outcome' => $cl ? (string)$cl['outcome'] : '', 'note' => $cl ? (string)$cl['note'] : '', 'photo' => $cl ? (string)$cl['photo'] : '', 'visited' => (bool)rr_seen($ctx['visits'][$sid] ?? [], $today, $today)];
+                            'outcome' => $cl ? (string)$cl['outcome'] : '', 'note' => $cl ? (string)$cl['note'] : '', 'photo' => $cl ? (string)$cl['photo'] : '', 'shot' => $cl ? (string)($cl['call_shot'] ?? '') : '', 'closed' => !empty($ln[$sid]['cleared']), 'next' => !empty($ln[$sid]['next']), 'need' => (string)($ln[$sid]['need'] ?? ''), 'visited' => (bool)rr_seen($ctx['visits'][$sid] ?? [], $today, $today)];
                     }
                     // 💰 advance calls: the biggest dues of the city above the due limit, not on today's route, not visited this week
                     $D = (int)$cf['days']; $st0 = rr_work($cf['start_date']); $cs = rr_wd_add($st0, intdiv(max(0, rr_wd_index($st0, rr_work($today))), $D) * $D); $adv = [];
@@ -833,17 +856,22 @@ function rr_dispatch(PDO $pdo, string $action, array $auth): void
                 $sid = (int)($in['shop_id'] ?? 0); $oc = (string)($in['outcome'] ?? ''); $today = rr_today();
                 if (!in_array($oc, ['order', 'no_order', 'no_answer', ''], true)) $err('Pick what the shop said.');
                 if (!rr_all($pdo, "SELECT 1 FROM retail_shops WHERE shop_id = ?", [$sid])) $err('Shop not found.', 404);
+                $shotP = '';   // 🔒 every call needs its screenshot (the phone's call log / WhatsApp call)
+                if ($oc !== '' && empty($GLOBALS['RR_TABLES_READY'])) { if (!isset($_FILES['shot']) || (int)($_FILES['shot']['error'] ?? 1) !== 0) $err('Attach the screenshot of the call.'); [$shotP, $perr] = retail_save_photo($_FILES['shot'], $sid); if ($shotP === null) $err($perr); }
+                elseif ($oc !== '') $shotP = 'test-shot.jpg';
                 if ($oc === '') $pdo->prepare("DELETE FROM retail_route_call WHERE day = ? AND shop_id = ? AND photo = ''")->execute([$today, $sid]);
                 else {
-                    $vals = [$oc, mb_substr(trim((string)($in['note'] ?? '')), 0, 160), mb_substr((string)($auth['username'] ?? ''), 0, 100), date('Y-m-d H:i:s'), $today, $sid];
-                    if (rr_all($pdo, "SELECT 1 FROM retail_route_call WHERE day = ? AND shop_id = ?", [$today, $sid])) $pdo->prepare("UPDATE retail_route_call SET outcome = ?, note = ?, by_name = ?, at = ? WHERE day = ? AND shop_id = ?")->execute($vals);
-                    else $pdo->prepare("INSERT INTO retail_route_call (outcome, note, by_name, at, day, shop_id) VALUES (?, ?, ?, ?, ?, ?)")->execute($vals);
+                    $now = date('Y-m-d H:i:s'); $vals = [$oc, mb_substr(trim((string)($in['note'] ?? '')), 0, 160), mb_substr((string)($auth['username'] ?? ''), 0, 100), $now, $shotP, $now, $today, $sid];
+                    if (rr_all($pdo, "SELECT 1 FROM retail_route_call WHERE day = ? AND shop_id = ?", [$today, $sid])) $pdo->prepare("UPDATE retail_route_call SET outcome = ?, note = ?, by_name = ?, at = ?, call_shot = ?, call_shot_at = ? WHERE day = ? AND shop_id = ?")->execute($vals);
+                    else $pdo->prepare("INSERT INTO retail_route_call (outcome, note, by_name, at, call_shot, call_shot_at, day, shop_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")->execute($vals);
                 }
-                json_response(['message' => ['order' => '✅ Order / payment: walk there today.', 'no_order' => '🚫 No order: ask the shop for a display photo on WhatsApp and upload it — that is the visit.', 'no_answer' => '📵 No answer: walk there.', '' => 'Taken back.'][$oc]]);
+                json_response(['message' => ['order' => '✅ Order / payment: go there today, give the order and take the payment.', 'no_order' => '🚫 No order: ask the shop for a display photo on WhatsApp and upload it — that is the visit.', 'no_answer' => '📵 No answer: walk there.', '' => 'Taken back.'][$oc]]);
                 break;
             case 'retail.route_call_photo':   // 📷 {shop_id, photo}: the display photo the shop sent ("no order") = today's visit
                 $sid = (int)($in['shop_id'] ?? 0); $today = rr_today();
                 if (!rr_all($pdo, "SELECT 1 FROM retail_shops WHERE shop_id = ?", [$sid])) $err('Shop not found.', 404);
+                $cl0 = rr_all($pdo, "SELECT outcome, call_shot FROM retail_route_call WHERE day = ? AND shop_id = ?", [$today, $sid]);
+                if (!$cl0 || (string)$cl0[0]['call_shot'] === '' || (string)$cl0[0]['outcome'] !== 'no_order') $err('First press "No order" on this shop and attach the call screenshot.');
                 $photo = 'test.jpg';
                 if (empty($GLOBALS['RR_TABLES_READY'])) { if (!isset($_FILES['photo']) || (int)($_FILES['photo']['error'] ?? 1) !== 0) $err('Choose the display photo the shop sent.'); [$photo, $perr] = retail_save_photo($_FILES['photo'], $sid); if ($photo === null) $err($perr); }
                 $now = date('Y-m-d H:i:s');

@@ -16,7 +16,7 @@ foreach ([
     "CREATE TABLE retail_route_stop (stop_id INTEGER PRIMARY KEY AUTOINCREMENT, city TEXT, route_no INT, shop_id INT, sort_no INT, priority INT DEFAULT 0, disp_flag INT DEFAULT 0, updated_at TEXT, UNIQUE (city, shop_id))",
     "CREATE TABLE retail_route_cfg (city TEXT PRIMARY KEY, start_date TEXT, days INT, learned TEXT, made_by TEXT DEFAULT '', made_at TEXT, office_lat REAL, office_lng REAL, office_name TEXT DEFAULT '', due_limit REAL, must_orders INT, gps_max INT, carry_max INT, tier_c_days INT, collect_pct INT)",
     "CREATE TABLE retail_route_synced (plan_id INT PRIMARY KEY, city TEXT, plan_date TEXT)",
-    "CREATE TABLE retail_route_call (day TEXT, shop_id INT, outcome TEXT DEFAULT '', note TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', photo_at TEXT, PRIMARY KEY (day, shop_id))",
+    "CREATE TABLE retail_route_call (day TEXT, shop_id INT, outcome TEXT DEFAULT '', note TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', photo_at TEXT, call_shot TEXT DEFAULT '', call_shot_at TEXT, PRIMARY KEY (day, shop_id))",
     "CREATE TABLE retail_route_skip (day TEXT, shop_id INT, reason TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', lat REAL, lng REAL, distance_m INT, PRIMARY KEY (day, shop_id))",
     "CREATE TABLE retail_visit_plan (plan_id INTEGER PRIMARY KEY AUTOINCREMENT, plan_date TEXT, shop_id INT, status TEXT DEFAULT 'pending', approval TEXT DEFAULT '', done_at TEXT, note TEXT DEFAULT '', created_by INT, created_at TEXT, UNIQUE (plan_date, shop_id))",
     "CREATE TABLE retail_visits (visit_id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INT, employee_id INT, visit_at TEXT, lat REAL, lng REAL, distance_m INT)",
@@ -159,9 +159,20 @@ ok($b['days'][0]['date'] === '2026-11-30' && $b['days'][5]['date'] === '2026-12-
 $today = $b['days'][3]; ok($today['is_today'] && $b['totals']['carried'] === 0 && !array_filter($today['cards'], function ($x) { return $x['kind'] === 'carry'; }), 'made on Thursday: Mon–Wed are not carried onto today');
 $cfgW = rr_cfg($pdo, 'Week'); $line = rr_line($pdo, 'Week', $cfgW); $first = $line[0]['shop_id']; $n0 = count($line);
 [$c, $r] = call('retail.route_call', ['city' => 'Week', 'shop_id' => $first, 'outcome' => 'no_order']);
-$line = rr_line($pdo, 'Week', $cfgW); ok($c === 200 && count($line) === $n0 - 1 && $line[0]['shop_id'] !== $first && $line[0]['next'], '🚫 no order on the call → off the walking route, the next shop is NEXT');
+$line = rr_line($pdo, 'Week', $cfgW); $second = $line[1]['shop_id'];
+ok($c === 200 && count($line) === $n0 && $line[0]['shop_id'] === $first && $line[0]['next'] && !$line[0]['cleared'] && $line[0]['need'] === 'upload the display photo the shop sent' && !$line[0]['walk'], '🚫 no order: still stop 1 (not walked) until the display photo comes');
+ok(strpos((string)rr_order_check($pdo, $second), 'Close stop 1') !== false, '🔒 stop 2 stays locked until stop 1 is closed');
 [$c, $r] = call('retail.route_call_photo', ['city' => 'Week', 'shop_id' => $first]);
 $vl = rr_visit_list($pdo, [$first], '2026-12-03', '2026-12-03'); ok($c === 200 && !empty($vl[$first]), '📷 the display photo the shop sent counts as the visit');
+$line = rr_line($pdo, 'Week', $cfgW); ok($line[0]['cleared'] && $line[1]['next'] && rr_order_check($pdo, $second) === null, '… and closes stop 1: stop 2 opens');
+// 🧾 an "order" stop closes only with the visit AND an order or payment written today
+[$c, $r] = call('retail.route_call', ['city' => 'Week', 'shop_id' => $second, 'outcome' => 'order']);
+$pdo->exec("INSERT INTO retail_visits (shop_id, employee_id, visit_at) VALUES ($second, 1, '2026-12-03 11:00:00')");
+$line = rr_line($pdo, 'Week', $cfgW); ok(!$line[1]['cleared'] && $line[1]['need'] === 'write the order or the payment taken today', 'order stop visited but no order / payment yet → still open');
+$pdo->exec("INSERT INTO retail_payments (shop_id, pay_date, amount) VALUES ($second, '2026-12-03', 500)");
+$line = rr_line($pdo, 'Week', $cfgW); ok($line[1]['cleared'] && $line[2]['next'], '… payment written → closed, the next opens');
+// 📅 a 6-day route made on a Friday is still Day 1 = Monday
+[$c, $b6] = call('retail.route_make', ['city' => 'Week', 'days' => 6, 'start_date' => '2026-12-04']); ok($b6['start_date'] === '2026-11-30' && $b6['days'][4]['date'] === '2026-12-04' && $b6['days'][0]['date'] === '2026-11-30', '📅 6 days made from a Friday: Day 1 = Monday 30 Nov, Friday = Day 5');
 // advance visit: a shop of Saturday's route is visited today → on Saturday it is "already visited" and not walked
 $sat = $b['days'][5]['cards'][0]['shop_id']; $pdo->exec("INSERT INTO retail_visits (shop_id, employee_id, visit_at) VALUES ($sat, 1, '2026-12-03 15:00:00')");
 [$c, $b] = call('retail.route_board', [], ['city' => 'Week']); $sc = null; foreach ($b['days'][5]['cards'] as $x) if ($x['shop_id'] === $sat) $sc = $x;
