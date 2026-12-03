@@ -19,9 +19,11 @@
   main { padding: 12px 12px 40px; max-width: 1100px; margin: 0 auto; }
   .big { background: linear-gradient(180deg, #faf5ff, #fff); border: 2px solid #c4b5fd; border-radius: 18px; padding: 14px 16px; box-shadow: 0 4px 16px rgba(124, 58, 237, .15); }
   .ver { margin: 8px 2px 0; font-size: 12px; color: #6b7a73; }
+  .in-wa header { display: none; }   /* opened inside WhatsApp (menu line): the WhatsApp menu is already there */
 </style>
 </head>
 <body>
+<script>if (/[?&]in=sales/.test(location.search)) document.documentElement.classList.add('in-wa');</script>
 <header><a href="dashboard.html">‹ HRMS</a><h1>🧵 60-Day Follow-up</h1><a href="whatsapp.html">WhatsApp ›</a></header>
 <main>
   <div class="wp big" id="app"><div style="padding:8px 0">Loading the Lineup…</div></div>
