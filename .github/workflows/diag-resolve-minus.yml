@@ -1,0 +1,75 @@
+# READ-ONLY (owner, 3 Dec 2026: "I resolved about 4 of this salesperson's queries as Admin, the total still shows 21 — why did it not go down?"):
+# for the salesperson whose name matches: today's queries (fresh / campaign), the ones a resolve took off (wq_res_minus), and every chat of theirs
+# resolved today — who resolved it, and for each the reason the query was or was not taken off (not today's query, query belongs to someone else,
+# an order, …). Changes nothing.
+name: Diag - resolve minus for one salesperson (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: 'Part of the salesperson name'
+        required: true
+        default: 'asim'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          NM: ${{ github.event.inputs.name }}
+        run: |
+          N=$(printf '%s' "$NM" | tr -cd 'A-Za-z ')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$N" <<'REMOTE' || true
+          P="$1"; N="$2"
+          cat > /tmp/rsm.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; try { $q = $d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) $ov = $j; } catch (Throwable $e) { }
+          $bday = function ($ts) use ($wd, $ov) { $t = is_int($ts) ? $ts : strtotime($ts); $dt = date('Y-m-d', $t); $s = $ov[$dt] ?? $wd[(int)date('w', $t)]; if (date('H:i', $t) < $s) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          $today = $bday(time()); $start = $today . ' ' . ($ov[$today] ?? $wd[(int)date('w', strtotime($today))]) . ':00';
+          echo "business day $today (starts $start), now " . date('Y-m-d H:i:s') . "\n";
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $nm[(int)$e['employee_id']] = $e['full_name'];
+          $q = $d->prepare("SELECT employee_id, full_name, status FROM employees WHERE full_name LIKE ?"); $q->execute(['%' . $argv[2] . '%']); $emps = $q->fetchAll();
+          echo "matches: " . json_encode($emps) . "\n";
+          try { echo "wq_res_minus columns: " . implode(',', array_column($d->query("SHOW COLUMNS FROM wq_res_minus")->fetchAll(), 'Field')) . "\n"; } catch (Throwable $e) { echo "wq_res_minus: NOT THERE (" . $e->getMessage() . ")\n"; }
+          $ty = function ($id) use ($d) { try { $t = $d->prepare("SELECT type FROM wq_qtype WHERE query_id = ?"); $t->execute([$id]); return (string)($t->fetchColumn() ?: 'unclear'); } catch (Throwable $e) { return '?'; } };
+          foreach ($emps as $em) { $E = (int)$em['employee_id']; echo "\n================ #$E " . $em['full_name'] . " ================\n";
+            $q = $d->prepare("SELECT id, phone, emp_id, opened_at FROM wa_queries WHERE emp_id = ? AND opened_at >= ? ORDER BY id"); $q->execute([$E, $start]); $rows = $q->fetchAll(); $k = ['fresh' => 0, 'camp' => 0];
+            foreach ($rows as $r) { $t = $ty((int)$r['id']); $k[in_array($t, ['campaign', 'community'], true) ? 'camp' : 'fresh']++; }
+            echo "today's queries still on this person (wa_queries.emp_id): " . count($rows) . " " . json_encode($k) . "\n";
+            try { $q = $d->prepare("SELECT * FROM wq_res_minus WHERE emp_id = ? ORDER BY at DESC LIMIT 30"); $q->execute([$E]); echo "wq_res_minus rows (taken off by a resolve): " . json_encode($q->fetchAll()) . "\n"; } catch (Throwable $e) { }
+            // every chat of this person with a "Resolved by" today
+            $q = $d->prepare("SELECT m.phone, m.body, m.ts, c.assigned_emp, c.status, c.cx_id, c.tag FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone WHERE m.dir = 'sys' AND m.mtype = 'event' AND m.ts >= ? AND m.body LIKE 'Resolved by%' AND (c.assigned_emp = ? OR m.phone IN (SELECT phone FROM wa_queries WHERE emp_id = ? AND opened_at >= ?) OR m.phone IN (SELECT phone FROM wq_res_minus WHERE emp_id = ?)) ORDER BY m.ts");
+            try { $q->execute([$start, $E, $E, date('Y-m-d', strtotime($today) - 3 * 86400), $E]); } catch (Throwable $e) { $q = $d->prepare("SELECT m.phone, m.body, m.ts, c.assigned_emp, c.status, c.cx_id, c.tag FROM wa_messages m JOIN wa_contacts c ON c.phone = m.phone WHERE m.dir = 'sys' AND m.mtype = 'event' AND m.ts >= ? AND m.body LIKE 'Resolved by%' AND c.assigned_emp = ? ORDER BY m.ts"); $q->execute([$start, $E]); }
+            echo "\nchats resolved today:\nresolved at|phone(last4)|resolved by|holder now|status|cx|tag|newest query: id/emp/opened/bizday/type|order? (outcome / qstat / last_order)|minus event?|all events after the resolve\n";
+            foreach ($q->fetchAll() as $r) { $ph = (string)$r['phone'];
+              $w = $d->prepare("SELECT id, emp_id, opened_at FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $w->execute([$ph]); $nq = $w->fetch() ?: [];
+              $nqs = $nq ? $nq['id'] . '/' . ($nm[(int)$nq['emp_id']] ?? '#' . $nq['emp_id']) . '/' . $nq['opened_at'] . '/' . $bday((string)$nq['opened_at']) . '/' . $ty((int)$nq['id']) : 'NO QUERY ROW';
+              $oc = 0; $qs = '-'; $lo = '-'; if ($nq) { $o = $d->prepare("SELECT COUNT(*) FROM wa_outcomes WHERE phone = ? AND code = 'order' AND at >= ?"); $o->execute([$ph, $nq['opened_at']]); $oc = (int)$o->fetchColumn();
+                try { $o = $d->prepare("SELECT orders FROM wq_qstat WHERE query_id = ?"); $o->execute([(int)$nq['id']]); $qs = (string)$o->fetchColumn(); } catch (Throwable $e) { }
+                try { $o = $d->prepare("SELECT last_order, n FROM wa_cust WHERE phone = ?"); $o->execute([$ph]); $x = $o->fetch(); $lo = $x ? $x['last_order'] . ' (n ' . $x['n'] . ')' : '-'; } catch (Throwable $e) { } }
+              $ev = $d->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'sys' AND ts >= ? ORDER BY id LIMIT 8"); $ev->execute([$ph, $r['ts']]); $evs = array_map(fn($x) => mb_substr((string)$x['body'], 0, 90), $ev->fetchAll());
+              $mi = count(array_filter($evs, fn($x) => mb_strpos($x, '➖') !== false)) ? 'YES' : 'no';
+              echo $r['ts'] . '|' . substr($ph, -4) . '|' . mb_substr(substr((string)$r['body'], 12), 0, 40) . '|' . ($nm[(int)$r['assigned_emp']] ?? '#' . $r['assigned_emp']) . '|' . $r['status'] . '|' . (int)$r['cx_id'] . '|' . $r['tag'] . '|' . $nqs . '|' . $oc . ' / ' . $qs . ' / ' . $lo . '|' . $mi . '|' . implode(' ¦ ', $evs) . "\n"; }
+          }
+          PHP
+          php /tmp/rsm.php "$P" "$N"; rm -f /tmp/rsm.php
+          echo "== PHP error lines about the resolve minus =="
+          for f in /var/log/nginx/error.log /var/log/php*-fpm.log "$P/empmanagment/error_log" "$P/error_log"; do [ -r "$f" ] && grep -i "wag_q_resolve\|wq_res_minus" "$f" | tail -10; done
+          REMOTE
