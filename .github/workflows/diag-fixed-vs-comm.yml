@@ -1,0 +1,87 @@
+# READ-ONLY (owner, 3 Dec 2026): for a few salespeople — joining date, a month's collection (same rule as the Commission page: allocated Shopify /
+# WhatsApp-manual orders + manual / website orders with a salesperson, cancelled and Direct orders out, the sales day from Day timing), and every day's
+# attendance (punch / mark / Sunday) — for "fixed Rs 15,000 or 6 % of the collection, whichever is more". Changes nothing.
+name: Diag - fixed pay vs 6 % commission (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: 'Name parts, comma separated'
+        required: true
+        default: 'bhavin,viraj,chris,shivam mishra,neel'
+      month:
+        description: 'Month (YYYY-MM)'
+        required: true
+        default: '2026-11'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          NAMES: ${{ github.event.inputs.names }}
+          MONTH: ${{ github.event.inputs.month }}
+        run: |
+          N=$(printf '%s' "$NAMES" | tr -cd 'a-zA-Z, ' | tr ' ' '_')
+          M=$(printf '%s' "$MONTH" | tr -cd '0-9-')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$N" "$M" <<'REMOTE' || true
+          P="$1"; N="$2"; M="$3"
+          cat > /tmp/fvc.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $parts = array_values(array_filter(array_map(function ($x) { return strtolower(trim(str_replace('_', ' ', $x))); }, explode(',', (string)$argv[2]))));
+          $month = preg_match('/^\d{4}-\d{2}$/', (string)$argv[3]) ? (string)$argv[3] : '2026-11'; $m1 = "$month-01"; $mE = date('Y-m-t', strtotime($m1));
+          $cols = array_column($d->query("SHOW COLUMNS FROM employees")->fetchAll(), 'Field'); $has = function ($c) use ($cols) { return in_array($c, $cols, true); };
+          $sel = "employee_id, full_name, status" . ($has('joining_date') ? ", joining_date" : "") . ($has('designation') ? ", designation" : "") . ($has('monthly_salary') ? ", monthly_salary" : "") . ($has('employee_code') ? ", employee_code" : "");
+          $E = [];
+          foreach ($parts as $p) { $q = $d->prepare("SELECT $sel FROM employees WHERE LOWER(full_name) LIKE ? ORDER BY status = 'ex', employee_id"); $q->execute(['%' . $p . '%']); $r = $q->fetchAll(); echo "name '$p': " . count($r) . " found\n"; foreach ($r as $x) { echo "   " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n"; $E[(int)$x['employee_id']] = $x; } }
+          if (!$E) exit;
+          // sales day = Day timing (weekday table + date overrides), as the Commission page
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $q->execute(); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) foreach ($j as $k => $v) if (preg_match('/^\d{2}:\d{2}$/', (string)$v)) $ov[(string)$k] = (string)$v; } catch (Throwable $e) { }
+          $start = function (string $dt) use ($ov, $wd) { return $ov[$dt] ?? $wd[(int)date('w', strtotime($dt))]; };
+          $bday = function (string $ts) use ($start) { $t = strtotime($ts); $dt = date('Y-m-d', $t); if (date('H:i', $t) < $start($dt)) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          $from = date('Y-m-d', strtotime($m1 . ' -1 day')) . ' 00:00:00'; $to = date('Y-m-d', strtotime($mE . ' +2 day')) . ' 00:00:00';
+          $alloc = []; foreach ($d->query("SELECT source, order_id, employee_id, is_direct FROM order_allocations")->fetchAll() as $r) $alloc[$r['source'] . '|' . $r['order_id']] = [(int)$r['employee_id'], (int)$r['is_direct']];
+          $canc = []; try { foreach ($d->query("SELECT source, order_id FROM order_cancels")->fetchAll() as $r) $canc[$r['source'] . '|' . $r['order_id']] = 1; } catch (Throwable $e) { }
+          $S = []; $add = function ($emp, $day, $amt) use (&$S, $E, $m1, $mE) { if (!isset($E[$emp]) || $day < $m1 || $day > $mE) return; $S[$emp]['n'] = ($S[$emp]['n'] ?? 0) + 1; $S[$emp]['a'] = ($S[$emp]['a'] ?? 0) + $amt; $S[$emp]['d'][$day] = ($S[$emp]['d'][$day] ?? 0) + $amt; };
+          $q = $d->prepare("SELECT store_key, shopify_id, created_at, total, tags FROM shop_orders WHERE created_at >= ? AND created_at < ? AND total > 0"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $o) { $k = $o['store_key'] . '|' . $o['shopify_id']; if (isset($canc[$k]) || stripos((string)$o['tags'], 'cancel') !== false) continue; $a = $alloc[$k] ?? null; if (!$a || $a[1] || $a[0] <= 0) continue; $add($a[0], $bday((string)$o['created_at']), (float)$o['total']); }
+          $q = $d->prepare("SELECT manual_order_id, order_date, total, employee_id, COALESCE(is_direct, 0) is_direct FROM manual_orders WHERE order_date >= ? AND order_date < ?"); $q->execute([$from, $to]);
+          foreach ($q->fetchAll() as $m) { $k = 'manual|' . $m['manual_order_id']; if (isset($canc[$k])) continue; $a = $alloc[$k] ?? null; if (($a && $a[1]) || (int)$m['is_direct'] === 1) continue; $who = ($a && $a[0] > 0) ? $a[0] : (int)$m['employee_id']; $add($who, $bday((string)$m['order_date']), (float)$m['total']); }
+          // attendance: punch / day mark / Sunday, every day of the month
+          $aq = $d->prepare("SELECT punch_date FROM attendance WHERE employee_id = ? AND punch_date BETWEEN ? AND ? AND punch_in IS NOT NULL");
+          $mq = null; try { $mq = $d->prepare("SELECT mark_date, mark FROM day_marks WHERE employee_id = ? AND mark_date BETWEEN ? AND ?"); } catch (Throwable $e) { }
+          $lq = null; try { $lq = $d->prepare("SELECT leave_type, date_from, date_to, days, status FROM leave_requests WHERE employee_id = ? AND date_to >= ? AND date_from <= ? ORDER BY date_from"); } catch (Throwable $e) { }
+          $hol = []; try { foreach ($d->query("SELECT mark_date, COUNT(*) n FROM day_marks WHERE mark = 'holiday' AND mark_date BETWEEN '$m1' AND '$mE' GROUP BY mark_date")->fetchAll() as $r) $hol[] = $r['mark_date'] . '×' . $r['n']; } catch (Throwable $e) { }
+          echo "\nholiday marks in the month (all staff): " . implode(' ', $hol) . "\nday timing overrides in the month: "; foreach ($ov as $k => $v) if ($k >= $m1 && $k <= $mE) echo "$k=$v "; echo "\n";
+          echo "\nPERSON|id|joined|status|orders|collection|6%|per day: P present, S sunday, H holiday mark, W week off mark, L leave, h half leave, F wfh, A absent, - before joining, sales Rs\n";
+          foreach ($E as $id => $x) {
+            $pr = []; $aq->execute([$id, $m1, $mE]); foreach ($aq->fetchAll() as $r) $pr[$r['punch_date']] = 1;
+            $mk = []; if ($mq) { $mq->execute([$id, $m1, $mE]); foreach ($mq->fetchAll() as $r) $mk[$r['mark_date']] = $r['mark']; }
+            $jd = substr((string)($x['joining_date'] ?? ''), 0, 10); $line = []; $c = [];
+            for ($t = strtotime($m1); $t <= strtotime($mE); $t += 86400) { $dt = date('Y-m-d', $t); $k = $mk[$dt] ?? null;
+              if ($jd !== '' && $dt < $jd) $s = '-'; elseif (isset($pr[$dt])) $s = 'P'; elseif ($k === 'holiday') $s = 'H'; elseif ($k === 'week_off') $s = 'W'; elseif ($k === 'leave') $s = 'L'; elseif ($k === 'half_leave') $s = 'h'; elseif ($k === 'wfh') $s = 'F'; elseif ($k === 'absent') $s = 'A'; elseif (date('N', $t) === '7') $s = 'S'; else $s = 'A';
+              $c[$s] = ($c[$s] ?? 0) + 1; $line[] = date('j', $t) . $s . (isset($S[$id]['d'][$dt]) ? ':' . round($S[$id]['d'][$dt]) : ''); }
+            $col = round($S[$id]['a'] ?? 0);
+            echo $x['full_name'] . '|' . $id . '|' . $jd . '|' . $x['status'] . (isset($x['designation']) ? ' ' . $x['designation'] : '') . (isset($x['monthly_salary']) ? ' salary ' . $x['monthly_salary'] : '') . '|' . ($S[$id]['n'] ?? 0) . '|' . $col . '|' . round($col * 0.06) . '|' . json_encode($c) . "\n   " . implode(' ', $line) . "\n";
+            if ($lq) { $lq->execute([$id, $m1, $mE]); foreach ($lq->fetchAll() as $r) echo "   leave request: " . json_encode($r) . "\n"; }
+          }
+          PHP
+          php /tmp/fvc.php "$P" "$N" "$M"; rm -f /tmp/fvc.php
+          REMOTE
