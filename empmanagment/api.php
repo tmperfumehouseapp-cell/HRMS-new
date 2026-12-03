@@ -28092,7 +28092,11 @@ switch ($action) {
         // Add-ons for one day, grouped by employee. Optionally narrowed to a
         // single employee for the expanded per-row list.
         $auth = require_auth();
-        require_addons_access($auth);
+        // 👀 the Employee role SEES the add-ons of its OWN orders (owner, 3 Dec 2026: on Order Allocation Muaz saw ₹2,000 without the ₹500 add-on and its perfumes / ML).
+        //    Read only and only his own rows; adding, deleting and the payment photo stay closed to him (addons.save / addons.delete / addons.proof).
+        $__ownAd = 0;
+        if (strtolower(trim((string)($auth['role'] ?? ''))) === 'employee') { $__ownAd = (int)($auth['employee_id'] ?? 0); if ($__ownAd <= 0) json_response(['error' => 'Forbidden.'], 403); }
+        else require_addons_access($auth);
         ensure_addons_table($pdo);
         $date = $_GET['date'] ?? date('Y-m-d');
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) json_response(['error' => 'Bad date.'], 422);
@@ -28110,6 +28114,7 @@ switch ($action) {
             $params = [$date];
         }
         if ($empId) { $sql .= " AND employee_id = ?"; $params[] = $empId; }
+        if ($__ownAd) { $sql .= " AND employee_id = ?"; $params[] = $__ownAd; }
         $sql .= " ORDER BY created_at DESC, addon_id DESC";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
