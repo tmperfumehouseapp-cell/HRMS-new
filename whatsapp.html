@@ -518,7 +518,7 @@ body.waui .dkb{border:1px solid var(--line);background:#fff;border-radius:999px;
 <script src="assets/js/wa_adleads.js?v=7"></script>
 <script src="assets/js/wa_prod_ui.js?v=pr4"></script>
 <script src="assets/js/wa_tpl_ui.js?v=t11"></script>
-<script src="assets/js/wa_camp_ui.js?v=c366"></script>
+<script src="assets/js/wa_camp_ui.js?v=c367"></script>
 <script src="assets/js/wa_botlearn_ui.js?v=15"></script>
 <script src="assets/js/wa_insights_ui.js?v=i2"></script>
 <script src="assets/js/wa_seg_ui.js?v=5"></script>
@@ -576,7 +576,7 @@ body.waui .dkb{border:1px solid var(--line);background:#fff;border-radius:999px;
     { k: 'adleads', t: 'WhatsApp Ads', ic: 'chart', mode: 'native', sub: 'The click-to-WhatsApp ads of one day: spend, CPR, CPC, leads, orders, ROAS and who placed the orders' },
     { g: 'SEND' }, { k: 'campaigns', t: 'Campaigns', ic: 'send', mode: 'native', sub: 'Send to many customers — the best number is chosen for each' },
     // 🔄 + 🧵 the owner's 2 modules, each with a menu line of its own (owner 3 Dec 2026: "where do I see the 7 days module?"). The pages themselves are round7.html and lineup.html.
-    { k: 'round7', t: '7-Day Round', ic: 'seq', mode: 'frame', src: 'round7.html?in=sales', sub: 'All customers in parts × 7 days — tick the parts of a day and start your own campaign on them' },
+    { k: 'round7', t: '7-Day Round + Lineup', ic: 'seq', mode: 'frame', src: 'round7.html?in=sales', sub: 'All customers in parts × 7 days — tick the parts of a day and start your own campaign on them' },
     { k: 'lineup', t: 'Lineup (replies)', ic: 'seq', mode: 'frame', src: 'lineup.html?in=sales', sub: 'People who wrote to us get their follow-up messages by themselves — who is in it and what went' },
     { k: 'insights', t: 'Campaign insights', ic: 'chart', mode: 'native', sub: 'Compare days, weekdays, customer types, messages and hours — what works and what does not' },
     { k: 'kflows', t: 'Key flows', ic: 'key', mode: 'native', sub: 'Fixed answers for fixed messages — website texts, ads, campaign buttons. Built on a canvas · admin only' },
@@ -626,7 +626,7 @@ body.waui .dkb{border:1px solid var(--line);background:#fff;border-radius:999px;
   const GOF = {}; GROUPS.forEach((g) => g.tabs.forEach(([k]) => { GOF[k] = g; }));
   const groupOf = (k) => GROUPS.find((g) => g.k === k);
   const RAIL = [{ g: 'INBOX' }, byKeyRaw('overview'), byKeyRaw('chats'), byKeyRaw('cxboard'), groupOf('waiting'), { g: 'RESULTS' }, groupOf('results'), byKeyRaw('rescue'), { g: 'CUSTOMERS' }, groupOf('customers'),
-    { g: 'SEND' }, byKeyRaw('campaigns'), byKeyRaw('round7'), byKeyRaw('lineup'), groupOf('templates'), groupOf('replies'), groupOf('mediag'), groupOf('automation'), { g: 'SETTINGS' }, groupOf('setupg'), groupOf('rules'), groupOf('teach')];
+    { g: 'SEND' }, byKeyRaw('campaigns'), byKeyRaw('round7'), groupOf('templates'), groupOf('replies'), groupOf('mediag'), groupOf('automation'), { g: 'SETTINGS' }, groupOf('setupg'), groupOf('rules'), groupOf('teach')];
   function byKeyRaw(k) { return MENU.find((m) => m.k === k); }
   const byKey = (k) => ITEMS.find((m) => m.k === k) || ITEMS[0];
   const TABS = ['overview', 'chats', 'waiting'];   // the phone's bottom bar; everything else is under "More"
