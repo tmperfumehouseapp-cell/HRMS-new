@@ -78,6 +78,10 @@
   }
 
 
+  // ➕ add-on sold on the order (Order Allocation → Add-on): its rupees and ML count on the order, the same as the Commission page and the Orders page (2,000 + 500 = 2,500 · 200 + 100 = 300 ml).
+  //    The ML is added only when the order's own ML is known (as the commission engine does).
+  const adAmt = (o) => Number(o && o.addon_total) || 0;
+  const adMl = (o) => Math.round(((o && o.addons) || []).reduce((t, g) => t + ((g && g.items) || []).reduce((s, it) => s + (parseFloat(it.size_ml) || 0) * (Number(it.qty) || 0), 0), 0));
   function buildOrders(orders, from, to, dayStart) {
     CM.idx = {}; CM.ord = [];
     (orders || []).forEach((o) => {
@@ -86,8 +90,9 @@
       const day = o.biz_date || bizDayOf(o.created_at, dayStart);
       if (day < from || day > to) return;
       const rk = '';
-      const amt = Number(o.total || 0), pre = isPre(o.financial_status);
-      const x = { key: (o.store_key || o.source || '') + ':' + (o.id != null ? o.id : (o.manual_order_id || '')), house: o.house || STORE_TO_GROUP[o.store_key] || '', code: o.code || '', amt, pre, ml: o.ml == null ? null : Number(o.ml), x_amt: Number(o.x_amt) || 0, x_com: Number(o.x_com) || 0, x_note: o.x_note || '', x_all: !!o.x_all, x_pct: o.x_pct == null ? null : Number(o.x_pct), day, rk, created: o.created_at, name: String(((isWeb(o) || isHand(o)) && o.mp_no) || ((isHand(o) && o.channel) ? String(o.order_name || '').replace(/^#/, '') + ' · ' + o.channel : '') || o.name || o.order_name || '') };
+      const base = Number(o.total || 0), ad = adAmt(o), amt = base + ad, pre = isPre(o.financial_status);
+      const ml0 = o.ml == null ? null : Number(o.ml), aml = ad > 0 ? adMl(o) : 0, ml = ml0 != null && ml0 > 0 ? ml0 + aml : ml0;
+      const x = { key: (o.store_key || o.source || '') + ':' + (o.id != null ? o.id : (o.manual_order_id || '')), house: o.house || STORE_TO_GROUP[o.store_key] || '', code: o.code || '', amt, base, ad, ml0, adMl: aml, pre, ml, x_amt: Number(o.x_amt) || 0, x_com: Number(o.x_com) || 0, x_note: o.x_note || '', x_all: !!o.x_all, x_pct: o.x_pct == null ? null : Number(o.x_pct), day, rk, created: o.created_at, name: String(((isWeb(o) || isHand(o)) && o.mp_no) || ((isHand(o) && o.channel) ? String(o.order_name || '').replace(/^#/, '') + ' · ' + o.channel : '') || o.name || o.order_name || '') };
       const p = calcPrice(x); x.eff = p.eff; x.flat = p.flat;
       CM.ord.push(x);
       const cell = ((CM.idx[rk] = CM.idx[rk] || {})[day] = CM.idx[rk][day] || { ach: 0, n: 0, pre: 0, eff: 0, flat: 0, orders: [] });
@@ -182,7 +187,7 @@
       const day = o.biz_date || bizDayOf(o.created_at, dayStart);
       if (day < from || day > to) return;
       const x = by[day] = by[day] || { n: 0, ach: 0 };
-      x.n++; x.ach += Number(o.total || 0);
+      x.n++; x.ach += Number(o.total || 0) + adAmt(o);
     });
     const rows = [];
     for (let x = from; x <= to; ) {
@@ -206,7 +211,7 @@
     dayList(from, to).forEach((d) => {
       const cell = (CM.idx[''] || {})[d] || { ach: 0, n: 0, orders: [] };
       const com = pd ? Number((pd.days || {})[d]) || 0 : (cell.n ? aggRow('', [d], false).amount : 0), ex = dx[d] || [0, ''];
-      const orders = (cell.orders || []).slice().sort((a, b) => String(a.created).localeCompare(String(b.created))).map((x) => { const q = po[x.key]; return { name: x.name, amt: x.amt, ml: x.ml, code: x.code, com: q ? Number(q[0]) : null, why: q ? String(q[1] || '') : '' }; });
+      const orders = (cell.orders || []).slice().sort((a, b) => String(a.created).localeCompare(String(b.created))).map((x) => { const q = po[x.key]; return { name: x.name, amt: x.amt, base: x.base, ad: x.ad, ml: x.ml, ml0: x.ml0, adMl: x.adMl, code: x.code, com: q ? Number(q[0]) : null, why: q ? String(q[1] || '') : '' }; });
       out.push({ day: d, tg: dayTarget(cm, d), ach: cell.ach, n: cell.n, com, st: (cm.status || {})[d] || '', extra: Number(ex[0]) || 0, xname: String(ex[1] || ''), orders });
     });
     return out.reverse();

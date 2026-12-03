@@ -8491,11 +8491,30 @@ function addon_sum_by_order(PDO $pdo, array $names): array
     $out = []; $norm = [];
     foreach ($names as $n) { $k = strtolower(ltrim(trim((string)$n), '#')); if ($k !== '') $norm[$k] = 1; }
     if (!$norm) return $out;
+    // 🛍 a website order has two numbers (the HRMS one M2793 and the shop's TM12822): an add-on saved under the other number counts on the order too (same as addons_attach)
+    $alias = [];
     try {
-        foreach (array_chunk(array_keys($norm), 400) as $part) {
+        foreach (array_chunk(array_map('strval', array_keys($norm)), 300) as $part) {
+            $ph = implode(',', array_fill(0, count($part), '?'));
+            $st = $pdo->prepare("SELECT LOWER(order_no) a, LOWER(mp_no) b FROM manual_orders WHERE mp_no <> '' AND (LOWER(order_no) IN ($ph) OR LOWER(mp_no) IN ($ph))");
+            $st->execute(array_merge($part, $part));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $m) {
+                $a = ltrim(trim((string)$m['a']), '#'); $b = ltrim(trim((string)$m['b']), '#'); if ($a === '' || $b === '' || $a === $b) continue;
+                if (isset($norm[$a]) && !isset($norm[$b])) $alias[$b] = $a;
+                if (isset($norm[$b]) && !isset($norm[$a])) $alias[$a] = $b;
+            }
+        }
+    } catch (Throwable $e) { }
+    try {
+        foreach (array_chunk(array_merge(array_keys($norm), array_keys($alias)), 400) as $part) {
+            $part = array_map('strval', $part);
             $st = $pdo->prepare("SELECT REPLACE(LOWER(order_name), '#', '') k, COALESCE(SUM(price), 0) amt, COALESCE(SUM(COALESCE(size_ml, 0) * qty), 0) ml, COALESCE(SUM(prepaid_amt), 0) paid FROM employee_addons WHERE REPLACE(LOWER(order_name), '#', '') IN (" . implode(',', array_fill(0, count($part), '?')) . ") GROUP BY k");
             $st->execute($part);
-            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(string)$r['k']] = ['amt' => (float)$r['amt'], 'ml' => (int)round((float)$r['ml']), 'paid' => (float)$r['paid']];
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $k = trim((string)$r['k']); $k = isset($norm[$k]) ? $k : ($alias[$k] ?? ''); if ($k === '') continue;
+                $o0 = $out[$k] ?? ['amt' => 0.0, 'ml' => 0, 'paid' => 0.0];
+                $out[$k] = ['amt' => $o0['amt'] + (float)$r['amt'], 'ml' => $o0['ml'] + (int)round((float)$r['ml']), 'paid' => $o0['paid'] + (float)$r['paid']];
+            }
         }
     } catch (Throwable $e) { }   // no add-ons table yet = no add-ons
     return $out;
@@ -8598,10 +8617,8 @@ function ct_recon(PDO $pdo, string $day): array
         'unalloc'   => ['label' => 'Not allocated, no salesperson', 'note' => 'counts nowhere yet', 'n' => 0, 'amt' => 0.0, 'list' => []],
         'nobody'    => ['label' => 'Website / HRMS order nobody has yet', 'note' => 'Orders page counts it, the tower does not — give it on Website orders / Allocation and it counts in both', 'n' => 0, 'amt' => 0.0, 'list' => []],
     ];
-    $add = function (string $k, array $o, string $who = '') use (&$kinds) {
-        $kinds[$k]['n']++; $kinds[$k]['amt'] += (float)$o['total'];
-        if (count($kinds[$k]['list']) < 40) $kinds[$k]['list'][] = ['name' => (string)($o['order_name'] ?? $o['name'] ?? ''), 'amt' => (float)$o['total'], 'who' => $who, 'at' => substr(str_replace('T', ' ', (string)$o['created_at']), 11, 5)];
-    };
+    $__rows = [];      // every order first; its add-on is put on it below, then it is counted
+    $add = function (string $k, array $o, string $who = '') use (&$__rows) { $__rows[] = [$k, $o, $who]; };
     $stores = [];
     foreach (shopify_stores() as $k => $st) if (strpos($st['client_id'], 'PASTE_') === false) $stores[$k] = $st;
     $res = $stores ? orders_by_store_cached($pdo, $stores, $day, $day) : [];
@@ -8642,6 +8659,13 @@ function ct_recon(PDO $pdo, string $day): array
             $__w = ($__a && !empty($__a['emp'])) ? (int)$__a['emp'] : (int)$__m['employee_id'];
             if ($__w && isset($emps[$__w])) $add('counted', $__o, (string)$emps[$__w]['full_name']); elseif ($__w) $add('other_emp', $__o, (string)($__nm[$__w] ?? '')); else $add('nobody', $__o); }
     } catch (Throwable $e) { $errs[] = 'manual orders: ' . substr($e->getMessage(), 0, 80); }
+    // ➕ an add-on sold on an order counts in its amount (order 2000 + add-on 500 = 2500), the same as the tower (coach_sales_load) and the Orders page
+    $__ad = addon_sum_by_order($pdo, array_map(function ($r) { return (string)($r[1]['order_name'] ?? $r[1]['name'] ?? ''); }, $__rows));
+    foreach ($__rows as [$k, $o, $who]) {
+        $amt = (float)$o['total'] + (float)($__ad[strtolower(ltrim(trim((string)($o['order_name'] ?? $o['name'] ?? '')), '#'))]['amt'] ?? 0);
+        $kinds[$k]['n']++; $kinds[$k]['amt'] += $amt;
+        if (count($kinds[$k]['list']) < 40) $kinds[$k]['list'][] = ['name' => (string)($o['order_name'] ?? $o['name'] ?? ''), 'amt' => $amt, 'who' => $who, 'at' => substr(str_replace('T', ' ', (string)$o['created_at']), 11, 5)];
+    }
     $tower = $kinds['counted']['amt'];
     $page = $kinds['counted']['amt'] + $kinds['other_emp']['amt'] + $kinds['direct']['amt'] + $kinds['nobody']['amt'];
     foreach ($kinds as &$k) $k['amt'] = round($k['amt'], 2);
@@ -28294,6 +28318,17 @@ switch ($action) {
             ];
         }
 
+        // ➕ an add-on sold on an order counts in the order's amount and in the person's sales (2,000 + 500 = 2,500), as on the Orders page. The Add-on column still shows the add-ons on their own.
+        try {
+            $__nm = []; foreach ($orderLists as $__l) foreach ($__l as $__o) $__nm[] = (string)$__o['order_name'];
+            $__ad = addon_sum_by_order($pdo, $__nm);
+            if ($__ad) foreach ($orderLists as $__k => $__l) foreach ($__l as $__i => $__o) {
+                $__a = (float)($__ad[strtolower(ltrim(trim((string)$__o['order_name']), '#'))]['amt'] ?? 0); if ($__a <= 0) continue;
+                $orderLists[$__k][$__i]['total'] = round((float)$__o['total'] + $__a, 2); $orderLists[$__k][$__i]['addon'] = round($__a, 2);
+                $orderSums[$__k] = ($orderSums[$__k] ?? 0) + $__a;
+            }
+        } catch (Throwable $e) { }
+
         // Existing per-order ratings for every order listed above.
         $orderRatings = [];
         if ($orderLists && ensure_order_ratings_table($pdo)) {
@@ -31963,6 +31998,8 @@ switch ($action) {
             unset($ao);
             if ($settleAfter) {
                 // Send the answer first, then settle the older days in the background of this request.
+                // ➕ the add-ons go with it too (before, this quick answer came without them about once in 30 minutes: the salesperson's commission page then showed the order without its add-on)
+                try { addons_attach($pdo, $allOrders, 'order_name'); } catch (Throwable $e) { }
                 ignore_user_abort(true); @set_time_limit(180);
                 http_response_code(200);
                 echo json_encode(['orders' => $allOrders, 'errors' => $errors, 'scope' => null]);

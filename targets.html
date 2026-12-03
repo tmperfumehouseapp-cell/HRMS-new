@@ -527,12 +527,13 @@
         // One key per person for the TM Perfume House
         // row ('|' + ''); orders tagged tm4u go to the person's TM4U row.
         const nk = o.salesman + '|' + '';
-        const amt = Number(o.total || 0);
+        const amt0 = Number(o.total || 0);
         const od = histDays.length ? orderDay(o) : day;
         if (od !== day) {                 // an earlier day: only feeds the average
-          if (histDays.includes(od)) (hist[nk] = hist[nk] || {})[od] = ((hist[nk] || {})[od] || 0) + amt;
+          if (histDays.includes(od)) (hist[nk] = hist[nk] || {})[od] = ((hist[nk] || {})[od] || 0) + amt0;
           return;
         }
+        const amt = amt0 + (Number(o.addon_total) || 0);   // ➕ the day's Achieved counts the add-on sold on the order (2,000 + 500 = 2,500), as on the Orders page
         sums[nk] = (sums[nk] || 0) + amt;
         counts[nk] = (counts[nk] || 0) + 1;
         (codeLists[nk] = codeLists[nk] || []).push({
