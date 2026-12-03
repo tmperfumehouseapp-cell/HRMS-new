@@ -24,7 +24,7 @@ if (!defined('WA_TIER_MARGIN')) define('WA_TIER_MARGIN', 100.0);   // owner 18 N
  * (needs 5+ messages from them, else the campaign's default hour, 7 pm) unless the campaign says "everyone at the same time".
  * Retries: a message Meta could not deliver is sent again (same words) 3 hours later, then the next day at the customer's hour — 3 tries in all, 2 for "not on WhatsApp";
  * never for opted-out customers, spam blocks (the campaign pauses) or Meta's marketing limit (skipped). Meta charges only for delivered messages.
- * What goes into the variables: see wa_camp_vars_norm() (sources: name, asked_perfume, last_ordered, city, days_since, fixed, piece, coupon) and wa_pieces.php.
+ * What goes into the variables: see wa_camp_vars_norm() (sources: name, asked_perfume, last_ordered, city, days_since, next_price = 🤖 his next price from his chat (wa_nprice.php), fixed, piece, coupon) and wa_pieces.php.
  */
 if (!function_exists('wa_camp_tick')) {
 
@@ -395,7 +395,7 @@ function wa_camp_push(string $p): array
 }
 
 // ---------------------------------------------------------------------------------------------------------------- campaigns: what goes into the variables
-function wa_camp_srcs(): array { return ['name', 'asked_perfume', 'last_ordered', 'city', 'days_since', 'fixed', 'piece', 'coupon']; }
+function wa_camp_srcs(): array { return ['name', 'asked_perfume', 'last_ordered', 'city', 'days_since', 'next_price', 'fixed', 'piece', 'coupon']; }
 function wa_camp_spec($x): array
 {
     $x = is_array($x) ? $x : ['src' => 'fixed', 'val' => (string)$x]; $src = in_array((string)($x['src'] ?? ''), wa_camp_srcs(), true) ? (string)$x['src'] : 'fixed';
@@ -447,6 +447,7 @@ function wa_camp_resolve_vars(PDO $pdo, int $n, array $specs, array $ct, string 
             case 'last_ordered': try { $v = wa_camp_lazy('wa_prod_last_ordered', 'wa_prod.php') ? (string)wa_prod_last_ordered($pdo, $phone) : ''; } catch (Throwable $e) { $v = ''; } $v = wa_camp_clean_var($v) !== '' ? $v : ($fb !== '' ? $fb : 'your favourite perfume'); break;
             case 'city': $v = isset($ct['city']) ? (string)$ct['city'] : ''; $v = wa_camp_clean_var($v) !== '' ? $v : ($fb !== '' ? $fb : 'your city'); break;
             case 'days_since': $in = !empty($ct['last_in_at']) ? (int)strtotime((string)$ct['last_in_at']) : 0; $v = $in > 0 ? (string)max(1, (int)floor((wa_camp_now() - $in) / 86400)) : ($fb !== '' ? $fb : 'a few'); break;
+            case 'next_price': try { $v = wa_camp_lazy('wnp_text', 'wa_nprice.php') ? (string)wnp_text($pdo, $phone) : ''; } catch (Throwable $e) { $v = ''; } $v = wa_camp_clean_var($v) !== '' ? $v : ($fb !== '' ? $fb : 'special combo price'); break;   // 🤖 his next price from his chat (wa_nprice.php)
             case 'coupon': $list = array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', $fb) ?: []), fn($x) => $x !== '')); $v = $list ? $list[$itemId > 0 ? $itemId % count($list) : random_int(0, count($list) - 1)] : ''; break;
             case 'piece': if ($classes === null) $classes = wa_camp_classes($pdo, $ct); $p = wa_piece_pick($pdo, (string)$s['slot'], $classes); if ($p) { $v = $p['text']; $used[$p['id']] = ($used[$p['id']] ?? 0) + 1; } break;
             default: $v = $fb;

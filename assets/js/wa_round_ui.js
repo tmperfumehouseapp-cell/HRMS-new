@@ -6,7 +6,7 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, npPrev = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
@@ -136,6 +136,21 @@
   const tplOf = (c) => (c < 0 ? (D.tpls || []).find((x) => -x.id === c) || null : null);
   const cellBad = (x) => { if (!x) return ''; const t = tplOf(x.c); if (x.c < 0 && !t) return 'not approved on a sales number now - choose another'; if (!t || t.ok) return ''; return t.p2 ? (x.p ? '' : 'type the line for {{2}} first') : t.why; };
   const needLine = (x) => { const t = x ? tplOf(x.c) : null; return !!(t && t.nvars >= 2 && (t.p2 || t.ok)); };
+  // 🤖 p '@price' = HIS NEXT PRICE in {{2}}: worked out for every customer from his own chat when it is sent (server wa_nprice.php) - Rs <step> below the lowest price he was told
+  const AUTO = '@price', setLine = (t, v) => { if (lnDay >= 0) { const x = cellOf(t); if (x) savePlan({ day: lnDay, type: t, camp: x.c, p: v }); } else { if (v) lnP[t] = v; else delete lnP[t]; draw(); } };
+  function lineHtml(t, x) {
+    if (x.p !== AUTO) return `<div class="r7-np"><input type="text" class="r7-lp" data-t="${t}" maxlength="300" value="${esc(x.p || '')}" placeholder="{{2}} line, e.g. 4 x 50 ml (200 ml) combo sirf Rs 2,200" title="The text for {{2}} - {{1}} is his first name"><button type="button" class="r7-npb" data-t="${t}" title="Every customer gets his own price from his chat">🤖 Auto price</button></div>`;
+    const P = npPrev[t + '|' + lnDay];
+    let h = `<div class="r7-np on"><span class="r7-npc">🤖 <b>His next price</b> · every customer gets his own, from his chat</span><a href="#" class="r7-npv" data-t="${t}">👀 ${P ? 'hide' : 'see who gets what'}</a><a href="#" class="r7-npo" data-t="${t}">✎ type one line for all</a></div>`;
+    if (P) h += P.load ? '<div class="r7-npp r7-n">Working out…</div>' : P.err ? `<div class="r7-npp r7-lw bad">⚠ ${esc(P.err)}</div>` : !P.rows.length ? '<div class="r7-npp r7-n">Nobody of this type on this day.</div>'
+      : '<div class="r7-npp"><table class="r7-npt">' + P.rows.map((r) => `<tr><td><b>${esc(r[0])}</b> <span class="r7-n">${esc(r[1])}</span></td><td><b>${esc(r[2])}</b><div class="r7-n">${esc(r[4])}</div></td></tr>`).join('') + `</table><div class="r7-n">The ${P.rows.length} newest of this type${lnDay >= 0 ? '' : ' (all days)'} · worked out again at the moment it is sent, so it is always the newest.</div></div>`;
+    return h;
+  }
+  function npLoad(t) {
+    const k = t + '|' + lnDay; if (npPrev[k]) { delete npPrev[k]; draw(); return; }
+    npPrev[k] = { load: 1 }; draw();
+    api.post('wa.r7_np_preview', { type: t, day: lnDay }).then((r) => { npPrev[k] = { rows: (r && r.rows) || [], err: (r && r.err) || '' }; draw(); }).catch((e) => { npPrev[k] = { rows: [], err: e.message }; draw(); });
+  }
   const lnSentOf = (t, k) => { const S = D.lnsent || {}; return S['ln:' + t + ':' + k] || S['ln:' + t + ':all'] || 0; };
   const lnChosen = (M) => Object.keys((D.lnt || {}).types || {}).filter((t) => { const x = cellOf(t); return x && lnN(M, t) > 0 && !cellBad(x) && !(lnDay >= 0 && lnSentOf(t, lnDay)); });
   // ▶ every day of the plan at once: one campaign per day x message (x line x start time), only types with people on that day, not sent yet in this sales day
@@ -158,7 +173,7 @@
     if (!tot) h += `<div class="r7-n" style="padding:10px 12px">${D.count_wait ? 'Being counted and sorted now — a minute or two.' : 'Not counted yet. Press Count again.'}</div>`;
     const PL = LP();
     h += lnDay >= 0
-      ? `<div class="r7-plan">🗓 <b>Plan for ${esc(dname(lnDay).toLowerCase())}</b>: ${PL.own ? 'your plan' + (PL.at ? ' (last changed ' + esc(PL.at) + ')' : '') : 'filled in by itself from the suggestion (chosen on the results of the last 30 days of campaigns: utility and marketing take turns, the price goes down day by day)'}. Change any picker and it is kept for this day — every day the people move one day on, so the same plan works every day. Nothing starts before you press Start.${lnDay === 0 ? ' <b>Today</b>: their chat is open (24 hours), so nothing is planned here.' : ''}${(PL.miss || []).length ? ' <b>Not approved now, left empty:</b> ' + esc(PL.miss.join(', ')) + '.' : ''}${PL.own ? ' <a href="#" id="r7LnResetAll">put every day back to the suggestion</a>' : ''}</div>`
+      ? `<div class="r7-plan">🗓 <b>Plan for ${esc(dname(lnDay).toLowerCase())}</b>: ${PL.own ? 'your plan' + (PL.at ? ' (last changed ' + esc(PL.at) + ')' : '') : 'filled in by itself from the suggestion (chosen on the results of the last 30 days of campaigns: utility and marketing take turns, the price goes down day by day)'}. Change any picker and it is kept for this day — every day the people move one day on, so the same plan works every day. Nothing starts before you press Start.${lnDay === 0 ? ' <b>Today</b>: their chat is open (24 hours), so nothing is planned here.' : ''}${(PL.miss || []).length ? ' <b>Not approved now, left empty:</b> ' + esc(PL.miss.join(', ')) + '.' : ''}${PL.own ? ' <a href="#" id="r7LnResetAll">put every day back to the suggestion</a>' : ''}<div class="r7-nps">🤖 <b>Auto price</b> (the price days): every customer gets <b>his own</b> price, worked out from his chat when it is sent — nothing told yet → the chart’s 6% price; else <label>Rs <input type="number" id="r7NpStep" min="10" max="1000" step="10" value="${esc(D.np_step || 100)}"></label> less than the lowest price our side already told him (salesman, bot, price offer, an earlier price message), never below the chart’s lowest price. The same variable is in Campaigns → variables → “🤖 His next price”.</div></div>`
       : '<div class="r7-plan">One-time choice for all days together. <b>Choose a day</b> (Yesterday, 2 days ago …) to see and change the plan of that day.</div>';
     Object.keys(TY).forEach((t) => {
       const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
@@ -168,7 +183,7 @@
       else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
       if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
       h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
-        <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? `<input type="text" class="r7-lp" data-t="${t}" maxlength="300" value="${esc(x.p || '')}" placeholder="{{2}} line, e.g. 4 x 50 ml (200 ml) combo sirf Rs 2,200" title="The text for {{2}} - {{1}} is his first name">` : ''}${note}</div></div>`;
+        <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div></div>`;
     });
     h += '</div>';
     const ch = lnChosen(M), nCamp = new Set(ch.map((t) => { const x = cellOf(t); return x.c + '|' + (x.p || ''); })).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
@@ -287,7 +302,12 @@
     if (q('#r7LnGo')) q('#r7LnGo').onclick = () => startLn();
     if (q('#r7LnClear')) q('#r7LnClear').onclick = () => { lnCamp = {}; lnP = {}; draw(); };
     if (q('#r7LnEvery')) q('#r7LnEvery').onclick = () => startEvery();
-    qa('.r7-lp').forEach((el) => { el.onchange = () => { const t = el.dataset.t, v = el.value.trim(); if (lnDay >= 0) { const x = cellOf(t); if (x) savePlan({ day: lnDay, type: t, camp: x.c, p: v }); } else { if (v) lnP[t] = v; else delete lnP[t]; draw(); } }; });
+    qa('.r7-lp').forEach((el) => { el.onchange = () => setLine(el.dataset.t, el.value.trim()); });
+    qa('.r7-npb').forEach((el) => { el.onclick = () => setLine(el.dataset.t, AUTO); });
+    qa('.r7-npo').forEach((el) => { el.onclick = (e) => { e.preventDefault(); delete npPrev[el.dataset.t + '|' + lnDay]; setLine(el.dataset.t, ''); }; });
+    qa('.r7-npv').forEach((el) => { el.onclick = (e) => { e.preventDefault(); npLoad(el.dataset.t); }; });
+    if (q('#r7NpStep')) q('#r7NpStep').onchange = (e) => { const v = Math.round(+e.target.value || 0); if (v < 10 || v > 1000) { toast('Between Rs 10 and Rs 1,000.', true); e.target.value = D.np_step || 100; return; }
+      api.post('wa.r7_ln_plan', { np_step: v }).then(() => { D.np_step = v; npPrev = {}; toast('🤖 Auto price: Rs ' + v + ' less each time.'); draw(); }).catch((er) => toast(er.message, true)); };
     if (q('#r7LnReset')) q('#r7LnReset').onclick = () => { const dn = lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago'; if (confirm(`Put the plan of "${dn}" back to the suggestion?\n\nYour changes of this day are lost; the other days stay as they are.`)) savePlan({ reset: 1, day: lnDay }); };
     if (q('#r7LnResetAll')) q('#r7LnResetAll').onclick = (e) => { e.preventDefault(); if (confirm('Put EVERY day of the plan back to the suggestion?\n\nAll your changes are lost.')) savePlan({ reset: 1, day: -1 }); };
     qa('.r7-npick').forEach((el) => { el.onchange = () => { newPick[el.dataset.b] = el.checked; draw(); }; });
@@ -374,7 +394,7 @@
     });
   }
   function load() {
-    if (busy || pk || (D && document.activeElement && (document.activeElement.tagName === 'SELECT' || (document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'text')) && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
+    if (busy || pk || (D && document.activeElement && (document.activeElement.tagName === 'SELECT' || (document.activeElement.tagName === 'INPUT' && (document.activeElement.type === 'text' || document.activeElement.type === 'number'))) && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
     return api.get('wa.r7_get', { fresh: 1 }).then((d) => { D = d; if (!day) day = d.part; draw(); }).catch((e) => { if (!D) host.innerHTML = errBox(e.message); });
   }
   window.WaRound = { mount(el, sideEl) { host = el; side = sideEl || null; host.innerHTML = loading; load(); return load; } };

@@ -151,7 +151,7 @@ body.waui .cpc .wp-note{margin:4px 0 !important}
     const t = g.map((x) => (x.length > 1 ? ((x[0] >= 12) === (x[x.length - 1] >= 12) ? ((x[0] % 12) || 12) + '–' + H(x[x.length - 1]) : H(x[0]) + '–' + H(x[x.length - 1])) : H(x[0])));
     return t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t[t.length - 1] : (t[0] || '');
   }
-  const SRC = [['name', 'Customer’s first name'], ['asked_perfume', 'Perfume they asked about'], ['last_ordered', 'Perfume they ordered last'], ['city', 'Their city'], ['days_since', 'Days since they wrote'], ['fixed', 'Fixed text (same for everyone)'], ['piece', 'A line from my message pieces'], ['coupon', 'Coupon code (one, or a list)']];
+  const SRC = [['name', 'Customer’s first name'], ['asked_perfume', 'Perfume they asked about'], ['last_ordered', 'Perfume they ordered last'], ['city', 'Their city'], ['days_since', 'Days since they wrote'], ['next_price', '🤖 His next price (from his chat)'], ['fixed', 'Fixed text (same for everyone)'], ['piece', 'A line from my message pieces'], ['coupon', 'Coupon code (one, or a list)']];
   const SLOTS = [['offer', 'Offer line'], ['opening', 'Opening'], ['closing', 'Closing'], ['emoji', 'Emoji'], ['date', 'Date or time words']];
   const PUSH = [['careful', 'Careful', 5, 1], ['normal', 'Normal', 3, 1], ['aggressive', 'A little aggressive', 2, 2], ['very', 'Very', 1, 3]];
   const ERRS = { f: { all: 'Everyone', delivered: 'Delivered', read: 'Read', replied: 'Replied', failed: 'Failed', retry: 'Trying again', skipped: 'Skipped', held: 'Held by Meta', queued: 'Waiting' } };
@@ -239,6 +239,7 @@ body.waui .cpc .wp-note{margin:4px 0 !important}
     const has = (s) => (pcs && pcs[s]) > 0;
     if (n === 1) return { src: 'name', val: '', slot: '' };
     if (/code|coupon/.test(before) || (/^[A-Z][A-Z0-9]{3,13}$/.test(ex) && /\d/.test(ex))) return { src: 'coupon', val: ex, slot: '' };
+    if ((/\brate\b|price|\bbhav\b|final call|combo sirf/.test(before) && (!ex || /\d/.test(ex))) || /^\s*\d{1,2}\s*[x×]\s*\d{2,3}\s*ml\b.*\d{3}/i.test(ex)) return { src: 'next_price', val: '', slot: '' };
     if (/perfume|asked|about|enquir|poocha|baare|regarding|interested in|dekha/.test(before + ' ' + after)) return { src: 'asked_perfume', val: '', slot: '' };
     if (/ days|\bdin\b|\bago\b/.test(after)) return { src: 'days_since', val: '', slot: '' };
     if (/\bcity\b|shehar|\bin$/.test(before.trim())) return { src: 'city', val: '', slot: '' };
@@ -251,7 +252,7 @@ body.waui .cpc .wp-note{margin:4px 0 !important}
   function sample(sp, t, n, pcs, lines) {
     const ex = String((t.examples || [])[n - 1] || '');
     switch (sp.src) {
-      case 'name': return 'Rakesh'; case 'asked_perfume': return sp.val || 'Best Sellers'; case 'last_ordered': return sp.val || 'your favourite perfume'; case 'city': return sp.val || 'Surat'; case 'days_since': return '7';
+      case 'name': return 'Rakesh'; case 'asked_perfume': return sp.val || 'Best Sellers'; case 'last_ordered': return sp.val || 'your favourite perfume'; case 'city': return sp.val || 'Surat'; case 'days_since': return '7'; case 'next_price': return '4 x 50 ml (200 ml) combo sirf Rs 2,100';
       case 'coupon': return (sp.val || '').split(/[\r\n,;]+/).map((x) => x.trim()).filter(Boolean)[0] || ex || 'CODE';
       case 'piece': { const l = (lines || []).filter((x) => x.slot === sp.slot && x.active); return l.length ? l[0].text : (ex || '…'); }
       default: return sp.val || ex || '…';
@@ -1513,7 +1514,7 @@ html.wxdk [data-tone]{background:rgba(128,128,128,.12) !important;color:#e9edef}
         box.innerHTML = `<div class="cu-sec">3 Fill the variables <small>(${t.vars ? 'Claude set the best choice — change if you like' : 'this message has none'})</small></div>` + W.specs.map((s, i) => {
           const body = String(t.body), at = body.indexOf('{{' + (i + 1) + '}}'), ctxt = at >= 0 ? body.slice(Math.max(0, at - 18), at).replace(/\{\{\d+\}\}/g, '…').replace(/\s+/g, ' ') : '';
           return `<div class="cu-vr" data-i="${i}"><div class="cu-vk"><b>{{${i + 1}}}</b><span class="wp-hint" style="margin:0">${i === 0 ? 'in the text' : esc(ctxt ? '…' + ctxt : '')}</span></div><div class="cu-vs">${sel('cuS' + i, SRC, s.src)}${s.sug ? '<span class="wp-pill b">✨ suggested</span>' : ''}</div>
-            <div class="cu-vv">${s.src === 'fixed' ? `<input class="wp-in" data-v="val" maxlength="300" value="${esc(s.val)}" placeholder="Text that goes in {{${i + 1}}}">` : ''}${s.src === 'coupon' ? `<textarea class="wp-in" rows="2" data-v="val" placeholder="One code, or one code per line — each customer gets one">${esc(s.val)}</textarea>` : ''}${s.src === 'piece' ? `${sel('cuP' + i, [['', 'Choose the kind of line…']].concat(SLOTS.map(([k, l]) => [k, l + ' (' + (X.pcsOn[k] || 0) + ' on)'])), s.slot, '')}` : ''}${['asked_perfume', 'last_ordered', 'city', 'days_since'].includes(s.src) ? `<input class="wp-in" data-v="val" maxlength="60" value="${esc(s.val)}" placeholder="If we do not know: ${s.src === 'asked_perfume' ? 'Best Sellers' : (s.src === 'last_ordered' ? 'your favourite perfume' : (s.src === 'city' ? 'your city' : 'a few'))}">` : ''}</div></div>`;
+            <div class="cu-vv">${s.src === 'fixed' ? `<input class="wp-in" data-v="val" maxlength="300" value="${esc(s.val)}" placeholder="Text that goes in {{${i + 1}}}">` : ''}${s.src === 'coupon' ? `<textarea class="wp-in" rows="2" data-v="val" placeholder="One code, or one code per line — each customer gets one">${esc(s.val)}</textarea>` : ''}${s.src === 'piece' ? `${sel('cuP' + i, [['', 'Choose the kind of line…']].concat(SLOTS.map(([k, l]) => [k, l + ' (' + (X.pcsOn[k] || 0) + ' on)'])), s.slot, '')}` : ''}${s.src === 'next_price' ? '<div class="wp-hint" style="margin:0">🤖 Worked out for every customer from his own chat when the message goes: the lowest price our side already told him (salesman, bot, price offer, this kind of message) minus Rs 100 (the step is set in 7-Day Round → Lineup), never below the price chart’s lowest. Nothing told yet → the chart’s 6% price. Example: <b>4 x 50 ml (200 ml) combo sirf Rs 2,100</b></div>' : ''}${['asked_perfume', 'last_ordered', 'city', 'days_since'].includes(s.src) ? `<input class="wp-in" data-v="val" maxlength="60" value="${esc(s.val)}" placeholder="If we do not know: ${s.src === 'asked_perfume' ? 'Best Sellers' : (s.src === 'last_ordered' ? 'your favourite perfume' : (s.src === 'city' ? 'your city' : 'a few'))}">` : ''}</div></div>`;
         }).join('') + (t.vars ? '<div class="wp-hint">Other choices: any fixed text · one coupon per person from a list · a random line from your message pieces. Every customer’s exact words are saved.</div>' : '');
         box.querySelectorAll('.cu-vr').forEach((r) => {
           const i = +r.dataset.i, s = W.specs[i];
