@@ -1107,7 +1107,13 @@ function wag_complaint_sweep(PDO $pdo, int $max = 6): int
             $__q = $pdo->prepare("SELECT body FROM wa_messages WHERE phone = ? AND dir = 'in' AND mtype = 'text' AND ts > ? ORDER BY id DESC LIMIT 4"); $__q->execute([$key, $__lo !== '' ? $__lo : '2000-01-01 00:00:00']);
             $__t = ' ' . mb_strtolower(implode(' ', array_column($__q->fetchAll(), 'body'))) . ' ';
             $__pk = function_exists('cx_text_problem') ? cx_text_problem($__t, true) : ''; if ($__pk === '') continue;   // 🛡 owner (25 Nov 2026): the customer's NEW words must name a real problem — whole words only ("fireplace" is not "replace"), and exchange / replace / quality alone do not count
-            if (in_array($__pk, ['notdelivered', 'quality', 'refund'], true) && !$ans && !wag_cx_has_order($pdo, $key)) continue;   // "kab aayega", "refund milega?", "fake to nahi?" from somebody who never ordered is a sales question (a parcel that leaked / a wrong item needs no such check)
+            // 🛡 owner (3 Dec 2026, C-2430: a lead talking about the website got a "Wrong item" ticket and the salesperson lost the chat): a complaint is about a PARCEL — leak, wrong
+            //    perfume, not delivered, tracking. Somebody who never ordered on this number has no parcel, so the bot raises NOTHING for him (any problem): the salesperson keeps
+            //    the chat and only gets a note; a real complaint (he ordered from another number) is raised by hand from More → Complaint.
+            if (!$ans && !wag_cx_has_order($pdo, $key)) {
+                try { $__ln = $pdo->prepare("SELECT id FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $__ln->execute([$key]); $__lmid = (string)(int)$__ln->fetchColumn();
+                    if (wag_meta_get($pdo, 'cxnoord:' . $key, '') !== $__lmid) { wag_meta_put($pdo, 'cxnoord:' . $key, $__lmid); wa_event($pdo, $key, '💡 The words sound like a complaint, but this number has no order — the bot did NOT raise one (it is a sales chat). If he really has a parcel problem (ordered from another number), raise it from More → Complaint.'); } } catch (Throwable $e) { }
+                continue; }
             $h = ['problem' => $__pk, 'label' => function_exists('cx_problems') ? cx_problems()[$__pk][0] : $h['label']];   // the ticket is named after the NEW words, not after an older message
             if ($__pk === 'notdelivered') {   // 📦 owner (28 Nov 2026): "kab aayega / abhi tak nahi aaya" while the parcel is moving normally is a TRACKING question, not a complaint: the bot tells the status, no ticket (delayed / failed / RTO / delivered-but-not-received still become tickets)
                 if (!function_exists('wa_ord_track_reply') && is_file(__DIR__ . '/wa_orders.php')) { try { require_once __DIR__ . '/wa_orders.php'; } catch (Throwable $e) { } }
@@ -1425,7 +1431,7 @@ function wag_is_sales_query(PDO $pdo, array $c): bool
     if (wag_after_delivery($pdo, $key)) return false;   // delivered order + a message that is not a new purchase: after-sales
     if (preg_match('/order question|refund|return|track|complain|status|delivery|payment problem/i', (string)($c['hot_why'] ?? ''))) return false;
     try { if (!function_exists('cx_looks_like') && is_file(__DIR__ . '/complaints.php')) { /* loaded with the Boss Engine; skipped when not available */ }
-        if (function_exists('cx_looks_like') && cx_looks_like($pdo, $key)) return false;   // leak / wrong item / not delivered / quality / refund words
+        if (function_exists('cx_looks_like') && cx_looks_like($pdo, $key) && wag_cx_has_order($pdo, $key)) return false;   // leak / wrong item / not delivered / quality / refund words — only from somebody who ordered (owner, 3 Dec 2026: no order = no parcel = a sales chat)
         $q = $pdo->prepare("SELECT mtype, body FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $q->execute([$key]); $m = $q->fetch(); if ($m && in_array((string)$m['mtype'], ['reaction', 'sticker'], true)) return false;
         if ($m && preg_match('/\b(tracking|track my|where is my order|kab aayega|nahi mila|not received|refund|return|replace|damaged|leak|wrong (item|product)|cancel my order)\b/iu', (string)$m['body'])) return false;
     } catch (Throwable $e) { }

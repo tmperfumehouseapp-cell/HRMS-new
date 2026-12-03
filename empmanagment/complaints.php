@@ -469,6 +469,12 @@ function cx_text_problem($t, $strict = false) {
             'wrong' => '/(\bwrong (item|product|perfume)|\bgalat\b|(mila|aaya|aayi|received|got|came|diya|bheja|delivered|arrived).{0,30}(different|alag) (perfume|product)|(different|alag) (perfume|product).{0,30}(mila|aaya|aayi|received|came|delivered|diya|bheja|arrived)' . $soft . ')/u',
             'notdelivered' => '/(\bnot (delivered|received)|\bnahi (mila|aaya|pahucha)|\babhi tak nahi|\bkab aayega|\bstill (not|waiting)|marked delivered)/u',
             'quality' => '/(\bfake\b|\bsmell.{0,14}(different|bad|weak|not same)|\bkhushbu.{0,14}(alag|nahi|kam)|\bquality (is )?(bad|poor)|\bduplicate\b)/u', 'refund' => '/(\brefund|\bpaisa wapas|\bmoney back|\breturn kar)/u', 'missing' => '/(\bmissing\b|\bincomplete\b|\bkam aaya|(nhi|nahi) (ayi|aayi|aya|aaya) (h|hai)\b)/u'];
+    if ($strict) {   // 🛡 owner (3 Dec 2026, C-2430): "Toh apka website galat bata raha hai" became a Wrong item ticket. GALAT alone is not a complaint — a wrong item is a
+        //    PARCEL that came wrong: "galat perfume aaya", "wrong item received", "dusra perfume bheja", "maine ye perfume nahi mangaya tha". The bot raises it only then.
+        $rv = '(aaya|aayi|aaye|aya|ayi|aye|mila|mili|mile|bheja|bheji|bheje|bhej diya|bhejdiya|diya|received|recieved|got|came|delivered|deliver hua|arrived|nikla|nikli|nikle)';
+        $map['wrong'] = '/(\bwrong (item|product|perfume|order|parcel)|\bgalat\b.{0,40}\b' . $rv . '\b|\b' . $rv . '\b.{0,40}\bgalat\b|\b' . $rv . '\b.{0,30}(different|alag|dusra|doosra) (perfume|product|item)|(different|alag|dusra|doosra) (perfume|product|item).{0,30}\b' . $rv . '\b'
+            . '|\b(nahi|nhi|nai|not) (mangaya|mangwaya|mangvaya|manga|mangai|mangwai|order kiya|order kia|ordered)\b|\b(mangaya|mangwaya|mangvaya|order kiya|order kia) (hi )?(nahi|nhi|nai) (tha|thi)\b|\bi (did not|didn.?t) order\b)/u';
+    }
     foreach ($map as $k => $re) if (preg_match($re, (string)$t)) return $k;
     return '';
 }
