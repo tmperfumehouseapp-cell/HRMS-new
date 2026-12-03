@@ -62,6 +62,10 @@ jobs:
           $run('their tags', "SELECT t.tag, t.src, MIN(t.at), COUNT(*) FROM wa_contacts c JOIN wa_ctags t ON t.phone = c.phone WHERE c.first_seen >= '$f90' AND c.state = 'unassigned' AND COALESCE(c.source, '') = '' GROUP BY t.tag, t.src ORDER BY 4 DESC LIMIT 12");
           echo "locks        r7count " . $set('wa_lock_r7count', '-') . " · r7make " . $set('wa_lock_r7make', '-') . " · import log " . mb_substr($set('wa_imp_log', '-'), -500) . "\n";
           echo "cron steps   " . mb_substr($set('wa_cron_steps', '-'), 0, 900) . "\n";
+          $td = date('Y-m-d 00:00:00');
+          $run('camps today', "SELECT status, COUNT(*), SUM(CASE WHEN last_tick >= '" . date('Y-m-d H:i:s', time() - 600) . "' THEN 1 ELSE 0 END) FROM wa_campaigns WHERE last_tick >= '$td' OR status IN ('running', 'scheduled') GROUP BY status");
+          $run('running now', "SELECT c.id, LEFT(c.name, 28), c.last_tick, (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id AND i.status = 'queued'), (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id AND i.status = 'retry') FROM wa_campaigns c WHERE c.status = 'running' ORDER BY c.last_tick LIMIT 70");
+          for ($z = 0; $z < 3; $z++) { echo "step now     " . date('H:i:s') . ' · ' . $set('wa_cron_step', '-') . ' · camp lock ' . $set('wa_lock_camp', '-') . "\n"; if ($z < 2) sleep(12); }
           echo "count asked  " . $set('wa_r7_count_ask', '-') . " · plan next " . $set('wa_r7_plan_next', '-') . " · plan " . mb_substr($set('wa_r7_plan', '-'), 0, 300) . "\n";
           // ---- RHYTHM CHECK (read-only, SELECT COUNT only): the filter a campaign of this page would use, run on the real tables, against the boxes of the count
           try {
