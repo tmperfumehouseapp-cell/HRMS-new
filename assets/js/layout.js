@@ -1454,6 +1454,8 @@ function loadCommissionRuleScripts() {
   add('manualRulesJs', 'assets/js/manual_rules.js?v=261013a');
   // Target bonus rules (commission + commission × a step %, once the target of chosen dates is reached): its own card, under the manual rules.
   add('bonusRulesJs', 'assets/js/bonus_rules.js?v=4');
+  // 📉 Team-average cut (orders and ticket behind the team's day → % off the day's commission): its own card.
+  add('teamCutJs', 'assets/js/team_cut_rules.js?v=1');
   // The ML price slab chart (order size + price → commission %): its own card, under the other rules.
   add('mlSlabJs', 'assets/js/ml_slab.js?v=261103y');
   add('mlSlabRulesJs', 'assets/js/ml_slab_rules.js?v=261103y');
