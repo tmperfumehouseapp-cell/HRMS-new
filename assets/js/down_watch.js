@@ -213,6 +213,7 @@
     // counts AFTER the colours above; below the team = still orders short of today's team; in the cut = 2+ orders short (a fraction of .4 counts as the next order)
     Object.keys(cnt).forEach((k) => { delete cnt[k]; }); list.forEach((o) => { cnt[o.lv] = (cnt[o.lv] || 0) + 1; });
     let bT = 0, bCut = 0, bOrd = 0; if (tToday != null && tToday > 0) list.forEach((o) => { if (o.q < MINQ || (o.why && o.why !== 'new')) return; const ex = o.q * tToday / 100 - o.n, g = Math.ceil(ex - 1e-9); if (g > 0) { bT++; bOrd += g; } const f = Math.floor(ex), c = ex <= 0 ? 0 : (ex - f >= 0.4 - 1e-9 ? f + 1 : f); if (c >= 2) bCut++; });
+    document.querySelectorAll('[data-dwavg]').forEach((x) => { x.textContent = tToday != null ? p1(tToday * (1 + BUF / 100)) + '%' : '–'; });
     NOW = { team: tToday, best: null, bestNames: [], names: {}, teamS: null, bestS: null, bestSNames: [] }; all.forEach((o) => { NOW.names[o.e.id] = o.e.name; });
     const top3 = all.filter((o) => o.why !== 'off' && o.q >= 20 && o.today != null).sort((x, y) => (y.today - x.today) || (y.q - x.q)).slice(0, 3);      // today's best 3 need at least 20 queries each
     if (top3.length) { NOW.best = top3.reduce((x, o) => x + o.today, 0) / top3.length; NOW.bestNames = top3.map((o) => nick(o.e.name)); }
