@@ -428,9 +428,11 @@ function sku_rx4p_addr(PDO $db, string $tb, string $f, string $t, array $orders)
                 break; } }
         @file_put_contents($flag, json_encode($meta));
     }
-    $out = []; $names = []; $used = []; $errs = []; $marks = fn(array $a) => implode(',', array_fill(0, count($a), '?'));
+    $out = []; $names = []; $used = []; $errs = []; $blank = []; $marks = fn(array $a) => implode(',', array_fill(0, count($a), '?'));
     $missing = function () use (&$out, $ids) { return array_values(array_filter($ids, fn($id) => !isset($out[$id]) || $out[$id] === '')); };
-    $put = function (string $id, array $row, array $cols, $nameCols, string $src) use (&$out, &$names, &$used, $line, $guest) { if (isset($out[$id]) && $out[$id] !== '') return; $l = $line($row, $cols); if ($l === '') return; $out[$id] = $l; $used[$src] = ($used[$src] ?? 0) + 1; if ($nameCols && isset($guest[$id])) { $n = trim(implode(' ', array_filter(array_map(fn($c) => trim((string)($row[$c] ?? '')), (array)$nameCols), fn($v) => $v !== '' && $v !== '..' && strcasecmp($v, 'null') !== 0))); if ($n !== '') $names[$id] = mb_substr($n, 0, 80); } };
+    $put = function (string $id, array $row, array $cols, $nameCols, string $src) use (&$out, &$names, &$used, &$blank, $line, $guest) { if (isset($out[$id]) && $out[$id] !== '') return;
+        if ($nameCols && isset($guest[$id]) && !isset($names[$id])) { $n = trim(implode(' ', array_filter(array_map(fn($c) => trim((string)($row[$c] ?? '')), (array)$nameCols), fn($v) => $v !== '' && !preg_match('/^\.+$/', $v) && strcasecmp($v, 'null') !== 0))); if ($n !== '') $names[$id] = mb_substr($n, 0, 80); }      // the name is kept even when this row has no address
+        $l = $line($row, $cols); if ($l === '') { $blank[$id] = 1; return; } $out[$id] = $l; $used[$src] = ($used[$src] ?? 0) + 1; };
     // 1. the order row
     if (!empty($meta['own'])) { try { $cols = $meta['own']; $q = $db->prepare("SELECT id, " . implode(', ', array_map($bt, $cols)) . " FROM " . $bt($tb) . " WHERE `date` BETWEEN ? AND ? LIMIT 10000"); $q->execute([$f, $t]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $put((string)$r['id'], $r, $cols, [], 'order row'); } catch (Throwable $e) { $errs[] = 'order row: ' . $e->getMessage(); } }
     // 2. tables that point to the order
@@ -458,8 +460,19 @@ function sku_rx4p_addr(PDO $db, string $tb, string $f, string $t, array $orders)
             else { $v = []; foreach (array_keys($by) as $k) { $k = (string)$k; array_push($v, $k, '91' . $k, '+91' . $k, '0' . $k, '+91 ' . $k, '91 ' . $k); } $expr = $pc; $lists = array_chunk($v, 480); }
             foreach ($lists as $ch) { $q = $db->prepare("SELECT $pc AS __k, $sel FROM " . $bt($x) . " WHERE $expr IN (" . $marks($ch) . ")$ord"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) foreach ($by[$tail($r['__k'])] ?? [] as $id) $put($id, $r, $m['cols'], (array)($m['names'] ?? []), $x . ' by ' . $m['pkey'] . ($loose ? ' (last 10 digits)' : '')); }      // newest row first: the newest address of a number is the one kept
         } catch (Throwable $e) { $errs[] = $x . ': ' . $e->getMessage(); } }
+    // 5. the number is in the person's row with OTHER signs around it (a number pasted from WhatsApp carries unseen marks; two numbers in one box; a line break):
+    //    every sign that is not a digit is taken away before comparing. Only for the orders still without an address. (owner, 3 Dec: 24 of 38 orders stayed blank.)
+    foreach ($meta['cand'] as $x => $m) foreach ((array)($m['pkeys'] ?? [$m['pkey']]) as $pkc) { if ($pkc === '' || !($miss = $missing())) continue;
+        $by = []; foreach ($miss as $id) { if (isset($phOf[$id])) $by[$phOf[$id]][] = $id; foreach ($alt[$id] ?? [] as $p2) $by[$p2][] = $id; } if (!$by || count($by) > 600) break 2;
+        try { if ((int)$db->query("SELECT COUNT(*) FROM " . $bt($x))->fetchColumn() > 3000000) continue;
+            $sel = implode(', ', array_map($bt, array_values(array_unique(array_merge($m['cols'], (array)($m['names'] ?? [])))))); $pc = $bt($pkc); $ord = $m['has_id'] ? ' ORDER BY id DESC' : ''; $keys = array_map('strval', array_keys($by)); $rows = [];
+            try { foreach (array_chunk($keys, 300) as $ch) { $q = $db->prepare("SELECT $pc AS __k, $sel FROM " . $bt($x) . " WHERE RIGHT(REGEXP_REPLACE($pc, '[^0-9]', ''), 10) IN (" . $marks($ch) . ")$ord"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $rows[] = $r; } }
+            catch (Throwable $e) { $rows = []; }      // an old database without REGEXP_REPLACE: the plain search below still runs
+            foreach (array_chunk($keys, 40) as $ch) { $q = $db->prepare("SELECT $pc AS __k, $sel FROM " . $bt($x) . " WHERE " . implode(' OR ', array_fill(0, count($ch), "$pc LIKE ?")) . $ord); $q->execute(array_map(fn($k) => '%' . $k . '%', $ch)); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $rows[] = $r; }      // the number anywhere in the box ("98… / 93…")
+            foreach ($rows as $r) { $dg = preg_replace('/\D+/', '', (string)$r['__k']); if (strlen($dg) < 10) continue; foreach ($by as $key => $idl) if (strpos($dg, (string)$key) !== false) foreach ($idl as $id) $put($id, $r, $m['cols'], (array)($m['names'] ?? []), $x . ' by ' . $pkc . ' (digits only)'); }
+        } catch (Throwable $e) { $errs[] = $x . ' digits: ' . $e->getMessage(); } }
     $left = count($missing()); $how = []; foreach ($used as $src => $n) $how[] = $src . ' (' . $n . ')';
-    $diag = ($left > 0 || !$out) ? ['orders' => count($ids), 'without_address' => $left, 'linked' => (array)($meta['linked'] ?? []), 'all_tables' => (array)($meta['all_tables'] ?? []), 'order_columns' => array_slice($meta['order_cols'], 0, 60), 'tables' => array_map(fn($x, $m) => $x . ' [order key: ' . ($m['okey'] ?: '-') . ', phone: ' . ($m['pkey'] ?: '-') . '] ' . implode(', ', $m['all']), array_keys($meta['cand']), array_values($meta['cand'])), 'errors' => $errs] : [];
+    $diag = ($left > 0 || !$out) ? ['orders' => count($ids), 'without_address' => $left, 'person_found_but_address_empty' => count(array_intersect($missing(), array_map('strval', array_keys($blank)))), 'linked' => (array)($meta['linked'] ?? []), 'all_tables' => (array)($meta['all_tables'] ?? []), 'order_columns' => array_slice($meta['order_cols'], 0, 60), 'tables' => array_map(fn($x, $m) => $x . ' [order key: ' . ($m['okey'] ?: '-') . ', phone: ' . ($m['pkey'] ?: '-') . '] ' . implode(', ', $m['all']), array_keys($meta['cand']), array_values($meta['cand'])), 'errors' => $errs] : [];
     return [$out, implode(' · ', $how), $diag, $names];
 }
 
@@ -567,9 +580,10 @@ function sku_route(PDO $pdo, string $action): void
                 $label = ($d !== '' && $d !== $cur ? $d . '.' : '') . $x;
                 if (microtime(true) - $t0 > 80) { $skipped[] = $label; continue; }
                 try { $cols = []; foreach ($db->query("SHOW COLUMNS FROM " . $pre . $bt($x))->fetchAll(PDO::FETCH_ASSOC) as $c) if (preg_match('/char|text|int|decimal|json|enum/i', (string)$c['Type'])) $cols[] = (string)$c['Field']; $cols = array_slice($cols, 0, 45); if (!$cols) continue;
-                    $w = []; $a = []; foreach ($cols as $c) foreach ($terms as $tm) { $w[] = 'CAST(' . $bt($c) . ' AS CHAR) LIKE ?'; $a[] = '%' . $tm . '%'; }
-                    try { $st = $db->prepare("SELECT /*+ MAX_EXECUTION_TIME(8000) */ * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); } catch (Throwable $e) { $st = $db->prepare("SELECT * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); }
-                    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $mc = []; foreach ($r as $c => $v) foreach ($terms as $tm) if ($v !== null && stripos((string)$v, $tm) !== false) $mc[] = $c . ' has ' . $tm; $hits[] = ['table' => $label, 'matched' => array_values(array_unique($mc)), 'row' => array_map($cut, $r)]; }
+                    $sets = strlen($ph) === 10 ? [[$ph], array_values(array_diff($terms, [$ph]))] : [$terms]; $seenRow = [];      // the customer's number FIRST and alone: a table with many other hits cannot hide it (3 Dec: the 3 rows of `user` were all other people)
+                    foreach ($sets as $set) { if (!$set) continue; $w = []; $a = []; foreach ($cols as $c) foreach ($set as $tm) { $w[] = 'CAST(' . $bt($c) . ' AS CHAR) LIKE ?'; $a[] = '%' . $tm . '%'; }
+                        try { $st = $db->prepare("SELECT /*+ MAX_EXECUTION_TIME(8000) */ * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); } catch (Throwable $e) { $st = $db->prepare("SELECT * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); }
+                        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $sig = md5(json_encode($r)); if (isset($seenRow[$sig])) continue; $seenRow[$sig] = 1; $mc = []; foreach ($r as $c => $v) foreach ($terms as $tm) if ($v !== null && stripos((string)$v, $tm) !== false) $mc[] = $c . ' has ' . $tm; $hits[] = ['table' => $label, 'matched' => array_values(array_unique($mc)), 'row' => array_map($cut, $r)]; } }
                 } catch (Throwable $e) { $skipped[] = $label . ' (' . mb_substr($e->getMessage(), 0, 60) . ')'; }
             }
         }
