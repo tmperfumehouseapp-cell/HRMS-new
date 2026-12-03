@@ -56,6 +56,35 @@ jobs:
           $f16 = date('Y-m-d 00:00:00', time() - 16 * 86400);
           $run('web orders', "SELECT SUBSTR(created_at, 1, 10) d, COUNT(*) FROM shop_orders WHERE created_at >= '$f16' GROUP BY d ORDER BY d");
           $run('panel orders', "SELECT SUBSTR(order_date, 1, 10) d, COUNT(*) FROM manual_orders WHERE order_date >= '$f16' GROUP BY d ORDER BY d");
+          // ---- RHYTHM CHECK (read-only, SELECT COUNT only): the filter a campaign of this page would use, run on the real tables, against the boxes of the count
+          try {
+            try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 45000"); } catch (Throwable $e) { }
+            $pdo = $d; $GLOBALS['pdo'] = $d;
+            if (!function_exists('json_response')) { function json_response($a = null, $b = 200) { } }
+            if (!function_exists('setting_get')) { function setting_get($p, $k, $def = '') { try { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } } }
+            if (!function_exists('setting_set')) { function setting_set($p, $k, $v) { return true; } }   // this check writes nothing
+            require_once $argv[1] . "empmanagment/wa_scale.php"; require_once $argv[1] . "empmanagment/wa_round.php";
+            if (!function_exists('wa_aud_where') || !function_exists('wr7_segs') || !is_array($c)) echo "rhythm       cannot run (functions or count missing)\n";
+            else {
+              $biz = (string)($c['for'] ?? date('Y-m-d')); $part = wr7_part($biz); $rd = (int)($c['rest_days'] ?? 15); $ld = (int)($c['ln_days'] ?? 7);
+              $cnt = function (array $f) use ($d) { $t0 = microtime(true); [$fq, $pq] = wa_aud_where('contacts', $f); $q = $d->prepare("SELECT COUNT(*) FROM $fq AND COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0"); $q->execute($pq); return [(int)$q->fetchColumn(), round(microtime(true) - $t0, 1)]; };
+              $say = function (string $t, $got, $want) { echo str_pad($t, 34) . " filter " . str_pad((string)$got[0], 8, ' ', STR_PAD_LEFT) . " · box " . str_pad((string)$want, 8, ' ', STR_PAD_LEFT) . " · diff " . ($got[0] - $want) . " · " . $got[1] . " s\n"; };
+              $base = ['r7date' => $biz, 'r7rest' => $rd, 'r7lnout' => $ld, 'exclude_lineup' => 1];
+              echo "rhythm       sales day $biz · part $part · the count is of " . date('H:i', (int)$c['at']) . " (a small difference = people who wrote / ordered since)\n";
+              try { $say('  Round, ALL parts, today', $cnt($base + ['r7seg' => implode(',', array_keys(wr7_segs())), 'r7day' => $part]), (int)($c['days'][$part] ?? 0)); } catch (Throwable $e) { echo "  Round all parts ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; }
+              foreach (['b1_60', 'n_f1', 'hello_old'] as $k) { if (!isset($c['segs'][$k])) continue; try { $say("  Round part $k, today", $cnt($base + ['r7seg' => $k, 'r7day' => $part]), (int)($c['segs'][$k]['parts'][$part] ?? 0)); } catch (Throwable $e) { echo "  Round part $k ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; } }
+              $ty = []; foreach ((array)($c['lnt'] ?? []) as $x) $ty[$x[0]] = ($ty[$x[0]] ?? 0) + (int)$x[2];
+              foreach (['hello', 'ml50', 'price'] as $k) { try { $say("  Lineup type $k, all days", $cnt(['r7date' => $biz, 'r7rest' => $rd, 'r7ln' => $k, 'r7lndays' => $ld]), (int)($ty[$k] ?? 0)); } catch (Throwable $e) { echo "  Lineup type $k ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; } }
+              try { $say('  Lineup, ALL types', $cnt(['r7date' => $biz, 'r7rest' => $rd, 'r7ln' => implode(',', array_keys(wr7_ln_types())), 'r7lndays' => $ld]), (int)($c['sum']['ln'] ?? 0)); } catch (Throwable $e) { echo "  Lineup all ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; }
+              try { $say('  everybody minus rest (15 days)', $cnt(['r7date' => $biz, 'r7rest' => $rd]), (int)$c['sum']['total'] - (int)$c['sum']['cant'] - (int)$c['sum']['rest']); } catch (Throwable $e) { echo "  rest ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; }
+              // the Campaigns section (Module A and the others made there): do its people follow the same boxes? (they do not have to: the rules above are only in campaigns started from this page)
+              $z = strtotime($biz . ' 00:00:00'); $cr = date('Y-m-d H:i:s', $z - ($rd - 1) * 86400); $cl = date('Y-m-d H:i:s', $z - ($ld - 1) * 86400);
+              $run2 = function (string $t, string $sql) use ($d) { $t0 = microtime(true); try { echo str_pad($t, 34) . " " . json_encode($d->query($sql)->fetchAll(PDO::FETCH_NUM)) . " · " . round(microtime(true) - $t0, 1) . " s\n"; } catch (Throwable $e) { echo str_pad($t, 34) . " ERR " . mb_substr($e->getMessage(), 0, 200) . "\n"; } };
+              $run2('  campaigns by status', "SELECT status, COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'paused', 'scheduled', 'draft') GROUP BY status");
+              $run2('  queued [all, ordered15, wrote7]', "SELECT COUNT(*), SUM(CASE WHEN o7.last_at >= '$cr' THEN 1 ELSE 0 END), SUM(CASE WHEN ct.last_in_at >= '$cl' THEN 1 ELSE 0 END) FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id AND i.status = 'queued' LEFT JOIN wa_contacts ct ON ct.phone = i.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = ct.phone WHERE c.status IN ('running', 'paused', 'scheduled')");
+              $run2('  sent today [all, ordered15 before, wrote7]', "SELECT COUNT(*), SUM(CASE WHEN o7.last_at >= '$cr' AND o7.last_at < i.sent_at THEN 1 ELSE 0 END), SUM(CASE WHEN ct.last_in_at >= '$cl' THEN 1 ELSE 0 END) FROM wa_camp_items i LEFT JOIN wa_contacts ct ON ct.phone = i.phone LEFT JOIN wa_r7_ord o7 ON o7.phone = ct.phone WHERE i.id > (SELECT MAX(id) - 400000 FROM wa_camp_items) AND i.sent_at >= '" . date('Y-m-d 00:00:00') . "' AND i.status IN ('sent', 'delivered', 'read')");
+            }
+          } catch (Throwable $e) { echo "rhythm       ERR " . mb_substr($e->getMessage(), 0, 300) . "\n"; }
           $log = json_decode($set('wa_r7_log'), true); foreach (array_slice(is_array($log) ? $log : [], 0, 15) as $x) echo "  log " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n";
           PHP
           php /tmp/round7_state.php "$P" 2>&1 | head -120
