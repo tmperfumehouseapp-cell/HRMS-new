@@ -13577,7 +13577,7 @@ function salary_calc(PDO $pdo, array $emp, string $month, array $rules): array
     $netPay = round($netPay + $offTotal, 2);
     // ➖ deductions (owner 2 Dec): PT for everybody, PF for those who have it, advances typed by hand. Cut last; the pay never goes below ₹0.
     $dedItems = []; $dedTotal = 0.0;
-    try { require_once __DIR__ . '/salary_deduct.php'; $dedItems = sd_items($pdo, (int)$empId, (string)$month, (float)$earned); $dedTotal = round(array_sum(array_column($dedItems, 'amount')), 2); } catch (Throwable $e) { $dedItems = []; $dedTotal = 0.0; }
+    try { require_once __DIR__ . '/salary_deduct.php'; $dedItems = sd_items($pdo, (int)$empId, (string)$month, (float)$earned, (float)$monthly); $dedTotal = round(array_sum(array_column($dedItems, 'amount')), 2); } catch (Throwable $e) { $dedItems = []; $dedTotal = 0.0; }
     $beforeDed = $netPay; $netPay = max(0, round($netPay - $dedTotal, 2));
 
     return [

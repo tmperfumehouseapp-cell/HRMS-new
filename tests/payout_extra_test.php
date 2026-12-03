@@ -21,10 +21,11 @@ $GLOBALS['SET']['po_tb_' . $M] = json_encode(['at' => '2026-12-03 10:00:00', 'up
     ['id' => 4, 'name' => 'Pf Four', 'dept' => 'Dispatch', 'sal' => 20000, 'pen' => 0, 'total' => 20000]]]);
 $pdo->exec("INSERT INTO salary_extras (employee_id, on_date, amount, reason, by_name, created_at) VALUES (1, '2026-11-09', 500, 'Diwali holiday worked', 't', NOW()), (1, '2026-11-10', 500, 'Diwali holiday worked', 't', NOW()), (1, '2026-11-11', 500, 'Diwali holiday worked', 't', NOW()), (1, '2026-12-01', 900, 'next month', 't', NOW())");
 $pdo->exec("INSERT INTO salary_deductions (employee_id, on_date, kind, amount, reason, by_name, created_at) VALUES (2, '2026-11-20', 'advance', 5000, '', 't', NOW()), (4, '2026-11-15', 'advance', 3000, '', 't', NOW())");
-$pdo->exec("INSERT INTO salary_deduct_rules (employee_id, pt_off, pf, esic, by_name, updated_at) VALUES (4, 0, 1800, 0, 't', NOW()), (3, 0, 2400, 150, 't', NOW())");
+$pdo->exec("INSERT INTO salary_deduct_rules (employee_id, pt_off, pf, esic, by_name, updated_at) VALUES (4, 0, 1800, 0, 't', NOW()), (3, 0, 2400, 150, 't', NOW())"); $pdo->exec("UPDATE salary_deduct_rules SET pf = 0, pf_pct = 12 WHERE employee_id = 1");
+$pdo->exec("INSERT INTO salary_deduct_rules (employee_id, pt_off, pf, esic, pf_pct, by_name, updated_at) VALUES (1, 0, 0, 150, 12, 't', NOW())");
 $by = []; foreach (po_rows($pdo, $M, 'salary') as $r) $by[$r['name']] = $r;
 // the owner's case: salary 30,000 − penalty 50 + extra pay 1,500 − PT 200 = 31,250 (Total Budgeting alone said 29,950)
-$ck('fixed: extra pay of the month only', $by['Fixed One']['extra'], 1500); $ck('fixed: PT', $by['Fixed One']['deduct'], 200); $ck('fixed: paid like the card', $by['Fixed One']['amount'], 31250);
+$ck('fixed: extra pay of the month only', $by['Fixed One']['extra'], 1500); $ck('fixed: PT 200 + PF 12% of 30,000 + ESIC 150', $by['Fixed One']['deduct'], 3950); $ck('fixed: paid', $by['Fixed One']['amount'], 29950 + 1500 - 3950);
 $ck('commission only: PT and the advance are cut', $by['Sales Two']['deduct'], 5200); $ck('commission only: paid', $by['Sales Two']['amount'], 34800);
 $pdo->exec("INSERT INTO employees VALUES (5, 'Idle Five', 'approved', '', '', 'E5', 2, 0)"); $t2 = json_decode($GLOBALS['SET']['po_tb_' . $M], true); $t2['people'][] = ['id' => 5, 'name' => 'Idle Five', 'sal' => 0, 'comm' => 0, 'total' => 0]; $GLOBALS['SET']['po_tb_2026-12'] = json_encode($t2);
 $z = []; foreach (po_rows($pdo, '2026-12', 'salary') as $r) $z[$r['name']] = $r; $ck('nothing earned: no PT', $z['Idle Five']['deduct'], 0); $ck('nothing earned: nothing to pay', $z['Idle Five']['amount'], 0);
