@@ -853,6 +853,10 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
         $GLOBALS['__wa_dl'] = $__t0 + $__BUD;   // the soft deadline for the non-essential jobs inside the tick
         $r = [];
         try { $r['drip'] = $__T('drip', fn() => function_exists('wd_tick') ? wd_tick($pdo) : null); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'drip: ' . $e->getMessage()); }
+        // 🔄 7-Day Round page, two things a person is waiting for: a timed start that is due (wa_r7_plan_next) and a count a person asked for ("Count again", a file of new customers inserted).
+        //    They go right after the drip, BEFORE lineup and campaign sending. Where they were (after the sending steps, inside the time budget) they were skipped whenever sending used the budget up:
+        //    on 3 Dec 2026 16:29 lineup took 49 s and campaigns 176 s, every later step was skipped — a campaign timed for 10:00 would not have started. Nothing runs here on a normal minute (two settings are read).
+        try { $__pn = (int)setting_get($pdo, 'wa_r7_plan_next', '0'); if (((string)setting_get($pdo, 'wa_r7_count_ask', '') === '1' || ($__pn > 0 && $__pn <= time())) && function_exists('wr7_tick')) { $__v = $__T('round7_asked', fn() => wr7_tick($pdo)); if ($__v !== null) $r['round7'] = $__v; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'round7: ' . $e->getMessage()); }
         try { $r['lineup'] = $__T('lineup', fn() => function_exists('wl_tick') ? wl_tick($pdo) : null); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup: ' . $e->getMessage()); }   // 🧵 Lineup (topic follow-up) goes right after the old drip
         // (the old drip note:) 🔁 the 7-Day Drip goes FIRST of all (owner, 20 Nov: it must never be skipped): it used to sit at the end of the tick and was left out whenever the run's time budget was used up
         try { $r['campaigns'] = $__T('campaigns', fn() => wa_camp_tick($pdo)); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'campaigns: ' . $e->getMessage()); $r['campaigns'] = 'error'; }   // sending goes FIRST: the tick below took the whole budget and campaigns were skipped
@@ -875,9 +879,6 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             ['cust_segs', fn() => function_exists('wcs_tick') ? wcs_tick($pdo) : null],   // live segments take in new matches (hourly)
             ['round7', fn() => function_exists('wr7_tick') ? wr7_tick($pdo) : null],   // 🔄 7-Day Round: ONLY its daily count (about 7 s, once a day); it sends and makes nothing by itself
         ];
-        // 🔄 a person pressed "Count again" on the 7-Day Round page (or inserted a file of new customers): the count goes first of the rotating jobs. In its place at the end of the rotation it waited up to 55 minutes on a busy day (3 Dec 2026).
-        //    The same for a timed start of that page that is due (wa_r7_plan_next): the campaign the owner timed for 10:00 must not wait for its turn in the rotation.
-        try { $__pn = (int)setting_get($pdo, 'wa_r7_plan_next', '0'); if (((string)setting_get($pdo, 'wa_r7_count_ask', '') === '1' || ($__pn > 0 && $__pn <= time())) && function_exists('wr7_tick')) { $__v = $__T('round7_asked', fn() => wr7_tick($pdo)); if ($__v !== null) $r['round7'] = $__v; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'round7: ' . $e->getMessage()); }
         $__rot = 0; try { $__rot = (int)setting_get($pdo, 'wa_cron_rot', '0'); setting_set($pdo, 'wa_cron_rot', (string)($__rot + 1)); } catch (Throwable $e) { }
         for ($__i = 0; $__i < count($__heavy); $__i++) {
             [$__k, $__f] = $__heavy[($__rot + $__i) % count($__heavy)];
