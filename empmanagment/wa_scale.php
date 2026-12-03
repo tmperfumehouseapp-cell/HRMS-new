@@ -329,6 +329,19 @@ function wa_aud_where(string $src, array $f, string $q = ''): array
         if ($x7 === null) $w[] = '1 = 0'; else { $from .= " LEFT JOIN wa_cfun x7 ON x7.phone = $P"; $w[] = $x7; }
     }
     if (isset($f['r7quiet']) && (int)$f['r7quiet'] > 0) $w[] = "(c.last_in_at IS NULL OR c.last_in_at < '" . date('Y-m-d H:i:s', $now - min(30, (int)$f['r7quiet']) * 86400) . "')";   // 🖐 the 2-module rule (owner, 3 Dec): whoever wrote to us in the last N days is in the short lineup, not in the 7-Day Round
+    // 🛍 🧵 🆕 the boxes of the 7-Day Round page (wa_round.php, owner 3 Dec 2026), all cut at the midnight of the sales day r7date like the parts themselves:
+    //    r7rest N  = nobody who ordered in the last N days · r7lnout N = nobody who wrote to us in the last N days (he is the 7-Day Lineup's) ·
+    //    r7new "Y-m-d,Y-m-d" = only the customers we first saw on these days (a wrong list = nobody).
+    if (isset($f['r7rest']) || isset($f['r7lnout']) || isset($f['r7new'])) {
+        $b7 = isset($f['r7date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$f['r7date']) ? (string)$f['r7date'] : (function_exists('wr7_bizdate') ? wr7_bizdate(($GLOBALS['pdo'] ?? null) instanceof PDO ? $GLOBALS['pdo'] : null, $now) : date('Y-m-d', $now - 36000));
+        $z7 = (int)strtotime($b7 . ' 00:00:00'); $c7 = fn(int $n) => "'" . date('Y-m-d H:i:s', $z7 - $n * 86400) . "'";
+        if (isset($f['r7rest']) && (int)$f['r7rest'] > 0) $w[] = '(s.last_order IS NULL OR s.last_order < ' . $c7(min(60, (int)$f['r7rest']) - 1) . ')';
+        if (isset($f['r7lnout']) && (int)$f['r7lnout'] > 0) $w[] = '(c.last_in_at IS NULL OR c.last_in_at < ' . $c7(min(30, (int)$f['r7lnout']) - 1) . ')';
+        if (isset($f['r7new'])) {
+            $n7 = []; foreach (array_slice(explode(',', (string)$f['r7new']), 0, 14) as $x7d) { $x7d = trim($x7d); if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $x7d) && strtotime($x7d)) $n7[] = "(c.first_seen >= '" . $x7d . " 00:00:00' AND c.first_seen < '" . date('Y-m-d', strtotime($x7d . ' 12:00:00') + 86400) . " 00:00:00')"; }
+            $w[] = $n7 ? '(' . implode(' OR ', $n7) . ')' : '1 = 0';
+        }
+    }
     if (isset($f['r7day']) && (string)$f['r7day'] !== '') { $d7 = (int)$f['r7day']; if ($d7 >= 1 && $d7 <= 7) $w[] = "MOD(CRC32($P), 7) = " . ($d7 - 1); else $w[] = '1 = 0'; }
     $st = (string)($f['st'] ?? '');
     if ($st === 'waiting') $w[] = "(c.last_in_at IS NOT NULL AND c.last_in_at > COALESCE(c.last_out_at, '1970-01-01') AND c.optout = 0 AND c.status = 'open')";
