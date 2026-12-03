@@ -1,0 +1,55 @@
+# READ-ONLY (owner, 3 Dec 2026: "the Exchange links show in Order Allocation — they must not"): the WhatsApp manual orders (WM-…) of the last N days —
+# type (query / campaign / rto / exchange), status, total, the tags of their shop_orders row and whether an allocation row exists. Changes nothing.
+name: Diag - WM manual orders, exchange / RTO (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days back'
+        required: true
+        default: '3'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/wmrx.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $since = date('Y-m-d 00:00:00', time() - max(1, (int)$argv[2]) * 86400);
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $nm[(int)$e['employee_id']] = $e['full_name'];
+          $q = $d->prepare("SELECT id, order_no, otype, status, total_p, emp_id, shop_id, created_at, old_order FROM wmo_order WHERE created_at >= ? ORDER BY id DESC LIMIT 300"); $q->execute([$since]);
+          $so = $d->prepare("SELECT store_key, shopify_id, total, tags FROM shop_orders WHERE order_name = ? LIMIT 1");
+          $al = $d->prepare("SELECT employee_id, is_direct, allocated_by FROM order_allocations WHERE order_id = ? LIMIT 1");
+          $sum = [];
+          echo "order|type|status|total|made by|old order|shop_orders tags (total)|allocation\n";
+          foreach ($q->fetchAll() as $r) { $so->execute([(string)$r['order_no']]); $s = $so->fetch(); $a = null; if ($s) { $al->execute([(string)$s['shopify_id']]); $a = $al->fetch(); }
+            $k = ($r['otype'] ?: '(sale)') . '/' . $r['status']; $sum[$k] = ($sum[$k] ?? 0) + 1;
+            echo $r['order_no'] . '|' . ($r['otype'] ?: '-') . '|' . $r['status'] . '|' . ($r['total_p'] / 100) . '|' . ($nm[(int)$r['emp_id']] ?? '#' . $r['emp_id']) . '|' . ($r['old_order'] ?? '') . '|' . ($s ? $s['tags'] . ' (' . $s['total'] . ')' : 'NOT IN shop_orders') . '|' . ($a ? 'emp ' . ($nm[(int)$a['employee_id']] ?? $a['employee_id']) . ' by ' . $a['allocated_by'] : '-') . "\n"; }
+          echo "\nSUMMARY " . json_encode($sum) . "\n";
+          echo "\n₹0 shop_orders rows of the store without wa-rx (last N days):\n";
+          $z = $d->prepare("SELECT order_name, store_key, tags, created_at FROM shop_orders WHERE created_at >= ? AND total = 0 AND COALESCE(tags,'') NOT LIKE '%wa-rx%' ORDER BY created_at DESC LIMIT 40"); $z->execute([$since]); foreach ($z->fetchAll() as $r) echo $r['order_name'] . '|' . $r['store_key'] . '|' . $r['tags'] . '|' . $r['created_at'] . "\n";
+          PHP
+          php /tmp/wmrx.php "$P" "$D"; rm -f /tmp/wmrx.php
+          REMOTE
