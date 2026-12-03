@@ -56,6 +56,13 @@ jobs:
           $f16 = date('Y-m-d 00:00:00', time() - 16 * 86400);
           $run('web orders', "SELECT SUBSTR(created_at, 1, 10) d, COUNT(*) FROM shop_orders WHERE created_at >= '$f16' GROUP BY d ORDER BY d");
           $run('panel orders', "SELECT SUBSTR(order_date, 1, 10) d, COUNT(*) FROM manual_orders WHERE order_date >= '$f16' GROUP BY d ORDER BY d");
+          $run('new contacts', "SELECT SUBSTR(first_seen, 1, 15) m, COALESCE(source, ''), state, SUM(CASE WHEN last_in_at IS NOT NULL THEN 1 ELSE 0 END), COUNT(*) FROM wa_contacts WHERE first_seen >= '" . date('Y-m-d H:i:s', time() - 5400) . "' GROUP BY m, COALESCE(source, ''), state ORDER BY m");
+          $f90 = date('Y-m-d H:i:s', time() - 7200);
+          $run('bulk moments', "SELECT first_seen, COUNT(*) FROM wa_contacts WHERE first_seen >= '$f90' GROUP BY first_seen HAVING COUNT(*) >= 20 ORDER BY first_seen");
+          $run('their tags', "SELECT t.tag, t.src, MIN(t.at), COUNT(*) FROM wa_contacts c JOIN wa_ctags t ON t.phone = c.phone WHERE c.first_seen >= '$f90' AND c.state = 'unassigned' AND COALESCE(c.source, '') = '' GROUP BY t.tag, t.src ORDER BY 4 DESC LIMIT 12");
+          echo "locks        r7count " . $set('wa_lock_r7count', '-') . " · r7make " . $set('wa_lock_r7make', '-') . " · import log " . mb_substr($set('wa_imp_log', '-'), -500) . "\n";
+          echo "cron steps   " . mb_substr($set('wa_cron_steps', '-'), 0, 900) . "\n";
+          echo "count asked  " . $set('wa_r7_count_ask', '-') . " · plan next " . $set('wa_r7_plan_next', '-') . " · plan " . mb_substr($set('wa_r7_plan', '-'), 0, 300) . "\n";
           // ---- RHYTHM CHECK (read-only, SELECT COUNT only): the filter a campaign of this page would use, run on the real tables, against the boxes of the count
           try {
             try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 45000"); } catch (Throwable $e) { }
