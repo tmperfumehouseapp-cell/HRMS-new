@@ -26,7 +26,8 @@
         const first = (r.rows.find((x) => !x.address) || {}).order || '', txt = $('rxDt'), bt = $('rxDc'); let pack = { note: dg };
         const done = () => { txt.value = JSON.stringify(pack); bt.disabled = false; bt.textContent = '📋 Copy for Claude'; };
         bt.onclick = async () => { try { await navigator.clipboard.writeText(txt.value); bt.textContent = '✓ Copied — paste it to Claude'; } catch (e) { txt.select(); try { document.execCommand('copy'); bt.textContent = '✓ Copied — paste it to Claude'; } catch (e2) { bt.textContent = 'Select the text below and copy it'; } } };
-        if (first) api.get('sku.rx4p_probe', { order: String(first).replace(/^#/, '') }).then((p) => { if (my !== seq) return; pack.check = p; done(); }).catch((e) => { if (my !== seq) return; pack.check_error = e.message; done(); }); else done();
+        const oid = String(first).replace(/^#/, ''), HINT = { '4P_175835': 'Shubham Rajput', '4P_175831': 'Chavda yagnik' };      // the names the panel shows for these orders (owner's photos, 3 Dec): searched as well
+        if (first) api.get('sku.rx4p_probe', { order: oid, extra: HINT[oid] || '' }).then((p) => { if (my !== seq) return; pack.check = p; done(); }).catch((e) => { if (my !== seq) return; pack.check_error = e.message; done(); }); else done();
       } }
       if (r.addr_how) $('rxOut').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;font-size:11px;color:var(--muted)">Address read from: ' + E(r.addr_how) + '</div>');
       $('rxXl').disabled = !r.rows.length;
@@ -35,7 +36,7 @@
   // 🔎 one order searched in every table of the 4P panel: shows WHERE its name / address is kept, as text to copy and send to Claude
   box.insertAdjacentHTML('beforeend', '<details style="margin-top:10px;font-size:12px"><summary style="cursor:pointer;font-weight:700">🔎 Address missing? Find where the panel keeps one order</summary><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="rxPi" placeholder="Order id, e.g. 4P_175835" style="flex:1;min-width:170px"><button type="button" class="btn" id="rxPg" style="background:#fff;color:#111;border:1px solid var(--line)">Find</button><button type="button" class="btn" id="rxPc" style="background:#fff;color:#111;border:1px solid var(--line)" disabled>Copy</button></div><textarea id="rxPo" readonly rows="8" style="width:100%;box-sizing:border-box;margin-top:6px;font:11px monospace" placeholder="The result comes here. Press Copy and paste it to Claude."></textarea></details>');
   $('rxPg').onclick = async function () { const v = $('rxPi').value.trim(); if (!v) return; this.disabled = true; $('rxPo').value = 'Searching every table of the panel… this can take up to a minute.';
-    try { const r = await api.get('sku.rx4p_probe', { order: v }); $('rxPo').value = JSON.stringify(r); $('rxPc').disabled = false; } catch (e) { $('rxPo').value = 'Error: ' + e.message; }
+    try { const pr = v.split(','), r = await api.get('sku.rx4p_probe', { order: pr[0].trim(), extra: pr.slice(1).join(',').trim() }); $('rxPo').value = JSON.stringify(r); $('rxPc').disabled = false; } catch (e) { $('rxPo').value = 'Error: ' + e.message; }
     this.disabled = false; };
   $('rxPc').onclick = async function () { const t = $('rxPo'); try { await navigator.clipboard.writeText(t.value); this.textContent = '✓ Copied'; } catch (e) { t.select(); try { document.execCommand('copy'); this.textContent = '✓ Copied'; } catch (e2) { } } setTimeout(() => { this.textContent = 'Copy'; }, 2000); };
   $('rxGo').onclick = load;
