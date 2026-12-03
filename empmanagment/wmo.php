@@ -475,21 +475,29 @@ function wmo_rx_mine(PDO $pdo, int $emp): array
 function wmo_rx_report(PDO $pdo, string $from, string $to): array
 {
     [$ws, $we] = biz_window($pdo, $from, $to);
-    $st = $pdo->prepare("SELECT id, order_no, otype, old_order, rx_reason, phone, emp_id, status, pay, total_p, paid_p, cod_p, lines_json, cust_json, addr_json, created_at, confirmed_at FROM wmo_order WHERE otype IN ('rto','exchange') AND status <> 'cancelled' AND created_at >= ? AND created_at <= ? ORDER BY id DESC LIMIT 2000"); $st->execute([$ws, $we]); $rows = $st->fetchAll();
+    $st = $pdo->prepare("SELECT id, order_no, otype, old_order, rx_reason, phone, emp_id, status, pay, total_p, paid_p, cod_p, lines_json, cust_json, addr_json, edits_json, trk_no, created_at, confirmed_at, cancelled_at FROM wmo_order WHERE otype IN ('rto','exchange') AND (status <> 'cancelled' OR edits_json LIKE '%deleted%') AND created_at >= ? AND created_at <= ? ORDER BY id DESC LIMIT 2000"); $st->execute([$ws, $we]); $rows = $st->fetchAll();
     $names = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : []; $par = [];
-    if ($rows) { try { $nos = []; foreach ($rows as $r) { $nos[] = (string)$r['order_no']; $nos[] = '#' . $r['order_no']; } $q = $pdo->prepare("SELECT order_name, tracking_no, courier, status, sr_status FROM dp_dsp_parcels WHERE order_name IN (" . implode(',', array_fill(0, count($nos), '?')) . ")"); $q->execute($nos); foreach ($q->fetchAll() as $p) $par[ltrim((string)$p['order_name'], '#')] = $p; } catch (Throwable $e) { } }
+    if ($rows) { try { $nos = []; foreach ($rows as $r) { $nos[] = (string)$r['order_no']; $nos[] = '#' . $r['order_no']; } $q = $pdo->prepare("SELECT order_name, tracking_no, courier, status, sr_status, pend_track FROM dp_dsp_parcels WHERE order_name IN (" . implode(',', array_fill(0, count($nos), '?')) . ")"); $q->execute($nos); foreach ($q->fetchAll() as $p) if (!isset($par[ltrim((string)$p['order_name'], '#')]) || (string)$p['status'] !== 'cancelled') $par[ltrim((string)$p['order_name'], '#')] = $p; } catch (Throwable $e) { } }
     $lab = ['placed' => 'No tracking ID yet', 'tracked' => 'Tracking ID given', 'transit' => 'In transit', 'delivered' => 'Delivered', 'rto' => 'Returned again', 'cancelled' => 'Cancelled'];
     $hmap = []; try { $hmap = wmo_rx_handlers($pdo, array_map(fn($x) => (int)$x['id'], $rows), $names); } catch (Throwable $e) { }
     $out = []; $sum = ['rto' => 0, 'exchange' => 0, 'cod' => 0.0, 'prepaid' => 0.0, 'tracked' => 0, 'waiting' => 0, 'count' => 0]; $by = []; $days = [];
     foreach ($rows as $r) {
         $cu = json_decode((string)($r['cust_json'] ?? ''), true) ?: []; $ad = json_decode((string)($r['addr_json'] ?? ''), true) ?: []; $L = json_decode((string)$r['lines_json'], true) ?: [];
+        $ed = json_decode((string)($r['edits_json'] ?? ''), true) ?: []; $del = (string)$r['status'] === 'cancelled';
+        if ($del) { $dl = []; foreach ($ed as $x) if (($x['what'] ?? '') === 'deleted') $dl = $x; $cu = json_decode((string)($r['cust_json'] ?? ''), true) ?: []; $L = json_decode((string)$r['lines_json'], true) ?: [];
+            $out[] = ['id' => (int)$r['id'], 'order_no' => (string)$r['order_no'], 'kind' => (string)$r['otype'], 'old_order' => (string)$r['old_order'], 'reason' => (string)($r['rx_reason'] ?? ''), 'handlers' => [], 'handler' => '', 'handler_done' => false, 'created_at' => (string)$r['created_at'], 'customer' => (string)($cu['name'] ?? ''), 'phone' => (string)$r['phone'], 'city' => (string)($cu['city'] ?? ''), 'items' => wmo_lines_text($L), 'pay' => (string)$r['pay'], 'prepaid' => $r['paid_p'] / 100, 'cod' => $r['cod_p'] / 100, 'by' => (string)($names[(int)$r['emp_id']] ?? ''), 'tracking_no' => '', 'courier' => '', 'status' => 'Deleted', 'sr_status' => '', 'deleted' => true, 'del_by' => (string)($dl['by'] ?? ''), 'del_why' => (string)($dl['why'] ?? ''), 'del_at' => (string)($r['cancelled_at'] ?? ''), 'edits' => array_slice($ed, -5), 'lock' => 'Deleted'];
+            continue; }
         $conf = $r['status'] === 'confirmed'; $p = $par[(string)$r['order_no']] ?? null; $e = (int)$r['emp_id']; $who = $e > 0 ? (string)($names[$e] ?? ('#' . $e)) : ''; $k = (string)$r['otype']; $d = substr((string)$r['created_at'], 0, 10);
         $sum['count']++; $sum[$k]++; $sum['cod'] += $r['cod_p'] / 100; $sum['prepaid'] += $r['paid_p'] / 100; if ($p && (string)$p['tracking_no'] !== '') $sum['tracked']++; if (!$conf) $sum['waiting']++;
         if (!isset($by[$who])) $by[$who] = ['name' => $who, 'rto' => 0, 'exchange' => 0]; $by[$who][$k]++;
         if (!isset($days[$d])) $days[$d] = ['date' => $d, 'rto' => 0, 'exchange' => 0]; $days[$d][$k]++;
         $out[] = ['id' => (int)$r['id'], 'order_no' => (string)$r['order_no'], 'kind' => $k, 'old_order' => (string)$r['old_order'], 'reason' => (string)($r['rx_reason'] ?? ''), 'handlers' => $hmap[(int)$r['id']] ?? [], 'handler' => implode(', ', array_column($hmap[(int)$r['id']] ?? [], 'name')), 'handler_done' => !empty($hmap[(int)$r['id']]) && !array_filter($hmap[(int)$r['id']], fn($x) => !$x['done']), 'created_at' => (string)$r['created_at'], 'customer' => (string)($cu['name'] ?? ($ad['name'] ?? '')), 'phone' => (string)$r['phone'],
             'city' => (string)($cu['city'] ?? ($ad['city'] ?? '')), 'items' => wmo_lines_text($L), 'pay' => (string)$r['pay'], 'prepaid' => $r['paid_p'] / 100, 'cod' => $r['cod_p'] / 100, 'by' => $who,
-            'tracking_no' => $p ? (string)$p['tracking_no'] : '', 'courier' => $p ? (string)$p['courier'] : '', 'status' => !$conf ? 'Address not saved yet' : ($p ? ($lab[(string)$p['status']] ?? (string)$p['status']) : 'Not in Dispatch yet'), 'sr_status' => $p ? (string)($p['sr_status'] ?? '') : ''];
+            'tracking_no' => $p ? (string)$p['tracking_no'] : '', 'courier' => $p ? (string)$p['courier'] : '', 'status' => !$conf ? 'Address not saved yet' : ($p ? ($lab[(string)$p['status']] ?? (string)$p['status']) : 'Not in Dispatch yet'), 'sr_status' => $p ? (string)($p['sr_status'] ?? '') : '',
+            'lines' => array_map(fn($l) => ['vid' => (int)$l['vid'], 'title' => (string)$l['short'], 'label' => (string)$l['label'], 'qty' => (int)$l['qty'], 'kind' => !empty($l['single']) ? 'single' : (!empty($l['chain']) ? 'chain' : 'perfume')], $L),
+            'cust' => ['name' => (string)($cu['name'] ?? ($ad['name'] ?? '')), 'phone' => (string)($cu['phone'] ?? ($ad['phone'] ?? $r['phone'])), 'addr1' => (string)($cu['addr1'] ?? ($ad['addr1'] ?? '')), 'landmark' => (string)($cu['landmark'] ?? ($ad['landmark'] ?? '')), 'pin' => (string)($cu['pin'] ?? ($ad['pin'] ?? '')), 'city' => (string)($cu['city'] ?? ($ad['city'] ?? '')), 'state' => (string)($cu['state'] ?? ($ad['state'] ?? ''))],
+            'edits' => array_slice($ed, -5),
+            'lock' => trim((string)($r['trk_no'] ?? '')) !== '' ? 'Tracking ID ' . $r['trk_no'] . ' is given: the parcel is packed.' : ($p && (trim((string)$p['tracking_no']) !== '' || trim((string)($p['pend_track'] ?? '')) !== '' || (string)$p['status'] !== 'placed') ? 'Dispatch has given this parcel a tracking ID' . (trim((string)$p['tracking_no']) !== '' ? ' (' . $p['tracking_no'] . ')' : '') . ': the parcel is packed.' : '')];
     }
     krsort($days);
     return ['rows' => $out, 'sum' => $sum, 'by' => array_values($by), 'days' => array_values($days), 'from' => $from, 'to' => $to];
@@ -705,6 +713,26 @@ function wmo_sr_update(PDO $pdo, array $r, array $cust): string
         $msg = $err !== '' ? $err : (is_array($j) ? trim((string)($j['message'] ?? '') . ' ' . (!empty($j['errors']) ? mb_substr(json_encode($j['errors'], JSON_UNESCAPED_UNICODE), 0, 140) : '')) : '');
         $note = 'Shiprocket still has the OLD products (HTTP ' . $code . ($msg !== '' ? ': ' . mb_substr($msg, 0, 160) : '') . '): change ' . $r['order_no'] . ' in the Shiprocket panel.'; $pdo->prepare("UPDATE wmo_order SET sr_note = ? WHERE id = ?")->execute([mb_substr($note, 0, 250), (int)$r['id']]); return $note;
     } catch (Throwable $e) { error_log('wmo_sr_update: ' . $e->getMessage()); return 'Shiprocket was NOT updated: change the products of ' . $r['order_no'] . ' in the Shiprocket panel.'; }
+}
+/** 🗑 Cancel the order in Shiprocket too (RTO resend / Exchange deleted from the Report). Returns a short note; never throws. */
+function wmo_sr_cancel(PDO $pdo, array $r): string
+{
+    $sid = trim((string)($r['sr_order_id'] ?? '')); if ($sid === '') return '';
+    try {
+        [$tok, $er] = wmo_sr_token($pdo); if ($tok === '') return 'Shiprocket was NOT cancelled (' . $er . '): cancel ' . $r['order_no'] . ' in the Shiprocket panel.';
+        $base = rtrim(function_exists('tmph_cfg') ? (string)tmph_cfg('SHIPROCKET_BASE', 'https://apiv2.shiprocket.in') : 'https://apiv2.shiprocket.in', '/');
+        [$code, $j, $err] = wmo_sr_http('POST', $base . '/v1/external/orders/cancel', ['Authorization: Bearer ' . $tok], ['ids' => [is_numeric($sid) ? (int)$sid : $sid]]);
+        if (($code === 200 || $code === 201 || $code === 204) && $err === '') { $pdo->prepare("UPDATE wmo_order SET sr_note = ? WHERE id = ?")->execute(['Cancelled in Shiprocket ' . date('j M, g:i A'), (int)$r['id']]); return 'Shiprocket order cancelled.'; }
+        $msg = $err !== '' ? $err : (is_array($j) ? trim((string)($j['message'] ?? '')) : '');
+        return 'Shiprocket did NOT cancel it (HTTP ' . $code . ($msg !== '' ? ': ' . mb_substr($msg, 0, 140) : '') . '): cancel ' . $r['order_no'] . ' in the Shiprocket panel.';
+    } catch (Throwable $e) { error_log('wmo_sr_cancel: ' . $e->getMessage()); return 'Shiprocket was NOT cancelled: cancel ' . $r['order_no'] . ' in the Shiprocket panel.'; }
+}
+/** the person's name for the order history */
+function wmo_who(PDO $pdo, array $auth): string
+{
+    $me = (int)($auth['employee_id'] ?? 0); $who = '';
+    try { $who = $me > 0 && function_exists('employee_names_by_id') ? (string)(employee_names_by_id($pdo)[$me] ?? '') : ''; } catch (Throwable $e) { }
+    return $who !== '' ? $who : (string)($auth['username'] ?? 'Someone');
 }
 /** The GST invoice of a confirmed manual order: made by the billing module of the chain cart (wch.php, with the GST details of Learn & Setup -> Cart setup -> Billing) and sent to the customer on WhatsApp.
  *  The module makes invoices from a cart, so a finished cart row is written for the order. Returns a short note; never throws. */
@@ -1091,6 +1119,72 @@ if (strpos($__wmo, 'wmo.') === 0) {
             if (function_exists('wa_event')) { try { wa_event($pdo, (string)$r['phone'], '✏️ Manual order ' . $r['order_no'] . ' changed by ' . $who . ' — was: ' . mb_substr($from, 0, 110) . ' → now: ' . mb_substr($to, 0, 110)); } catch (Throwable $e) { } }
             if (function_exists('bd_log')) { try { bd_log('order', (string)$r['order_no'], 'perfumes changed: ' . mb_substr($from, 0, 170) . ' -> ' . mb_substr($to, 0, 170), $who); } catch (Throwable $e) { } }
             json_response(['ok' => true, 'order_no' => (string)$r['order_no'], 'ml' => $ml, 'from' => $from, 'to' => $to, 'notes' => array_values(array_filter($notes)), 'message' => $r['order_no'] . ' updated.']);
+        }
+        case 'wmo.rx_edit': {   // ✏️ / 🧴 RTO resend & Exchange → Report: change the customer, the address, the reason and the perfumes of one order (until the parcel gets a tracking ID). Payment stays as it is.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $q = $pdo->prepare("SELECT * FROM wmo_order WHERE id = ?"); $q->execute([(int)($in['id'] ?? 0)]); $r = $q->fetch(); if (!$r || !wmo_is_rx($r['otype'] ?? '')) json_response(['error' => 'RTO resend / Exchange order not found.'], 404);
+            if (!wmo_rx_ok($pdo, $auth)) json_response(['error' => 'Only the people Admin allowed can change RTO resend and Exchange orders.'], 403);
+            $lk = wmo_edit_lock($pdo, $r); if ($lk !== '') json_response(['error' => $lk, 'code' => 'locked'], 422);
+            $old = json_decode((string)$r['lines_json'], true) ?: []; $cu0 = json_decode((string)($r['cust_json'] ?? ''), true) ?: []; $ad0 = json_decode((string)($r['addr_json'] ?? ''), true) ?: [];
+            $cust = $cu0 ?: $ad0; foreach (['name', 'phone', 'phone2', 'addr1', 'addr2', 'landmark', 'pin', 'city', 'state', 'email'] as $k0) if (!isset($cust[$k0])) $cust[$k0] = '';
+            $what = [];
+            if (isset($in['cust']) && is_array($in['cust'])) {
+                $c = $in['cust']; $n = [
+                    'name' => wmo_clip($c['name'] ?? '', 80), 'phone' => wmo_phone10($c['phone'] ?? ''), 'addr1' => wmo_clip($c['addr1'] ?? '', 140), 'landmark' => wmo_clip($c['landmark'] ?? '', 100),
+                    'pin' => preg_replace('/\D+/', '', (string)($c['pin'] ?? '')), 'city' => wmo_clip($c['city'] ?? '', 60), 'state' => wmo_clip($c['state'] ?? '', 60)];
+                if (mb_strlen($n['name']) < 2) json_response(['error' => "Type the customer's full name."], 422);
+                if (!preg_match('/^[6-9]\d{9}$/', $n['phone'])) json_response(['error' => "Type the customer's 10-digit mobile number."], 422);
+                if (mb_strlen($n['addr1']) < 5) json_response(['error' => 'Type the house / flat and street.'], 422);
+                if (!preg_match('/^[1-9]\d{5}$/', $n['pin'])) json_response(['error' => 'Type the 6-digit pincode.'], 422);
+                if ($n['city'] === '' || $n['state'] === '') json_response(['error' => 'Type the city and the state.'], 422);
+                foreach ($n as $k0 => $v0) if ((string)$cust[$k0] !== $v0) { $what[] = $k0 === 'addr1' ? 'address' : $k0; $cust[$k0] = $v0; }
+            }
+            $reason = (string)($r['rx_reason'] ?? '');
+            if (isset($in['reason'])) { $nr = wmo_clip($in['reason'], 190); if ($nr === '') json_response(['error' => 'Choose or type why (the reason).'], 422); if ($nr !== $reason) { $what[] = 'reason'; $reason = $nr; } }
+            $L = $old; $ml = (int)$r['ml'];
+            if (isset($in['lines']) || isset($in['chains']) || isset($in['singles'])) {
+                $keepS = []; foreach ($old as $l) if (!empty($l['single'])) $keepS[(int)$l['vid']] = (int)($l['unit_p'] ?? 0) / 100;
+                $sg = array_map(fn($x) => is_array($x) ? $x + ['price' => $keepS[(int)($x['vid'] ?? 0)] ?? 0] : $x, (array)($in['singles'] ?? []));
+                [$L, $ml, $er] = wmo_lines($pdo, (int)$r['total_p'], (array)($in['lines'] ?? []), (array)($in['chains'] ?? []), $sg, array_map(fn($l) => (int)$l['vid'], $old), true);
+                if ($er !== '') json_response(['error' => $er === 'Pick at least one product.' ? 'Keep at least one perfume. To cancel the whole order, use 🗑 Delete.' : $er], 422);
+            }
+            $from = wmo_lines_text($old); $to = wmo_lines_text($L); if ($from !== $to) $what[] = 'perfumes';
+            if (!$what) json_response(['ok' => true, 'same' => true, 'message' => 'Nothing was changed.']);
+            $who = wmo_who($pdo, $auth); $now = date('Y-m-d H:i:s'); $why = wmo_clip($in['why'] ?? '', 160);
+            $ed = json_decode((string)($r['edits_json'] ?? ''), true) ?: []; $ed[] = ['at' => $now, 'by' => $who, 'emp' => $me, 'what' => implode(', ', array_unique($what)), 'from' => $from !== $to ? mb_substr($from, 0, 400) : '', 'to' => $from !== $to ? mb_substr($to, 0, 400) : '', 'why' => $why]; $ed = array_slice($ed, -15);
+            $adNew = $ad0 ? json_encode(array_merge($ad0, array_intersect_key($cust, $ad0 + ['name' => 1])), JSON_UNESCAPED_UNICODE) : ($r['addr_json'] ?? null);
+            $pdo->prepare("UPDATE wmo_order SET lines_json = ?, ml = ?, rx_reason = ?, cust_json = ?, addr_json = ?, edits_json = ? WHERE id = ?")->execute([json_encode($L, JSON_UNESCAPED_UNICODE), $ml, $reason, $cu0 || (string)$r['status'] === 'confirmed' ? json_encode($cust, JSON_UNESCAPED_UNICODE) : ($r['cust_json'] ?? null), $adNew, json_encode($ed, JSON_UNESCAPED_UNICODE), (int)$r['id']]);
+            $r['lines_json'] = json_encode($L, JSON_UNESCAPED_UNICODE); $r['ml'] = $ml; $notes = [];
+            if ((string)$r['status'] === 'confirmed') {
+                try { $li = wmo_line_items($L); $mlt = order_ml_total($li); $dti = order_dti($li) ?: 0; $col = order_product_colors($li);
+                    $pdo->prepare("UPDATE shop_orders SET customer = ?, items = ?, ml_total = ?, ml10 = ?, dti = ?, colors = ?, xparts = ?, synced_at = NOW() WHERE shopify_id = ? AND store_key = ?")
+                        ->execute([mb_substr($cust['name'], 0, 120), count($li), (int)$mlt['ml'], (int)$mlt['ml10'], $dti ? json_encode($dti, JSON_UNESCAPED_UNICODE) : '', json_encode(['dg' => (int)$col['dg'], 'lg' => (int)$col['lg'], 'wh' => (int)$col['wh'], 'other' => (int)$col['other']]), json_encode($mlt['parts'] ?: (object)[], JSON_UNESCAPED_UNICODE), wmo_sid((int)$r['id']), wmo_store_key()]);
+                } catch (Throwable $e) { error_log('wmo.rx_edit orders row: ' . $e->getMessage()); }
+                try { $pdo->prepare("UPDATE dp_dsp_parcels SET customer = ?, phone = ? WHERE order_name IN (?, ?) AND status = 'placed'")->execute([mb_substr($cust['name'], 0, 120), $cust['phone'], (string)$r['order_no'], '#' . $r['order_no']]); } catch (Throwable $e) { }
+                if (trim((string)($r['sr_order_id'] ?? '')) !== '') $notes[] = wmo_sr_update($pdo, $r, $cust);
+            }
+            $txt = '✏️ ' . ($r['otype'] === 'rto' ? 'RTO resend ' : 'Exchange ') . $r['order_no'] . ' changed by ' . $who . ' (' . implode(', ', array_unique($what)) . ')' . ($from !== $to ? ' — was: ' . mb_substr($from, 0, 110) . ' → now: ' . mb_substr($to, 0, 110) : '');
+            if (function_exists('wa_event')) { try { wa_event($pdo, (string)$r['phone'], $txt); } catch (Throwable $e) { } }
+            if (function_exists('bd_log')) { try { bd_log('order', (string)$r['order_no'], 'RTO/Exchange changed: ' . implode(', ', array_unique($what)) . ($from !== $to ? ' — ' . mb_substr($from, 0, 150) . ' -> ' . mb_substr($to, 0, 150) : ''), $who); } catch (Throwable $e) { } }
+            json_response(['ok' => true, 'order_no' => (string)$r['order_no'], 'changed' => array_values(array_unique($what)), 'notes' => array_values(array_filter($notes)), 'message' => $r['order_no'] . ' updated.']);
+        }
+        case 'wmo.rx_delete': {   // 🗑 RTO resend & Exchange → Report: cancel the whole order (until the parcel gets a tracking ID). It leaves Dispatch, Shiprocket, the SKU sheet and My Day; the Report keeps it as "Deleted".
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $q = $pdo->prepare("SELECT * FROM wmo_order WHERE id = ?"); $q->execute([(int)($in['id'] ?? 0)]); $r = $q->fetch(); if (!$r || !wmo_is_rx($r['otype'] ?? '')) json_response(['error' => 'RTO resend / Exchange order not found.'], 404);
+            if (!wmo_rx_ok($pdo, $auth)) json_response(['error' => 'Only the people Admin allowed can delete RTO resend and Exchange orders.'], 403);
+            if ((string)$r['status'] === 'cancelled') json_response(['error' => 'This order is already deleted.'], 422);
+            $lk = wmo_edit_lock($pdo, $r); if ($lk !== '') json_response(['error' => str_replace('the perfumes cannot be changed here', 'it cannot be deleted here', $lk), 'code' => 'locked'], 422);
+            $why = wmo_clip($in['why'] ?? '', 160); if ($why === '') json_response(['error' => 'Choose why the order is deleted.'], 422);
+            $who = wmo_who($pdo, $auth); $now = date('Y-m-d H:i:s'); $sid = (string)wmo_sid((int)$r['id']);
+            $ed = json_decode((string)($r['edits_json'] ?? ''), true) ?: []; $ed[] = ['at' => $now, 'by' => $who, 'emp' => $me, 'what' => 'deleted', 'from' => '', 'to' => '', 'why' => $why]; $ed = array_slice($ed, -15);
+            $pdo->prepare("UPDATE wmo_order SET status = 'cancelled', cancelled_at = ?, edits_json = ? WHERE id = ?")->execute([$now, json_encode($ed, JSON_UNESCAPED_UNICODE), (int)$r['id']]);
+            try { if (function_exists('ensure_order_cancels_table') && ensure_order_cancels_table($pdo)) { $sq = $pdo->prepare("SELECT store_key FROM shop_orders WHERE shopify_id = ?"); $sq->execute([$sid]); $sk = (string)$sq->fetchColumn(); if ($sk === '') $sk = wmo_store_key();
+                $pdo->prepare("INSERT INTO order_cancels (source, order_id, order_name, cancelled_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE order_name = VALUES(order_name), cancelled_by = VALUES(cancelled_by), cancelled_at = CURRENT_TIMESTAMP")->execute([$sk, $sid, (string)$r['order_no'], $who]); } } catch (Throwable $e) { error_log('wmo.rx_delete cancels: ' . $e->getMessage()); }
+            try { $pdo->prepare("UPDATE dp_dsp_parcels SET status = 'cancelled' WHERE order_name IN (?, ?) AND status = 'placed' AND (tracking_no IS NULL OR tracking_no = '')")->execute([(string)$r['order_no'], '#' . $r['order_no']]); } catch (Throwable $e) { }
+            $notes = array_values(array_filter([wmo_sr_cancel($pdo, $r)]));
+            if (function_exists('wa_event')) { try { wa_event($pdo, (string)$r['phone'], '🗑 ' . ($r['otype'] === 'rto' ? 'RTO resend ' : 'Exchange ') . $r['order_no'] . ' deleted by ' . $who . ' — ' . $why); } catch (Throwable $e) { } }
+            if (function_exists('bd_log')) { try { bd_log('order', (string)$r['order_no'], 'RTO/Exchange deleted: ' . $why, $who); } catch (Throwable $e) { } }
+            json_response(['ok' => true, 'order_no' => (string)$r['order_no'], 'notes' => $notes, 'message' => $r['order_no'] . ' deleted.']);
         }
         case 'wmo.cancel': {
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); $r = $mine(); if ($r['status'] === 'confirmed') json_response(['error' => 'The customer already confirmed this order. Cancel it like any other order.'], 422);

@@ -44,7 +44,14 @@
   .rx-ppl{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 14px;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:11px;padding:10px;margin-top:8px;} .rx-ppl label{display:flex;gap:7px;align-items:center;margin:0;font-size:13.5px;font-weight:600;color:#111;cursor:pointer;} .rx-ppl input{width:auto;}
   html[data-theme=dark] .rx-card,html[data-theme=dark] .rx-tile,html[data-theme=dark] .rx-tw,html[data-theme=dark] .rx input,html[data-theme=dark] .rx-tabs button,html[data-theme=dark] .rx-seg button,html[data-theme=dark] .rx-days button,html[data-theme=dark] .rx-it button,html[data-theme=dark] .rx-ln button{background:#1f2430;color:#eee;border-color:#374151;}
   html[data-theme=dark] .rx-ppl label{color:#eee;} html[data-theme=dark] .rx-tabs button.on,html[data-theme=dark] .rx-days button.on{background:#f59e0b;color:#111;border-color:#f59e0b;} html[data-theme=dark] .rx-seg button.on{background:#d97706;color:#fff;border-color:#d97706;}
-  @media (max-width:560px){.rx .row{grid-template-columns:1fr;}}
+  .rx-act{display:flex;gap:5px;flex-wrap:nowrap;} .rx-act button{border:1.5px solid var(--line);background:#fff;color:#111;border-radius:9px;padding:5px 9px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
+  .rx-act button.ed{border-color:#f5c27a;} .rx-act button.rm{border-color:#c4b5fd;} .rx-act button.dl{border-color:#f1a5a5;color:#b42318;} .rx-lk{font-size:12px;color:var(--muted);white-space:normal;max-width:190px;display:inline-block;}
+  .rx tr.del td{opacity:.55;} .rx tr.del td:last-child{opacity:1;} .rx-p.deleted{background:#fde8e8;color:#b42318;} .rx-ed{display:block;font-size:11.5px;color:#92400e;white-space:normal;max-width:220px;}
+  .rx-md.big{width:min(560px,100%);max-height:92vh;overflow:auto;} .rx-md label{display:block;font-size:12.5px;font-weight:700;color:#6b7280;margin:12px 0 4px;} .rx-md input[type=text],.rx-md input[type=tel],.rx-md select{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:15px;background:#fff;color:#111;}
+  .rx-md .row{display:grid;grid-template-columns:1fr 1fr;gap:8px;} .rx-md .ln-x{color:#b42318;border-color:#f1a5a5!important;width:auto!important;padding:0 9px;} .rx-md .bt{display:flex;gap:8px;margin-top:16px;} .rx-md .bt button{flex:1;padding:11px;border-radius:11px;font:inherit;font-weight:800;cursor:pointer;border:1.5px solid var(--line);background:#fff;color:#111;} .rx-md .bt button.p{background:#111827;color:#fff;border-color:#111827;} .rx-md .bt button.r{background:#b42318;color:#fff;border-color:#b42318;} .rx-md .bt button:disabled{opacity:.5;}
+  .rx-md .err{background:#fdecec;border:1px solid #f1a5a5;color:#7f1d1d;border-radius:11px;padding:9px 12px;font-size:13px;margin-top:10px;} .rx-md .note{background:#fffbeb;border:1px solid #fcd34d;border-radius:11px;padding:9px 12px;font-size:12.5px;color:#92400e;margin-top:10px;line-height:1.45;}
+  html[data-theme=dark] .rx-act button,html[data-theme=dark] .rx-md input,html[data-theme=dark] .rx-md select,html[data-theme=dark] .rx-md .bt button:not(.p):not(.r){background:#1f2430;color:#eee;border-color:#374151;}
+  @media (max-width:560px){.rx .row,.rx-md .row{grid-template-columns:1fr;}}
 </style>
 </head>
 <body>
@@ -203,7 +210,7 @@
     if (TAB === 'report') drawReport(false);
   }
   function drawReport(loading) {
-    const D = R.data || {}, s = D.sum || {}, rows = D.rows || [];
+    const D = R.data || {}, s = D.sum || {}, all = D.rows || [], rows = all.filter((r) => !r.deleted);
     let h = '<div class="rx-days" id="rDays">' + [['today', 'Today'], ['yest', 'Yesterday'], ['7', '7 days'], ['30', '30 days'], ['dates', 'Pick dates…']].map(([k, l]) => '<button type="button" data-r="' + k + '" class="' + (R.range === k ? 'on' : '') + '">' + l + '</button>').join('')
       + (R.range === 'dates' ? '<input type="date" id="rFrom" value="' + esc(R.from) + '"> to <input type="date" id="rTo" value="' + esc(R.to) + '"><button type="button" id="rShow" class="on">Show</button>' : '')
       + '<button type="button" id="rXl" style="margin-left:auto;background:#12a150;color:#fff;border-color:#12a150">⬇ Excel</button></div>';
@@ -219,12 +226,13 @@
       if ((D.by || []).length) h += '<p class="hint" style="margin:0 0 10px"><b>Made by:</b> ' + D.by.map((x) => esc(x.name || '—') + ' — ' + x.rto + ' RTO, ' + x.exchange + ' exchange').join(' · ') + '</p>';
       { const cnt = {}; rows.forEach((r) => { (String(r.reason || 'no reason').split(' · ')).forEach((one) => { const k = (r.kind === 'rto' ? 'RTO resend' : 'Exchange') + ' — ' + one; cnt[k] = (cnt[k] || 0) + 1; }); }); const ks = Object.keys(cnt).sort(); if (ks.length) h += '<p class="hint" style="margin:0 0 10px"><b>By reason:</b> ' + ks.map((k) => esc(k) + ' ' + cnt[k]).join(' · ') + '</p>'; }
       if ((D.days || []).length > 1) h += '<p class="hint" style="margin:0 0 10px"><b>Day by day:</b> ' + D.days.map((x) => esc(x.date.slice(8) + '/' + x.date.slice(5, 7)) + ': ' + x.rto + ' RTO, ' + x.exchange + ' exch').join(' · ') + '</p>';
-      h += rows.length ? '<div class="rx-tw"><table><tr><th>Order</th><th>Kind</th><th>Old order</th><th>Why</th><th>Made at</th><th>Customer</th><th>Perfumes</th><th>Prepaid</th><th>COD</th><th>Made by</th><th>Assigned to</th><th>Tracking</th><th>Status</th></tr>'
-        + rows.map((r) => '<tr><td><b>' + esc(r.order_no) + '</b></td><td><span class="rx-p ' + esc(r.kind) + '">' + (r.kind === 'rto' ? 'RTO resend' : 'Exchange') + '</span></td><td>' + esc(r.old_order) + '</td><td>' + esc(r.reason || '—') + '</td><td>' + esc(r.created_at.slice(5, 16)) + '</td><td>' + esc(r.customer || '—') + ' · ' + esc(r.phone) + (r.city ? '<br><small style="color:var(--muted)">' + esc(r.city) + '</small>' : '') + '</td><td class="w">' + esc(r.items) + '</td><td>' + inr(r.prepaid) + '</td><td>' + inr(r.cod) + '</td><td>' + esc(r.by) + '</td><td>' + assignCell(r) + '</td><td>' + (r.tracking_no ? esc(r.tracking_no) + '<br><small style="color:var(--muted)">' + esc(r.courier) + '</small>' : '—') + '</td><td>' + esc(r.status) + (r.sr_status ? '<br><small style="color:var(--muted)">' + esc(r.sr_status) + '</small>' : '') + '</td></tr>').join('') + '</table></div>'
+      h += all.length ? '<div class="rx-tw"><table><tr>' + (A.ok ? '<th>Change</th>' : '') + '<th>Order</th><th>Kind</th><th>Old order</th><th>Why</th><th>Made at</th><th>Customer</th><th>Perfumes</th><th>Prepaid</th><th>COD</th><th>Made by</th><th>Assigned to</th><th>Tracking</th><th>Status</th></tr>'
+        + all.map((r) => '<tr' + (r.deleted ? ' class="del"' : '') + '>' + (A.ok ? '<td>' + actCell(r) + '</td>' : '') + '<td><b>' + esc(r.order_no) + '</b></td><td><span class="rx-p ' + esc(r.kind) + '">' + (r.kind === 'rto' ? 'RTO resend' : 'Exchange') + '</span></td><td>' + esc(r.old_order) + '</td><td>' + esc(r.reason || '—') + '</td><td>' + esc(r.created_at.slice(5, 16)) + '</td><td>' + esc(r.customer || '—') + ' · ' + esc(r.phone) + (r.city ? '<br><small style="color:var(--muted)">' + esc(r.city) + '</small>' : '') + '</td><td class="w">' + esc(r.items) + '</td><td>' + inr(r.prepaid) + '</td><td>' + inr(r.cod) + '</td><td>' + esc(r.by) + '</td><td>' + assignCell(r) + '</td><td>' + (r.tracking_no ? esc(r.tracking_no) + '<br><small style="color:var(--muted)">' + esc(r.courier) + '</small>' : '—') + '</td><td>' + (r.deleted ? '<span class="rx-p deleted">🗑 Deleted</span><span class="rx-ed">by ' + esc(r.del_by || '—') + (r.del_at ? ', ' + esc(r.del_at.slice(5, 16)) : '') + (r.del_why ? ' — ' + esc(r.del_why) : '') + '</span>' : esc(r.status) + (r.sr_status ? '<br><small style="color:var(--muted)">' + esc(r.sr_status) + '</small>' : '') + lastEdit(r)) + '</td></tr>').join('') + '</table></div>'
         : '<p class="hint">No RTO resend or Exchange order was made in these days.</p>';
     }
     $('rxBody').innerHTML = '<div class="rx-card wide">' + h + '</div>';
     $('rxBody').onclick = (e) => {
+      const a = e.target.closest('button[data-act]'); if (a) { const r = (R.data.rows || []).find((x) => x.id === +a.dataset.id); if (!r) return; if (a.dataset.act === 'edit') rxEdit(r); else if (a.dataset.act === 'rm') rxRemove(r); else rxDelete(r); return; }
       const s = e.target.closest('button[data-as]'); if (!s) return; const row = (R.data.rows || []).find((x) => x.id === +s.dataset.as); if (!row) return;
       A.staff = (R.data && R.data.staff) || A.staff;
       pickPeople('Give ' + row.order_no + ' to', (row.handlers || []).map((x) => x.id), async (ids) => { const r = await api.post('wmo.rx_assign', { id: row.id, emps: ids }); row.handlers = r.handlers; row.handler = r.handler; drawReport(false); const m = document.createElement('div'); m.className = 'ok'; m.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:99;box-shadow:0 6px 20px rgba(0,0,0,.2)'; m.textContent = r.message; document.body.appendChild(m); setTimeout(() => m.remove(), 2600); });
@@ -240,6 +248,108 @@
     const hs = r.handlers || [], names = hs.map((x) => esc(x.name.split(' ')[0]) + (x.done ? ' ✓' : '')).join(', ');
     if (!A.admin || !((R.data && R.data.staff) || []).length) return hs.length ? names : '<span style="color:var(--muted)">—</span>';
     return '<button type="button" class="rx-as ' + (hs.length ? 'set' : '') + '" data-as="' + r.id + '">' + (hs.length ? '👤 ' + names : '— Assign —') + '</button>';
+  }
+  /* ---------- ✏️ Edit · 🧴 Remove perfume · 🗑 Delete (Report) ---------- */
+  function lastEdit(r) {
+    const e = (r.edits || []).filter((x) => x.what !== 'deleted').slice(-1)[0]; if (!e) return '';
+    return '<span class="rx-ed">✏️ ' + esc(e.by || '—') + ', ' + esc(String(e.at || '').slice(5, 16)) + (e.what ? ' — ' + esc(e.what) : '') + (e.why ? ' (' + esc(e.why) + ')' : '') + '</span>';
+  }
+  function actCell(r) {
+    if (r.deleted) return '<span class="rx-lk">—</span>';
+    if (r.lock) return '<span class="rx-lk" title="' + esc(r.lock) + '">🔒 Parcel packed — cannot change</span>';
+    return '<div class="rx-act"><button type="button" class="ed" data-act="edit" data-id="' + r.id + '">✏️ Edit</button><button type="button" class="rm" data-act="rm" data-id="' + r.id + '">🧴 Remove perfume</button><button type="button" class="dl" data-act="del" data-id="' + r.id + '">🗑 Delete</button></div>';
+  }
+  function flash(msg, bad) { const m = document.createElement('div'); m.style.cssText = (bad ? 'background:#fdecec;border:1px solid #f1a5a5;color:#7f1d1d;' : 'background:#e7f8ee;border:1px solid #8fd6a8;color:#14532d;') + 'border-radius:12px;padding:12px;font-size:14px;font-weight:600;position:fixed;right:18px;bottom:18px;left:18px;max-width:440px;margin:0 0 0 auto;z-index:99999;box-shadow:0 6px 20px rgba(0,0,0,.2)'; m.textContent = msg; document.body.appendChild(m); setTimeout(() => m.remove(), bad ? 7000 : 3200); }
+  function modal(html) {
+    const ov = document.createElement('div'); ov.className = 'rx-ov'; ov.innerHTML = '<div class="rx-md big">' + html + '</div>'; document.body.appendChild(ov);
+    ov.onclick = (e) => { if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); }; return ov;
+  }
+  const pk = (L, k) => L.filter((x) => x.kind === k).map((x) => ({ vid: x.vid, qty: x.qty }));
+  const linesBody = (L) => ({ lines: pk(L, 'perfume'), chains: pk(L, 'chain'), singles: pk(L, 'single') });
+  const lineTxt = (x) => x.title + (x.label ? ' · ' + x.label : '');
+  async function saved(r, res) {
+    const notes = (res.notes || []).filter((n) => /NOT|did not|still has|refused/i.test(n));
+    flash(res.message + (notes.length ? ' ⚠ ' + notes.join(' ') : ''), !!notes.length); await loadReport();
+  }
+  function rxEdit(r) {
+    const c = Object.assign({ name: '', phone: '', addr1: '', landmark: '', pin: '', city: '', state: '' }, r.cust || {}), L = (r.lines || []).map((x) => Object.assign({}, x)), why = WHY[r.kind] || [];
+    let cat = 'perfume', sq = 0;
+    const ov = modal('<b style="font-size:17px">✏️ Edit ' + esc(r.order_no) + '</b><span class="rx-p ' + esc(r.kind) + '" style="margin-left:6px">' + (r.kind === 'rto' ? 'RTO resend' : 'Exchange') + '</span>'
+      + '<label>Why? (reason)</label><input type="text" id="eWhy" list="eWhyL" maxlength="190" value="' + esc(r.reason) + '"><datalist id="eWhyL">' + why.map((w) => '<option value="' + esc(w) + '">').join('') + '</datalist>'
+      + '<label>Customer</label><div class="row"><input type="text" id="eName" placeholder="Full name" value="' + esc(c.name) + '"><input type="tel" id="ePhone" inputmode="numeric" maxlength="14" placeholder="10-digit mobile" value="' + esc(c.phone) + '"></div>'
+      + '<label>Address</label><input type="text" id="eAddr" placeholder="House, street, area" value="' + esc(c.addr1) + '">'
+      + '<div class="row" style="margin-top:8px"><input type="text" id="eLm" placeholder="Landmark (optional)" value="' + esc(c.landmark) + '"><input type="tel" id="ePin" inputmode="numeric" maxlength="6" placeholder="Pincode" value="' + esc(c.pin) + '"></div>'
+      + '<div class="row" style="margin-top:8px"><input type="text" id="eCity" placeholder="City" value="' + esc(c.city) + '"><input type="text" id="eState" placeholder="State" value="' + esc(c.state) + '"></div>'
+      + '<label>Perfumes / products</label><div id="eL"></div>'
+      + '<label>Add</label><div class="rx-seg" id="eCat"><button type="button" data-v="perfume" class="on">Perfume</button><button type="button" data-v="chain">Chain</button><button type="button" data-v="other">Other product</button></div>'
+      + '<input type="search" id="eQ" placeholder="Search the name…" autocomplete="off" style="margin-top:8px"><div class="rx-res" id="eRes"></div>'
+      + '<label>Why are you changing it? (optional)</label><input type="text" id="eNote" maxlength="160" placeholder="e.g. customer called and asked for 100 ml">'
+      + '<div id="eErr"></div><div class="note">Dispatch, Shiprocket and the SKU sheet take the new details by themselves. The payment stays as it is.</div>'
+      + '<div class="bt"><button type="button" data-close>Cancel</button><button type="button" class="p" id="eSave">💾 Save changes</button></div>');
+    const q = (id) => ov.querySelector('#' + id);
+    const drawL = () => { q('eL').innerHTML = L.length ? L.map((x, k) => '<div class="rx-ln"><span>' + esc(lineTxt(x)) + '</span><button type="button" data-k="' + k + '" data-d="-1">−</button><b>' + x.qty + '</b><button type="button" data-k="' + k + '" data-d="1">+</button><button type="button" class="ln-x" data-k="' + k + '" data-x="1">✕</button></div>').join('') : '<p class="hint">Nothing left — add one below, or use 🗑 Delete to cancel the order.</p>'; };
+    drawL();
+    q('eL').onclick = (e) => { const b = e.target.closest('button[data-k]'); if (!b) return; const k = +b.dataset.k, x = L[k]; if (!x) return; if (b.dataset.x) L.splice(k, 1); else { const mx = x.kind === 'chain' ? 5 : (x.kind === 'single' ? 50 : 20); x.qty = Math.min(mx, x.qty + +b.dataset.d); if (x.qty < 1) L.splice(k, 1); } drawL(); };
+    q('eCat').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; cat = b.dataset.v; q('eCat').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); find(); };
+    const find = async () => {
+      const t = q('eQ').value.trim(), my = ++sq, c0 = cat; if (t.length < 2) { q('eRes').innerHTML = ''; return; }
+      q('eRes').innerHTML = '<div class="rx-it">Searching…</div>';
+      let d; try { d = await api.get('wch.search', { q: t, cat: c0, limit: 12 }); } catch (er) { if (my === sq) q('eRes').innerHTML = '<div class="rx-it">' + esc(er.message) + '</div>'; return; }
+      if (my !== sq) return; const items = d.items || [];
+      q('eRes').innerHTML = items.length ? items.map((it, i) => '<div class="rx-it" data-i="' + i + '"><b>' + esc(it.short || it.title) + '</b>' + (it.sizes || []).map((s, j) => '<button type="button" data-j="' + j + '"' + (s.in_stock ? '' : ' disabled title="Out of stock"') + '>' + esc(/^default title$/i.test(s.label || '') ? 'Add' : s.label) + '</button>').join('') + '</div>').join('') : '<div class="rx-it">Nothing matches “' + esc(t) + '”.</div>';
+      q('eRes').onclick = (e) => {
+        const b = e.target.closest('button[data-j]'); if (!b || b.disabled) return; const it = items[+b.closest('.rx-it').dataset.i], s = it && it.sizes[+b.dataset.j]; if (!s) return;
+        const kind = c0 === 'other' ? 'single' : c0, ex = L.find((x) => x.vid === s.vid);
+        if (ex) ex.qty = Math.min(kind === 'chain' ? 5 : (kind === 'single' ? 50 : 20), ex.qty + 1); else L.push({ vid: s.vid, kind, title: it.short || it.title, label: /^default title$/i.test(s.label || '') ? '' : (s.label || ''), qty: 1 });
+        drawL(); flash('Added: ' + (it.short || it.title) + (s.label && !/^default title$/i.test(s.label) ? ' · ' + s.label : ''));
+      };
+    };
+    let deb = 0; q('eQ').oninput = () => { clearTimeout(deb); deb = setTimeout(find, 280); };
+    q('ePin').oninput = async () => { const p = q('ePin').value.replace(/\D+/g, ''); if (p.length !== 6) return; try { const g = await api.get('wmo.pin', { pin: p }); if (g.city) q('eCity').value = g.city; if (g.state) q('eState').value = g.state; } catch (er) { /* typed by hand */ } };
+    q('eSave').onclick = async () => {
+      const err = (m) => { q('eErr').innerHTML = '<div class="err">' + esc(m) + '</div>'; };
+      const cust = { name: q('eName').value.trim(), phone: q('ePhone').value.replace(/\D+/g, '').slice(-10), addr1: q('eAddr').value.trim(), landmark: q('eLm').value.trim(), pin: q('ePin').value.replace(/\D+/g, ''), city: q('eCity').value.trim(), state: q('eState').value.trim() };
+      if (!q('eWhy').value.trim()) return err('Type or choose the reason.');
+      if (cust.name.length < 2) return err('Type the customer\'s full name.');
+      if (!/^[6-9]\d{9}$/.test(cust.phone)) return err('Type the customer\'s 10-digit mobile number.');
+      if (cust.addr1.length < 5) return err('Type the house / flat and street.');
+      if (!/^[1-9]\d{5}$/.test(cust.pin)) return err('Type the 6-digit pincode.');
+      if (!cust.city || !cust.state) return err('Type the city and the state.');
+      if (!L.length) return err('Keep at least one perfume. To cancel the whole order, use 🗑 Delete.');
+      const b = q('eSave'); b.disabled = true; b.textContent = 'Saving…';
+      try { const res = await api.post('wmo.rx_edit', Object.assign({ id: r.id, cust, reason: q('eWhy').value.trim(), why: q('eNote').value.trim() }, linesBody(L))); ov.remove(); await saved(r, res); }
+      catch (er) { err(er.message); b.disabled = false; b.textContent = '💾 Save changes'; }
+    };
+  }
+  function rxRemove(r) {
+    const L = (r.lines || []).map((x) => Object.assign({}, x));
+    const ov = modal('<b style="font-size:17px">🧴 Remove a perfume — ' + esc(r.order_no) + '</b><p class="hint">Tap ✕ Remove on the perfume that should not go in this parcel (−1 takes one piece off).</p>'
+      + L.map((x, k) => '<div class="rx-ln"><span>' + esc(lineTxt(x)) + (x.qty > 1 ? ' × ' + x.qty : '') + '</span>' + (x.qty > 1 ? '<button type="button" data-one="' + k + '" style="width:auto;padding:0 9px">−1</button>' : '') + '<button type="button" class="ln-x" data-k="' + k + '">✕ Remove</button></div>').join('')
+      + (L.length === 1 && L[0].qty === 1 ? '<div class="note">This is the only perfume. An order needs at least one — to cancel it fully, use 🗑 Delete.</div>' : '')
+      + '<div id="rErr"></div><div class="bt"><button type="button" data-close>Close</button></div>');
+    ov.querySelector('.rx-md').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-k],button[data-one]'); if (!b || b.disabled) return;
+      const one = b.dataset.one !== undefined, k = +(one ? b.dataset.one : b.dataset.k), x = L[k];
+      const left = L.map((y) => Object.assign({}, y)); if (one) left[k].qty--; else left.splice(k, 1);
+      if (!left.length) { ov.querySelector('#rErr').innerHTML = '<div class="err">This is the only perfume. Use 🗑 Delete to cancel the whole order.</div>'; return; }
+      ov.querySelectorAll('button').forEach((y) => { y.disabled = true; });
+      try { const res = await api.post('wmo.rx_edit', Object.assign({ id: r.id, why: (one ? '1 × ' : '') + lineTxt(x) + ' removed' }, linesBody(left))); ov.remove(); await saved(r, res); }
+      catch (er) { ov.querySelector('#rErr').innerHTML = '<div class="err">' + esc(er.message) + '</div>'; ov.querySelectorAll('button').forEach((y) => { y.disabled = false; }); }
+    });
+  }
+  function rxDelete(r) {
+    const ov = modal('<b style="font-size:17px">🗑 Delete ' + esc(r.order_no) + '?</b><p style="margin:8px 0 0;font-size:14px;line-height:1.5">The whole order is cancelled: it leaves Dispatch and My Day, the Shiprocket order is cancelled and the perfumes are taken off the SKU sheet. It stays in this report as <b>Deleted</b>. This cannot be undone — make a new order if needed.</p>'
+      + '<label>Why delete? *</label><select id="dWhy"><option value="">Choose…</option><option>Made by mistake</option><option>Made twice (duplicate)</option><option>Customer does not want it now</option><option>Old parcel reached the customer</option><option>Other</option></select><input type="text" id="dTxt" maxlength="140" placeholder="Type the reason" style="display:none;margin-top:8px">'
+      + '<div id="dErr"></div><div class="bt"><button type="button" data-close>Keep it</button><button type="button" class="r" id="dGo">🗑 Yes, delete</button></div>');
+    const q = (id) => ov.querySelector('#' + id);
+    q('dWhy').onchange = () => { q('dTxt').style.display = q('dWhy').value === 'Other' ? '' : 'none'; };
+    q('dGo').onclick = async () => {
+      const w = q('dWhy').value === 'Other' ? q('dTxt').value.trim() : q('dWhy').value;
+      if (!w) { q('dErr').innerHTML = '<div class="err">' + (q('dWhy').value === 'Other' ? 'Type the reason.' : 'Choose why.') + '</div>'; return; }
+      const b = q('dGo'); b.disabled = true; b.textContent = 'Deleting…';
+      try { const res = await api.post('wmo.rx_delete', { id: r.id, why: w }); ov.remove(); await saved(r, res); }
+      catch (er) { q('dErr').innerHTML = '<div class="err">' + esc(er.message) + '</div>'; b.disabled = false; b.textContent = '🗑 Yes, delete'; }
+    };
   }
   function excel() {
     const rows = (R.data && R.data.rows) || []; if (!rows.length) return alert('Nothing to download for these days.');
