@@ -539,7 +539,8 @@ function cx_contracts() {
 /* ============================== the actions (bd.cx_*) ============================== */
 function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $isPost) {
     cx_ensure($pdo); if ($action !== 'bd.cx_badge') cx_wa();
-    $role = cx_role($pdo, $w); $me = (int)$role['emp']; $meName = cx_name($pdo, $me) ?: (string)($auth['username'] ?? 'Someone');
+    $role = cx_role($pdo, $w); if (!$role['team'] && (string)($auth['role'] ?? '') !== 'Admin' && function_exists('role_permissions') && in_array('complaints', (array)role_permissions($pdo, (string)($auth['role'] ?? '')), true)) $role['team'] = true;      // owner, 3 Dec: a role ticked "Complaints" on the Roles page is in the Complaint team too (before: only people on a desk seat)
+    $me = (int)$role['emp']; $meName = cx_name($pdo, $me) ?: (string)($auth['username'] ?? 'Someone');
     $post = function () use ($isPost) { if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); };
     $out = function ($r) { if (!$r[0]) json_response(['error' => $r[1]], $r[2] ?? 422); json_response(array_merge(['ok' => true, 'message' => $r[1]], $r[3] ?? [])); };
     $gid = function () use ($in) { return (int)($in['id'] ?? $_GET['id'] ?? 0); };
