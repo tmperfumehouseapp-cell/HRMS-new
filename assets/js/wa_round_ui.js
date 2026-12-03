@@ -6,16 +6,32 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, day = 0, picked = {}, camp = 0, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, campOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
-  const campOpts = () => '<option value="">Choose your campaign…</option>' + (D.camps || []).map((c) => `<option value="${c.id}"${c.id === camp ? ' selected' : ''}>#${c.id} ${esc(c.name)}${c.tpl ? ' · ' + esc(c.tpl) : ''} (${esc(c.status)})</option>`).join('');
+  // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
+  const campOpts = (cur, first) => `<option value="">${first}</option>` + (D.camps || []).map((c) => `<option value="${c.id}"${c.id === cur ? ' selected' : ''}>${c.media === 'image' ? '📷 ' : c.media === 'video' ? '🎬 ' : ''}#${c.id} ${esc(c.name)}${c.tpl ? ' · ' + esc(c.tpl) : ''} (${esc(c.status)})</option>`).join('');
+  const chosen = () => (D.segs || []).filter((s) => campOf[s.key] && nOf(s) > 0);
   const sentOf = (s) => (s.sent && s.sent[day]) ? s.sent[day] : [];
   const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>`; };
 
+  // a link to another WhatsApp screen: inside WhatsApp (this page sits in its frame) it switches the screen there, on its own it opens that page
+  const waLinks = (el) => { el.querySelectorAll('a[data-wa]').forEach((a) => { a.onclick = (e) => { try { if (window.parent && window.parent !== window && window.parent.location.pathname.indexOf('whatsapp') >= 0) { e.preventDefault(); window.parent.location.hash = '#' + a.dataset.wa; } } catch (er) { /* another origin: the plain link works */ } }; }); };
+  // 🧵 the lineup beside the Round (owner 3 Dec 2026): who is in it, on which day, what went this sales day
+  function lineBox() {
+    const sh = D.short || {}, L = D.line || {}, dd = L.days || {}, st = L.sent || {}, inL = (sh.active || 0) + (sh.replied || 0), short = !!sh.days, tot = (st.free || 0) + (st.utility || 0) + (st.marketing || 0);
+    const cell = (d) => { const late = short ? false : d === 6; return `<div class="r7-ld${d === 6 ? ' late' : ''}"><small>${d === 6 ? 'Day 6+' : 'Day ' + d}</small><b>${fmt(dd[d] || 0)}</b></div>`; };
+    let h = `<div class="r7-line"><div style="font-size:17px;font-weight:800;color:#5b21b6">🧵 Lineup <span style="font-weight:600;font-size:13px;color:#6b7280">people who replied · runs by itself</span></div>`;
+    h += `<div class="r7-lmode${short ? ' on' : ''}">${short ? `Now: <b>${sh.days} days · utility messages only</b> (the offer goes free when he answers)` : 'Now: <b>the long lineup (60 days)</b> — paid price messages go too. It becomes 5 days of utility only when the 2-module mode is switched on.'}${L.mode && L.mode !== 'auto' ? ' · <b style="color:#b42318">sending mode: ' + esc(L.mode) + '</b>' : ''}</div>`;
+    h += `<div class="r7-lbig"><b>${fmt(inL)}</b> people in it</div><div class="r7-n">${fmt(sh.active || 0)} getting messages · ${fmt(sh.replied || 0)} answered (their turn comes after a quiet day)${L.entered === null || L.entered === undefined ? '' : ' · came in this sales day: <b>' + fmt(L.entered) + '</b>'}</div>`;
+    h += `<div class="r7-lh">On which day they are</div><div class="r7-lds">${[1, 2, 3, 4, 5, 6].map(cell).join('')}</div>${short ? '' : '<div class="r7-n">Day 6+ = the people who come into the Round when the lineup becomes 5 days.</div>'}`;
+    h += `<div class="r7-lh">Sent this sales day: ${fmt(tot)}</div><div class="r7-lds three"><div class="r7-ld"><small>Free offer text</small><b>${fmt(st.free || 0)}</b></div><div class="r7-ld"><small>Utility</small><b>${fmt(st.utility || 0)}</b></div><div class="r7-ld${st.marketing ? ' late' : ''}"><small>Marketing (paid)</small><b>${fmt(st.marketing || 0)}</b></div></div>`;
+    h += `<div class="r7-n" style="margin-top:8px">${D.skip_lineup ? 'These people are left out of the campaigns you start from the Round.' : '<b style="color:#b42318">The tick "Leave out people who are in the lineup" is off: they can get your Round campaign too.</b>'}</div>`;
+    h += `<a href="lineup.html" data-wa="lineup" class="wp-btn" style="display:inline-block;margin-top:10px;text-decoration:none">Open the full Lineup ›</a></div>`;
+    return h;
+  }
   function draw() {
     const segs = D.segs || [], G = D.groups || {}, byG = {}; segs.forEach((s) => { (byG[s.group] = byG[s.group] || []).push(s); });
-    const keys = Object.keys(picked).filter((k) => picked[k]); let pickN = 0; segs.forEach((s) => { if (picked[s.key]) pickN += nOf(s); });
     let h = '';
     h += `<div class="r7-top"><div style="flex:1;min-width:240px"><div style="font-size:17px;font-weight:800">🔄 7-Day Round</div>
       <div class="r7-sub">Sales day <b>${esc(D.day)} ${esc(D.bizdate)}</b> (10 AM to 10 AM) = day <b>${D.part}</b> of 7. ${D.total === null ? 'Customers are not counted yet (the count runs by itself in a minute or two).' : `<b>${fmt(D.total)}</b> customers in all · <b>${fmt(D.can)}</b> can be messaged${D.counted_at ? ' · counted ' + esc(D.counted_at) : ''}`}</div></div>
@@ -33,26 +49,29 @@
         : `Now the long lineup runs: <b>${fmt(inL)}</b> people are in it and are left out of this Round. ON = whoever answers us stays only 5 days in the lineup and gets only utility messages there (the offer goes free when he answers); everybody else is in this Round.${leave === null ? '' : ` About <b>${fmt(sh.keep)}</b> people (wrote in the last 5 days) stay in the lineup; about <b>${fmt(leave)}</b> leave it and come into the Round.`}`}</div></div>
       <button type="button" class="wp-btn${sh.days ? '' : ' p'}" id="r7Mode">${sh.days ? 'Switch off' : 'Switch ON'}</button></div>`;
     h += `<label class="r7-chk"><input type="checkbox" id="r7Skip"${D.skip_lineup ? ' checked' : ''}> Leave out people who are in the lineup (follow-up) right now — they get their messages there</label>`;
-    h += `<div class="r7-how"><b>How it works:</b> every customer is in ONE part and has ONE fixed day of the week, so 7 days = everybody once. Tick the parts, choose one of your campaigns (make it first on the Campaigns page — a draft is enough) and press <b>Start campaign</b>: a copy of your campaign (same message, photo, speed, utility share, rules) goes to the ticked parts of that day. Nothing starts by itself. Failed marketing messages go out again as utility; when such a customer answers, he gets your campaign message itself as the reply.</div>`;
+    h += `<div class="r7-how"><b>How it works:</b> every customer is in ONE part and has ONE fixed day of the week, so 7 days = everybody once. <b>1.</b> Make your campaigns on the Campaigns page (a draft is enough; 📷 = with a photo). <b>2.</b> Here, choose a campaign beside each part you want to send to (or one for a whole group, in the group's line). <b>3.</b> Press <b>Start all</b> at the bottom: a copy of each campaign (same message, photo, speed, utility share, rules) goes to its parts of that day. Nothing starts by itself. Failed marketing messages go out again as utility; when such a customer answers, he gets your campaign message itself as the reply.</div>`;
     Object.keys(G).forEach((g) => {
       const all = byG[g] || []; if (!all.length) return; const list = all.filter((s) => showEmpty || nOf(s) > 0); const hid = all.length - list.length;
-      let tod = 0, tot = 0, sel = 0; all.forEach((s) => { tod += nOf(s); if (s.count) tot += s.count.ok; if (picked[s.key]) sel++; });
-      const open = openG[g] !== false, allSel = list.length > 0 && list.every((s) => picked[s.key]);
-      h += `<div class="r7-g"><div class="r7-gh"><label class="r7-gc" title="tick the whole group"><input type="checkbox" class="r7-gall" data-g="${g}"${allSel ? ' checked' : ''}${list.length ? '' : ' disabled'}></label><div class="r7-gt" data-g="${g}"><b>${open ? '▾' : '▸'} ${esc(G[g])}</b><span class="r7-n">${DAYS[day]}: <b>${fmt(tod)}</b> people · all 7 days ${fmt(tot)}${sel ? ' · ' + sel + ' ticked' : ''}</span></div></div>`;
+      let tod = 0, tot = 0, sel = 0; all.forEach((s) => { tod += nOf(s); if (s.count) tot += s.count.ok; if (campOf[s.key] && nOf(s) > 0) sel++; });
+      const open = openG[g] !== false, live = all.filter((s) => nOf(s) > 0), one = live.length && live.every((s) => campOf[s.key] === campOf[live[0].key]) ? (campOf[live[0].key] || 0) : 0;
+      h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt" data-g="${g}"><b>${open ? '▾' : '▸'} ${esc(G[g])}</b><span class="r7-n">${DAYS[day]}: <b>${fmt(tod)}</b> people · all 7 days ${fmt(tot)}${sel ? ' · <b style="color:#067647">' + sel + ' with a campaign</b>' : ''}</span></div><select class="r7-gsel" data-g="${g}" title="One campaign for every part of this group"${live.length ? '' : ' disabled'}>${campOpts(one, 'Whole group: choose…')}</select></div>`;
       if (open) {
         list.forEach((s) => {
           const week = s.count ? [1, 2, 3, 4, 5, 6, 7].map((d) => `${DAYS[d]} ${fmt(s.count.parts[d] || 0)}`).join(' · ') : '';
-          h += `<label class="r7-row${picked[s.key] ? ' on' : ''}"><input type="checkbox" class="r7-pick" data-k="${s.key}"${picked[s.key] ? ' checked' : ''}><div class="r7-l"><b>${esc(s.label)}</b></div>
-            <div class="r7-a" title="${esc(week)}"><b>${s.count ? fmt(nOf(s)) : '—'}</b> <span class="r7-n">${DAYS[day]} · all days ${s.count ? fmt(s.count.ok) : '—'}</span></div><div class="r7-s">${sentText(s)}</div></label>`;
+          h += `<div class="r7-row${campOf[s.key] ? ' on' : ''}"><div class="r7-l"><b>${esc(s.label)}</b></div>
+            <div class="r7-a" title="${esc(week)}"><b>${s.count ? fmt(nOf(s)) : '—'}</b> <span class="r7-n">${DAYS[day]} · all days ${s.count ? fmt(s.count.ok) : '—'}</span></div><div class="r7-s">${sentText(s)}</div>
+            <select class="r7-sel" data-k="${s.key}"${nOf(s) > 0 ? '' : ' disabled'}>${campOpts(campOf[s.key] || 0, 'No campaign')}</select></div>`;
         });
         if (hid > 0) h += `<div class="r7-n" style="padding:6px 12px">${hid} part${hid > 1 ? 's' : ''} with nobody on ${DAYS[day]} ${hid > 1 ? 'are' : 'is'} hidden.</div>`;
       }
       h += '</div>';
     });
     h += `<div style="margin-top:8px"><label class="r7-n"><input type="checkbox" id="r7Empty"${showEmpty ? ' checked' : ''}> show the parts that have nobody on this day too</label></div>`;
-    h += `<div class="r7-save"><div class="r7-pk"><b>${keys.length}</b> part${keys.length === 1 ? '' : 's'} ticked · <b>${fmt(pickN)}</b> people · ${DAYS[day]}</div><select id="r7Camp">${campOpts()}</select><button type="button" class="wp-btn p" id="r7Go"${keys.length && camp && !busy ? '' : ' disabled'}>${busy ? 'Making the campaign…' : '▶ Start campaign'}</button></div>`;
+    const ch = chosen(), nCamp = new Set(ch.map((x) => campOf[x.key])).size; let chN = 0; ch.forEach((x) => { chN += nOf(x); });
+    h += `<div class="r7-save"><div class="r7-pk" style="flex:1;min-width:220px"><b>${ch.length}</b> part${ch.length === 1 ? '' : 's'} with a campaign · <b>${fmt(chN)}</b> people · ${DAYS[day]}${nCamp > 1 ? ' · ' + nCamp + ' different campaigns' : ''}</div><a href="whatsapp.html#campaigns" data-wa="campaigns" class="r7-new" title="Make a new campaign on the Campaigns page (a draft is enough), then come back and choose it here">＋ New campaign</a>${ch.length ? '<button type="button" class="wp-btn" id="r7Clear">Clear</button>' : ''}<button type="button" class="wp-btn p" id="r7Go"${ch.length && !busy ? '' : ' disabled'}>${busy ? esc(busy) : '▶ Start all' + (ch.length ? ' (' + ch.length + ')' : '')}</button></div>`;
     h += report();
-    host.innerHTML = h; bind();
+    if (side) { side.innerHTML = lineBox(); waLinks(side); } else h += '<div style="margin-top:12px">' + lineBox() + '</div>';
+    host.innerHTML = h; waLinks(host); bind();
   }
 
   function report() {
@@ -80,32 +99,38 @@
       api.post('wa.r7_mode', { on: on ? 1 : 0, sure: 1 }).then((d) => { D = d; toast(on ? '2-module mode is ON. The numbers are counted again in a few minutes.' : '2-module mode is off.'); draw(); }).catch((e) => toast(e.message, true));
     };
     q('#r7Empty').onchange = (e) => { showEmpty = e.target.checked; draw(); };
-    q('#r7Camp').onchange = (e) => { camp = parseInt(e.target.value, 10) || 0; draw(); };
-    q('#r7Go').onclick = () => start({});
-    qa('.r7-day').forEach((el) => { el.onclick = () => { day = parseInt(el.dataset.d, 10); picked = {}; draw(); }; });
+    q('#r7Go').onclick = () => startAll();
+    const cl = q('#r7Clear'); if (cl) cl.onclick = () => { campOf = {}; draw(); };
+    qa('.r7-sel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; if (v) campOf[el.dataset.k] = v; else delete campOf[el.dataset.k]; draw(); }; });
+    qa('.r7-gsel').forEach((el) => { el.onchange = () => { const v = parseInt(el.value, 10) || 0; (D.segs || []).filter((s) => s.group === el.dataset.g && nOf(s) > 0).forEach((s) => { if (v) campOf[s.key] = v; else delete campOf[s.key]; }); draw(); }; });
+    qa('.r7-day').forEach((el) => { el.onclick = () => { day = parseInt(el.dataset.d, 10); campOf = {}; draw(); }; });   // another day = other people: the choices start empty
     qa('.r7-gt[data-g]').forEach((el) => { el.onclick = () => { openG[el.dataset.g] = openG[el.dataset.g] === false; draw(); }; });
-    qa('.r7-pick').forEach((el) => { el.onchange = () => { picked[el.dataset.k] = el.checked; draw(); }; });
-    qa('.r7-gall').forEach((el) => { el.onchange = () => { (D.segs || []).filter((s) => s.group === el.dataset.g && (showEmpty || nOf(s) > 0)).forEach((s) => { picked[s.key] = el.checked; }); draw(); }; });
   }
 
-  function start(extra) {
-    const keys = Object.keys(picked).filter((k) => picked[k]); if (!keys.length || !camp || busy) return;
-    const c = (D.camps || []).find((x) => x.id === camp); let n = 0; (D.segs || []).forEach((s) => { if (picked[s.key]) n += nOf(s); });
-    if (!extra.again && !extra.force && !confirm(`Start a campaign now?\n\nCampaign: #${camp} ${c ? c.name : ''}\nParts: ${keys.length}\nDay: ${DAYS[day]}\nPeople: about ${fmt(n)}\n\nIt starts sending at once and costs money like any campaign.`)) return;
-    busy = true; draw();
-    api.post('wa.r7_start', Object.assign({ segs: keys, camp, day }, extra)).then((d) => {
-      busy = false; const m = d.made || {}; D = d; picked = {};
-      toast(m.st === 'done' ? `Started: campaign #${m.cid} for ${fmt(m.n)} people.` : 'Nobody left to message: ' + (m.note || ''), m.st !== 'done'); draw();
+  // ▶ Start all: one campaign is made per chosen campaign (its parts of this day together), one after the other
+  function startAll() {
+    const ch = chosen(); if (!ch.length || busy) return;
+    const by = {}; ch.forEach((s) => { const c = campOf[s.key]; (by[c] = by[c] || { camp: c, keys: [], n: 0 }).keys.push(s.key); by[c].n += nOf(s); });
+    const jobs = Object.values(by), nm = (id) => { const c = (D.camps || []).find((x) => x.id === id); return '#' + id + (c ? ' ' + c.name : ''); }; let all = 0; jobs.forEach((j) => { all += j.n; });
+    if (!confirm(`Start ${jobs.length} campaign${jobs.length > 1 ? 's' : ''} now?\n\nDay: ${DAYS[day]}\n` + jobs.map((j) => `• ${nm(j.camp)} → ${j.keys.length} part${j.keys.length > 1 ? 's' : ''}, about ${fmt(j.n)} people`).join('\n') + `\n\nAll together about ${fmt(all)} people. They start sending at once and cost money like any campaign.`)) return;
+    const res = { ok: 0, n: 0, bad: [] }; let force = 0, i = 0;
+    const one = (j, extra) => api.post('wa.r7_start', Object.assign({ segs: j.keys, camp: j.camp, day }, force ? { force: 1 } : {}, extra)).then((d) => {
+      const m = d.made || {}; D = d; if (m.st === 'done') { res.ok++; res.n += m.n || 0; j.keys.forEach((k) => { delete campOf[k]; }); } else res.bad.push(nm(j.camp) + ': nobody left to message' + (m.note ? ' (' + m.note + ')' : ''));
     }).catch((e) => {
-      busy = false; const need = e && e.data && e.data.need;
-      if (need === 'again' && confirm(e.message + '\n\nSend to them again in the same sales day?')) return start(Object.assign({}, extra, { again: 1 }));
-      if (need === 'force' && confirm(e.message + '\n\nStart this campaign anyway?')) return start(Object.assign({}, extra, { force: 1 }));
-      if (!need) toast(e.message, true); draw();
+      const need = e && e.data && e.data.need;
+      if (need === 'again' && confirm(nm(j.camp) + '\n\n' + e.message + '\n\nSend to them again in the same sales day?')) return one(j, Object.assign({}, extra, { again: 1 }));
+      if (need === 'force' && confirm(e.message + '\n\nStart ' + (jobs.length > 1 ? 'these campaigns' : 'this campaign') + ' anyway?')) { force = 1; return one(j, extra); }
+      res.bad.push(nm(j.camp) + ': ' + (need ? 'not started' : e.message));
     });
+    const next = () => {
+      if (i >= jobs.length) { busy = false; toast(res.ok ? `Started ${res.ok} campaign${res.ok > 1 ? 's' : ''} for ${fmt(res.n)} people.` + (res.bad.length ? ' Not started: ' + res.bad.join(' · ') : '') : 'Nothing started. ' + res.bad.join(' · '), !res.ok || res.bad.length > 0); draw(); return; }
+      busy = `Starting ${i + 1} of ${jobs.length}…`; draw(); const j = jobs[i++]; one(j, {}).then(next);
+    };
+    next();
   }
   function load() {
-    if (busy) return Promise.resolve();
+    if (busy || (D && document.activeElement && document.activeElement.tagName === 'SELECT' && host.contains(document.activeElement))) return Promise.resolve();   // a list that is open is not redrawn under the finger
     return api.get('wa.r7_get', { fresh: 1 }).then((d) => { D = d; if (!day) day = d.part; draw(); }).catch((e) => { if (!D) host.innerHTML = errBox(e.message); });
   }
-  window.WaRound = { mount(el) { host = el; host.innerHTML = loading; load(); return load; } };
+  window.WaRound = { mount(el, sideEl) { host = el; side = sideEl || null; host.innerHTML = loading; load(); return load; } };
 })();

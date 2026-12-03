@@ -159,6 +159,25 @@ function wr7_short_info(PDO $pdo): array
     $t = json_decode((string)setting_get($pdo, 'wl_short_tot', ''), true); if (is_array($t)) $o['tot'] = $t;
     return $o;
 }
+/** 🧵 The lineup in a few numbers, for the box beside the Round (owner 3 Dec 2026: "the lineup with it, on the side"). Kept 5 minutes; reads only. */
+function wr7_line_info(PDO $pdo, string $biz, int $now): array
+{
+    $c = json_decode((string)setting_get($pdo, 'wa_r7_line_c', ''), true);
+    if (is_array($c) && (int)($c['at'] ?? 0) > $now - 300 && (string)($c['biz'] ?? '') === $biz) return $c;
+    $o = ['at' => $now, 'biz' => $biz, 'mode' => '', 'days' => [], 'entered' => null, 'sent' => ['free' => 0, 'utility' => 0, 'marketing' => 0]];
+    try { $m = json_decode((string)setting_get($pdo, 'wl_cfg', ''), true); $o['mode'] = is_array($m) ? (string)($m['mode'] ?? '') : ''; } catch (Throwable $e) { }
+    $from = date('Y-m-d H:i:s', wr7_day0($biz) + 10 * 3600);   // the sales day starts at 10:00
+    try { foreach ($pdo->query("SELECT LEAST(6, GREATEST(1, DATEDIFF(NOW(), anchor_at) + 1)) d, COUNT(*) n FROM wa_line_cust WHERE status = 'active' GROUP BY d")->fetchAll(PDO::FETCH_ASSOC) as $r) $o['days'][(int)$r['d']] = (int)$r['n']; } catch (Throwable $e) { }
+    try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_line_cust WHERE created_at >= ?"); $q->execute([$from]); $o['entered'] = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+    try {
+        $q = $pdo->prepare("SELECT CASE WHEN p.why LIKE 'free text%' THEN 'free' WHEN p.why LIKE 'utility%' OR UPPER(COALESCE(NULLIF(t.category_now, ''), t.category, '')) = 'UTILITY' THEN 'utility' ELSE 'marketing' END k, COUNT(*) n
+            FROM wa_line_plan p LEFT JOIN wa_templates t ON t.id = p.tpl_id WHERE p.status = 'sent' AND p.due_at >= ? AND p.sent_at >= ? GROUP BY k");
+        $q->execute([date('Y-m-d H:i:s', wr7_day0($biz) - 70 * 86400), $from]);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o['sent'][(string)$r['k']] = (int)$r['n'];
+    } catch (Throwable $e) { }
+    try { setting_set($pdo, 'wa_r7_line_c', json_encode($o)); } catch (Throwable $e) { }
+    return $o;
+}
 function wr7_log_add(PDO $pdo, array $row): void
 {
     $l = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($l)) $l = [];
@@ -265,9 +284,9 @@ function wr7_overview(PDO $pdo): array
     foreach ($log as $x) { if ((string)($x['d'] ?? '') < $since || (string)($x['st'] ?? '') !== 'done') continue; foreach ((array)($x['segs'] ?? []) as $k) $sent[(string)$k][(int)($x['part'] ?? 0)][] = ['d' => (string)$x['d'], 'cid' => (int)($x['cid'] ?? 0), 'n' => (int)($x['n'] ?? 0), 'from' => (int)($x['from'] ?? 0)]; }
     $segs = []; foreach (wr7_segs() as $k => $x) $segs[] = ['key' => $k, 'label' => $x[0], 'group' => $x[1], 'kind' => $x[2], 'count' => $cn['segs'][$k] ?? null, 'sent' => $sent[$k] ?? null];
     $camps = [];
-    try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
+    try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl, UPPER(COALESCE(t.header_format, '')) AS hf FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'media' => in_array((string)$r['hf'], ['IMAGE', 'VIDEO'], true) ? strtolower((string)$r['hf']) : '', 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
     $fu = []; foreach (['wa_arsc' => 'Utility re-send on the spot (Module A rescue)', 'wa_ru_on' => 'Module B', 'wa_rc_on' => 'Module C', 'wa_rec_on' => 'Second try from another number'] as $k => $nm) $fu[] = ['name' => $nm, 'on' => (string)setting_get($pdo, $k, '1') !== '0'];
-    return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
+    return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'camps' => $camps, 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }

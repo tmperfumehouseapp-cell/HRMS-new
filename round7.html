@@ -39,7 +39,10 @@
   .r7-gc { display: flex; align-items: center; }
   .r7-gc input, .r7-row input[type=checkbox] { width: 18px; height: 18px; }
   .r7-gt { flex: 1; display: flex; gap: 10px; flex-wrap: wrap; justify-content: space-between; align-items: center; cursor: pointer; }
-  .r7-row { display: grid; grid-template-columns: 26px minmax(200px, 2.2fr) minmax(150px, 1fr) minmax(150px, 1fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; cursor: pointer; }
+  .r7-row { display: grid; grid-template-columns: minmax(170px, 2fr) minmax(120px, 1fr) minmax(110px, 1fr) minmax(170px, 1.5fr); gap: 10px; padding: 9px 12px; border-top: 1px solid #eef2f0; align-items: center; font-size: 13.5px; }
+  .r7-sel, .r7-gsel { width: 100%; min-width: 0; padding: 7px 6px; border: 1px solid #cbd5d0; border-radius: 8px; font: inherit; font-size: 12.5px; background: #fff; }
+  .r7-gsel { width: 230px; max-width: 45%; }
+  .r7-row.on .r7-sel { border-color: #12b76a; font-weight: 700; }
   .r7-row.on { background: #ecfdf3; }
   .r7-a b { font-size: 15px; }
   .r7-pk { font-size: 13.5px; }
@@ -48,8 +51,21 @@
   .r7-rep { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .r7-rep th, .r7-rep td { padding: 6px 8px; border-top: 1px solid #eef2f0; text-align: left; white-space: nowrap; }
   .r7-rep tr.tot td { background: #f3f8f5; font-weight: 700; }
-  @media (max-width: 760px) { .r7-row { grid-template-columns: 26px 1fr; gap: 4px 10px; } .r7-row .r7-a, .r7-row .r7-s { grid-column: 2; } .r7-days { grid-template-columns: repeat(4, 1fr); } }
+  @media (max-width: 760px) { .r7-row { grid-template-columns: 1fr; gap: 4px 10px; } .r7-gsel { width: 100%; max-width: 100%; } .r7-gh { flex-wrap: wrap; } .r7-days { grid-template-columns: repeat(4, 1fr); } }
   .ver { margin: 8px 2px 0; font-size: 12px; color: #6b7a73; }
+  /* 🧵 the lineup beside the Round (owner 3 Dec 2026): two columns on a wide screen, under the Round on a narrow one */
+  main { max-width: 1680px; }
+  .r7-cols { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr); gap: 12px; align-items: start; }
+  .r7-aside { position: sticky; top: 8px; border: 2px solid #c4b5fd; background: linear-gradient(180deg, #faf5ff, #fff); }
+  @media (max-width: 1150px) { .r7-cols { grid-template-columns: 1fr; } .r7-aside { position: static; } }
+  .r7-lmode { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: #fffaeb; border: 1px solid #fedf89; font-size: 13px; line-height: 1.45; }
+  .r7-lmode.on { background: #ecfdf3; border-color: #6ce9a6; }
+  .r7-lbig { margin-top: 10px; font-size: 14px; } .r7-lbig b { font-size: 26px; color: #5b21b6; }
+  .r7-lh { margin: 12px 0 5px; font-size: 12px; font-weight: 800; color: #5b6b63; text-transform: uppercase; letter-spacing: .03em; }
+  .r7-lds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .r7-ld { border: 1px solid #ddd6fe; border-radius: 10px; background: #fff; padding: 6px 8px; } .r7-ld small { display: block; font-size: 11px; color: #6b7280; } .r7-ld b { font-size: 17px; }
+  .r7-ld.late { background: #fff7ed; border-color: #fed7aa; }
+  .r7-new { font-weight: 700; color: #0b7a5a; white-space: nowrap; font-size: 13.5px; }
   .in-wa header { display: none; }   /* opened inside WhatsApp (menu line): the WhatsApp menu is already there */
 </style>
 </head>
@@ -57,13 +73,18 @@
 <script>if (/[?&]in=sales/.test(location.search)) document.documentElement.classList.add('in-wa');</script>
 <header><a href="dashboard.html">‹ HRMS</a><h1>🔄 7-Day Round</h1><a href="whatsapp.html">WhatsApp ›</a></header>
 <main>
-  <div class="wp big" id="app"><div style="padding:8px 0">Loading the Round…</div></div>
-  <div class="ver">7-Day Round · updates itself every minute · a campaign starts only when you press Start campaign</div>
+  <div class="r7-cols">
+    <div>
+      <div class="wp big" id="app"><div style="padding:8px 0">Loading the Round…</div></div>
+      <div class="ver">7-Day Round · updates itself every minute · a campaign starts only when you press Start campaign</div>
+    </div>
+    <aside class="wp big r7-aside" id="side"><div style="padding:8px 0">Loading the Lineup…</div></aside>
+  </div>
 </main>
 <script src="assets/js/config.js"></script>
 <script src="assets/js/api.js?v=14"></script>
 <script src="assets/js/wa_panels.js?v=wa52"></script>
-<script src="assets/js/wa_round_ui.js?v=r4"></script>
+<script src="assets/js/wa_round_ui.js?v=r5"></script>
 <script>
   (function () {
     const host = document.getElementById('app');
@@ -71,7 +92,7 @@
     try {
       if (typeof api === 'undefined' || !window.WaPanels || !window.WaRound || !WaRound.mount) return fail('A script did not load (api / panels / round). Close this tab and open it again.');
       if (!api.token()) { location.href = 'index.html'; return; }
-      const reload = WaRound.mount(host);
+      const reload = WaRound.mount(host, document.getElementById('side'));
       setInterval(() => { if (!document.hidden) { try { reload(); } catch (e) { } } }, 60000);
     } catch (e) { fail(e && e.message ? e.message : e); }
   })();
