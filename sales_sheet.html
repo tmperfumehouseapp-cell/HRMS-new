@@ -147,7 +147,7 @@
   const RECENT_DAYS = 3;                 // always asked again: orders still change (cancel, allocate, salesman)
   const SAVED_FRESH_MS = 24 * 3600 * 1000;
   const BLOCK = 5, PARALLEL = 2;         // days per request, requests at the same time
-  const cacheKey = () => { const u = api.currentUser() || {}; return 'hrms_sheet30_v1_' + (u.employee_id || u.username || u.id || 'x'); };
+  const cacheKey = () => { const u = api.currentUser() || {}; return 'hrms_sheet30_v2_' + (u.employee_id || u.username || u.id || 'x'); };
   function readSaved() { try { const j = JSON.parse(localStorage.getItem(cacheKey()) || 'null'); return j && j.agg ? j : { agg: {}, team: null }; } catch (e) { return { agg: {}, team: null }; } }
   function writeSaved() {
     try {
@@ -306,7 +306,7 @@
       const pk = panelOf(o), nm = String(o.salesman || '').trim(), k = nm.toLowerCase();
       const pp = fresh[day].p[pk] = fresh[day].p[pk] || {};
       const x = pp[k] = pp[k] || [nm || 'Not allocated', 0, 0];
-      x[1] += Number(o.total) || 0; x[2]++;
+      x[1] += (Number(o.total) || 0) + (Number(o.addon_total) || 0); x[2]++;      // ➕ an add-on sold on the order counts in the collection (2,000 + 500 = 2,500), as on the Orders page
     });
     Object.keys(fresh).forEach((d) => { S.agg[d] = fresh[d]; });
     (data.errors || []).forEach((e) => showAlert(e));

@@ -1,10 +1,15 @@
-# READ-ONLY: every add-on put on an order in the last 3 days (Order Allocation / Performance → Add-on): its order, salesperson, ML and amount,
+# READ-ONLY: every add-on put on an order from a day on (default: the 1st of this month) (Order Allocation / Performance → Add-on): its order, salesperson, ML and amount,
 # whether its order is found, and whether that order's salesperson is the add-on's (order numbers and staff names only). Changes nothing.
-# Run it by hand: Actions → "Add-ons of the last 3 days (read-only)" → Run workflow.
-name: Add-ons of the last 3 days (read-only)
+# Run it by hand: Actions → "Add-ons of a period (read-only)" → Run workflow (From = YYYY-MM-DD, empty = the 1st of this month).
+name: Add-ons of a period (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      from:
+        description: 'First add-on day (YYYY-MM-DD). Empty = the 1st of this month.'
+        required: false
+        default: ''
 
 jobs:
   check:
@@ -20,19 +25,21 @@ jobs:
           ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
 
-      - name: Add-ons of the last 3 days
+      - name: Add-ons of the period
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          FROM_DAY: ${{ github.event.inputs.from }}
         run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
+          F="$(printf '%s' "$FROM_DAY" | tr -cd '0-9-' | cut -c1-10)"
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$F" <<'REMOTE' || true
+          P="$1"; F="$2"
           cat > /tmp/ad3_check.php <<'PHP'
           <?php
           require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
           $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-          $from = date("Y-m-d", strtotime("-2 day")); echo "IST " . date("Y-m-d H:i:s") . " · add-on days " . $from . " to " . date("Y-m-d") . "\n";
+          $from = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($argv[2] ?? "")) ? $argv[2] : date("Y-m-01"); echo "IST " . date("Y-m-d H:i:s") . " · add-on days " . $from . " to " . date("Y-m-d") . "\n";
           $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll(PDO::FETCH_ASSOC) as $e) $nm[(int)$e["employee_id"]] = $e["full_name"];
           $q = $d->prepare("SELECT addon_id, employee_id, addon_date, order_name, product_name, size_ml, qty, price, addon_group, created_at FROM employee_addons WHERE addon_date >= ? ORDER BY addon_date, addon_id"); $q->execute([$from]);
           $G = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $a) { $k = $a["addon_group"] ?: "single-" . $a["addon_id"]; if (!isset($G[$k])) $G[$k] = ["day" => $a["addon_date"], "order" => trim((string)$a["order_name"]), "emp" => (int)$a["employee_id"], "n" => 0, "ml" => 0, "noml" => 0, "amt" => 0.0];
@@ -54,5 +61,5 @@ jobs:
           echo "=== TOTAL: " . $sum["groups"] . " add-ons on " . count($sum["orders"]) . " orders · Rs " . round($sum["amt"]) . " · " . round($sum["ml"]) . " ml · order not found " . $sum["nofind"] . " · with a product without ML " . $sum["noml"] . " · order belongs to another salesperson " . $sum["other"] . "\n";
           uasort($by, function ($a, $b) { return $b[1] <=> $a[1]; }); foreach ($by as $k => $v) echo "    " . $k . ": " . $v[0] . " add-on(s) · Rs " . round($v[1]) . " · " . round($v[2]) . " ml\n";
           PHP
-          php /tmp/ad3_check.php "$P"; rm -f /tmp/ad3_check.php
+          php /tmp/ad3_check.php "$P" "$F"; rm -f /tmp/ad3_check.php
           REMOTE
