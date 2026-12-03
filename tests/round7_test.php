@@ -4,7 +4,7 @@
 // a customer whose Round message failed gets the campaign's own message as the answer. In-memory database.
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
-foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_count', 'wr7_log_add', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
 if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
@@ -110,4 +110,25 @@ if ($r['st'] !== 'done' || $it !== ['9111111111'] || empty($AUD['f']['r7rest']) 
 if (wr7_make_new($pdo, ['nope'], 1, $cfg, $biz, $now)['st'] !== 'error') $fail('new customers: a wrong day is refused');
 $r = wr7_make($pdo, ['b1_60'], 1, ['skip_lineup' => 0, 'src' => 'contacts'], $biz, $today, $now); if (($AUD['f']['r7rest'] ?? 0) !== 15 || ($AUD['f']['r7lnout'] ?? 0) !== 7) $fail('every Round campaign carries the 15-day and the 7-day rule');
 
-echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, new customers by day)\n";
+// ---- the TYPES of the 7-Day Lineup: one type per writer from what he wrote; sorted at night into wa_r7_ln; counted type x day; a campaign per type (and day)
+foreach ([[['Hi'], false, 'hello'], [['hi', 'ok', 'send list'], false, 'talk'], [['50ml ka price?'], false, 'ml50'], [['20ML'], false, 'ml20'], [['100 ml chahiye', 'price kitna'], false, 'ml100'], [['price kya hai'], false, 'price'],
+    [['winter ke liye best?'], false, 'season'], [['original hai?'], false, 'trust'], [['sample milega'], false, 'size'], [['my address is surat 395006'], false, 'pend'], [['price?'], true, 're'], [['price?', 'nahi chahiye'], false, 'not'],
+    [['લગ્ન માટે જોઈએ'], false, 'season'], [['ભાવ કેટલા'], false, 'price'], [[], false, 'hello'], [['really nice'], false, 'hello']] as $cse) { $got = wr7_ln_type($cse[0], $cse[1]); if ($got !== $cse[2]) $fail('type of ' . json_encode($cse[0], JSON_UNESCAPED_UNICODE) . ': ' . $got . ' (want ' . $cse[2] . ')'); if (!isset(wr7_ln_types()[$got])) $fail('unknown type ' . $got); }
+$pdo->exec("CREATE TABLE wa_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT, dir TEXT, body TEXT, ts TEXT)");
+$wr = function (string $ph1, int $daysAgo, array $msgs) use ($pdo, $d0) { $ts = date('Y-m-d H:i:s', $d0 - $daysAgo * 86400 + 15 * 3600); $pdo->prepare("INSERT INTO wa_contacts (phone, name, last_in_at) VALUES (?, ?, ?)")->execute([$ph1, 'L' . $ph1, $ts]); foreach ($msgs as $b) $pdo->prepare("INSERT INTO wa_messages (phone, dir, body, ts) VALUES (?, 'in', ?, ?)")->execute([$ph1, $b, $ts]); };
+$wr('9222222221', 0, ['50 ml price']); $wr('9222222222', 1, ['50ML']); $wr('9222222223', 1, ['price kitna']); $wr('9222222224', 3, ['hi']); $wr('9222222225', 12, ['50 ml']);   // the last one wrote 12 days ago: not the lineup's
+$so = wr7_ln_sort($pdo, $d0); $ty = $pdo->query("SELECT phone, typ FROM wa_r7_ln")->fetchAll(PDO::FETCH_KEY_PAIR);
+if (($ty['9222222221'] ?? '') !== 'ml50' || ($ty['9222222222'] ?? '') !== 'ml50' || ($ty['9222222223'] ?? '') !== 'price' || ($ty['9222222224'] ?? '') !== 'hello' || isset($ty['9222222225']) || $so['n'] < 4) $fail('the night sorting: ' . json_encode([$so, $ty]));
+$wr('9222222226', 0, ['100 ml']);   // wrote after the sorting: 'fresh' until tonight
+$cl = wr7_count($pdo, 'contacts', $biz); $mx = []; foreach ($cl['lnt'] as $x) $mx[$x[0]][$x[1]] = $x[2];
+if (array_sum(array_column($cl['lnt'], 2)) !== $cl['sum']['ln'] || ($mx['ml50'][date('Y-m-d', $d0)] ?? 0) !== 1 || ($mx['ml50'][date('Y-m-d', $d0 - 86400)] ?? 0) !== 1 || ($mx['fresh'][date('Y-m-d', $d0)] ?? 0) < 1) $fail('types x day must add up to the lineup box: ' . json_encode([$cl['lnt'], $cl['sum'], $cl['lnt_err'] ?? '']));
+$phF = function (array $f) use ($pdo) { [$fq, $pq] = wa_aud_where('contacts', $f); $q = $pdo->prepare("SELECT c.phone FROM $fq AND COALESCE(c.optout, 0) = 0 ORDER BY c.phone"); $q->execute($pq); return $q->fetchAll(PDO::FETCH_COLUMN); };
+if ($phF(['r7ln' => 'ml50', 'r7lndays' => 7, 'r7date' => $biz]) !== ['9222222221', '9222222222'] || $phF(['r7ln' => 'ml50', 'r7lnd' => '1', 'r7lndays' => 7, 'r7date' => $biz]) !== ['9222222222'] || $phF(['r7ln' => 'ml50,price', 'r7lnd' => '0,1', 'r7lndays' => 7, 'r7date' => $biz]) !== ['9222222221', '9222222222', '9222222223']) $fail('filter r7ln / r7lnd');
+if (!in_array('9222222226', $phF(['r7ln' => 'fresh', 'r7lndays' => 7, 'r7date' => $biz]), true) || in_array('9222222221', $phF(['r7ln' => 'fresh', 'r7lndays' => 7, 'r7date' => $biz]), true) || $phF(['r7ln' => 'x;y', 'r7lndays' => 7, 'r7date' => $biz]) !== [] || $phF(['r7ln' => 'ml50', 'r7lnd' => '9', 'r7lndays' => 7, 'r7date' => $biz]) !== []) $fail('filter r7ln: fresh / a wrong type or day = nobody');
+$r = wr7_make_ln($pdo, ['ml50'], [1], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $it = $pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = " . (int)($r['cid'] ?? 0))->fetchAll(PDO::FETCH_COLUMN);
+if ($r['st'] !== 'done' || $it !== ['9222222222'] || isset($AUD['f']['r7lnout']) || isset($AUD['f']['exclude_lineup']) || empty($AUD['f']['r7rest'])) $fail('a campaign for one type x one day of the lineup: ' . json_encode([$r, $it, $AUD['f'] ?? null]));
+foreach ([[['nope'], []], [[], []], [['ml50'], [7]]] as $bad) if (wr7_make_ln($pdo, $bad[0], $bad[1], 1, $cfg, $biz, $now)['st'] !== 'error') $fail('lineup: a wrong type / day is refused ' . json_encode($bad));
+// the Round does not take the lineup's people
+if (array_intersect(['9222222221', '9222222222', '9222222223', '9222222224'], $phF(['r7rest' => 15, 'r7lnout' => 7, 'r7date' => $biz]))) $fail('the writers of the last 7 days are not in the Round');
+
+echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, new customers by day, lineup types sorted and sent by type)\n";
