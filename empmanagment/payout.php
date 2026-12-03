@@ -29,6 +29,20 @@ function po_tables(PDO $pdo): bool
     return $ok;
 }
 function po_mask(string $a): string { $a = preg_replace('/\s+/', '', $a); return $a === '' ? '' : '••' . substr($a, -4); }
+/** ➕ extra pay typed on the Salary page in a month: [employee id => ₹]. */
+function po_extras(PDO $pdo, string $month): array
+{
+    $out = [];
+    try { if (is_file(__DIR__ . '/salary_extra.php')) { require_once __DIR__ . '/salary_extra.php'; if (!sx_tables($pdo)) return []; }
+        $q = $pdo->prepare("SELECT employee_id, SUM(amount) AS a FROM salary_extras WHERE on_date BETWEEN ? AND ? GROUP BY employee_id"); $q->execute([$month . '-01', date('Y-m-t', strtotime($month . '-01'))]);
+        foreach ($q->fetchAll() as $r) $out[(int)$r['employee_id']] = (float)$r['a']; } catch (Throwable $e) { error_log('po_extras: ' . $e->getMessage()); }
+    return $out;
+}
+/** ➖ the deductions of one person's month (PT and PF only when a fixed salary was earned; advances always): ₹. */
+function po_deducts(PDO $pdo, int $empId, string $month, float $salEarned): float
+{
+    try { require_once __DIR__ . '/salary_deduct.php'; return round(array_sum(array_column(sd_items($pdo, $empId, $month, $salEarned), 'amount')), 2); } catch (Throwable $e) { error_log('po_deducts: ' . $e->getMessage()); return 0.0; }
+}
 /** The month's list: salaries (Salary page's final pay) or fixed expenses (Total Budgeting). */
 function po_rows(PDO $pdo, string $month, string $kind): array
 {
@@ -39,8 +53,12 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         if (is_array($tb) && !empty($tb['people'])) {
             $info = []; foreach ($pdo->query("SELECT e.employee_id, e.full_name, e.status, e.designation, e.mobile, e.employee_code, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id")->fetchAll() as $e) $info[(int)$e['employee_id']] = $e;
             $seen = [];
+            // owner 3 Dec: what is PAID = Total Budgeting's month + the extra pay typed on the Salary page (overtime, holiday worked) − the deductions (PT, PF, advance),
+            // the same final pay the person's card shows. Total Budgeting itself counts none of these, so Payout showed ₹29,950 where the card said ₹31,250.
+            $xtra = po_extras($pdo, $month);
             foreach ((array)$tb['people'] as $p) { $id = (int)($p['id'] ?? 0); if ($id <= 0) continue; $e = $info[$id] ?? []; $seen[$id] = 1;
-                $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)($p['name'] ?? ''), 'group' => (string)(($e['department_name'] ?? '') ?: ($p['dept'] ?? '')), 'amount' => max(0, round((float)($p['total'] ?? 0), 2)), 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
+                $ex = (float)($xtra[$id] ?? 0); $dd = po_deducts($pdo, $id, $month, (float)($p['sal'] ?? 0));
+                $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)($p['name'] ?? ''), 'group' => (string)(($e['department_name'] ?? '') ?: ($p['dept'] ?? '')), 'amount' => max(0, round((float)($p['total'] ?? 0) + $ex - $dd, 2)), 'extra' => round($ex, 2), 'deduct' => round($dd, 2), 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
                     'tb' => ['sal' => (float)($p['sal'] ?? 0), 'comm' => (float)($p['comm'] ?? 0), 'store' => (float)($p['store'] ?? 0), 'retail' => (float)($p['retail'] ?? 0), 'lead' => (float)($p['lead'] ?? 0), 'pen' => (float)($p['pen'] ?? 0)], 'out' => '',
                     'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))];
             }
