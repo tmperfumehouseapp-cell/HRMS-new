@@ -452,13 +452,22 @@ function sku_route(PDO $pdo, string $action): void
         if ((strtotime($t) - strtotime($f)) / 86400 > 92) json_response(['error' => 'Pick at most 3 months.'], 422);
         $cs = function_exists('custom_stores') ? (custom_stores()['mysales4p'] ?? null) : null; if (!$cs || !function_exists('fetch_custom_store')) json_response(['error' => 'The 4P panel is not set up in the HRMS.'], 500);
         @set_time_limit(90); $res = fetch_custom_store($cs, $f, $t); if (isset($res['error'])) json_response(['error' => (string)$res['error']], 502);
+        // 🏠 the customer's address (owner, 3 Dec: "without the address nothing can be done"): the 4P panel's own order columns that hold an address are found by their names and read for these dates
+        $addr = []; $addrCols = []; $allCols = [];
+        try { $db = function_exists('sales_db') ? sales_db() : null; $tb = str_replace('`', '', (string)$cs['table']);
+            if ($db) { $allCols = $db->query("SHOW COLUMNS FROM `$tb`")->fetchAll(PDO::FETCH_COLUMN);
+                $addrCols = array_values(array_filter($allCols, fn($c) => (bool)preg_match('/addr|address|street|landmark|locality|area|city|town|district|state|pin_?code|pincode|zip|postal|^pin$/i', (string)$c) && !preg_match('/email|ip_?addr|mac/i', (string)$c)));
+                if ($addrCols) { $rank = fn($c) => preg_match('/addr|street/i', $c) ? 0 : (preg_match('/landmark|locality|area/i', $c) ? 1 : (preg_match('/city|town|district/i', $c) ? 2 : (preg_match('/state/i', $c) ? 3 : 4))); usort($addrCols, fn($a, $b) => $rank($a) <=> $rank($b));
+                    $q = $db->prepare("SELECT id, " . implode(', ', array_map(fn($c) => '`' . str_replace('`', '', $c) . '`', $addrCols)) . " FROM `$tb` WHERE `date` BETWEEN ? AND ? LIMIT 10000"); $q->execute([$f, $t]);
+                    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $a) { $parts = []; foreach ($addrCols as $c) { $v = trim((string)($a[$c] ?? '')); if ($v !== '' && !in_array(mb_strtolower($v), array_map('mb_strtolower', $parts), true)) $parts[] = $v; } $addr[(string)$a['id']] = implode(', ', $parts); } } } }
+        catch (Throwable $e) { error_log('rx4p address: ' . $e->getMessage()); }
         $rows = []; $sum = 0.0; $pcs = 0;
         foreach ((array)($res['orders'] ?? []) as $o) {
             $at = (string)($o['created_at'] ?? ''); $tot = (float)($o['total'] ?? 0); $sum += $tot; $pcs += (int)($o['items'] ?? 0);
-            $rows[] = ['order' => (string)($o['order_name'] ?? ''), 'date' => (string)($o['biz_date'] ?? ''), 'time' => preg_match('/T(\d\d:\d\d)/', $at, $m) ? $m[1] : '', 'customer' => (string)($o['customer'] ?? ''), 'phone' => (string)($o['phone'] ?? ''),
+            $rows[] = ['order' => (string)($o['order_name'] ?? ''), 'date' => (string)($o['biz_date'] ?? ''), 'time' => preg_match('/T(\d\d:\d\d)/', $at, $m) ? $m[1] : '', 'customer' => (string)($o['customer'] ?? ''), 'phone' => (string)($o['phone'] ?? ''), 'address' => (string)($addr[(string)($o['id'] ?? '')] ?? ''),
                 'qty' => (int)($o['items'] ?? 0), 'total' => round($tot, 2), 'payment' => (string)($o['financial_status'] ?? ''), 'paid' => $o['paid'] ?? null, 'cod' => $o['outstanding'] ?? null, 'status' => (string)($o['fulfillment_status'] ?? ''), 'salesman' => (string)($o['panel_salesman'] ?? '')];
         }
-        json_response(['from' => $f, 'to' => $t, 'rows' => $rows, 'count' => count($rows), 'pieces' => $pcs, 'amount' => round($sum, 2)]);
+        json_response(['from' => $f, 'to' => $t, 'rows' => $rows, 'count' => count($rows), 'pieces' => $pcs, 'amount' => round($sum, 2), 'addr_cols' => $addrCols, 'cols' => $addrCols ? [] : array_slice(array_map('strval', $allCols), 0, 80)]);
     }
     if ($action === 'sku.list') json_response(['rows' => sku_list(), 'custom' => sku_list_file() !== '']);
     if ($action === 'sku.list_save') {
