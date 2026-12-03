@@ -1,0 +1,53 @@
+# READ-ONLY: the Lineup (60-Day Follow-up) in numbers, to plan the 5-day lineup: customers by status, the active ones by their next step, today's sent messages by step and
+# kind (free text / utility / marketing), and how many people wrote in the last 5 days. It changes nothing and prints no phone number.
+name: Lineup by step and day (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Lineup state
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/line5_state.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          date_default_timezone_set('Asia/Kolkata');
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_NUM]);
+          try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 25000"); } catch (Throwable $e) { }
+          $run = function ($label, $sql) use ($d) { $t = microtime(true); try { $r = $d->query($sql)->fetchAll(); echo $label . " " . json_encode($r, JSON_UNESCAPED_UNICODE) . " · " . round(microtime(true) - $t, 1) . " s\n"; } catch (Throwable $e) { echo $label . " ? " . substr($e->getMessage(), 0, 160) . "\n"; } };
+          echo "time " . date('Y-m-d H:i:s') . " IST · load " . trim((string)@file_get_contents('/proc/loadavg')) . "\n";
+          $run("L5 cust by status / why", "SELECT status, left_why, COUNT(*) n FROM wa_line_cust GROUP BY status, left_why ORDER BY n DESC LIMIT 25");
+          $run("L5 active by next step [step, customers]", "SELECT x.s, COUNT(*) FROM (SELECT p.phone, MIN(p.step) s FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone WHERE p.status = 'planned' AND c.status = 'active' GROUP BY p.phone) x GROUP BY x.s ORDER BY x.s");
+          $run("L5 active with no planned step", "SELECT COUNT(*) FROM wa_line_cust c WHERE c.status = 'active' AND NOT EXISTS (SELECT 1 FROM wa_line_plan p WHERE p.phone = c.phone AND p.status = 'planned')");
+          $run("L5 active by days since anchor [days, customers]", "SELECT LEAST(61, DATEDIFF(NOW(), anchor_at)) dd, COUNT(*) FROM wa_line_cust WHERE status = 'active' GROUP BY dd ORDER BY dd");
+          $run("L5 replied by days since anchor [days, customers]", "SELECT LEAST(61, DATEDIFF(NOW(), anchor_at)) dd, COUNT(*) FROM wa_line_cust WHERE status = 'replied' GROUP BY dd ORDER BY dd");
+          $run("L5 sent since yesterday 00:00 by step and kind [step, kind, n]", "SELECT p.step, CASE WHEN p.why LIKE 'free text%' THEN 'free text' WHEN p.why LIKE 'utility rescue%' THEN 'utility (rescue)' ELSE UPPER(COALESCE(NULLIF(t.category_now, ''), t.category, '?')) END k, COUNT(*) n FROM wa_line_plan p LEFT JOIN wa_templates t ON t.id = p.tpl_id WHERE p.status = 'sent' AND p.sent_at >= CURDATE() - INTERVAL 1 DAY GROUP BY p.step, k ORDER BY p.step, n DESC");
+          $run("L5 steps 1-5 since yesterday: top messages [step, name, category, n]", "SELECT p.step, COALESCE(t.name, p.tpl_key), UPPER(COALESCE(NULLIF(t.category_now, ''), t.category, '?')), COUNT(*) n FROM wa_line_plan p LEFT JOIN wa_templates t ON t.id = p.tpl_id WHERE p.status = 'sent' AND p.sent_at >= CURDATE() - INTERVAL 1 DAY AND p.step <= 5 AND p.why NOT LIKE 'free text%' GROUP BY p.step, t.name, p.tpl_key, t.category_now, t.category ORDER BY n DESC LIMIT 30");
+          $run("L5 planned rows by step [step, rows]", "SELECT step, COUNT(*) FROM wa_line_plan WHERE status = 'planned' GROUP BY step ORDER BY step");
+          $run("L5 contacts who wrote in the last 5 days", "SELECT COUNT(*) FROM wa_contacts WHERE last_in_at >= NOW() - INTERVAL 5 DAY");
+          $run("L5 of them in the Lineup now (active / replied)", "SELECT lc.status, COUNT(*) FROM wa_contacts c JOIN wa_line_cust lc ON (lc.phone COLLATE utf8mb4_unicode_ci) = (c.phone COLLATE utf8mb4_unicode_ci) WHERE c.last_in_at >= NOW() - INTERVAL 5 DAY GROUP BY lc.status");
+          $run("L5 wrote today / yesterday", "SELECT SUM(last_in_at >= CURDATE()), SUM(last_in_at >= CURDATE() - INTERVAL 1 DAY AND last_in_at < CURDATE()) FROM wa_contacts WHERE last_in_at >= CURDATE() - INTERVAL 1 DAY");
+          $q = $d->query("SELECT setting_key, LEFT(setting_value, 300) FROM hrms_settings WHERE setting_key IN ('wl_days', 'wl_span_days', 'wl_replied_days', 'wl_quiet_h', 'wl_day1_offer', 'wl_day1_free', 'wl_back_free', 'wl_max_days', 'wl_cfg')"); foreach ($q->fetchAll() as $r) echo "L5 setting " . $r[0] . " = " . $r[1] . "\n";
+          PHP
+          php /tmp/line5_state.php "$P" 2>&1 | head -120
+          rm -f /tmp/line5_state.php
+          REMOTE
