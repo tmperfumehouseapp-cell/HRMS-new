@@ -1,0 +1,41 @@
+# READ-ONLY (owner, 3 Dec 2026: "the Set target option does not come for Shivam Mishra"): every active Sales person with department, designation, joining date and
+# the panels (employee_store_groups) they are in — a person in no panel shows under "No panel" on the Orders page, where no target can be set. Changes nothing.
+name: Diag - sales people and their panels (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/sp.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $g = []; foreach ($d->query("SELECT employee_id, group_key FROM employee_store_groups")->fetchAll() as $r) $g[(int)$r['employee_id']][] = $r['group_key'];
+          $rows = $d->query("SELECT e.employee_id, e.full_name, e.employee_code, e.joining_date, e.designation, e.status, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.status != 'ex' AND d.department_name LIKE '%sales%' ORDER BY e.joining_date DESC")->fetchAll();
+          $none = 0; echo "id|name|code|joined|department|designation|panels\n";
+          foreach ($rows as $r) { $p = $g[(int)$r['employee_id']] ?? []; if (!$p) $none++; echo $r['employee_id'] . '|' . $r['full_name'] . '|' . $r['employee_code'] . '|' . $r['joining_date'] . '|' . $r['department_name'] . '|' . $r['designation'] . '|' . ($p ? implode(',', $p) : 'NO PANEL') . "\n"; }
+          echo "active sales people: " . count($rows) . " · in no panel: $none\n";
+          try { $t = $d->query("SELECT COUNT(*) n, COUNT(DISTINCT employee_id) e FROM daily_targets WHERE target_date = CURDATE()")->fetch(); echo "daily_targets today: " . json_encode($t) . "\n"; } catch (Throwable $e) { }
+          PHP
+          php /tmp/sp.php "$P"; rm -f /tmp/sp.php
+          REMOTE
