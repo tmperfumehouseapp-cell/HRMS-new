@@ -570,6 +570,7 @@ function sku_route(PDO $pdo, string $action): void
         $q = $db->prepare("SELECT * FROM " . $bt($tb) . " WHERE id = ? LIMIT 1"); $q->execute([$id]); $ord = $q->fetch(PDO::FETCH_ASSOC); if (!$ord) json_response(['error' => 'No 4P order with the id ' . $id], 404);
         $ph = substr(preg_replace('/\D+/', '', (string)($ord['customerNumber'] ?? '')), -10); $num = preg_match('/(\d{4,})$/', $id, $m) ? $m[1] : '';
         $terms = array_values(array_unique(array_filter([$id, $num, strlen($ph) === 10 ? $ph : '', strlen((string)($ord['paymentFormId'] ?? '')) >= 4 ? (string)$ord['paymentFormId'] : '']))); $hits = []; $skipped = []; $t0 = microtime(true);
+        $extra = array_slice(array_values(array_filter(array_map('trim', explode(',', (string)($_GET['extra'] ?? ''))), fn($v) => mb_strlen($v) >= 4 && mb_strlen($v) <= 40)), 0, 3);
         // every table of the panel's own database, then of any OTHER database this login can read (the payment form the order points to has no table in the panel's database)
         $dbs = []; try { $cur = (string)$db->query("SELECT DATABASE()")->fetchColumn(); foreach (array_map('strval', $db->query("SHOW DATABASES")->fetchAll(PDO::FETCH_COLUMN)) as $d) if (!in_array(strtolower($d), ['information_schema', 'mysql', 'performance_schema', 'sys'], true)) $dbs[] = $d; usort($dbs, fn($a, $b) => ($b === $cur) <=> ($a === $cur)); } catch (Throwable $e) { $cur = ''; $dbs = ['']; }
         if (!$dbs) $dbs = [''];
@@ -584,10 +585,13 @@ function sku_route(PDO $pdo, string $action): void
                     foreach ($sets as $set) { if (!$set) continue; $w = []; $a = []; foreach ($cols as $c) foreach ($set as $tm) { $w[] = 'CAST(' . $bt($c) . ' AS CHAR) LIKE ?'; $a[] = '%' . $tm . '%'; }
                         try { $st = $db->prepare("SELECT /*+ MAX_EXECUTION_TIME(8000) */ * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); } catch (Throwable $e) { $st = $db->prepare("SELECT * FROM " . $pre . $bt($x) . " WHERE " . implode(' OR ', $w) . " LIMIT 3"); $st->execute($a); }
                         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $sig = md5(json_encode($r)); if (isset($seenRow[$sig])) continue; $seenRow[$sig] = 1; $mc = []; foreach ($r as $c => $v) foreach ($terms as $tm) if ($v !== null && stripos((string)$v, $tm) !== false) $mc[] = $c . ' has ' . $tm; $hits[] = ['table' => $label, 'matched' => array_values(array_unique($mc)), 'row' => array_map($cut, $r)]; } }
+                    foreach ($extra as $ex) {      // a NAME (the one the panel shows for this order): "Shubham Rajput" is found also when it is split over firstName + lastName
+                        $cc = "CONCAT_WS(' ', " . implode(', ', array_map(fn($c) => 'CAST(' . $bt($c) . ' AS CHAR)', $cols)) . ")"; $st = $db->prepare("SELECT * FROM " . $pre . $bt($x) . " WHERE $cc LIKE ? LIMIT 8"); $st->execute(['%' . preg_replace('/\s+/', '%', $ex) . '%']);
+                        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $sig = md5(json_encode($r)); if (isset($seenRow[$sig])) continue; $seenRow[$sig] = 1; $hits[] = ['table' => $label, 'matched' => ['row has ' . $ex], 'row' => array_map($cut, $r)]; } }
                 } catch (Throwable $e) { $skipped[] = $label . ' (' . mb_substr($e->getMessage(), 0, 60) . ')'; }
             }
         }
-        json_response(['order' => array_map($cut, $ord), 'searched_for' => $terms, 'databases' => $dbs, 'hits' => $hits, 'skipped' => $skipped, 'seconds' => round(microtime(true) - $t0, 1)]);
+        json_response(['order' => array_map($cut, $ord), 'searched_for' => array_merge($terms, $extra), 'databases' => $dbs, 'hits' => $hits, 'skipped' => $skipped, 'seconds' => round(microtime(true) - $t0, 1)]);
     }
     if ($action === 'sku.list') json_response(['rows' => sku_list(), 'custom' => sku_list_file() !== '']);
     if ($action === 'sku.list_save') {
