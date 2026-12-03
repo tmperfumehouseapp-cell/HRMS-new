@@ -1,0 +1,71 @@
+# READ-ONLY (owner, 3 Dec 2026: "the customer said the website is wrong and the bot raised a Wrong item complaint"): the complaints the BOT raised by itself
+# in the last N days — per problem, how many came from a customer who never ordered, how many rest only on the word "galat" with no parcel words,
+# and each one (the customer's words, the problem, status / how it ended). No phone numbers are printed. Changes nothing.
+name: Diag - complaints the bot raised (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days back'
+        required: true
+        default: '7'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/bcx.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $days = max(1, (int)$argv[2]); $since = date('Y-m-d H:i:s', time() - $days * 86400);
+          $cl = function ($t, $n) { return str_replace(['|', "\n", "\r"], ['/', ' ', ' '], mb_substr(trim((string)$t), 0, $n)); };
+          $names = []; try { foreach ($pdo->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $names[(int)$e['employee_id']] = $e['full_name']; } catch (Throwable $e) { }
+          $cust = $pdo->prepare("SELECT n FROM wa_cust WHERE phone = ?");
+          $man = $pdo->prepare("SELECT COUNT(*) FROM manual_orders WHERE phone LIKE ? AND order_date >= ?");
+          $shp = $pdo->prepare("SELECT COUNT(*) FROM shop_orders WHERE phone LIKE ? AND created_at >= ?");
+          $hold = $pdo->prepare("SELECT assigned_emp FROM wa_contacts WHERE phone = ?");
+          $lastOut = $pdo->prepare("SELECT ts, who, emp_id FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts <= ? AND mtype <> 'template' ORDER BY id DESC LIMIT 1");
+          $parcel = '/(aaya|aayi|aaye|aya\b|ayi\b|mila|mili|mile\b|bheja|bheji|bhej diya|diya\b|di\b|received|recieved|got\b|came|delivered|deliver|parcel|packet|box|bottle|order (me|mein|mai)|dabba|courier)/u';
+          $rows = $pdo->query("SELECT id, phone, problem, summary, status, resolution, res_note, raised_at FROM cx_cases WHERE raised_at >= '$since' AND summary LIKE 'WhatsApp (raised by the bot)%' ORDER BY id DESC")->fetchAll();
+          $by = []; $noOrd = 0; $galatOnly = 0; $active = 0; $list = [];
+          foreach ($rows as $r) {
+            $k = substr(preg_replace('/\D+/', '', (string)$r['phone']), -10); $has = false;
+            try { $cust->execute([(string)$r['phone']]); if ((int)$cust->fetchColumn() >= 1) $has = true; } catch (Throwable $e) { }
+            if (!$has && strlen($k) === 10) { $man->execute(['%' . $k, date('Y-m-d H:i:s', strtotime($r['raised_at']) - 180 * 86400)]); if ((int)$man->fetchColumn() > 0) $has = true; }
+            if (!$has && strlen($k) === 10) { $shp->execute(['%' . substr($k, -5), date('Y-m-d H:i:s', strtotime($r['raised_at']) - 180 * 86400)]); if ((int)$shp->fetchColumn() > 0) $has = true; }
+            $t = mb_strtolower(preg_replace('/^WhatsApp \(raised by the bot\):\s*/u', '', (string)$r['summary']));
+            $g = $r['problem'] === 'wrong' && preg_match('/\bgalat\b/u', $t) && !preg_match('/wrong (item|product|perfume)|(different|alag) (perfume|product)/u', $t) && !preg_match($parcel, $t);
+            $hold->execute([(string)$r['phone']]); $he = (int)$hold->fetchColumn();
+            $lastOut->execute([(string)$r['phone'], $r['raised_at']]); $lo = $lastOut->fetch(); $act = $lo && ((int)$lo['emp_id'] > 0 || in_array($lo['who'], ['emp', 'phone'], true)) && strtotime($lo['ts']) >= strtotime($r['raised_at']) - 1800;
+            $by[$r['problem']] = $by[$r['problem']] ?? ['n' => 0, 'noorder' => 0, 'notcx' => 0]; $by[$r['problem']]['n']++; if (!$has) { $by[$r['problem']]['noorder']++; $noOrd++; }
+            if (preg_match('/not a complaint|no complaint|galat|sales|explained/i', (string)$r['res_note'] . ' ' . (string)$r['resolution'])) $by[$r['problem']]['notcx']++;
+            if ($g) $galatOnly++; if ($act) $active++;
+            $list[] = substr($r['raised_at'], 5, 11) . '|C-' . $r['id'] . '|' . $r['problem'] . '|' . ($has ? 'ordered' : 'NO ORDER') . '|' . ($act ? 'salesperson talking (' . ($names[(int)$lo['emp_id']] ?? $lo['who']) . ')' : '-') . '|' . $r['status'] . '/' . $r['resolution'] . '|' . ($g ? 'GALAT-ONLY ' : '') . $cl($t, 120) . '|' . $cl($r['res_note'], 60);
+          }
+          echo "bot-raised complaints, last $days days: " . count($rows) . " · from a customer with NO order: $noOrd · Wrong item only on the word 'galat' (no parcel words): $galatOnly · raised while a salesperson had written in the 30 min before: $active\n\nper problem (n / no order / closed as not-a-complaint-ish):\n";
+          foreach ($by as $p => $x) echo "  $p: " . $x['n'] . " / " . $x['noorder'] . " / " . $x['notcx'] . "\n";
+          echo "\nraised|case|problem|ordered?|salesperson active?|status/resolution|customer words|note\n" . implode("\n", array_slice($list, 0, 120)) . "\n";
+          PHP
+          php /tmp/bcx.php "$P" "$D"; rm -f /tmp/bcx.php
+          REMOTE

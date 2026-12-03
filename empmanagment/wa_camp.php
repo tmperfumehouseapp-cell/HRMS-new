@@ -252,7 +252,7 @@ function wa_send_tpl_one(PDO $pdo, array $c, array $t, array $num, array $vars, 
         $co = (int)($c['camp_optout'] ?? -1); if ($co < 0) { try { $qq = $pdo->prepare("SELECT camp_optout FROM wa_contacts WHERE phone = ?"); $qq->execute([(string)$c['phone']]); $co = (int)$qq->fetchColumn(); } catch (Throwable $e0) { $co = 0; } }
         if ($co === 1) return [false, 'This customer asked to stop promotional messages.', 0];
     }
-    if (!in_array($who, ['order', 'test'], true) && wa_quiet_hours() && empty($GLOBALS['wa_ru_noquiet'])) return [false, 'No number has room now (quiet hours 03:00-09:00: no automatic message goes).', 0];   // 🌙 universal rule (owner, 21 Nov) - except Module B's utility follow-up (owner 23 Nov: Module B never rests; $GLOBALS['wa_ru_noquiet'] is set only while its own tick runs)
+    if (!in_array($who, ['order', 'test'], true) && wa_quiet_hours(null, $who) && empty($GLOBALS['wa_ru_noquiet'])) return [false, 'No number has room now (quiet hours 03:00-09:00: no automatic message goes).', 0];   // 🌙 universal rule (owner, 21 Nov) - except Module B's utility follow-up (owner 23 Nov: Module B never rests; $GLOBALS['wa_ru_noquiet'] is set only while its own tick runs)
     /* owner 25 Nov 2026: "not a single dull message may go": automatic follow-ups (Cold, Lineup, After-Order, Module B / C, rescue) are refused when the wording is basic customer care / has no hook; campaign messages (Module A, chosen by the owner) only when they use the customer-care phrases. Order messages (who = order: thank-you, tracking) and the staff's own messages are never touched. Switch off: wa_block_dull = 0. */
     if (in_array($who, ['followup', 'recover', 'campaign'], true) && (string)setting_get($pdo, 'wa_block_dull', '1') !== '0') {
         try { if (!function_exists('wa_rs_dull') && is_file(__DIR__ . '/wa_restyle.php')) require_once __DIR__ . '/wa_restyle.php'; if (function_exists('wa_rs_dull')) { $__b = (string)($t['body'] ?? ''); $__dl = $who === 'campaign' ? (function_exists('wa_style_dull') && wa_style_dull($__b) !== '') : wa_rs_dull($__b); if ($__dl) return [false, 'Dull message blocked (owner, 25 Nov 2026): it is not sent.', 0]; } } catch (Throwable $e1) { }
@@ -320,7 +320,9 @@ function wa_fu_scan(PDO $pdo): array
 
 // ---------------------------------------------------------------------------------------------------------------- campaigns: time rules
 /** 🌙 UNIVERSAL QUIET HOURS (owner, 21 Nov): NO automatic message (campaign, marketing, follow-up, Lineup, recovery, drip) goes between 03:00 and 09:00 IST; follow-ups may run until 03:00. Replies to a customer who wrote, and order messages, are not touched. */
-if (!function_exists('wa_quiet_hours')) { function wa_quiet_hours($ts = null): bool { $h = (int)date('G', $ts === null ? time() : (int)$ts); return $h >= 3 && $h < 9; } }
+if (!function_exists('wa_quiet_hours')) { function wa_quiet_hours($ts = null, $who = ''): bool { $h = (int)date('G', $ts === null ? time() : (int)$ts); $end = 9;   /* owner 3 Dec 2026: "so that the load does not come at 9": the automatic follow-ups (60-Day Follow-up, After-Order, their rescue) start at 08:00; Cold, the campaigns (Module A) and their rescue stay at 09:00 - the morning pile of the night no longer starts together with them. Back to 9: setting wa_quiet_end_h = 9. */
+    if (!in_array($who, ['campaign', 'recover'], true)) { static $e = null; if ($e === null) { $e = 8; try { global $pdo; if ($pdo instanceof PDO && function_exists('setting_get')) $e = max(6, min(9, (int)setting_get($pdo, 'wa_quiet_end_h', '8'))); } catch (Throwable $x) { $e = 8; } } $end = $e; }
+    return $h >= 3 && $h < $end; } }
 /** "Now" for the campaign engine (the real clock; a test may define WA_CAMP_NOW). */
 function wa_camp_now(): int { return defined('WA_CAMP_NOW') ? (int)WA_CAMP_NOW : time(); }
 /** The hours in which campaigns may send: [first hour, hour when it stops] — default 0 → 24: any hour, the owner sends whenever they want. Setting wa_camp_window = "8-21" would bring quiet hours back. */
@@ -329,7 +331,7 @@ function wa_camp_window(PDO $pdo): array
     // no time-slot restriction at all (owner, 12 Nov): campaigns may send at any hour of the day or night, so a scheduled 7 am campaign is never held back. The old wa_camp_window setting is ignored.
     return [0, 24];
 }
-function wa_camp_in_window(PDO $pdo, int $ts): bool { [$o, $c] = wa_camp_window($pdo); $h = (int)date('G', $ts); return $h >= $o && $h < $c && !wa_quiet_hours($ts); }   // + the universal quiet hours 03:00-09:00
+function wa_camp_in_window(PDO $pdo, int $ts): bool { [$o, $c] = wa_camp_window($pdo); $h = (int)date('G', $ts); return $h >= $o && $h < $c && !wa_quiet_hours($ts, 'campaign'); }   // + the universal quiet hours 03:00-09:00
 /**
  * 🔁 Owner 22 Nov 2026: "when Meta pauses a message for low quality (132015) do not wait for me: switch to another approved version and carry on, no permission needed".
  * A campaign that Meta stopped with 132015 (note holds the code) gets the next approved sibling of its message family (marketing versions first, newest first, then the
@@ -364,7 +366,7 @@ function wa_camp_swap_paused(PDO $pdo): int
 /** The next moment inside the sending window (the same time when it is already inside). */
 function wa_camp_clamp(PDO $pdo, int $ts): int
 {
-    if (wa_quiet_hours($ts)) return mktime(9, 0, 0, (int)date('n', $ts), (int)date('j', $ts), (int)date('Y', $ts));   // 03:00-09:00: the same morning at 09:00
+    if (wa_quiet_hours($ts, 'campaign')) return mktime(9, 0, 0, (int)date('n', $ts), (int)date('j', $ts), (int)date('Y', $ts));   // 03:00-09:00: the same morning at 09:00
     [$o, $c] = wa_camp_window($pdo); $h = (int)date('G', $ts); if ($h >= $o && $h < $c) return $ts;
     return $h < $o ? mktime($o, 0, 0, (int)date('n', $ts), (int)date('j', $ts), (int)date('Y', $ts)) : mktime($o, 0, 0, (int)date('n', $ts), (int)date('j', $ts) + 1, (int)date('Y', $ts));
 }

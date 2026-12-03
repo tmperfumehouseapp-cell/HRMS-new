@@ -742,6 +742,7 @@ if (is_file(__DIR__ . '/wa_needphoto.php')) require_once __DIR__ . '/wa_needphot
 if (is_file(__DIR__ . '/wa_board.php')) require_once __DIR__ . '/wa_board.php';   // 📊 the daily scoreboard (wa.board; step 1 of the 10-day plan, owner 28 Nov): only counts
 if (is_file(__DIR__ . '/wa_ordersrc.php')) require_once __DIR__ . '/wa_ordersrc.php';   // 🧭 where the orders came from: trigger, module, campaign, message per order (wa.order_source) - BEFORE wa_seg.php
 if (is_file(__DIR__ . '/wa_clrrep.php')) require_once __DIR__ . '/wa_clrrep.php';   // 🚨 stock clearance report, hour by hour and per salesperson (wa.clr_report)
+if (is_file(__DIR__ . '/wa_round.php')) require_once __DIR__ . '/wa_round.php';   // 🔄 7-Day Round: all customers in parts x 7 days, the owner's own campaign on each part (wa.r7_*) - BEFORE wa_seg.php
 require_once __DIR__ . '/wa_seg.php';      // customer journey, stage / value filters, Claude context pack, decisions (wa.seg_*, wa.dec_*) — MUST stay the LAST require: its router runs at include time
 
 // ---------------------------------------------------------------------------------------------------------------- router
@@ -872,6 +873,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
             ['cx_roi', fn() => function_exists('cx_roi_tick') ? cx_roi_tick($pdo) : null],   // 📋 the 30-day study behind the daily plan (once a day, quiet hours)   // 🔁 no-reply follow-ups of campaigns (10:00–20:00, small batches)
             ['cust_funnel', fn() => function_exists('cfun_tick') ? cfun_tick($pdo) : null],   // 📊 customer funnel numbers (at most once an hour, 25 s budget)
             ['cust_segs', fn() => function_exists('wcs_tick') ? wcs_tick($pdo) : null],   // live segments take in new matches (hourly)
+            ['round7', fn() => function_exists('wr7_tick') ? wr7_tick($pdo) : null],   // 🔄 7-Day Round: ONLY its daily count (about 7 s, once a day); it sends and makes nothing by itself
         ];
         $__rot = 0; try { $__rot = (int)setting_get($pdo, 'wa_cron_rot', '0'); setting_set($pdo, 'wa_cron_rot', (string)($__rot + 1)); } catch (Throwable $e) { }
         for ($__i = 0; $__i < count($__heavy); $__i++) {

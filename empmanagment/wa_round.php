@@ -1,0 +1,319 @@
+<?php
+/**
+ * wa_round.php — 🔄 7-Day Round (owner, 3 Dec 2026).
+ *
+ * "Split ALL my customers over 7 days, in many parts (ordered, wanted to buy, asked, only said hello, never answered …). I see the audience of each part for
+ *  the day, I add my own campaign on the parts I choose and it starts. Within 7 days every customer has had his turn once."
+ *
+ * How it works
+ *  - Every customer belongs to exactly ONE part (wr7_segs: buyers by their last order and how often they ordered; people who never ordered by what they did -
+ *    about to buy, interested, thinking, asked questions, only hello, not interested, never answered - and when) and to exactly ONE day of the week
+ *    (1 = Monday … 7 = Sunday, from his phone number; it never changes).
+ *  - The day follows the SALES DAY (10 AM to 10 AM, the Day timing of the HRMS), not midnight.
+ *  - NOTHING runs by itself (owner: "no auto run, we send by hand"). On the page the owner ticks the parts, chooses one of HIS OWN campaigns (made on the
+ *    Campaigns page, any status) and presses Start: a normal campaign is made - a copy of his campaign (same message, variables, photo, speed, utility share,
+ *    "who to leave out" rules) for "these parts x that day" - and the normal campaign engine sends it. So every rule of a campaign holds: opted-out customers,
+ *    quiet hours, room per number, and the re-send of failed marketing as utility (Module A's rescue, Modules B and C).
+ *  - A customer whose campaign message FAILED and who then writes to us (he answers the utility message) gets the campaign's OWN message as the answer -
+ *    the words the owner chose - instead of the general price offer (wr7_reply_body, called by the offer run in wa_offer.php). Free: inside his 24 hours.
+ *  - The only thing the minute job does here is the daily count (one read of the customers, about 7 seconds).
+ *
+ *   wa.r7_get    GET  (admin)   the parts, how many customers each has per day, the campaigns to choose from, what was sent, the report
+ *   wa.r7_start  POST (admin)   {segs: [keys], camp: id, day: 1-7, again?: 1, force?: 1}   make + start one campaign for these parts x that day
+ *   wa.r7_save   POST (admin)   {skip_lineup}
+ *   wa.r7_count  POST (admin)   count the parts again (at most every 30 minutes; done by the minute job)
+ *
+ * Other code: wr7_segs_sql() is used by wa_aud_where() (filters r7seg + r7day + r7date), wr7_tick($pdo) runs from the minute job (wa_more.php),
+ *             wr7_camp_ids($pdo, $since) gives the campaigns this module made (Sales Live cost panel), wr7_reply_body() / wr7_reply_send() by wa_offer.php.
+ * Settings: wa_r7_cfg · wa_r7_counts · wa_r7_log · wa_r7_tick_at · wa_r7_count_ask · wa_r7_err · wa_r7_load_max · wa_r7_reply (0 = the usual offer answers)
+ */
+if (!isset($pdo) || !function_exists('json_response')) { return; }
+
+if (!function_exists('wr7_segs')) {
+
+/** The groups the parts are shown in: key => title. */
+function wr7_groups(): array
+{
+    return ['b1' => 'Customers who ordered ONCE', 'b2' => 'Customers who ordered 2 times or more', 'bx' => 'Ordered before (date not known)',
+        'hot' => 'Was about to buy, did not order (hot)', 'int' => 'Interested, did not order', 'con' => 'Thinking about it, did not order', 'talk' => 'Asked questions, did not order',
+        'hello' => 'Only wrote hello / yes / ok (1-2 messages)', 'not' => 'Said "not interested"', 'never' => 'Never wrote to us'];
+}
+/** The parts: key => [label, group, kind (buy | bx | ask | never), from days ago, to days ago (0 = no end), sub]. Every customer is in exactly ONE part. */
+function wr7_segs(): array
+{
+    static $S = null; if ($S !== null) return $S; $S = [];
+    $rb = [['7', 'in the last 7 days', 0, 7], ['15', '8-15 days ago', 7, 15], ['30', '16-30 days ago', 15, 30], ['60', '31-60 days ago', 30, 60], ['90', '61-90 days ago', 60, 90], ['180', '3-6 months ago', 90, 180], ['365', '6-12 months ago', 180, 365], ['old', 'over a year ago', 365, 0]];
+    foreach ([['b1', 'Ordered once', 'one'], ['b2', 'Ordered 2+ times', 'rep']] as $v) foreach ($rb as $r) $S[$v[0] . '_' . $r[0]] = [$v[1] . ' · last order ' . $r[1], $v[0], 'buy', $r[2], $r[3], $v[2]];
+    $S['bx'] = ['Ordered before (no order date in the records)', 'bx', 'bx', 0, 0, ''];
+    $ra = [['7', 'in the last 7 days', 0, 7], ['30', '8-30 days ago', 7, 30], ['60', '31-60 days ago', 30, 60], ['old', 'over 60 days ago', 60, 0]];
+    foreach ([['hot', 'About to buy'], ['int', 'Interested'], ['con', 'Thinking'], ['talk', 'Asked questions'], ['hello', 'Only hello / yes / ok'], ['not', 'Not interested']] as $v) foreach ($ra as $r) $S[$v[0] . '_' . $r[0]] = [$v[1] . ' · last wrote ' . $r[1], $v[0], 'ask', $r[2], $r[3], $v[0]];
+    $S['n_s1'] = ['Got 1 message of ours, never answered', 'never', 'never', 0, 0, 's1'];
+    $S['n_s3'] = ['Got 2-3 messages of ours, never answered', 'never', 'never', 0, 0, 's3'];
+    $S['n_s4'] = ['Got 4 or more messages of ours, never answered', 'never', 'never', 0, 0, 's4'];
+    $S['n_notdel'] = ['We sent, it was never delivered', 'never', 'never', 0, 0, 'notdel'];
+    $S['n_untried'] = ['Never messaged yet', 'never', 'never', 0, 0, 'untried'];
+    return $S;
+}
+/** The sales day of a moment ('Y-m-d'): the day runs from the day-start time (10 AM) to the next one, as everywhere in the HRMS. */
+function wr7_bizdate(?PDO $pdo = null, ?int $now = null): string
+{
+    $now = $now ?? time();
+    if ($pdo instanceof PDO && function_exists('biz_day_of')) { try { $d = (string)biz_day_of($pdo, $now); if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) return $d; } catch (Throwable $e) { } }
+    return date('Y-m-d', $now - 10 * 3600);
+}
+/** The moment the parts of a sales day are cut at (the start of that date), so a customer does not change part in the middle of a sales day. */
+function wr7_day0(string $bizdate): int
+{
+    return (int)strtotime($bizdate . ' 00:00:00');
+}
+/** The day of the week of a sales day: 1 = Monday … 7 = Sunday. */
+function wr7_part(string $bizdate): int
+{
+    return (int)date('N', (int)strtotime($bizdate . ' 12:00:00'));
+}
+/** The day of the week a phone number belongs to (the same sum MySQL does: MOD(CRC32(phone), 7) + 1). */
+function wr7_phone_part(string $phone): int
+{
+    return (int)(crc32($phone) % 7) + 1;
+}
+/** The SQL condition of one part (aliases: s = wa_cust, c = wa_contacts, x7 = wa_cfun). null = unknown part. The dates are made here, nothing comes from outside.
+ *  A buyer = has an order date (wa_cust) · "ordered before" = no date there, but an order in the funnel table · everybody else never ordered and is cut by
+ *  what he did: his interest tag (hot / interested / considering / not_interested), how much he wrote (3+ messages = asked, 1-2 = only hello), or - when he
+ *  never wrote - whether our messages reached him. */
+function wr7_seg_sql(string $key, int $day0): ?string
+{
+    $S = wr7_segs(); if (!isset($S[$key])) return null;
+    $kind = $S[$key][2]; $a = (int)$S[$key][3]; $b = (int)$S[$key][4]; $sub = (string)$S[$key][5];
+    $d = function (int $n) use ($day0) { return "'" . date('Y-m-d H:i:s', $day0 - $n * 86400) . "'"; };
+    $rng = function (string $col) use ($a, $b, $d) { $w = []; if ($a > 0) $w[] = $col . ' < ' . $d($a - 1); if ($b > 0) $w[] = $col . ' >= ' . $d($b - 1); return $w; };
+    $tags = "('hot', 'interested', 'considering', 'not_interested')"; $w = [];
+    if ($kind === 'buy') { $w[] = 's.last_order IS NOT NULL'; $w = array_merge($w, $rng('s.last_order')); $w[] = $sub === 'rep' ? 'COALESCE(s.n, 0) >= 2' : 'COALESCE(s.n, 0) < 2'; }
+    elseif ($kind === 'bx') { $w[] = 's.last_order IS NULL'; $w[] = 'COALESCE(x7.orders_n, 0) > 0'; }
+    else {
+        $w[] = 's.last_order IS NULL'; $w[] = 'COALESCE(x7.orders_n, 0) = 0';
+        if ($kind === 'ask') {
+            $w[] = 'c.last_in_at IS NOT NULL'; $w = array_merge($w, $rng('c.last_in_at'));
+            if ($sub === 'talk') { $w[] = "COALESCE(x7.intent, '') NOT IN $tags"; $w[] = 'COALESCE(x7.in_n, 0) >= 3'; }
+            elseif ($sub === 'hello') { $w[] = "COALESCE(x7.intent, '') NOT IN $tags"; $w[] = 'COALESCE(x7.in_n, 0) < 3'; }
+            else $w[] = "x7.intent = '" . ['hot' => 'hot', 'int' => 'interested', 'con' => 'considering', 'not' => 'not_interested'][$sub] . "'";
+        } else {
+            $w[] = 'c.last_in_at IS NULL';
+            if ($sub === 's1') $w[] = 'COALESCE(x7.deliv_n, 0) = 1';
+            elseif ($sub === 's3') { $w[] = 'COALESCE(x7.deliv_n, 0) >= 2'; $w[] = 'COALESCE(x7.deliv_n, 0) <= 3'; }
+            elseif ($sub === 's4') $w[] = 'COALESCE(x7.deliv_n, 0) >= 4';
+            elseif ($sub === 'notdel') { $w[] = 'COALESCE(x7.deliv_n, 0) = 0'; $w[] = 'COALESCE(x7.out_n, 0) > 0'; }
+            else { $w[] = 'COALESCE(x7.deliv_n, 0) = 0'; $w[] = 'COALESCE(x7.out_n, 0) = 0'; }
+        }
+    }
+    return '(' . implode(' AND ', $w) . ')';
+}
+/** Several parts at once ("b1_7,b1_15"): one of them. null = empty or an unknown part in the list (the campaign filter then matches nobody). */
+function wr7_segs_sql(string $list, int $day0): ?string
+{
+    $ks = array_values(array_unique(array_filter(array_map('trim', explode(',', $list)), function ($x) { return $x !== ''; }))); if (!$ks || count($ks) > 80) return null;
+    $w = []; foreach ($ks as $k) { $x = wr7_seg_sql($k, $day0); if ($x === null) return null; $w[] = $x; }
+    return count($w) === 1 ? $w[0] : '(' . implode(' OR ', $w) . ')';
+}
+function wr7_cfg(PDO $pdo): array
+{
+    $c = json_decode((string)setting_get($pdo, 'wa_r7_cfg', ''), true); if (!is_array($c)) $c = [];
+    return ['skip_lineup' => array_key_exists('skip_lineup', $c) ? (empty($c['skip_lineup']) ? 0 : 1) : 1, 'src' => in_array((string)($c['src'] ?? ''), ['contacts', 'all'], true) ? (string)$c['src'] : 'contacts'];
+}
+/** The server-load pause of the other chat holds campaigns ('' = it does not). Only reads; the page shows it and asks before a start. */
+function wr7_held(PDO $pdo): string
+{
+    $st = json_decode((string)setting_get($pdo, 'wa_load_pause', ''), true); $sch = json_decode((string)setting_get($pdo, 'wa_load_pause_sched', ''), true);
+    if (is_array($st) && !empty($st['on']) && !empty($st['ids'])) return 'Campaigns are paused for the server load right now (' . count((array)$st['ids']) . ' held).';
+    if (is_array($sch) && $sch) return 'Scheduled campaigns are held for the server load right now.';
+    return '';
+}
+/** How many customers each part has, per day of the week: ONE pass over the customers. */
+function wr7_count(PDO $pdo, string $src, string $bizdate): array
+{
+    $d0 = wr7_day0($bizdate); $case = 'CASE';
+    foreach (wr7_segs() as $k => $x) $case .= ' WHEN ' . wr7_seg_sql($k, $d0) . " THEN '" . $k . "'";
+    $case .= " ELSE 'x' END";
+    if (function_exists('wa_cust_ready')) wa_cust_ready($pdo);
+    if (function_exists('cfun_tables')) { try { cfun_tables($pdo); } catch (Throwable $e) { } }
+    if ($src === 'all') { $from = "wa_cust s LEFT JOIN wa_contacts c ON c.phone = s.phone LEFT JOIN wa_cfun x7 ON x7.phone = s.phone WHERE s.phone REGEXP '^[6-9][0-9]{9}$'"; $P = 's.phone'; }
+    else { $from = "wa_contacts c LEFT JOIN wa_cust s ON s.phone = c.phone LEFT JOIN wa_cfun x7 ON x7.phone = c.phone"; $P = 'c.phone'; }
+    $o = ['at' => time(), 'for' => $bizdate, 'src' => $src, 'total' => 0, 'ok' => 0, 'days' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0], 'segs' => []];
+    foreach (wr7_segs() as $k => $x) $o['segs'][$k] = ['n' => 0, 'ok' => 0, 'parts' => [1 => 0, 2 => 0, 3 => 0, 4 => 0, 5 => 0, 6 => 0, 7 => 0]];
+    $q = $pdo->query("SELECT $case AS seg, MOD(CRC32($P), 7) AS part, COUNT(*) AS n, SUM(CASE WHEN COALESCE(c.optout, 0) = 0 AND COALESCE(c.camp_optout, 0) = 0 THEN 1 ELSE 0 END) AS ok FROM $from GROUP BY 1, 2");
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $k = (string)$r['seg']; $n = (int)$r['n']; $ok = (int)$r['ok']; $o['total'] += $n; $o['ok'] += $ok; $o['days'][(int)$r['part'] + 1] += $ok;
+        if (!isset($o['segs'][$k])) continue;
+        $o['segs'][$k]['n'] += $n; $o['segs'][$k]['ok'] += $ok; $o['segs'][$k]['parts'][(int)$r['part'] + 1] += $ok;
+    }
+    return $o;
+}
+function wr7_log_add(PDO $pdo, array $row): void
+{
+    $l = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($l)) $l = [];
+    array_unshift($l, $row); setting_set($pdo, 'wa_r7_log', json_encode(array_slice($l, 0, 100), JSON_UNESCAPED_UNICODE));
+}
+/** Makes and starts ONE campaign: a copy of the owner's campaign #$from for "these parts x this day of the week". Returns ['st' => done | empty | error, 'cid', 'n', 'note']. */
+function wr7_make(PDO $pdo, array $keys, int $from, array $cfg, string $bizdate, int $part, int $now): array
+{
+    $S = wr7_segs(); $keys = array_values(array_unique(array_map('strval', $keys))); if (!$keys) return ['st' => 'error', 'note' => 'no part chosen'];
+    foreach ($keys as $k) if (!isset($S[$k])) return ['st' => 'error', 'note' => 'unknown part ' . $k];
+    if ($part < 1 || $part > 7) return ['st' => 'error', 'note' => 'unknown day'];
+    $q = $pdo->prepare("SELECT * FROM wa_campaigns WHERE id = ?"); $q->execute([$from]); $p = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$p) return ['st' => 'error', 'from' => $from, 'note' => 'campaign #' . $from . ' was not found'];
+    $t = wa_camp_tpl($pdo, (int)$p['tpl_id'], true, (int)$p['media_lib_id']);
+    if (!$t) return ['st' => 'error', 'from' => $from, 'note' => 'the message of campaign #' . $from . ' cannot be sent now (not approved, or its photo is missing)'];
+    $aud = json_decode((string)$p['audience'], true); if (!is_array($aud)) $aud = [];
+    foreach (['f', 'cf', 'paste', 'plus_paste', 'paste_n', 'smart', 'got_tpl', 'got_cid'] as $x) unset($aud[$x]);
+    $aud['src'] = $cfg['src']; $aud['f'] = ['r7seg' => implode(',', $keys), 'r7day' => $part, 'r7date' => $bizdate]; if (!empty($cfg['skip_lineup'])) $aud['f']['exclude_lineup'] = 1;
+    $aud['r7'] = ['segs' => $keys, 'part' => $part, 'from' => $from];
+    $dn = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][$part];
+    $name = mb_substr('🔄 ' . (count($keys) === 1 ? $S[$keys[0]][0] : count($keys) . ' parts (' . $S[$keys[0]][0] . ' …)'), 0, 62) . ' · ' . $dn . ' ' . date('j M', (int)strtotime($bizdate)); $nowS = date('Y-m-d H:i:s', $now);
+    $pdo->prepare("INSERT INTO wa_campaigns (name, tpl_id, audience, vars, rate, win_end, start_at, freq_days, switch_after, media_lib_id, media_folder, push, retry, own_hour, def_hour, extra, status, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)")
+        ->execute([mb_substr($name, 0, 80), (int)$p['tpl_id'], json_encode($aud, JSON_UNESCAPED_UNICODE), (string)$p['vars'], (int)$p['rate'], (int)$p['freq_days'], (int)$p['switch_after'], (int)$p['media_lib_id'], (string)$p['media_folder'], (string)$p['push'], (int)$p['retry'], (int)$p['own_hour'], (int)$p['def_hour'], (string)$p['extra'], (int)$p['created_by'], $nowS]);
+    $cid = (int)$pdo->lastInsertId();
+    try {
+        $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid;
+        [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']);
+        if (!$send) {
+            $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ?")->execute([$nowS, '7-Day Round: nobody left to message', $cid]);
+            return ['st' => 'empty', 'from' => $from, 'cid' => $cid, 'n' => 0, 'matched' => (int)($st['matched'] ?? 0), 'note' => (int)($st['matched'] ?? 0) > 0 ? 'everybody of these parts already got this message, or is left out by the campaign\'s own rules - choose another campaign' : 'nobody is in these parts on this day'];
+        }
+        $own = (int)$p['own_hour'] === 1;
+        $ins = $pdo->prepare("INSERT INTO wa_camp_items (camp_id, phone, name, send_at) VALUES (?, ?, ?, ?)");
+        foreach (array_chunk($send, 300) as $ch) {
+            $hrs = $own ? wa_camp_user_hours($pdo, array_column($ch, 'phone')) : []; $pdo->beginTransaction();
+            try { foreach ($ch as $r) $ins->execute([$cid, $r['phone'], mb_substr((string)$r['name'], 0, 120), $own ? date('Y-m-d H:i:s', wa_camp_send_at($pdo, $now, (int)($hrs[$r['phone']] ?? $p['def_hour']), (string)$r['phone'])) : null]); $pdo->commit(); }
+            catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+        }
+        $pdo->prepare("UPDATE wa_campaigns SET status = 'running', started_at = ?, note = '' WHERE id = ?")->execute([$nowS, $cid]);
+    } catch (Throwable $e) {   // half made: stopped, nothing of it is sent
+        try { $pdo->prepare("DELETE FROM wa_camp_items WHERE camp_id = ? AND status = 'queued'")->execute([$cid]); $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ? AND status = 'draft'")->execute([$nowS, '7-Day Round: could not be made', $cid]); } catch (Throwable $e2) { }
+        return ['st' => 'error', 'from' => $from, 'cid' => $cid, 'note' => mb_substr($e->getMessage(), 0, 160)];
+    }
+    if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' ' . $name . ' started from the 7-Day Round for ' . count($send) . ' customers (copy of #' . $from . ').');
+    return ['st' => 'done', 'from' => $from, 'cid' => $cid, 'n' => count($send), 'matched' => (int)($st['matched'] ?? 0)];
+}
+/** The minute job: ONLY the daily count (after 03:00, the first time, or when the owner asks; never twice within 30 minutes). It sends and makes nothing. Never throws. */
+function wr7_tick(PDO $pdo, ?int $nowTs = null): ?array
+{
+    $now = $nowTs ?? time(); $o = [];
+    try {
+        if ((int)setting_get($pdo, 'wa_r7_tick_at', '0') > $now - 55) return null;
+        setting_set($pdo, 'wa_r7_tick_at', (string)$now);
+        $cfg = wr7_cfg($pdo); $cn = json_decode((string)setting_get($pdo, 'wa_r7_counts', ''), true); $cAt = is_array($cn) ? (int)($cn['at'] ?? 0) : 0; $ask = (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1';
+        $due = $cAt === 0 || $ask || !isset($cn['days']) || (date('Y-m-d', $cAt) !== date('Y-m-d', $now) && (int)date('G', $now) >= 3);
+        if (!$due || $cAt >= $now - 1800) return $o;
+        $la = function_exists('sys_getloadavg') ? @sys_getloadavg() : null;
+        if (is_array($la) && (float)$la[0] > (float)setting_get($pdo, 'wa_r7_load_max', '14')) { $o['count'] = 'server busy'; return $o; }
+        if (function_exists('wa_lock') && !wa_lock($pdo, 'r7count', 600)) return $o;
+        $t0 = microtime(true); setting_set($pdo, 'wa_r7_count_ask', '0');
+        // the count is for the sales day that is running at 10 AM of this calendar day (at 03:00 that is the coming one), so it is ready when the day starts
+        try { $c = wr7_count($pdo, $cfg['src'], date('Y-m-d', $now)); $c['at'] = $now; $c['sec'] = round(microtime(true) - $t0, 1); setting_set($pdo, 'wa_r7_counts', json_encode($c)); setting_set($pdo, 'wa_r7_err', ''); $o['counted'] = $c['total']; }
+        catch (Throwable $e) { setting_set($pdo, 'wa_r7_err', date('Y-m-d H:i') . ' count: ' . mb_substr($e->getMessage(), 0, 200)); $o['count'] = 'error'; }
+    } catch (Throwable $e) { $o['error'] = mb_substr($e->getMessage(), 0, 160); }
+    return $o;
+}
+/** The campaigns this module made since a moment: [id, …] (Sales Live shows their cost apart). */
+function wr7_camp_ids(PDO $pdo, string $since): array
+{
+    try { $q = $pdo->prepare("SELECT id FROM wa_campaigns WHERE created_at >= ? AND name LIKE ?"); $q->execute([$since, '🔄 %']); return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); }
+    catch (Throwable $e) { return []; }
+}
+/** The report of the campaigns started from the Round: one row per campaign with what happened to its messages. */
+function wr7_report(PDO $pdo, array $log): array
+{
+    $ids = array_values(array_unique(array_filter(array_map(function ($x) { return (int)($x['cid'] ?? 0); }, $log)))); $st = []; $cs = [];
+    if ($ids) {
+        $in = implode(',', $ids);
+        try { foreach ($pdo->query("SELECT id, status, name FROM wa_campaigns WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) $cs[(int)$r['id']] = $r; } catch (Throwable $e) { }
+        try { foreach ($pdo->query("SELECT camp_id, status, COALESCE(last_status, '') AS ls, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) GROUP BY camp_id, status, ls")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $c = (int)$r['camp_id']; $n = (int)$r['n']; if (!isset($st[$c])) $st[$c] = ['queued' => 0, 'sent' => 0, 'delivered' => 0, 'read' => 0, 'failed' => 0, 'skipped' => 0, 'rescued' => 0];
+            $s = (string)$r['status']; $ls = (string)$r['ls'];
+            if ($s === 'queued') $st[$c]['queued'] += $n;
+            elseif ($s === 'sent') { if ($ls === 'failed') $st[$c]['failed'] += $n; else { $st[$c]['sent'] += $n; if ($ls === 'delivered' || $ls === 'read') $st[$c]['delivered'] += $n; if ($ls === 'read') $st[$c]['read'] += $n; } }
+            elseif ($s === 'failed') $st[$c]['failed'] += $n; else $st[$c]['skipped'] += $n;
+        } } catch (Throwable $e) { }
+        try { foreach ($pdo->query("SELECT i.camp_id, COUNT(*) AS n FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1 GROUP BY i.camp_id")->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($st[(int)$r['camp_id']])) $st[(int)$r['camp_id']]['rescued'] += (int)$r['n']; } catch (Throwable $e) { }
+    }
+    $S = wr7_segs(); $out = [];
+    foreach ($log as $x) {
+        $c = (int)($x['cid'] ?? 0); $ks = array_values(array_map('strval', (array)($x['segs'] ?? [])));
+        $lab = $ks ? ($S[$ks[0]][0] ?? $ks[0]) . (count($ks) > 1 ? ' + ' . (count($ks) - 1) . ' more' : '') : '';
+        $out[] = ['d' => (string)($x['d'] ?? ''), 'at' => (string)($x['at'] ?? ''), 'segs' => $ks, 'label' => $lab, 'part' => (int)($x['part'] ?? 0), 'st' => (string)($x['st'] ?? ''), 'note' => (string)($x['note'] ?? ''), 'cid' => $c, 'from' => (int)($x['from'] ?? 0), 'n' => (int)($x['n'] ?? 0),
+            'camp' => isset($cs[$c]) ? (string)$cs[$c]['status'] : '', 'nums' => $st[$c] ?? null];
+    }
+    return $out;
+}
+function wr7_overview(PDO $pdo): array
+{
+    $now = time(); $cfg = wr7_cfg($pdo); $biz = wr7_bizdate($pdo, $now); $cn = json_decode((string)setting_get($pdo, 'wa_r7_counts', ''), true); if (!is_array($cn) || !isset($cn['days'])) $cn = null;
+    $log = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($log)) $log = [];
+    // what was started in the last 7 sales days, per part and per day of the week (so the page shows "done" on a part / a day)
+    $since = date('Y-m-d', wr7_day0($biz) - 6 * 86400); $sent = [];
+    foreach ($log as $x) { if ((string)($x['d'] ?? '') < $since || (string)($x['st'] ?? '') !== 'done') continue; foreach ((array)($x['segs'] ?? []) as $k) $sent[(string)$k][(int)($x['part'] ?? 0)][] = ['d' => (string)$x['d'], 'cid' => (int)($x['cid'] ?? 0), 'n' => (int)($x['n'] ?? 0), 'from' => (int)($x['from'] ?? 0)]; }
+    $segs = []; foreach (wr7_segs() as $k => $x) $segs[] = ['key' => $k, 'label' => $x[0], 'group' => $x[1], 'kind' => $x[2], 'count' => $cn['segs'][$k] ?? null, 'sent' => $sent[$k] ?? null];
+    $camps = [];
+    try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
+    $fu = []; foreach (['wa_arsc' => 'Utility re-send on the spot (Module A rescue)', 'wa_ru_on' => 'Module B', 'wa_rc_on' => 'Module C', 'wa_rec_on' => 'Second try from another number'] as $k => $nm) $fu[] = ['name' => $nm, 'on' => (string)setting_get($pdo, $k, '1') !== '0'];
+    return ['groups' => wr7_groups(), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
+        'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
+        'camps' => $camps, 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
+}
+/** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
+ *  chose - not the general price offer. null = not such a customer (the usual offer goes). Only campaigns started from the Round, in the last 4 days. */
+function wr7_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
+{
+    if ((string)setting_get($pdo, 'wa_r7_reply', '1') === '0') return null;
+    $q = $pdo->prepare("SELECT i.id, i.camp_id, i.name, i.status, COALESCE(i.last_status, '') AS ls, c.tpl_id, c.vars, c.media_lib_id FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? AND c.name LIKE ? ORDER BY i.id DESC LIMIT 1");
+    $q->execute([$phone, date('Y-m-d H:i:s', $now - 4 * 86400), '🔄 %']); $r = $q->fetch(PDO::FETCH_ASSOC); if (!$r) return null;
+    $failed = (string)$r['status'] === 'failed' || ((string)$r['status'] === 'sent' && (string)$r['ls'] === 'failed'); if (!$failed) return null;   // he has the campaign message, or it is still on its way
+    $t = wa_camp_tpl($pdo, (int)$r['tpl_id'], true, (int)$r['media_lib_id']); if (!$t) return null;
+    $n = (int)($t['nvars'] ?? 0); $specs = wa_camp_vars_norm(json_decode((string)$r['vars'], true) ?: [], $n); $used = [];
+    $vals = $n > 0 ? wa_camp_resolve_vars($pdo, $n, $specs, $c, (string)$r['name'], (int)$r['id'], $used) : [];
+    $body = trim(wa_tpl_shown($t, $vals)); if ($body === '') return null;
+    $btn = []; foreach ((array)($t['buttons'] ?? []) as $b) if (is_array($b) && strtoupper((string)($b['type'] ?? '')) === 'QUICK_REPLY' && trim((string)($b['text'] ?? '')) !== '') $btn[] = mb_substr(trim((string)$b['text']), 0, 20);
+    if (!$btn) $btn = ['I want to order', 'Show perfume list'];
+    $img = (int)$r['media_lib_id'] > 0 ? (int)$r['media_lib_id'] : (strtoupper((string)($t['header_format'] ?? '')) === 'IMAGE' ? (int)($t['header_lib_id'] ?? 0) : 0);
+    return ['body' => $body, 'btn' => array_slice($btn, 0, 3), 'img' => $img, 'cid' => (int)$r['camp_id'], 'item' => (int)$r['id']];
+}
+function wr7_reply_send(PDO $pdo, array $c, array $rb): array
+{
+    if (function_exists('wa_send_buttons')) { try { $r = wa_send_buttons($pdo, $c, (string)$rb['body'], (array)$rb['btn'], 'offer', 0, (int)$rb['img']); if (!empty($r[0])) return $r; } catch (Throwable $e) { } }
+    return wa_send_text($pdo, $c, (string)$rb['body'], 'offer', 0);
+}
+
+}   // function_exists guard
+
+// ------------------------------------------------------------------------------------------------------------------ router
+$__wr7 = (string)($action ?? ($_GET['action'] ?? ''));
+if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start'], true)) {
+    $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth();
+    if (!function_exists('wa_tables') || !wa_tables($pdo)) json_response(['error' => 'Storage is not available.'], 500);
+    if (function_exists('wa_more_tables')) { try { wa_more_tables($pdo); } catch (Throwable $e) { } }
+    wa_guard_admin($pdo, $auth);
+    if ($__wr7 === 'wa.r7_get') json_response(['ok' => true] + wr7_overview($pdo));
+    if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+    $in = json_input();
+    if ($__wr7 === 'wa.r7_count') { setting_set($pdo, 'wa_r7_count_ask', '1'); json_response(['ok' => true]); }
+    if ($__wr7 === 'wa.r7_save') {
+        $old = json_decode((string)setting_get($pdo, 'wa_r7_cfg', ''), true); if (!is_array($old)) $old = [];
+        setting_set($pdo, 'wa_r7_cfg', json_encode(['skip_lineup' => empty($in['skip_lineup']) ? 0 : 1, 'src' => (string)($old['src'] ?? 'contacts')]));
+        json_response(['ok' => true] + wr7_overview($pdo));
+    }
+    // wa.r7_start: the owner starts ONE campaign for the parts he ticked x the day he looks at
+    $S = wr7_segs(); $keys = array_values(array_unique(array_filter(array_map('strval', (array)($in['segs'] ?? [])), function ($k) use ($S) { return isset($S[$k]); })));
+    $from = (int)($in['camp'] ?? 0); $now = time(); $biz = wr7_bizdate($pdo, $now); $part = (int)($in['day'] ?? 0); if ($part < 1 || $part > 7) $part = wr7_part($biz);
+    if (!$keys) json_response(['error' => 'Tick at least one part.'], 422);
+    if ($from <= 0) json_response(['error' => 'Choose the campaign to send.'], 422);
+    $held = wr7_held($pdo); if ($held !== '' && empty($in['force'])) json_response(['error' => $held, 'need' => 'force'], 409);
+    $log = json_decode((string)setting_get($pdo, 'wa_r7_log', ''), true); if (!is_array($log)) $log = [];
+    if (empty($in['again'])) { $dup = []; foreach ($log as $x) if ((string)($x['d'] ?? '') === $biz && (int)($x['part'] ?? 0) === $part && (string)($x['st'] ?? '') === 'done') foreach ((array)($x['segs'] ?? []) as $k) if (in_array((string)$k, $keys, true)) $dup[(string)$k] = $S[(string)$k][0];
+        if ($dup) json_response(['error' => 'Already sent in this sales day: ' . implode(' · ', array_slice(array_values($dup), 0, 4)) . (count($dup) > 4 ? ' …' : ''), 'need' => 'again'], 409); }
+    if (function_exists('wa_lock') && !wa_lock($pdo, 'r7make', 300)) json_response(['error' => 'Another campaign of the Round is being made right now. Try again in a minute.'], 409);
+    @ignore_user_abort(true); @set_time_limit(300);
+    try { $r = wr7_make($pdo, $keys, $from, wr7_cfg($pdo), $biz, $part, $now); } catch (Throwable $e) { $r = ['st' => 'error', 'note' => mb_substr($e->getMessage(), 0, 160)]; }
+    setting_set($pdo, 'wa_lock_r7make', '0');
+    wr7_log_add($pdo, ['d' => $biz, 'segs' => $keys, 'part' => $part, 'at' => date('H:i'), 'by' => (int)($auth['employee_id'] ?? 0)] + $r);
+    if ($r['st'] === 'error') json_response(['error' => 'Not started: ' . (string)($r['note'] ?? '')], 422);
+    json_response(['ok' => true, 'made' => $r] + wr7_overview($pdo));
+}
