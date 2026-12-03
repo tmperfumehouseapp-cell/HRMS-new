@@ -6,7 +6,7 @@
   if (window.WaRound) return;
   const { esc, fmt, toast, errBox, loading } = WaPanels.util;
   const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, npPrev = {}, msgOpen = {}, lnAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
+  let D = null, host = null, side = null, day = 0, tab = 'round', newPick = {}, newCamp = 0, newAt = '', lnDay = 1, lnCamp = {}, lnP = {}, npPrev = {}, msgOpen = {}, lnAt = {}, stCamp = {}, stAt = {}, campOf = {}, atOf = {}, openG = {}, showEmpty = false, busy = false;
 
   const nOf = (s) => (s.count ? (s.count.parts[day] || 0) : 0);
   // the campaign list of ONE part (or of a whole group): 📷 = the message has a photo, 🎬 = a video
@@ -38,9 +38,9 @@
   function closePick() { if (!pk) return; pk.el.remove(); document.removeEventListener('mousedown', pk.out, true); document.removeEventListener('keydown', pk.key, true); pk = null; }
   function openPick(btn, onPick) {
     const again = pk && pk.btn === btn; closePick(); if (again) return;
-    const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [], ln = btn.classList.contains('r7-lsel');   // a Lineup picker has the {{2}} box beside it: messages with 2 fill-ins can be chosen there
-    const can = (t) => t.ok || (ln && !!t.p2);
-    const lpOf = (t) => (!ln ? '' : (((cellOf(btn.dataset.t) || {}).c === -t.id && (cellOf(btn.dataset.t) || {}).p) || (t.p2 && !t.ok && t.px ? '@price' : '')));   // the {{2}} of a Lineup message: the row's line, else the automatic price for a price line (as choosing it sets)
+    const cur = parseInt(btn.dataset.v, 10) || 0, T = D.tpls || [], C = D.camps || [], ss = btn.classList.contains('r7-ssel'), ln = ss || btn.classList.contains('r7-lsel');   // 🪜 a step of the ladder: a 2-fill-in message only with the automatic price   // a Lineup picker has the {{2}} box beside it: messages with 2 fill-ins can be chosen there
+    const can = (t) => t.ok || (ln && !!t.p2 && (!ss || !!t.px));
+    const lpOf = (t) => (!ln ? '' : ss ? (t.p2 && !t.ok && t.px ? '@price' : '') : (((cellOf(btn.dataset.t) || {}).c === -t.id && (cellOf(btn.dataset.t) || {}).p) || (t.p2 && !t.ok && t.px ? '@price' : '')));   // the {{2}} of a Lineup message: the row's line, else the automatic price for a price line (as choosing it sets)
     let pv = 0;   // 👁 the message shown in the picker
     let cat = cur < 0 ? ((T.find((t) => -t.id === cur) || {}).cat || pkCat) : (cur > 0 ? 'CAMP' : pkCat), qs = '';
     const cnt = (c) => T.filter((t) => t.cat === c && can(t)).length;
@@ -86,6 +86,7 @@
       if (v) lnCamp[t] = v; else delete lnCamp[t]; if (np) lnP[t] = np; else delete lnP[t];
     }
     else if (b.classList.contains('r7-sel')) { if (v) campOf[b.dataset.k] = v; else delete campOf[b.dataset.k]; }
+    else if (b.classList.contains('r7-ssel')) { const k = b.dataset.t + '~' + b.dataset.s; if (v) stCamp[k] = v; else delete stCamp[k]; }
     else if (b.classList.contains('r7-gsel')) (D.segs || []).filter((x) => x.group === b.dataset.g && nOf(x) > 0).forEach((x) => { if (v) campOf[x.key] = v; else delete campOf[x.key]; });
     else if (b.id === 'r7NewCamp') newCamp = v;
     draw();
@@ -193,10 +194,36 @@
     draw();
     api.post('wa.r7_ln_plan', body).then((r) => { if (r && r.lnplan) D.lnplan = r.lnplan; if (body.reset) toast('Back to the suggestion.'); if (!pk) draw(); }).catch((e) => { toast(e.message, true); load(); });
   }
+  // 🪜 THE LADDER (owner, 3 Dec 2026: "who got the 20 ml offer yesterday must get something else today - excitement - and a heavy offer the day after; show me apart who
+  //    already got what, step by step, inside every type"): under a type, one row per step = what this page's Lineup campaigns of that type sent him, in order (server
+  //    wr7_lad_info). Each step has its own message, time and ▶ Start; only who is on that step when it is made gets it. Who got a message today moves up tomorrow.
+  const ladOf = (t) => (((D.lad || {}).types || {})[t]) || null;
+  const ladN = (o) => { if (!o) return 0; if (lnDay >= 0) return (o.d || {})[lnDay] || 0; return o.n || 0; };
+  const stName = (st) => (st.k === '0' ? 'nothing from this page yet' : st.names.length + ' got: ' + st.names.join(' → '));
+  function ladHtml(t) {
+    const L = ladOf(t); if (!L) return '';
+    const steps = (L.steps || []).filter((st) => ladN(st) > 0), td = ladN(L.today);
+    if (!steps.some((st) => st.k !== '0') && !td) return '';   // nobody of this type got anything from this page yet: the type row above is the first step
+    let h = '';
+    steps.forEach((st) => {
+      const key = t + '~' + st.k, v = stCamp[key] || 0, no = (st.k === '0' ? 0 : st.names.length) + 1;
+      h += `<div class="r7-row r7-st${v ? ' on' : ''}"><div class="r7-l">🪜 <b>Step ${no}</b> · ${esc(stName(st))}${st.u && lnDay < 0 ? ' <span class="r7-n">(' + fmt(st.u) + ' of them by the utility rescue)</span>' : ''}</div><div class="r7-a"><b>${fmt(ladN(st))}</b> <span class="r7-n">people</span></div><div class="r7-s r7-n">${st.k === '0' ? 'gets the 1st message' : 'gets message no. ' + no}</div>
+        <div class="r7-pick"><div class="r7-pl1">${pickBtn('r7-ssel', `data-t="${t}" data-s="${esc(st.k)}"`, v, 'Choose the message for this step', false)}${v ? `<select class="r7-sat" data-k="${esc(key)}" title="When this step starts">${timeOpts(okAt(stAt[key]))}</select><button type="button" class="wp-btn p r7-sgo" data-t="${t}" data-s="${esc(st.k)}"${busy ? ' disabled' : ''}>▶ Start</button>` : ''}</div></div></div>`;
+    });
+    if (td) h += `<div class="r7-row r7-st r7-std"><div class="r7-l">✓ Got a message today (or waits for it)</div><div class="r7-a"><b>${fmt(td)}</b> <span class="r7-n">people</span></div><div class="r7-s r7-n">next step tomorrow</div><div></div></div>`;
+    return h;
+  }
+  function startStep(t, sk) {
+    const key = t + '~' + sk, v = stCamp[key]; if (!v || busy) return;
+    const st = ((ladOf(t) || {}).steps || []).find((x) => x.k === sk), TY = (D.lnt || {}).types || {}, nt = tplOf(v), p = nt && nt.nvars >= 2 && nt.p2 && !nt.ok && nt.px ? '@price' : '', at = okAt(stAt[key]);
+    const dn = lnDay < 0 ? 'all days' : lnDay === 0 ? 'today' : lnDay === 1 ? 'yesterday' : lnDay + ' days ago';
+    if (!confirm(`Start this step of the ladder?\n\n${TY[t] || t} · last message: ${dn}\n🪜 ${st ? stName(st) : sk}\n${atText(at)} · ${campName(v)}${p ? ' [🤖 his next price]' : ''} → about ${fmt(st ? ladN(st) : 0)} people\n\nOnly who is on this step when it is made gets it (nobody gets two of our campaign messages in one sales day). It costs money like any campaign.`)) return;
+    runJobs([{ camp: v }], () => ({ kind: 'ln', types: [t], days: lnDay < 0 ? [] : [lnDay], camp: v, p, at, step: sk }), () => { delete stCamp[key]; delete stAt[key]; });
+  }
   function lnHtml() {
     const L = D.ln || {}, N = L.days || 7, TY = (D.lnt || {}).types || {}, mx = lnMatrix(), M = mx.M, so = (D.lnt || {}).sort || null; let tot = 0; Object.keys(mx.days).forEach((k) => { tot += mx.days[k]; });
     const dname = (k) => (k === 0 ? 'Today' : k === 1 ? 'Yesterday' : k + ' days ago');
-    let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day: <b>its plan is already filled in</b> (a message beside each type) — change what you want, then press <b>▶ Start</b> for that day or <b>▶ Start every day</b>. People who ordered are not here (🛍 rest).${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
+    let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day: <b>its plan is already filled in</b> (a message beside each type) — change what you want, then press <b>▶ Start</b> for that day or <b>▶ Start every day</b>. People who ordered are not here (🛍 rest). <b>🪜 Steps:</b> once a type got a message from here, its people are shown under it by what they already got (step 1, step 2 …) — give every step its own next message and start it with its own ▶ Start; the type's own Start sends to all its steps.${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
     h += '<div class="r7-days r7-ldays" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>';
     h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 Types — ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}</b><span class="r7-n"><b>${fmt(lnDay < 0 ? tot : (mx.days[lnDay] || 0))}</b> people</span></div></div>`;
     if (!tot) h += `<div class="r7-n" style="padding:10px 12px">${D.count_wait ? 'Being counted and sorted now — a minute or two.' : 'Not counted yet. Press Count again.'}</div>`;
@@ -215,6 +242,7 @@
       if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
       h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
         <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div></div>`;
+      h += ladHtml(t);
     });
     h += '</div>';
     const ch = lnChosen(M), nCamp = new Set(ch.map((t) => { const x = cellOf(t); return x.c + '|' + (x.p || ''); })).size; let chN = 0; ch.forEach((t) => { chN += lnN(M, t); });
@@ -356,6 +384,8 @@
     if (q('#r7Go')) q('#r7Go').onclick = () => startAll();
     qa('.r7-at').forEach((el) => { el.onchange = () => { if (el.value) atOf[el.dataset.k] = el.value; else delete atOf[el.dataset.k]; draw(); }; });
     if (q('#r7AtAll')) q('#r7AtAll').onchange = (e) => { chosen().forEach((x) => { if (e.target.value) atOf[x.key] = e.target.value; else delete atOf[x.key]; }); draw(); };
+    qa('.r7-sat').forEach((el) => { el.onchange = () => { if (el.value) stAt[el.dataset.k] = el.value; else delete stAt[el.dataset.k]; draw(); }; });
+    qa('.r7-sgo').forEach((el) => { el.onclick = () => startStep(el.dataset.t, el.dataset.s); });
     qa('.r7-lat').forEach((el) => { el.onchange = () => { if (el.value) lnAt[el.dataset.t] = el.value; else delete lnAt[el.dataset.t]; draw(); }; });
     if (q('#r7LnAtAll')) q('#r7LnAtAll').onchange = (e) => { Object.keys((D.lnt || {}).types || {}).forEach((t) => { if (e.target.value) lnAt[t] = e.target.value; else delete lnAt[t]; }); draw(); };
     if (q('#r7NewAt')) q('#r7NewAt').onchange = (e) => { newAt = e.target.value; draw(); };
