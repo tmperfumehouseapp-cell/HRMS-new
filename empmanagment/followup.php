@@ -46,6 +46,10 @@ function fup_tables(PDO $pdo): bool
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN min_words SMALLINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
             $pdo->query("SELECT min_words FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_minw', '1');
         }
+        if ((string)setting_get($pdo, 'fup_view_sum', '') !== '1') {   // owner 3 Dec: 👀 people who may only LOOK at a topic, and the topic's 📝 summary (Claude's draft, the owner can change it)
+            foreach (["ALTER TABLE fu_topics ADD COLUMN viewers VARCHAR(600) NOT NULL DEFAULT ''", "ALTER TABLE fu_topics ADD COLUMN summary TEXT NULL", "ALTER TABLE fu_topics ADD COLUMN summary_by VARCHAR(120) NOT NULL DEFAULT ''", "ALTER TABLE fu_topics ADD COLUMN summary_at DATETIME NULL"] as $sq) { try { $pdo->exec($sq); } catch (Throwable $e) { } }
+            $pdo->query("SELECT viewers, summary, summary_by, summary_at FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_view_sum', '1');
+        }
         // Jaimin's layer: what Jaimin decided on a day, one note a section a day; section_id 0 = his own final decision after all the sections
         $pdo->exec("CREATE TABLE IF NOT EXISTS fu_jaimin (section_id INT NOT NULL, day DATE NOT NULL, txt TEXT NULL, emp_name VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NULL, PRIMARY KEY (section_id, day), KEY k_day (day)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         if ((string)setting_get($pdo, 'fup_jaimin_schema', '') !== '2') {   // the follow-up person's (Rahul's) update under each decision; r_extra = the topics he added and the sections he checks himself
@@ -1120,11 +1124,15 @@ function fup_owns(array $sec, array $w): bool
     if ($w['manager']) return true; if ($w['emp'] <= 0) return false;
     return ((int)$sec['owner_emp'] > 0 && (int)$sec['owner_emp'] === $w['emp']) || ((int)$sec['owner_dept'] > 0 && (int)$sec['owner_dept'] === $w['dept']);
 }
+/** 👀 the employee ids that may only look at a topic */
+function fup_viewer_ids($t): array { return array_values(array_filter(array_map('intval', explode(',', (string)(is_array($t) ? ($t['viewers'] ?? '') : $t))))); }
+function fup_is_viewer($t, array $w): bool { return $w['emp'] > 0 && in_array($w['emp'], fup_viewer_ids($t), true); }
 /** The sections this person may open: [id => row + 'own' (sees and writes everything in it)]. */
 function fup_my_sections(PDO $pdo, array $w): array
 {
     $out = []; $mine = [];
-    if (!$w['manager'] && $w['emp'] > 0) { $q = $pdo->prepare("SELECT DISTINCT section_id FROM fu_topics WHERE active = 1 AND assignee_emp = ?"); $q->execute([$w['emp']]); foreach ($q->fetchAll() as $r) $mine[(int)$r['section_id']] = 1; }
+    if (!$w['manager'] && $w['emp'] > 0) { $q = $pdo->prepare("SELECT DISTINCT section_id FROM fu_topics WHERE active = 1 AND assignee_emp = ?"); $q->execute([$w['emp']]); foreach ($q->fetchAll() as $r) $mine[(int)$r['section_id']] = 1;
+        try { $q = $pdo->prepare("SELECT DISTINCT section_id FROM fu_topics WHERE active = 1 AND FIND_IN_SET(?, viewers) > 0"); $q->execute([(string)$w['emp']]); foreach ($q->fetchAll() as $r) $mine[(int)$r['section_id']] = 1; } catch (Throwable $e) { } }      // 👀 a topic shared to look at opens its section too
     foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $s) {
         $own = fup_owns($s, $w); if (!$own && !isset($mine[(int)$s['id']])) continue;
         $s['own'] = $own; $out[(int)$s['id']] = $s;
@@ -1165,7 +1173,7 @@ function fup_dept_names(PDO $pdo): array
 function fup_topics(PDO $pdo, array $sec, array $w): array
 {
     $q = $pdo->prepare("SELECT * FROM fu_topics WHERE section_id = ? AND active = 1 ORDER BY (status = 'done'), sort_no, id"); $q->execute([(int)$sec['id']]); $rows = $q->fetchAll();
-    if (empty($sec['own'])) $rows = array_values(array_filter($rows, function ($t) use ($w) { return (int)$t['assignee_emp'] === $w['emp']; }));
+    if (empty($sec['own'])) $rows = array_values(array_filter($rows, function ($t) use ($w) { return (int)$t['assignee_emp'] === $w['emp'] || fup_is_viewer($t, $w); }));
     return $rows;
 }
 function fup_days(string $today, int $n): array { $d = []; for ($i = 0; $i < $n; $i++) $d[] = date('Y-m-d', strtotime($today . ' -' . $i . ' day')); return $d; }
@@ -1702,7 +1710,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
         case 'fup.mine': json_response(fup_mine($pdo, $w));
 
         case 'fup.people': {
-            if (!$w['manager'] && !($w['emp'] > 0 && fup_jaimin_follower($pdo)['id'] === $w['emp'])) json_response(['error' => 'Not allowed.'], 403);
+            $bossOf = false; if (!$w['manager']) foreach (fup_my_sections($pdo, $w) as $sx) if (!empty($sx['own'])) { $bossOf = true; break; }      // a section's boss picks who may see his topics
+            if (!$w['manager'] && !$bossOf && !($w['emp'] > 0 && fup_jaimin_follower($pdo)['id'] === $w['emp'])) json_response(['error' => 'Not allowed.'], 403);
             $st = $pdo->query("SELECT employee_id AS id, full_name AS name, department_id AS dept FROM employees WHERE COALESCE(status, 'approved') <> 'ex' ORDER BY full_name");
             $ppl = array_map(function ($r) { return ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'dept' => (int)$r['dept']]; }, $st->fetchAll());
             $dn = fup_dept_names($pdo); $depts = []; foreach ($dn as $i => $n) $depts[] = ['id' => $i, 'name' => $n];
@@ -1738,7 +1747,9 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
                         'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? []),
-                        'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? [])];
+                        'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
+                        'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']), 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
+                        'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
                 return [$tOut, $cOut];
@@ -1884,6 +1895,33 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             json_response(['ok' => true, 'message' => '🌴 Marked as leave.']);
         }
 
+        case 'fup.topic_viewers': case 'fup.topic_summary': case 'fup.topic_summary_ai': {      // 👀 who may only look · 📝 the topic's summary (the section's boss, the Admin / HR)
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w)) json_response(['error' => 'Only the Admin, HR or the boss of this section can change this.'], 403);
+            if ($action === 'fup.topic_viewers') {
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array)($in['viewers'] ?? [])), fn($i) => $i > 0 && $i !== (int)$t['assignee_emp']))); $ids = array_slice($ids, 0, 40);
+                $pdo->prepare("UPDATE fu_topics SET viewers = ? WHERE id = ?")->execute([implode(',', $ids), (int)$t['id']]);
+                json_response(['ok' => true, 'message' => $ids ? count($ids) . ' can see this topic now (only to look).' : 'Nobody extra sees this topic now.']);
+            }
+            if ($action === 'fup.topic_summary') {
+                $txt = trim(mb_substr((string)($in['text'] ?? ''), 0, 4000));
+                $pdo->prepare("UPDATE fu_topics SET summary = ?, summary_by = ?, summary_at = ? WHERE id = ?")->execute([$txt !== '' ? $txt : null, $txt !== '' ? mb_substr($w['name'], 0, 120) : '', $txt !== '' ? fup_now() : null, (int)$t['id']]);
+                json_response(['ok' => true, 'message' => $txt !== '' ? 'Summary saved.' : 'Summary removed.']);
+            }
+            // ✨ Claude reads the last N days of this topic and writes a short summary (a draft: the person reads it, changes it and saves)
+            $n = max(3, min(31, (int)($in['days'] ?? 7))); $today = fup_today($pdo); $from = date('Y-m-d', strtotime($today . ' -' . ($n - 1) . ' day'));
+            $q = $pdo->prepare("SELECT day, txt, val, pct, fvals, emp_name FROM fu_updates WHERE topic_id = ? AND day BETWEEN ? AND ? ORDER BY day"); $q->execute([(int)$t['id'], $from, $today]); $lines = [];
+            foreach ($q->fetchAll() as $u) { $bits = []; if (trim((string)$u['txt']) !== '') $bits[] = trim((string)$u['txt']); if ($u['val'] !== null && $u['val'] !== '') $bits[] = 'number: ' . $u['val'] . (fup_unit($t) ? ' ' . fup_unit($t) : ''); if ($u['pct'] !== null && $u['pct'] !== '') $bits[] = $u['pct'] . '% done';
+                $fx = fup_fields($t) ? fup_fvals_text($t, ['f' => (array)json_decode((string)$u['fvals'], true)]) : ''; if ($fx !== '') $bits[] = $fx;
+                if ($bits) $lines[] = date('d M', strtotime((string)$u['day'])) . ' (' . ($u['emp_name'] ?: 'someone') . '): ' . implode(' · ', $bits); }
+            if (!$lines) json_response(['error' => 'No updates in the last ' . $n . ' days to make a summary from.'], 422);
+            $sys = "You write a short summary of one follow-up topic of a small Indian perfume company for its owner. Plain simple English, 3 to 6 short sentences, no headings, no bullet symbols. Say how it moved over the days, the numbers that matter, what is still stuck and who is on it. Use only what the updates say; never invent. Updates may be in Gujarati/Hindi written in English letters: understand them, but write the summary in simple English.";
+            $mat = "Section: " . $sec['name'] . "\nTopic: " . $t['title'] . ($t['note'] ? "\nWhat the topic is for: " . $t['note'] : '') . "\nUpdates of the last " . $n . " days:\n" . implode("\n", $lines);
+            $txt = ''; try { $txt = trim((string)brain_ai_text('internal', 'followup', $sys, $mat, 500, ['ctx' => false])); } catch (Throwable $e) { error_log('fup.topic_summary_ai: ' . $e->getMessage()); }
+            if ($txt === '') json_response(['error' => 'Claude could not write the summary just now. Try again, or write it yourself.'], 502);
+            json_response(['ok' => true, 'draft' => mb_substr($txt, 0, 4000), 'days' => $n]);
+        }
         case 'fup.update_one': {      // ✅ the follow-up page checks a save itself when the answer was lost on the way (weak internet)
             $t = $topicRow((int)($_GET['topic_id'] ?? 0)); $day = (string)($_GET['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
             $q = $pdo->prepare("SELECT txt, fvals, updated_at FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $r = $q->fetch();
@@ -1989,7 +2027,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
         }
         case 'fup.file': {   // open an attached file: only the people who may see the topic
             $t = $topicRow((int)($_GET['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
-            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'Not found.'], 404);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']) && !fup_is_viewer($t, $w)) json_response(['error' => 'Not found.'], 404);
             $q1 = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day = ?"); $q1->execute([(int)$t['id'], (string)($_GET['day'] ?? '')]); $fv = json_decode((string)$q1->fetchColumn(), true);
             $v = is_array($fv) ? ($fv[(string)($_GET['key'] ?? '')] ?? null) : null; $fl = fup_file_list($v); $fi = max(0, (int)($_GET['i'] ?? 0)); $v = $fl[$fi] ?? null; $fn = is_array($v) ? basename((string)($v['f'] ?? '')) : '';
             if ($fn === '' || !is_file(fup_file_dir() . $fn)) json_response(['error' => 'The file is not there.'], 404);

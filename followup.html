@@ -264,9 +264,45 @@ guardPage(); renderSidebar('followup');
     if (so && t.metrics.length > 1) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none">🔗 Auto · ' + t.metrics.length + ' numbers from the HRMS</a>' + (t.need_text ? '<span class="fu-tag">+ summary by the person</span>' : '');
     else if (so) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none" title="Open ' + esc(so.group) + '">🔗 Auto · ' + esc(so.group) + ' · ' + esc(so.label) + '</a>';
     if (t.min_words) h += '<span class="fu-tag">✍ at least ' + t.min_words + ' words</span>';
+    // 👀 owner 3 Dec: people who may only LOOK at this topic, and the topic's 📝 summary
+    if (t.viewer) h += '<span class="fu-tag">👀 Only to look</span>';
+    if (t.can_manage) h += '<button type="button" class="fu-tag" data-fuvw="' + t.id + '" style="cursor:pointer;border:0" title="People who can see this topic but do not write it">👀 ' + ((t.viewers || []).length ? (t.viewers || []).length + ' can see' : 'Share to see') + '</button>';
+    if (t.summary || t.can_manage) h += '<button type="button" class="fu-tag ' + (t.summary ? 'grn' : '') + '" data-fusum="' + t.id + '" style="cursor:pointer;border:0">📝 ' + (t.summary ? 'Summary' : 'Write summary') + '</button>';
     if (rk(t)) h += '<span class="fu-tag brn">🔍 ' + esc(flName()) + ' checks this himself</span>';
     return '<div class="fu-tags">' + h + '</div>';
   }
+  const fuFind = (id) => (D.topics || []).find((x) => x.id === id) || [].concat(...((D.all || []).map((a) => a.topics || []))).find((x) => x.id === id);
+  // 👀 who may only look at a topic
+  async function fuViewers(t) {
+    let P; try { P = await people(); } catch (e) { toast(e.message || 'Could not read the people.', true); return; }
+    const sel = new Set((t.viewers || []).map((v) => v.id));
+    const m = BD.modal('<h3>👀 Who can see “' + esc(t.title) + '”</h3><div class="bd-sub" style="margin-bottom:8px">They see the topic, every update and the summary — only to look. They do not write it, it is not in their jobs and it never stops their punch out. ' + (t.assignee ? esc(t.assignee) + ' still writes it.' : '') + '</div>'
+      + '<input class="bd-in" id="vwQ" placeholder="Search a name…" style="margin-bottom:8px"><div id="vwL" style="max-height:46vh;overflow:auto;display:grid;gap:4px"></div>'
+      + '<div class="acts"><button class="bd-btn" id="vwX">Cancel</button><button class="bd-btn go" id="vwOk">Save</button></div>', { sticky: true });
+    const q = (i) => m.querySelector(i);
+    const draw = () => { const f = q('#vwQ').value.trim().toLowerCase(); const L = P.people.filter((p) => p.id !== t.assignee_emp && (!f || p.name.toLowerCase().includes(f))).sort((a, b) => (sel.has(b.id) - sel.has(a.id)) || a.name.localeCompare(b.name)).slice(0, 80);
+      q('#vwL').innerHTML = L.map((p) => '<label style="display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid #eceef2;border-radius:10px;cursor:pointer;background:' + (sel.has(p.id) ? '#eef6ff' : '#fff') + '"><input type="checkbox" data-vp="' + p.id + '"' + (sel.has(p.id) ? ' checked' : '') + '> ' + esc(p.name) + '</label>').join('') || '<div class="bd-sub">Nobody found.</div>'; };
+    q('#vwQ').oninput = draw; q('#vwL').onchange = (e) => { const c = e.target.closest('[data-vp]'); if (!c) return; const id = Number(c.dataset.vp); if (c.checked) sel.add(id); else sel.delete(id); draw(); }; draw();
+    q('#vwX').onclick = () => BD.close(m);
+    q('#vwOk').onclick = async () => { try { const r = await api.post('fup.topic_viewers', { id: t.id, viewers: [...sel] }); BD.close(m); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } };
+  }
+  // 📝 the topic's summary: everybody who sees the topic reads it; the boss writes it, or asks Claude for a draft of the last 7 / 30 days and changes it
+  function fuSummary(t) {
+    const ed = !!t.can_manage, when = t.summary_at ? new Date(String(t.summary_at).replace(' ', 'T')).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    const m = BD.modal('<h3>📝 Summary · ' + esc(t.title) + '</h3>' + (t.summary_by ? '<div class="bd-sub" style="margin-bottom:8px">Last written by ' + esc(t.summary_by) + (when ? ' · ' + esc(when) : '') + '</div>' : '')
+      + (ed ? '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="bd-btn" data-sai="7">✨ Claude writes it · last 7 days</button><button class="bd-btn" data-sai="30">✨ last 30 days</button></div>'
+        + '<textarea class="bd-in" id="smT" rows="8" maxlength="4000" placeholder="Write the summary of this topic, or press ✨ for Claude\'s draft and change it.">' + esc(t.summary || '') + '</textarea><div id="smE" class="hint"></div>'
+        + '<div class="acts"><button class="bd-btn" id="smX">Close</button><button class="bd-btn go" id="smOk">Save summary</button></div>'
+        : '<div style="white-space:pre-wrap;line-height:1.6;font-size:14px;background:#f6f7f9;border-radius:12px;padding:12px">' + (t.summary ? esc(t.summary) : 'No summary yet.') + '</div><div class="acts"><button class="bd-btn" id="smX">Close</button></div>'), { sticky: true });
+    const q = (i) => m.querySelector(i); q('#smX').onclick = () => BD.close(m); if (!ed) return;
+    m.querySelectorAll('[data-sai]').forEach((b) => b.onclick = async () => { const msg = q('#smE'); msg.style.color = ''; msg.textContent = 'Claude is reading the updates…'; m.querySelectorAll('[data-sai]').forEach((x) => x.disabled = true);
+      try { const r = await api.post('fup.topic_summary_ai', { id: t.id, days: Number(b.dataset.sai) }); q('#smT').value = r.draft; msg.textContent = '✓ Claude\'s draft of the last ' + r.days + ' days — read it, change what you want, then Save summary.'; }
+      catch (x) { msg.style.color = '#b42318'; msg.textContent = x.message || 'Could not make the draft.'; }
+      m.querySelectorAll('[data-sai]').forEach((x) => x.disabled = false); });
+    q('#smOk').onclick = async () => { try { const r = await api.post('fup.topic_summary', { id: t.id, text: q('#smT').value.trim() }); BD.close(m); toast(r.message); await load(true); } catch (x) { const msg = q('#smE'); msg.style.color = '#b42318'; msg.textContent = x.message; } };
+  }
+  document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-fuvw],[data-fusum]'); if (!a) return; e.preventDefault(); e.stopPropagation();
+    const t = fuFind(Number(a.dataset.fuvw || a.dataset.fusum)); if (!t) return; if (a.dataset.fuvw) fuViewers(t); else fuSummary(t); }, true);
   // Claude's check of this one update: a question that is still open, a remark, or a small tick
   function aiLine(u) {
     if (!D || !D.manager) return '';      // the staff never see Claude's check: nothing to answer, nothing to worry about
