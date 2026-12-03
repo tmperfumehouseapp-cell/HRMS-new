@@ -8605,6 +8605,7 @@ function ct_recon(PDO $pdo, string $day): array
     foreach ((array)$res as $storeKey => $st) {
         foreach ((array)($st['orders'] ?? []) as $o) {
             if (isset($cancel[$storeKey . '|' . (string)$o['id']])) continue;
+            if (stripos((string)($o['tags'] ?? ''), 'wa-rx') !== false) continue;   // ↩ Exchange / RTO resend: not a sale, not "not allocated"
             $ts = strtotime(str_replace('T', ' ', substr((string)$o['created_at'], 0, 19)));
             if (biz_day_of($pdo, $ts) !== $day) continue;
             $a = $allocMap[$storeKey . '|' . (string)$o['id']] ?? null;
@@ -18847,6 +18848,7 @@ function tmph_sales_summary(array $orders): array
     $houses = []; $count = 0; $amount = 0.0; $unCount = 0; $unAmount = 0.0; $cancelled = 0;
     foreach ($orders as $o) {
         if (!empty($o['cancelled'])) { $cancelled++; continue; }
+        if (stripos((string)($o['tags'] ?? ''), 'wa-rx') !== false) continue;   // ↩ Exchange / RTO resend: not a sale, not "not allocated yet"
         $total = (float)($o['total'] ?? 0) + (float)($o['addon_total'] ?? 0);   // add-on sold on the order counts in its total, as on the Orders page
         $counted = ($o['store_key'] ?? '') === 'manual' || (int)($o['allocated'] ?? 0) === 1;
         if (!$counted) { $unCount++; $unAmount += $total; continue; }
@@ -32034,6 +32036,7 @@ switch ($action) {
             foreach ($shopRes as $key => $st) {
                 if ($st['error']) { $errors[] = $st['error']; continue; }
                 foreach ($st['orders'] as $o) {
+                    if (stripos((string)($o['tags'] ?? ''), 'wa-rx') !== false) continue;   // ↩ owner (3 Dec 2026): an Exchange / RTO resend (WM-… link made by the Return & Exchange team) is not a sale — never listed for allocation
                     $o['store_key'] = $key;
                     $o['source_label'] = $st['store']['label'];
                     $o['store'] = $st['store']['label'];
