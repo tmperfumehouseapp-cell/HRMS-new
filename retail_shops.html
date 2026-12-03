@@ -899,7 +899,7 @@
           <div class="vp-opts"><span id="vpDueTxt"></span><label><input type="checkbox" id="vpGrp"> Group by area</label></div>
           <div id="vpCalls"></div>
           <div class="vp-list" id="vpList"><div class="vp-empty">Loading…</div></div>
-          <input type="file" id="vcFile" accept="image/*" style="display:none;">
+          <input type="file" id="vcFile" accept="image/*" style="display:none;"><input type="file" id="vcShot" accept="image/*" style="display:none;">
           <div id="vpMove"></div>
         </div>
 
@@ -2095,7 +2095,7 @@
     catch (err) { if (my !== vpSeq) return; vpEl('vpList').innerHTML = `<div class="vp-empty"><b>Could not load the plan</b>${esc(err.message)}</div>`; }
   }
   // ---------- 📞 COLLECTION FIRST: morning calls of today's route + advance collection calls (owner, 3 Dec) ----------
-  let VC = null, vcShop = 0;
+  let VC = null, vcShop = 0, vcOut = '';
   async function vcLoad() {
     const box = vpEl('vpCalls'); if (!vpIsToday()) { box.innerHTML = ''; return; }
     try { VC = await api.get('retail.route_calls'); vcDraw(); } catch (e) { box.innerHTML = ''; }
@@ -2105,12 +2105,14 @@
     const box = vpEl('vpCalls'), d = VC; if (!d || d.holiday) { box.innerHTML = ''; return; }
     const m = d.morning.filter(x => !x.early), called = m.filter(x => x.outcome).length, pct = m.length ? Math.round(called * 100 / m.length) : 0;
     const OUT = { order: '✅ Order / payment', no_order: '🚫 No order', no_answer: '📵 No answer' };
-    const mRow = (x) => `<div class="vc-r" data-sid="${x.shop_id}"><div class="nm"><b>#${x.pos} ${esc(x.name)}</b><small>${esc([x.area, x.owner].filter(Boolean).join(' · '))}${x.balance > 0.5 ? ' · <b style="color:#b91c1c">' + inr(x.balance) + ' due</b>' : ''}${x.kind === 'carry' ? ' · ⏩ carried' : ''}</small></div>
-      ${x.visited ? '<span class="vc-done">✓ visited</span>' : x.photo ? '<span class="vc-done">📷 photo received = visited</span>' : `${tel(x.mobile)}${Object.keys(OUT).map(k => `<button type="button" class="vc-b ${k === 'order' ? 'g' : k === 'no_order' ? 'r' : 'a'}${x.outcome === k ? ' on' : ''}" data-vc="${k}">${OUT[k]}</button>`).join('')}${x.outcome === 'no_order' ? '<button type="button" class="vc-b on" data-vc="photo">📷 Upload the shop\'s display photo</button>' : ''}`}</div>`;
+    const st = (x) => x.closed ? '<span class="vc-done">✓ closed</span>' : (x.next ? `<span class="vc-b on" style="background:#2563eb;border-color:#2563eb;">➡ NEXT: ${esc(x.need)}</span>` : (x.need ? `<span class="sub">🔒 ${esc(x.need)}</span>` : ''));
+    const mRow = (x) => `<div class="vc-r" data-sid="${x.shop_id}"${x.next ? ' style="background:#eff6ff;border-radius:10px;padding-left:6px;"' : ''}><div class="nm"><b>#${x.pos} ${esc(x.name)}</b><small>${esc([x.area, x.owner].filter(Boolean).join(' · '))}${x.balance > 0.5 ? ' · <b style="color:#b91c1c">' + inr(x.balance) + ' due</b>' : ''}${x.kind === 'carry' ? ' · ⏩ carried' : ''}${x.shot ? ' · 📎 call screenshot' : ''}</small></div>
+      ${x.closed ? st(x) : `${tel(x.mobile)}${Object.keys(OUT).map(k => `<button type="button" class="vc-b ${k === 'order' ? 'g' : k === 'no_order' ? 'r' : 'a'}${x.outcome === k ? ' on' : ''}" data-vc="${k}" title="Pick it, then attach the call screenshot">${OUT[k]}</button>`).join('')}${x.outcome === 'no_order' && x.shot ? '<button type="button" class="vc-b on" data-vc="photo">📷 Upload the shop\'s display photo</button>' : ''}${x.outcome === 'order' ? '<span class="sub" style="color:#166534;font-weight:700;">🧾 give the order + take the payment today</span>' : ''}${st(x)}`}</div>`;
     const a = d.advance.filter(x => !x.visited_week);
     const aRow = (x) => `<div class="vc-r" data-sid="${x.shop_id}"><div class="nm"><b>${esc(x.name)}</b><small>${esc([x.area, x.owner].filter(Boolean).join(' · '))} · its day: Day ${x.route_day}</small></div><b style="color:#b91c1c">${inr(x.balance)}</b>${tel(x.mobile)}
       ${x.planned ? '<span class="vc-done">🏃 on today\'s visits</span>' : '<button type="button" class="vc-b g" data-vc="adv">🏃 Will pay — visit today</button>'}<button type="button" class="vc-b a${x.outcome === 'no_answer' ? ' on' : ''}" data-vc="no_answer">📵 No answer</button></div>`;
-    box.innerHTML = `<div class="vc"><h3>📞 Morning calls — call all ${m.length} shops of today's route first</h3><div class="sub">Order / payment → walk there · No order → ask the shop to clean the display and send a photo on WhatsApp, upload it here: that is the visit, no need to go · No answer → walk there.</div>
+    const left = m.filter(x => !x.shot && x.mobile).length;
+    box.innerHTML = `<div class="vc"><h3>📞 Morning calls — call all ${m.length} shops of today's route first${left ? ` <span style="color:#b91c1c">(${left} left — visits open after all calls)</span>` : ' ✓'}</h3><div class="sub">Pick what the shop said, then attach the <b>call screenshot</b> (every call). Order / payment → go, give the order, take the payment, write it · No order → no visit: the shop cleans the display and sends a photo on WhatsApp, upload it · No answer → go. Close each shop before the next one opens.</div>
         <div class="vc-prog"><i style="width:${pct}%"></i></div><div class="sub"><b>${called}/${m.length}</b> called${d.morning.length > m.length ? ` · ${d.morning.length - m.length} already visited this week (advance)` : ''}</div>${m.map(mRow).join('') || '<div class="sub">No route today.</div>'}</div>
       ${a.length ? `<div class="vc"><h3>💰 Advance collection calls — big dues, call every day</h3><div class="sub">If the shop will pay, visit today: its own day this week then shows "already visited" and it is not walked again.</div>${a.map(aRow).join('')}</div>` : ''}`;
   }
@@ -2119,9 +2121,15 @@
     try {
       if (k === 'photo') { vcShop = sid; vpEl('vcFile').value = ''; vpEl('vcFile').click(); return; }
       if (k === 'adv') { const r = await api.post('retail.route_adv_add', { shop_id: sid }); showAlert(r.message); await vpLoad(); return; }
-      const cur = [...(VC.morning || []), ...(VC.advance || [])].find(x => x.shop_id === sid), oc = cur && cur.outcome === k ? '' : k;
-      const r = await api.post('retail.route_call', { shop_id: sid, outcome: oc }); showAlert(r.message); await vpLoad();
+      const cur = [...(VC.morning || []), ...(VC.advance || [])].find(x => x.shop_id === sid);
+      if (cur && cur.outcome === k) { if (!confirm('Take this call back?')) return; const r = await api.post('retail.route_call', { shop_id: sid, outcome: '' }); showAlert(r.message); await vpLoad(); return; }
+      vcShop = sid; vcOut = k; showAlert('📎 Now choose the screenshot of the call to ' + (cur ? cur.name : 'the shop') + '.'); vpEl('vcShot').value = ''; vpEl('vcShot').click();   // 🔒 every call needs its screenshot
     } catch (err) { showAlert(err.message, 'error'); }
+  });
+  vpEl('vcShot').addEventListener('change', async () => {
+    const f = vpEl('vcShot').files[0]; if (!f || !vcShop || !vcOut) return;
+    try { const fd = new FormData(); fd.append('shot', typeof shrinkImage === 'function' ? await shrinkImage(f) : f, 'call.jpg'); fd.append('shop_id', vcShop); fd.append('outcome', vcOut); const r = await api.upload('retail.route_call', fd); showAlert(r.message); await vpLoad(); }
+    catch (err) { showAlert(err.message, 'error'); }
   });
   vpEl('vcFile').addEventListener('change', async () => {
     const f = vpEl('vcFile').files[0]; if (!f || !vcShop) return;
@@ -2170,7 +2178,7 @@
       ${wait && canApr ? `<div class="vp-apr"><span>Approve this visit?</span><button type="button" class="vp-pill ok" data-vp="approve">✓ Approve</button><button type="button" class="vp-pill no" data-vp="reject">✕ Reject</button></div>` : ''}
       ${done ? `<div class="vp-after"><span>Add:</span><button type="button" class="vp-pill" data-vp="photo">📷 Photo</button><button type="button" class="vp-pill" data-vp="order">🧾 Order</button><button type="button" class="vp-pill" data-vp="pay">₹ Payment</button><button type="button" class="vp-pill undo" data-vp="toggle">Undo</button></div>`
         : `<div class="vp-acts">${r.mobile ? `<a class="vp-pill" href="tel:${esc(String(r.mobile).replace(/[^\d+]/g, ''))}">📞 Call</a>` : ''}${pin ? `<a class="vp-pill go" href="${dirUrl(r)}" target="_blank" rel="noopener">📍 Directions</a>` : ''}${r.route_pos && vpIsToday() ? '' : '<div class="vp-links"><button type="button" data-vp="tmr">Tomorrow</button><button type="button" data-vp="rm">Remove</button></div>'}</div>
-        ${r.route_call === 'no_order' && !done ? `<div class="vp-lock" style="background:#fef2f2;color:#991b1b;">🚫 No order on the morning call — upload the shop's display photo in 📞 Morning calls above (no need to go)</div>` : skipped ? '<button type="button" class="vp-skipb" data-vp="unskip">↩ Take the skip back</button>' : (locked ? `<div class="vp-lock">🔒 In route order: first stop #${nextRow ? nextRow.route_pos + ' · ' + esc(nextRow.shop_name) : ''}</div>` : `<button type="button" class="vp-done" data-vp="done">📷 Mark visit done (new photo)</button>${r.route_next ? '<button type="button" class="vp-skipb" data-vp="skip">🚪 Shop closed? Skip it (write why)</button>' : ''}`)}`}
+        ${r.route_call === 'no_order' && !done ? `<div class="vp-lock" style="background:#fef2f2;color:#991b1b;">🚫 No order on the morning call — upload the shop's display photo in 📞 Morning calls above (no need to go)</div>` : skipped ? '<button type="button" class="vp-skipb" data-vp="unskip">↩ Take the skip back</button>' : (r.route_calls_left > 0 ? `<div class="vp-lock">📞 First the morning calls: ${r.route_calls_left} left (with the call screenshot)</div>` : locked ? `<div class="vp-lock">🔒 Close stop #${nextRow ? nextRow.route_pos + ' · ' + esc(nextRow.shop_name) + (nextRow.route_need ? ' first: ' + esc(nextRow.route_need) : '') : ''}</div>` : `<button type="button" class="vp-done" data-vp="done">📷 Mark visit done (new photo)</button>${r.route_next ? '<button type="button" class="vp-skipb" data-vp="skip">🚪 Shop closed? Skip it (write why)</button>' : ''}`)}`}
     </div>`;
   }
   async function vpCall(action, body, okMsg) {
