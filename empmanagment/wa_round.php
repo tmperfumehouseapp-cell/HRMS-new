@@ -29,6 +29,7 @@
  *   wa.r7_ln_plan POST (admin)  {day, type, camp, p} one cell of the Lineup plan (camp 0 = nothing) · {reset: 1, day: 1-6 | -1 = all} back to the suggestion   (see wr7_ln_plan)
  *                               {np_step: 10-1000} 🤖 rupees less each time for the automatic price (setting wa_np_step, default 100)
  *   wa.r7_np_preview POST (admin) {type, day}   🤖 the automatic price of up to 8 people of that type and day, with why (nothing is sent)
+ *   wa.r7_msg    POST (admin)   {camp, p}   👁 the message a picker value sends, as the customer sees it, with its fill-ins (wr7_msg_view)
  *   wa.r7_save   POST (admin)   {skip_lineup}
  *   wa.r7_plan_del POST (admin) {id}   take a timed start back · wa.r7_start with at: 'Y-m-d H:i' = a timed start (setting wa_r7_plan, made by the minute job at that time)
  *   wa.r7_count  POST (admin)   count the parts again (at most every 30 minutes; done by the minute job)
@@ -158,7 +159,7 @@ function wr7_ln_types(): array
 {
     return ['pend' => 'Was ordering · address / payment not finished', 're' => 'Bought before, wrote again', 'ml100' => 'Asked for 100 ml', 'ml50' => 'Asked for 50 ml', 'ml20' => 'Asked for 20 ml',
         'season' => 'Asked for a season / occasion / gift', 'price' => 'Asked the price, did not order', 'trust' => 'Asked: original? COD? reviews?', 'size' => 'Asked about size / sample (no ml named)',
-        'talk' => 'Chatted (3+ messages), no clear topic', 'hello' => 'Only hello / yes / one tap', 'not' => 'Said no / not interested', 'fresh' => 'Wrote after the last sorting (sorted tonight at 3)'];
+        'talk' => 'Chatted (3+ messages), no clear topic', 'hello' => 'Only hello / yes / one tap', 'notpx' => 'Asked the price, then said no', 'not' => 'Said no / not interested', 'fresh' => 'Wrote after the last sorting (sorted tonight at 3)'];
 }
 /** The type of ONE writer from what he wrote in these days ($texts oldest first) and whether he bought before. Latin words match as whole words, Gujarati / Hindi script as parts. */
 function wr7_ln_type(array $texts, bool $bought): string
@@ -168,12 +169,13 @@ function wr7_ln_type(array $texts, bool $bought): string
     $T = []; foreach ($texts as $t) { $t = (string)$t; if (trim($t) !== '') $T[] = $norm($t); }
     if (!$T) return $bought ? 're' : 'hello';
     $all = implode(' ', $T); $last = $T[count($T) - 1];
-    if ($has($last, ['not interested', 'no thanks', 'nahi chahiye', 'nahi chaiye', 'nhi chahiye', 'nathi joitu', 'nathi joitu', 'dont want', 'don t want', 'not now', 'stop', 'નથી જોઈતું', 'નથી જોઇતું', 'ના જોઈએ', 'नहीं चाहिए', 'नही चाहिए'])) return 'not';
+    $pw = ['price', 'rate', 'kimat', 'kitna', 'kitne', 'kitni', 'discount', 'costly', 'expensive', 'mehnga', 'mahenga', 'mahnga', 'sasta', 'cheap', 'budget', 'offer', 'ભાવ', 'કિંમત', 'કેટલા', 'સસ્તું', 'મોંઘું', 'कीमत', 'कितना', 'कितने', 'सस्ता', 'महंगा'];
+    if ($has($last, ['not interested', 'no thanks', 'nahi chahiye', 'nahi chaiye', 'nhi chahiye', 'nathi joitu', 'nathi joitu', 'dont want', 'don t want', 'not now', 'stop', 'નથી જોઈતું', 'નથી જોઇતું', 'ના જોઈએ', 'नहीं चाहिए', 'नही चाहिए'])) return (!$has($last, ['stop', 'block', 'unsubscribe']) && ($has($all, $pw) || preg_match('/ (100|50|20) ?ml /', $all))) ? 'notpx' : 'not';   // owner 3 Dec: who said no AFTER talking about the price gets a lower price later; a plain no (or stop) gets nothing
     if ($has($all, ['address', 'pincode', 'pin code', 'payment', 'paid', 'upi', 'qr', 'order karna', 'order karo', 'order kar', 'order confirm', 'place order', 'એડ્રેસ', 'પેમેન્ટ', 'ઓર્ડર', 'पता', 'पेमेंट', 'ऑर्डर'])) return 'pend';
     if ($bought) return 're';
     for ($i = count($T) - 1; $i >= 0; $i--) if (preg_match('/ (100|50|20) ?ml /', $T[$i], $m)) return 'ml' . $m[1];   // the size he named last
     if ($has($all, ['winter', 'summer', 'monsoon', 'season', 'wedding', 'marriage', 'shaadi', 'shadi', 'party', 'gift', 'gifting', 'festival', 'diwali', 'office', 'daily use', 'occasion', 'birthday', 'anniversary', 'શિયાળ', 'ઉનાળ', 'લગ્ન', 'ગિફ્ટ', 'ભેટ', 'सर्दी', 'गर्मी', 'शादी', 'गिफ्ट'])) return 'season';
-    if ($has($all, ['price', 'rate', 'kimat', 'kitna', 'kitne', 'kitni', 'discount', 'costly', 'expensive', 'mehnga', 'mahenga', 'mahnga', 'sasta', 'cheap', 'budget', 'offer', 'ભાવ', 'કિંમત', 'કેટલા', 'સસ્તું', 'મોંઘું', 'कीमत', 'कितना', 'कितने', 'सस्ता', 'महंगा'])) return 'price';
+    if ($has($all, $pw)) return 'price';
     if ($has($all, ['original', 'asli', 'real', 'fake', 'genuine', 'review', 'reviews', 'cod', 'cash on delivery', 'trust', 'bharosa', 'vishwas', 'proof', 'guarantee', 'nakli', 'duplicate', 'અસલી', 'ઓરિજિનલ', 'નકલી', 'વિશ્વાસ', 'असली', 'ओरिजिनल', 'नकली', 'भरोसा'])) return 'trust';
     if ($has($all, ['ml', 'size', 'quantity', 'sample', 'tester', 'bottle', 'ટેસ્ટર', 'સાઇઝ', 'साइज'])) return 'size';
     return count($T) >= 3 ? 'talk' : 'hello';
@@ -539,7 +541,10 @@ function wr7_tpls(PDO $pdo, bool $fresh = false): array
         elseif ($nv > 1) { $why = $nv . ' fill-ins - make one campaign with it first'; if ($nv === 2 && !$more) { $p2 = 1; $why = 'type the line for {{2}} (the price line)'; } }   // 2 fill-ins: {{1}} = the first name, {{2}} = the line the owner types beside the picker
         elseif ($needs['coupon'] || $needs['url_suffix']) $why = 'needs a ' . ($needs['coupon'] ? 'coupon code' : 'link ending') . ' - make one campaign with it first';
         elseif ($needs['location'] && !wa_tpl_chat_ready($r)) $why = 'needs a location - make one campaign with it first';
-        $out[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'cat' => $cat, 'media' => in_array($hf, ['IMAGE', 'VIDEO', 'DOCUMENT'], true) ? strtolower($hf) : '', 'nvars' => $nv, 'base' => $b ? (int)$b['id'] : 0, 'ok' => $why === '', 'p2' => $p2, 'why' => $why];
+        // px = its {{2}} is a PRICE line (an ln_px_ message, a price word just before it, or {{2}} alone on its line - not an order number, a perfume, a link): choosing it in the Lineup fills in 🤖 his next price by itself
+        $px = 0; $bd = (string)$r['body']; $i2 = strpos($bd, '{{2}}');
+        if ($nv >= 2 && $i2 !== false) $px = (strpos((string)$r['name'], 'ln_px') === 0 || preg_match('/rate|price|offer|final call|bhav|deal|combo|sirf|\xF0\x9F\x91\x87/', strtolower(substr($bd, max(0, $i2 - 40), min(40, $i2)))) || preg_match('/(^|\n)[ \t]*\{\{2\}\}[ \t]*(\r?\n|$)/', $bd)) ? 1 : 0;
+        $out[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'cat' => $cat, 'media' => in_array($hf, ['IMAGE', 'VIDEO', 'DOCUMENT'], true) ? strtolower($hf) : '', 'nvars' => $nv, 'base' => $b ? (int)$b['id'] : 0, 'ok' => $why === '', 'p2' => $p2, 'px' => $px, 'why' => $why];
     }
     try { setting_set($pdo, 'wa_r7_tpls', json_encode(['t' => time(), 'v' => $out], JSON_UNESCAPED_UNICODE)); } catch (Throwable $e) { }
     return $out;
@@ -612,6 +617,7 @@ function wr7_ln_plan_def(): array
         'size' => [1 => ['ln_size_1p', '', '📷 photo of the bottles · 20 / 50 / 100 ml?'], 2 => ['pradeep_diwali_1104867', '', 'deal by ml, 20 / 50 / 100 buttons · 2.61 orders per 1,000'], 3 => $F, 4 => ['tmph_hm_3916', '', 'first time? 20 ml / 50 ml combo'], 5 => $RS, 6 => $LD],
         'talk' => [1 => $GN, 2 => $F, 3 => $RQ, 4 => $P2, 5 => $RS, 6 => $LD],
         'hello' => [1 => $GN, 3 => ['hii', '', 'short personal message · 8.8% reply'], 5 => $PR],
+        'notpx' => [4 => ['ln_px_5m', $A, '🤖 he said no to the price he was told: after 3 quiet days "the biggest price drop" + his price, Rs 100 below it'], 6 => ['ln_px_12', $A, '🤖 FINAL CALL, Rs 100 lower again (never below the chart\'s floor) - nothing more after this']],
         'not' => [6 => ['tmph_fu_open_w_care', '', 'only care, no offer (you may leave it empty too)']],
     ];
 }
@@ -665,6 +671,37 @@ function wr7_np_preview(PDO $pdo, string $ty, int $day): array
     $out = []; foreach ($rows as $r) { $x = wnp_next($pdo, (string)$r['phone']); if (!$x) return ['rows' => [], 'n' => 0, 'err' => 'The price chart (Settings → price chart, ml_slab_chart) is empty.'];
         $nm = trim((string)$r['name']); $out[] = [$nm !== '' ? mb_substr(function_exists('wa_first_name') ? wa_first_name($nm) : $nm, 0, 20) : '-', '…' . substr((string)$r['phone'], -4), (string)$x['text'], $x['told'], (string)$x['why']]; }
     return ['rows' => $out, 'n' => count($out), 'step' => wnp_step($pdo)];
+}
+/** 👁 What a picker value sends (owner, 3 Dec 2026: "I chose a message - I must see what goes in it"): the message as the customer gets it, its fill-ins with an example.
+ *  $c < 0 = pre-made message #-$c (with $pl for {{2}}: a typed line or '@price'), $c > 0 = campaign #$c. Sends nothing.
+ *  ['name', 'cat', 'head' => IMAGE|VIDEO|DOCUMENT|TEXT|'', 'head_text', 'lib' => photo id, 'body' (with {{n}}), 'footer', 'buttons' => [text], 'vars' => [[sample, what it is, auto 0/1]], 'camp' => name] or ['err']. */
+function wr7_msg_view(PDO $pdo, int $c, string $pl = ''): array
+{
+    if (!function_exists('wa_tpl_row')) return ['err' => 'The pre-made messages module is missing.'];
+    $camp = ''; $p = null;
+    if ($c < 0) $p = wr7_tpl_proto($pdo, -$c, 0);
+    elseif ($c > 0) { $q = $pdo->prepare("SELECT * FROM wa_campaigns WHERE id = ?"); $q->execute([$c]); $p = $q->fetch(PDO::FETCH_ASSOC) ?: null; if ($p) $camp = '#' . $c . ' ' . (string)$p['name']; }
+    if (!$p) return ['err' => 'Not found (deleted?).'];
+    $t = wa_tpl_row($pdo, (int)$p['tpl_id']); if (!$t) return ['err' => 'The message of this campaign was deleted.'];
+    $body = (string)$t['body']; $nv = count(wa_tpl_vars($body)); $specs = wa_camp_vars_norm(json_decode((string)($p['vars'] ?? '[]'), true) ?: [], $nv);
+    $pl = trim($pl); if ($c < 0 && $pl !== '' && $nv >= 2) $specs[1] = $pl === '@price' ? ['src' => 'next_price', 'val' => '', 'slot' => ''] : ['src' => 'fixed', 'val' => $pl, 'slot' => ''];
+    $ex = is_array($t['examples'] ?? null) ? array_values($t['examples']) : []; $vars = [];
+    foreach ($specs as $i => $sp) { $v = (string)$sp['val']; $e = (string)($ex[$i] ?? '');
+        switch ($sp['src']) {
+            case 'name': $vars[] = ['Rakesh', 'his first name', 1]; break;
+            case 'next_price': $vars[] = ['4 x 50 ml (200 ml) combo sirf Rs 2,100', '🤖 his next price - every customer gets his own, from his chat (this is an example)', 1]; break;
+            case 'asked_perfume': $vars[] = [$v !== '' ? $v : 'Royal Oud', 'the perfume he asked about', 1]; break;
+            case 'last_ordered': $vars[] = [$v !== '' ? $v : 'Royal Oud', 'the perfume he ordered last', 1]; break;
+            case 'city': $vars[] = [$v !== '' ? $v : 'Surat', 'his city', 1]; break;
+            case 'days_since': $vars[] = ['3', 'days since he wrote', 1]; break;
+            case 'coupon': $l = array_values(array_filter(array_map('trim', preg_split('/[\r\n,;]+/', $v) ?: []), 'strlen')); $vars[] = [$l ? $l[0] : 'CODE', 'a coupon code' . (count($l) > 1 ? ' (one of ' . count($l) . ')' : ''), 1]; break;
+            case 'piece': $vars[] = [$e !== '' ? $e : '…', 'a line from your message pieces (changes per customer)', 1]; break;
+            default: $vars[] = [$v !== '' ? $v : ($e !== '' ? $e : '(empty - type the line)'), $i === 1 && $c < 0 && $pl !== '' ? 'the line you typed' : 'the same text for everybody' . ($c < 0 && (int)($p['base'] ?? 0) > 0 ? ' (from your campaign #' . (int)$p['base'] . ')' : ''), 0];
+        } }
+    $hf = strtoupper((string)$t['header_format']); $lib = (int)($p['media_lib_id'] ?? 0) > 0 ? (int)$p['media_lib_id'] : (int)$t['header_lib_id'];
+    $btn = []; foreach ((array)$t['buttons'] as $b) if (is_array($b) && trim((string)($b['text'] ?? '')) !== '') $btn[] = (string)$b['text'];
+    return ['name' => (string)$t['name'], 'cat' => strtoupper((string)$t['category']), 'head' => $hf, 'head_text' => (string)($t['header_text'] ?? ''), 'lib' => in_array($hf, ['IMAGE', 'VIDEO', 'DOCUMENT'], true) ? $lib : 0,
+        'body' => $body, 'footer' => (string)($t['footer'] ?? ''), 'buttons' => $btn, 'vars' => $vars, 'camp' => $camp];
 }
 function wr7_report(PDO $pdo, array $log): array
 {
@@ -739,7 +776,7 @@ function wr7_reply_send(PDO $pdo, array $c, array $rb): array
 
 // ------------------------------------------------------------------------------------------------------------------ router
 $__wr7 = (string)($action ?? ($_GET['action'] ?? ''));
-if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_ln_plan', 'wa.r7_np_preview'], true)) {
+if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_ln_plan', 'wa.r7_np_preview', 'wa.r7_msg'], true)) {
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth();
     if (!function_exists('wa_tables') || !wa_tables($pdo)) json_response(['error' => 'Storage is not available.'], 500);
     if (function_exists('wa_more_tables')) { try { wa_more_tables($pdo); } catch (Throwable $e) { } }
@@ -761,6 +798,7 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
         $er = wr7_ln_plan_set($pdo, $in, (int)($auth['employee_id'] ?? 0)); if ($er !== null) json_response(['error' => $er], 422);
         json_response(['ok' => true, 'lnplan' => wr7_ln_plan($pdo, wr7_tpls($pdo))]);
     }
+    if ($__wr7 === 'wa.r7_msg') { $mv = wr7_msg_view($pdo, (int)($in['camp'] ?? 0), (string)($in['p'] ?? '')); if (isset($mv['err'])) json_response(['error' => $mv['err']], 404); json_response(['ok' => true, 'm' => $mv]); }
     if ($__wr7 === 'wa.r7_np_preview') json_response(['ok' => true] + wr7_np_preview($pdo, (string)($in['type'] ?? ''), (int)($in['day'] ?? -1)));
     if ($__wr7 === 'wa.r7_plan_del') {   // ⏰ take a timed start back (only one that still waits)
         $id = (string)($in['id'] ?? ''); $ok = false; foreach (wr7_plan($pdo) as $e) if ((string)($e['id'] ?? '') === $id && (string)($e['st'] ?? '') === 'wait') $ok = true;
