@@ -137,7 +137,7 @@
   function autoCount(force) {
     if (counting || !D || !D.admin || K !== 'salary') return;
     const src = D.source || {}, ageMin = src.at ? (Date.now() - new Date(String(src.at).replace(' ', 'T')).getTime()) / 60000 : 1e9;
-    if (!force && src.from === 'tb' && ageMin < 30) return;
+    if (!force && src.from === 'tb' && ageMin < 2) return;      // owner 3 Dec: a change made in Total Budgeting must show here at once, so the count is taken again every time Payout is opened (not only after 30 minutes)
     counting = true; const was = src.at || '', m = $('monthPick').value;
     $('progT').insertAdjacentHTML('beforeend', ' <span id="cnt" style="font-size:12px;color:#2563eb;font-weight:600">· 🔄 counting everyone (salary + commission) from Total Budgeting…</span>');
     const fr = document.createElement('iframe'); fr.src = 'total_budgeting.html?month=' + m + '&po=1'; fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1;

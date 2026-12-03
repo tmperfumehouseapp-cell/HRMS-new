@@ -67,7 +67,7 @@ function sd_handle(PDO $pdo, string $action): void
         $q = $pdo->prepare("SELECT x.id, x.employee_id, x.on_date, x.kind, x.amount, x.reason, x.by_name, e.full_name FROM salary_deductions x LEFT JOIN employees e ON e.employee_id = x.employee_id WHERE x.on_date BETWEEN ? AND ? ORDER BY x.on_date DESC, x.id DESC");
         $q->execute([$m . '-01', date('Y-m-t', strtotime($m . '-01'))]);
         $rows = array_map(fn($r) => ['id' => (int)$r['id'], 'employee_id' => (int)$r['employee_id'], 'name' => (string)($r['full_name'] ?? '—'), 'date' => (string)$r['on_date'], 'kind' => (string)$r['kind'], 'amount' => (float)$r['amount'], 'reason' => (string)$r['reason'], 'by' => (string)$r['by_name']], $q->fetchAll());
-        $emps = $pdo->query("SELECT employee_id, full_name, employee_code FROM employees WHERE status != 'ex' AND monthly_salary > 0 ORDER BY full_name")->fetchAll();
+        $emps = $pdo->query("SELECT employee_id, full_name, employee_code FROM employees WHERE status != 'ex' ORDER BY full_name")->fetchAll();
         $people = $pdo->query("SELECT r.employee_id, r.pt_off, r.pf, e.full_name FROM salary_deduct_rules r JOIN employees e ON e.employee_id = r.employee_id WHERE (r.pt_off = 1 OR r.pf > 0) AND e.status != 'ex' ORDER BY e.full_name")->fetchAll();
         $cfg = sd_cfg($pdo);
         json_response(['pt' => $cfg['pt'], 'from' => $cfg['from'], 'rows' => $rows, 'total' => round(array_sum(array_column($rows, 'amount')), 2),
