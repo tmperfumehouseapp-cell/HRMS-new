@@ -12,6 +12,11 @@ $ck('nothing earned: no PT, no PF', sd_calc($cfg, ['pf' => 1800], [], '2026-12',
 $ck('a month before the start: no PT', sd_calc($cfg, ['pf' => 1800], [], '2026-10', 15000), []);
 $ck('the first month counts', $kinds(sd_calc($cfg, [], [], '2026-11', 100)), 'pt');
 $ck('PT set to 0: off for everybody', sd_calc(['pt' => 0.0, 'from' => '2026-11'], [], [], '2026-12', 15000), []);
+// the owner's case (3 Dec): PF 2,400 + ESIC 150 + PT 200 = 2,750 cut; salary 22,000 + 1,500 extra pay - 2,750 = 20,750
+$h = sd_calc($cfg, ['pf' => 2400, 'esic' => 150], [], '2026-11', 22000);
+$ck('PT + PF + ESIC kinds', $kinds($h), 'pt,pf,esic'); $ck('PT + PF + ESIC', $sum($h), 2750.0); $ck('the pay', 22000 + 1500 - $sum($h), 20750.0);
+$ck('ESIC only for those who have it', $kinds(sd_calc($cfg, ['esic' => 0], [], '2026-11', 22000)), 'pt');
+$ck('nothing earned: no ESIC', sd_calc($cfg, ['esic' => 150], [], '2026-11', 0), []);
 $adv = [['id' => 7, 'kind' => 'advance', 'on_date' => '2026-12-05', 'amount' => '5000.00', 'reason' => 'festival'], ['id' => 8, 'kind' => 'other', 'on_date' => '2026-12-09', 'amount' => '300', 'reason' => 'Uniform']];
 $o = sd_calc($cfg, [], $adv, '2026-12', 15000);
 $ck('advance + other + PT', $sum($o), 5500.0); $ck('labels', implode(' | ', array_column($o, 'label')), 'Professional Tax (PT) | Advance — festival | Uniform');

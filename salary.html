@@ -74,10 +74,11 @@
           <div class="field" style="margin:0;"><label for="dPt">PT ₹ a month (everybody)</label><input type="number" id="dPt" min="0" step="1" placeholder="200"></div>
           <div><button type="button" class="btn" id="dPtSave" style="width:auto;">Save PT</button></div>
         </div>
-        <div style="padding:8px 20px 0; font-size:13px; border-top:1px solid var(--line);"><b>2. One person</b> — PF every month, or no PT for this person.</div>
+        <div style="padding:8px 20px 0; font-size:13px; border-top:1px solid var(--line);"><b>2. One person</b> — PF and ESIC every month, or no PT for this person.</div>
         <div style="padding:8px 20px 12px; display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; align-items:end;">
           <div class="field" style="margin:0;"><label for="dWho">Who</label><select id="dWho"><option value="">Choose…</option></select></div>
           <div class="field" style="margin:0;"><label for="dPf">PF ₹ a month <span style="font-weight:400; color:var(--muted);">(0 = no PF)</span></label><input type="number" id="dPf" min="0" step="1" placeholder="0"></div>
+          <div class="field" style="margin:0;"><label for="dEs">ESIC ₹ a month <span style="font-weight:400; color:var(--muted);">(0 = no ESIC)</span></label><input type="number" id="dEs" min="0" step="1" placeholder="0"></div>
           <label style="display:flex; gap:8px; align-items:center; font-size:13px; min-height:40px;"><input type="checkbox" id="dNoPt" style="width:auto;"> Do not cut PT for this person</label>
           <div><button type="button" class="btn" id="dRuleSave" style="width:auto;">Save</button></div>
         </div>
@@ -487,19 +488,19 @@
       document.getElementById('dFrom').textContent = 'Counted from ' + new Date(d.from + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) + '.';
       const opts = '<option value="">Choose…</option>' + (d.employees || []).map(e => `<option value="${e.id}">${escH(e.name)}${e.code ? ' · ' + escH(e.code) : ''}</option>`).join('');
       ['dWho', 'dAWho'].forEach(i => { const el = document.getElementById(i), v = el.value; el.innerHTML = opts; el.value = v; });
-      ppl.innerHTML = (d.people || []).length ? `<table><thead><tr><th>Who</th><th>PT</th><th>PF a month</th><th></th></tr></thead><tbody>${d.people.map(p => `<tr><td><b>${escH(p.name)}</b></td><td>${p.pt_off ? '<span style="color:#b45f06;">not cut</span>' : inr(d.pt)}</td><td>${p.pf > 0 ? inr(p.pf) : '—'}</td><td><a href="#" data-dedit="${p.id}">Change</a></td></tr>`).join('')}</tbody></table>` : '';
+      ppl.innerHTML = (d.people || []).length ? `<table><thead><tr><th>Who</th><th>PT</th><th>PF a month</th><th>ESIC a month</th><th></th></tr></thead><tbody>${d.people.map(p => `<tr><td><b>${escH(p.name)}</b></td><td>${p.pt_off ? '<span style="color:#b45f06;">not cut</span>' : inr(d.pt)}</td><td>${p.pf > 0 ? inr(p.pf) : '—'}</td><td>${p.esic > 0 ? inr(p.esic) : '—'}</td><td><a href="#" data-dedit="${p.id}">Change</a></td></tr>`).join('')}</tbody></table>` : '';
       const rows = d.rows || [];
       box.innerHTML = rows.length ? `<table><thead><tr><th>Day</th><th>Who</th><th>What</th><th>₹</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td style="white-space:nowrap;">${new Date(r.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' })}</td><td><b>${escH(r.name)}</b></td><td>${r.kind === 'advance' ? 'Advance' : 'Other'}${r.reason ? ' — ' + escH(r.reason) : ''}<div style="font-size:11px; color:var(--muted);">by ${escH(r.by)}</div></td><td style="color:#c81e1e; font-weight:600;">− ${inr(r.amount)}</td><td><a href="#" data-ddel="${r.id}" style="color:#c81e1e;">Remove</a></td></tr>`).join('')}<tr><td colspan="3" style="font-weight:700;">Advances and other deductions this month</td><td style="font-weight:700; color:#c81e1e;">− ${inr(d.total)}</td><td></td></tr></tbody></table>`
         : '<div class="empty-state" style="padding:14px; text-align:center;">No advance cut this month.</div>';
     } catch (err) { box.innerHTML = `<div style="padding:16px 20px;"><div class="alert error">${escH(err.message)}</div></div>`; }
   }
-  function dFill() { const id = +document.getElementById('dWho').value, p = dData && (dData.people || []).find(x => x.id === id); document.getElementById('dPf').value = p && p.pf > 0 ? p.pf : ''; document.getElementById('dNoPt').checked = !!(p && p.pt_off); }
+  function dFill() { const id = +document.getElementById('dWho').value, p = dData && (dData.people || []).find(x => x.id === id); document.getElementById('dPf').value = p && p.pf > 0 ? p.pf : ''; document.getElementById('dEs').value = p && p.esic > 0 ? p.esic : ''; document.getElementById('dNoPt').checked = !!(p && p.pt_off); }
   document.getElementById('dWho').addEventListener('change', dFill);
   async function dPost(btn, action, body, after) { const err = document.getElementById('dErr'); err.textContent = ''; btn.disabled = true;
     try { const r = await api.post(action, body); showAlert(escH(r.message)); if (after) after(); await loadDeducts(); loadOverview(); } catch (e) { err.textContent = e.message; } finally { btn.disabled = false; } }
   document.getElementById('dPtSave').addEventListener('click', (ev) => { const v = document.getElementById('dPt').value; if (v === '') { document.getElementById('dErr').textContent = 'Type the PT amount.'; return; } dPost(ev.currentTarget, 'salary_deduct.pt_save', { amount: +v }); });
   document.getElementById('dRuleSave').addEventListener('click', (ev) => { const id = +document.getElementById('dWho').value; if (!id) { document.getElementById('dErr').textContent = 'Choose who.'; return; }
-    dPost(ev.currentTarget, 'salary_deduct.rule_save', { employee_id: id, pf: +document.getElementById('dPf').value || 0, pt_off: document.getElementById('dNoPt').checked ? 1 : 0 }, () => { document.getElementById('dWho').value = ''; dFill(); }); });
+    dPost(ev.currentTarget, 'salary_deduct.rule_save', { employee_id: id, pf: +document.getElementById('dPf').value || 0, esic: +document.getElementById('dEs').value || 0, pt_off: document.getElementById('dNoPt').checked ? 1 : 0 }, () => { document.getElementById('dWho').value = ''; dFill(); }); });
   document.getElementById('dAAdd').addEventListener('click', (ev) => { const id = +document.getElementById('dAWho').value, day = document.getElementById('dADay').value; if (!id) { document.getElementById('dErr').textContent = 'Choose who.'; return; } if (!day) { document.getElementById('dErr').textContent = 'Choose the day.'; return; }
     dPost(ev.currentTarget, 'salary_deduct.add', { employee_id: id, date: day, amount: +document.getElementById('dAAmt').value || 0, kind: document.getElementById('dAKind').value, reason: document.getElementById('dAWhy').value }, () => { ['dAWho', 'dAAmt', 'dAWhy'].forEach(i => document.getElementById(i).value = ''); }); });
   document.addEventListener('click', async (ev) => {
