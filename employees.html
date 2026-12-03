@@ -97,6 +97,7 @@
           <div>
             <button type="button" id="photoPickBtn" class="btn secondary" style="width:auto;">Choose photo</button>
             <button type="button" id="photoCameraBtn" class="btn secondary" style="width:auto;">Take photo</button>
+            <button type="button" id="photoRotBtn" class="btn secondary" style="width:auto;" title="Turn the photo a quarter to the right, then Save">⟳ Rotate</button>
             <input type="file" id="photoInput" accept=".jpg,.jpeg,.png,.webp" style="display:none;">
           </div>
         </div>
@@ -420,12 +421,30 @@ Amit Shah	9123456780		web management		"></textarea>
   photoPreview.addEventListener('click', () => photoInput.click());
   photoPickBtn.addEventListener('click', () => photoInput.click());
 
-  photoInput.addEventListener('change', () => {
+  // 📷 owner 3 Dec "the CEO's photo shows sideways": a phone photo keeps its turn only as a hidden note (EXIF) that some screens ignore.
+  // Every chosen photo is now redrawn upright (and made smaller, max 800 px), and ⟳ Rotate turns the photo — a new one or the saved one — a quarter at a time before Save.
+  async function photoUpright(src, turns) {
+    let bmp;
+    if (src instanceof Blob) { try { bmp = await createImageBitmap(src, { imageOrientation: 'from-image' }); } catch (e) { bmp = null; } }
+    if (!bmp) { bmp = await new Promise((ok, no) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = no; im.src = src instanceof Blob ? URL.createObjectURL(src) : src + (String(src).includes('?') ? '&' : '?') + 'r=' + Date.now(); }); }
+    const w0 = bmp.width, h0 = bmp.height, k = Math.min(1, 800 / Math.max(w0, h0)), w = Math.round(w0 * k), h = Math.round(h0 * k), q = ((turns || 0) % 4 + 4) % 4;
+    const c = document.createElement('canvas'); c.width = q % 2 ? h : w; c.height = q % 2 ? w : h; const x = c.getContext('2d');
+    x.translate(c.width / 2, c.height / 2); x.rotate(q * Math.PI / 2); x.drawImage(bmp, -w / 2, -h / 2, w, h);
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
+    return new File([blob], 'photo_' + Date.now() + '.jpg', { type: 'image/jpeg' });
+  }
+  const photoShow = (f) => { photoPreview.innerHTML = `<img src="${URL.createObjectURL(f)}" style="width:100%;height:100%;object-fit:cover;">`; };
+  photoInput.addEventListener('change', async () => {
     const file = photoInput.files[0];
     if (file) {
-      selectedPhotoFile = file;
-      photoPreview.innerHTML = `<img src="${URL.createObjectURL(file)}" style="width:100%;height:100%;object-fit:cover;">`;
+      try { selectedPhotoFile = await photoUpright(file, 0); } catch (e) { selectedPhotoFile = file; }
+      photoShow(selectedPhotoFile);
     }
+  });
+  document.getElementById('photoRotBtn').addEventListener('click', async () => {
+    const im = photoPreview.querySelector('img'); if (!selectedPhotoFile && !im) { alert('Choose or take a photo first.'); return; }
+    try { selectedPhotoFile = await photoUpright(selectedPhotoFile || im.src, 1); photoShow(selectedPhotoFile); }
+    catch (e) { alert('Could not turn this photo. Choose it again from the phone/computer, then press ⟳ Rotate.'); }
   });
 
   function stopCamera() {
