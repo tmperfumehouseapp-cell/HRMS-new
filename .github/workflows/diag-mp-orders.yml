@@ -1,0 +1,62 @@
+# READ-ONLY (owner, 3 Dec 2026: "Amazon / Myntra / Snapdeal / Flipkart orders we add by hand from the admin panel show on Order Allocation, but are they in the total
+# collection and the salesperson's collection?"): every marketplace manual order of the last N days — channel, who added it, the salesperson it counts for (or none /
+# Direct), panel, type, amount, business day — and whether the Commission page's saved day (cm_paid_cache) has it. Also manual orders that mention Snapdeal. Changes nothing.
+name: Diag - marketplace manual orders in the collection (read-only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Days back'
+        required: true
+        default: '10'
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Check (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          DAYS: ${{ github.event.inputs.days }}
+        run: |
+          D=$(printf '%s' "$DAYS" | tr -cd '0-9')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$D" <<'REMOTE' || true
+          P="$1"; D="$2"
+          cat > /tmp/mpo.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $days = max(1, (int)$argv[2]); $since = date('Y-m-d 00:00:00', time() - $days * 86400);
+          $nm = []; foreach ($d->query("SELECT employee_id, full_name FROM employees")->fetchAll() as $e) $nm[(int)$e['employee_id']] = $e['full_name'];
+          $cols = array_column($d->query("SHOW COLUMNS FROM manual_orders")->fetchAll(), 'Field'); echo "manual_orders columns: " . implode(',', $cols) . "\n";
+          $has = function ($c) use ($cols) { return in_array($c, $cols, true); };
+          $wd = array_fill(0, 7, '10:00'); try { foreach ($d->query("SELECT weekday, start_time FROM day_timing")->fetchAll() as $r) if (preg_match('/^\d{2}:\d{2}$/', (string)$r['start_time'])) $wd[(int)$r['weekday']] = (string)$r['start_time']; } catch (Throwable $e) { }
+          $ov = []; try { $q = $d->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'day_timing_overrides'"); $j = json_decode((string)$q->fetchColumn(), true); if (is_array($j)) $ov = $j; } catch (Throwable $e) { }
+          $bday = function ($ts) use ($wd, $ov) { $t = strtotime($ts); $dt = date('Y-m-d', $t); $s = $ov[$dt] ?? $wd[(int)date('w', $t)]; if (date('H:i', $t) < $s) $dt = date('Y-m-d', $t - 86400); return $dt; };
+          $canc = []; try { foreach ($d->query("SELECT order_id FROM order_cancels WHERE source = 'manual'")->fetchAll() as $r) $canc[(string)$r['order_id']] = 1; } catch (Throwable $e) { }
+          $C = []; $cache = function ($day) use ($d, &$C) { if (!isset($C[$day])) { $q = $d->prepare("SELECT data FROM cm_paid_cache WHERE day = ?"); $q->execute([$day]); $C[$day] = (array)(json_decode((string)$q->fetchColumn(), true)['ord'] ?? []); } return $C[$day]; };
+          $sel = "manual_order_id, order_no, order_date, total, payment_status, created_by, remarks, customer_name" . ($has('channel') ? ', channel' : '') . ($has('employee_id') ? ', employee_id' : '') . ($has('is_direct') ? ', is_direct' : '') . ($has('house') ? ', house' : '') . ($has('order_type') ? ', order_type' : '') . ($has('batch') ? ', batch' : '') . ($has('mp_no') ? ', mp_no' : '');
+          $q = $d->prepare("SELECT $sel FROM manual_orders WHERE order_date >= ? AND (" . ($has('channel') ? "channel IN ('Myntra','Amazon','Flipkart','Snapdeal','Meesho') OR " : '') . "LOWER(CONCAT(COALESCE(remarks,''),' ',COALESCE(customer_name,''))) REGEXP 'snapdeal|amazon|flipkart|myntra|meesho') ORDER BY order_date DESC LIMIT 400"); $q->execute([$since]);
+          $rows = $q->fetchAll(); $S = ['n' => 0, 'amt' => 0, 'noemp' => 0, 'noemp_amt' => 0, 'direct' => 0, 'incm' => 0, 'notcm' => 0, 'cancel' => 0]; $byCh = [];
+          echo "\nday|order|channel|amount|counts for|panel|type|added by|batch?|in Commission page?|remarks\n";
+          foreach ($rows as $r) { $id = (string)$r['manual_order_id']; $day = $bday((string)$r['order_date']); $e = (int)($r['employee_id'] ?? 0); $dir = (int)($r['is_direct'] ?? 0); $cx = isset($canc[$id]);
+            $ord = $cache($day); $in = isset($ord['manual:' . $id]); $S['n']++; $S['amt'] += (float)$r['total']; if ($cx) $S['cancel']++;
+            if ($e <= 0) { $S['noemp']++; $S['noemp_amt'] += (float)$r['total']; } if ($dir) $S['direct']++; if ($e > 0 && !$dir && !$cx) { if ($in) $S['incm']++; else $S['notcm']++; }
+            $ch = (string)($r['channel'] ?? ''); $byCh[$ch === '' ? '(none)' : $ch] = ($byCh[$ch === '' ? '(none)' : $ch] ?? 0) + 1;
+            echo $day . '|' . $r['order_no'] . ($cx ? ' (CANCELLED)' : '') . '|' . ($ch ?: '-') . '|' . round((float)$r['total']) . '|' . ($dir ? 'DIRECT' : ($e > 0 ? ($nm[$e] ?? "#$e") : 'NOBODY')) . '|' . ($r['house'] ?? '') . '|' . ($r['order_type'] ?? '') . '|' . $r['created_by'] . '|' . (($r['batch'] ?? '') !== '' ? 'quick entry' : 'single') . '|' . ($in ? 'yes ' . $ord['manual:' . $id][1] : 'NO') . '|' . str_replace(["\n", '|'], [' ', '/'], mb_substr((string)$r['remarks'], 0, 50)) . "\n"; }
+          echo "\nSUMMARY last $days days: " . json_encode($S) . "\nby channel: " . json_encode($byCh) . "\n";
+          PHP
+          php /tmp/mpo.php "$P" "$D"; rm -f /tmp/mpo.php
+          REMOTE
