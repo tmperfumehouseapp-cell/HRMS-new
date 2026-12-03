@@ -415,6 +415,7 @@ function all_permissions(): array
         'analytics' => 'Analytics (the store analytics report: sales, SEO, clicks)',
         'store_orders' => 'Website orders (orders of the new TM Perfume House shop: give each one to a salesperson so it counts in their target)',
         'inventory' => 'Inventory (oils, perfumes, orders, dealers, alerts, reports): stock and purchase data, give with care',
+        'complaints' => 'Complaints (the Complaints page: see and work every customer ticket, like a person on a complaint desk)',
         'rto_reship' => 'RTO re-ship (find a returned order, fix the perfumes and the address, type the COD amount: the website sends the new parcel)',
     ];
 }
@@ -615,7 +616,7 @@ function role_permissions(PDO $pdo, string $roleName): array
                 // saving there records the module as known, so the untick
                 // sticks. The Employee role stays portal-only unless ticked.
                 // 'order_code_lock' goes to HR automatically, to every other role only when Admin ticks it.
-                $noAuto = ['approvals', 'users', 'leave', 'detailed_report', 'visit_approval', 'finance', 'analytics', 'store_orders', 'rto_reship', 'inventory', 'retail_store', 'rs_counter', 'rs_tasks', 'rs_manage'];   // 'detailed_report' (ad spend, ROAS, collection) and 'visit_approval' are ticked by Admin per role, never automatic
+                $noAuto = ['approvals', 'users', 'leave', 'detailed_report', 'visit_approval', 'finance', 'analytics', 'store_orders', 'rto_reship', 'complaints', 'inventory', 'retail_store', 'rs_counter', 'rs_tasks', 'rs_manage'];   // 'detailed_report' (ad spend, ROAS, collection) and 'visit_approval' are ticked by Admin per role, never automatic
                 if (strcasecmp(trim($roleName), 'HR') !== 0) $noAuto[] = 'order_code_lock';
                 foreach (role_new_modules($row['known_modules'] ?? null) as $m) {
                     if (!in_array($m, $noAuto, true) && !in_array($m, $perms, true)) $perms[] = $m;   // 'leave' (My Leave) is handed out by Admin per role, never automatically
