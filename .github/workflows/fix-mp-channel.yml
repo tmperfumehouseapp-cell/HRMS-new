@@ -1,0 +1,43 @@
+# ONE-TIME DATA FIX (owner, 3 Dec 2026): two Admin quick-entry orders were saved as "Personal" though their note says the marketplace — so they paid ₹0 commission
+# ("No ML") instead of the flat marketplace %. M2817 (note "20ml amazon") → Amazon, 20 ml; M2626 (note "myntra 50ml") → Myntra, 50 ml. Only these two orders, and only
+# while they are still untagged (channel ''). Prints them before and after. The Commission page recounts those days by itself (its saved day lasts 2–30 minutes).
+name: Fix - tag two quick-entry orders as Amazon / Myntra (one time)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+      - name: Fix
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/fmc.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $cols = array_column($d->query("SHOW COLUMNS FROM manual_orders")->fetchAll(), 'Field'); $hasMl = in_array('ml', $cols, true);
+          $show = function ($tag) use ($d, $hasMl) { foreach ($d->query("SELECT manual_order_id, order_no, order_date, total, employee_id, channel" . ($hasMl ? ', ml' : '') . ", remarks FROM manual_orders WHERE order_no IN ('M2817', 'M2626')")->fetchAll() as $r) echo "$tag " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n"; };
+          $show('before');
+          foreach ([['M2817', 'Amazon', 20], ['M2626', 'Myntra', 50]] as [$no, $ch, $ml]) {
+            $u = $d->prepare("UPDATE manual_orders SET channel = ?" . ($hasMl ? ", ml = ?" : "") . " WHERE order_no = ? AND channel = ''"); $u->execute($hasMl ? [$ch, $ml, $no] : [$ch, $no]);
+            echo "$no → $ch" . ($hasMl ? " $ml ml" : '') . ": " . $u->rowCount() . " row(s) changed\n"; }
+          $show('after');
+          PHP
+          php /tmp/fmc.php "$P"; rm -f /tmp/fmc.php
+          REMOTE
