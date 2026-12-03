@@ -16,6 +16,7 @@ foreach ([
     "CREATE TABLE retail_route_stop (stop_id INTEGER PRIMARY KEY AUTOINCREMENT, city TEXT, route_no INT, shop_id INT, sort_no INT, priority INT DEFAULT 0, disp_flag INT DEFAULT 0, updated_at TEXT, UNIQUE (city, shop_id))",
     "CREATE TABLE retail_route_cfg (city TEXT PRIMARY KEY, start_date TEXT, days INT, learned TEXT, made_by TEXT DEFAULT '', made_at TEXT, office_lat REAL, office_lng REAL, office_name TEXT DEFAULT '', due_limit REAL, must_orders INT, gps_max INT, carry_max INT, tier_c_days INT, collect_pct INT)",
     "CREATE TABLE retail_route_synced (plan_id INT PRIMARY KEY, city TEXT, plan_date TEXT)",
+    "CREATE TABLE retail_route_call (day TEXT, shop_id INT, outcome TEXT DEFAULT '', note TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', photo_at TEXT, PRIMARY KEY (day, shop_id))",
     "CREATE TABLE retail_route_skip (day TEXT, shop_id INT, reason TEXT DEFAULT '', by_name TEXT DEFAULT '', at TEXT, photo TEXT DEFAULT '', lat REAL, lng REAL, distance_m INT, PRIMARY KEY (day, shop_id))",
     "CREATE TABLE retail_visit_plan (plan_id INTEGER PRIMARY KEY AUTOINCREMENT, plan_date TEXT, shop_id INT, status TEXT DEFAULT 'pending', approval TEXT DEFAULT '', done_at TEXT, note TEXT DEFAULT '', created_by INT, created_at TEXT, UNIQUE (plan_date, shop_id))",
     "CREATE TABLE retail_visits (visit_id INTEGER PRIMARY KEY AUTOINCREMENT, shop_id INT, employee_id INT, visit_at TEXT, lat REAL, lng REAL, distance_m INT)",
@@ -58,7 +59,7 @@ $last = end($b['days'][2]['cards'])['shop_id'];
 [$c, $b] = call('retail.route_flag', ['shop_id' => $last, 'priority' => 1]); ok($b['days'][2]['cards'][0]['shop_id'] === $last && $b['days'][2]['cards'][0]['priority'] === 1, '⭐ shop is visited first');
 
 // colours: today = day 1 (move the start back one day)
-$pdo->exec("UPDATE retail_route_cfg SET start_date = '2026-11-24' WHERE city = 'Surat'");
+$pdo->exec("UPDATE retail_route_cfg SET start_date = '2026-11-24', made_at = '2026-11-20 10:00:00' WHERE city = 'Surat'");
 [$c, $b] = call('retail.route_board'); $d1 = $b['days'][0]['cards']; $d2 = $b['days'][1]['cards'];
 $carried = array_values(array_filter($d2, function ($x) { return $x['kind'] === 'carry'; }));
 $od = $b['days'][1]['overdue'];
@@ -92,6 +93,7 @@ foreach ($dirs as $ar => $d) for ($k = 0; $k < 6; $k++) { $id++; $ins->execute([
 [$c, $b] = call('retail.route_settings', ['city' => 'Pal', 'office_link' => '21.19, 72.78', 'office_name' => 'Pal office', 'due_limit' => 1000, 'must_orders' => 3]);
 ok($c === 200 && !$b['has_route'] && $b['office']['name'] === 'Pal office' && $b['office']['exact'] && $b['due_limit'] == 1000, 'office pin + due limit saved before the routes are made');
 [$c, $b] = call('retail.route_make', ['city' => 'Pal', 'days' => 4, 'start_date' => '2026-12-02']);
+$pdo->exec("UPDATE retail_route_cfg SET made_at = '2026-12-01 10:00:00' WHERE city = 'Pal'");
 $oneDir = 0; foreach ($b['days'] as $d) { $ars = array_unique(array_column($d['cards'], 'area')); if (count($ars) === 1) $oneDir++; }
 ok($oneDir === 4, 'each day is one side of the city (one direction from the office)');
 $d0 = $b['days'][0]['cards']; $dist = function ($x) { return rr_km(21.19, 72.78, $x['lat'], $x['lng']); };
@@ -146,5 +148,25 @@ $pdo->exec("UPDATE retail_shops SET created_at = '2026-01-01' WHERE city = 'Pal'
 [$c, $b] = call('retail.route_board', [], ['city' => 'Pal']); $calls = 0; $tc = 0; foreach ($b['days'] as $d) { $calls += count($d['calls']); foreach ($d['cards'] as $x) if ($x['tier'] === 'C') $tc++; }
 ok($b['totals']['tier_c'] > 0 && $calls > 0 && $calls + $tc >= $b['totals']['tier_c'], 'C shops: some walked this cycle, the others a 📞 call (' . $calls . ' calls)');
 ok(isset($b['days'][1]['target'], $b['days'][1]['collected']), 'each day has a collection target and what was collected');
+
+
+// 📞 COLLECTION FIRST: a week from Monday (6 days, Sunday off), morning calls, advance visits
+$id = 700; foreach (['A' => [0.01, 0], 'B' => [0, 0.01], 'C' => [-0.01, 0], 'D' => [0, -0.01], 'E' => [0.02, 0.02], 'F' => [-0.02, -0.02]] as $ar => $d) for ($k = 0; $k < 5; $k++) { $id++; $ins->execute([$id, "Wk $ar$k", "W$ar", 21.19 + $d[0] + $k * 0.001, 72.78 + $d[1], 'Week', 'active']); }
+$GLOBALS['TODAY'] = '2026-12-03';   // Thursday: made in the middle of the week, starting this Monday
+call('retail.route_settings', ['city' => 'Week', 'office_link' => '21.19, 72.78', 'tier_c_days' => 0, 'must_orders' => 0]);
+[$c, $b] = call('retail.route_make', ['city' => 'Week', 'days' => 6, 'start_date' => '2026-11-30']);
+ok($b['days'][0]['date'] === '2026-11-30' && $b['days'][5]['date'] === '2026-12-05' && rr_route_for(rr_cfg($pdo, 'Week'), '2026-12-07') === 1 && rr_route_for(rr_cfg($pdo, 'Week'), '2026-12-06') === 0, 'a week: Mon 30 Nov – Sat 5 Dec, Sunday off, again Day 1 on Monday 7 Dec');
+$today = $b['days'][3]; ok($today['is_today'] && $b['totals']['carried'] === 0 && !array_filter($today['cards'], function ($x) { return $x['kind'] === 'carry'; }), 'made on Thursday: Mon–Wed are not carried onto today');
+$cfgW = rr_cfg($pdo, 'Week'); $line = rr_line($pdo, 'Week', $cfgW); $first = $line[0]['shop_id']; $n0 = count($line);
+[$c, $r] = call('retail.route_call', ['city' => 'Week', 'shop_id' => $first, 'outcome' => 'no_order']);
+$line = rr_line($pdo, 'Week', $cfgW); ok($c === 200 && count($line) === $n0 - 1 && $line[0]['shop_id'] !== $first && $line[0]['next'], '🚫 no order on the call → off the walking route, the next shop is NEXT');
+[$c, $r] = call('retail.route_call_photo', ['city' => 'Week', 'shop_id' => $first]);
+$vl = rr_visit_list($pdo, [$first], '2026-12-03', '2026-12-03'); ok($c === 200 && !empty($vl[$first]), '📷 the display photo the shop sent counts as the visit');
+// advance visit: a shop of Saturday's route is visited today → on Saturday it is "already visited" and not walked
+$sat = $b['days'][5]['cards'][0]['shop_id']; $pdo->exec("INSERT INTO retail_visits (shop_id, employee_id, visit_at) VALUES ($sat, 1, '2026-12-03 15:00:00')");
+[$c, $b] = call('retail.route_board', [], ['city' => 'Week']); $sc = null; foreach ($b['days'][5]['cards'] as $x) if ($x['shop_id'] === $sat) $sc = $x;
+ok($sc && $sc['early'] === '2026-12-03' && $sc['status'] === 'done', '✓ visited in advance on Thursday → Saturday shows it as already visited');
+$GLOBALS['TODAY'] = '2026-12-05'; $l6 = array_column(rr_line($pdo, 'Week', $cfgW), 'shop_id'); ok(!in_array($sat, $l6, true) && count($l6) > 0, '… and it is not on Saturday\'s walking line');
+[$c, $cl] = call('retail.route_calls'); ok($c === 200 && count($cl['morning']) > 0, 'the morning-call list of today');
 
 echo $fail ? "\n$fail FAILED\n" : "\nall passed\n"; exit($fail ? 1 : 0);
