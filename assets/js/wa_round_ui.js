@@ -16,12 +16,12 @@
   // 👁 THE MESSAGE ITSELF (owner, 3 Dec 2026: "I chose a message, I must see what goes in it"): as the customer gets it - photo / heading, text with the fill-ins (an example,
   //    marked), footer, buttons. From the server (wa.r7_msg), kept per value + {{2}} line. In the picker: 👁 beside every message; in a Lineup row: "👁 See the message".
   const MSG = {}, LIB = {};
-  function msgLoad(c, p) {
-    const k = c + '|' + (p || ''); if (MSG[k]) return; MSG[k] = { load: 1 };
-    api.post('wa.r7_msg', { camp: c, p: p || '' }).then((r) => { MSG[k] = { m: r.m }; }).catch((e) => { MSG[k] = { err: e.message }; }).then(() => { if (pk && pk.repaint) pk.repaint(); else draw(); });   // an open picker is not redrawn under the hand
+  function msgLoad(c, p, ty) {
+    const k = c + '|' + (p || '') + '|' + (ty || ''); if (MSG[k]) return; MSG[k] = { load: 1 };
+    api.post('wa.r7_msg', { camp: c, p: p || '', type: ty || '' }).then((r) => { MSG[k] = { m: r.m }; }).catch((e) => { MSG[k] = { err: e.message }; }).then(() => { if (pk && pk.repaint) pk.repaint(); else draw(); });   // an open picker is not redrawn under the hand
   }
-  function msgHtml(c, p) {
-    const X = MSG[c + '|' + (p || '')]; if (!X || X.load) { msgLoad(c, p); return '<div class="r7-msg r7-n">Loading the message…</div>'; } if (X.err) return `<div class="r7-msg r7-lw bad">⚠ ${esc(X.err)}</div>`;
+  function msgHtml(c, p, ty) {   // ty = the Lineup type, for the example of the automatic price (100 ml -> 2 x 100 ml)
+    const X = MSG[c + '|' + (p || '') + '|' + (ty || '')]; if (!X || X.load) { msgLoad(c, p, ty); return '<div class="r7-msg r7-n">Loading the message…</div>'; } if (X.err) return `<div class="r7-msg r7-lw bad">⚠ ${esc(X.err)}</div>`;
     const m = X.m, vs = m.vars || [];
     let b = esc(m.body || '').replace(/\{\{\s*(\d+)\s*\}\}/g, (all, n) => { const v = vs[n - 1]; return v ? `<span class="r7-mv${v[2] ? ' a' : ''}" title="{{${n}}} = ${esc(v[1])}">${esc(v[0])}</span>` : all; });
     b = b.replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_(?=\s|$)/g, '$1<i>$2</i>').replace(/~([^~\n]+)~/g, '<s>$1</s>').replace(/\n/g, '<br>');
@@ -62,7 +62,7 @@
       libImgs(el);
     };
     const view = () => { if (!pv) return ''; const t = pv < 0 ? T.find((x) => -x.id === pv) : null, ok = pv > 0 || (t && can(t));
-      return `<div class="r7-pop-view">${msgHtml(pv, pv < 0 && t && t.nvars >= 2 ? lpOf(t) : '')}<div class="r7-pop-vb">${ok ? `<button type="button" class="wp-btn p" data-pick="${pv}">✓ Choose this</button>` : '<span class="r7-n">Cannot be chosen here.</span>'}<button type="button" class="wp-btn" data-close="1">✕ Close</button></div></div>`; };
+      return `<div class="r7-pop-view">${msgHtml(pv, pv < 0 && t && t.nvars >= 2 ? lpOf(t) : '', ln ? btn.dataset.t : '')}<div class="r7-pop-vb">${ok ? `<button type="button" class="wp-btn p" data-pick="${pv}">✓ Choose this</button>` : '<span class="r7-n">Cannot be chosen here.</span>'}<button type="button" class="wp-btn" data-close="1">✕ Close</button></div></div>`; };
     el.onclick = (e) => {
       const ey = e.target.closest('.r7-pop-eye'); if (ey) { const v = parseInt(ey.dataset.e, 10) || 0; pv = pv === v ? 0 : v; const sc = el.querySelector('.r7-pop-list').scrollTop; paint(); el.querySelector('.r7-pop-list').scrollTop = sc; const vw = el.querySelector('.r7-pop-view'); if (vw) vw.scrollIntoView({ block: 'nearest' }); return; }
       const ch = e.target.closest('[data-pick]'); if (ch) { const v = parseInt(ch.dataset.pick, 10) || 0; closePick(); onPick(v); return; }
@@ -211,7 +211,7 @@
       if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>`;
       else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
       const mo = !!x && !!msgOpen[t + '|' + lnDay];
-      if (x) note += `<a href="#" class="r7-eye" data-t="${t}">👁 ${mo ? 'Hide the message' : 'See the message'}</a>` + (mo ? msgHtml(x.c, x.p || '') : '');
+      if (x) note += `<a href="#" class="r7-eye" data-t="${t}">👁 ${mo ? 'Hide the message' : 'See the message'}</a>` + (mo ? msgHtml(x.c, x.p || '', t) : '');
       if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
       h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
         <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div></div>`;

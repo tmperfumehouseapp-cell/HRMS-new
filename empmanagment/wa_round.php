@@ -29,7 +29,7 @@
  *   wa.r7_ln_plan POST (admin)  {day, type, camp, p} one cell of the Lineup plan (camp 0 = nothing) · {reset: 1, day: 1-6 | -1 = all} back to the suggestion   (see wr7_ln_plan)
  *                               {np_step: 10-1000} 🤖 rupees less each time for the automatic price (setting wa_np_step, default 100)
  *   wa.r7_np_preview POST (admin) {type, day}   🤖 the automatic price of up to 8 people of that type and day, with why (nothing is sent)
- *   wa.r7_msg    POST (admin)   {camp, p}   👁 the message a picker value sends, as the customer sees it, with its fill-ins (wr7_msg_view)
+ *   wa.r7_msg    POST (admin)   {camp, p, type?}   👁 the message a picker value sends, as the customer sees it, with its fill-ins (wr7_msg_view)
  *   wa.r7_save   POST (admin)   {skip_lineup}
  *   wa.r7_plan_del POST (admin) {id}   take a timed start back · wa.r7_start with at: 'Y-m-d H:i' = a timed start (setting wa_r7_plan, made by the minute job at that time)
  *   wa.r7_count  POST (admin)   count the parts again (at most every 30 minutes; done by the minute job)
@@ -589,7 +589,9 @@ function wr7_src_name(PDO $pdo, int $from): ?string
  *  (the whole plan, once he changed one cell). Nothing starts by itself: the page fills the pickers from it and the owner presses Start.
  *  The price days (owner, 3 Dec 2026: "a fixed price means nothing when he was already told a lower one - make it a variable, decide every customer's price from his chat")
  *  use an ln_px_ message with {{2}} = '@price' = 🤖 HIS NEXT PRICE (wa_nprice.php): the chart's 6% price when nothing was told, else Rs 100 less than the lowest he was told
- *  (the salesman, the bot, the price offer, an earlier Lineup price message), never below the chart's floor - so day 2 -> 4 -> 6 go down for everyone, from where HE is.
+ *  (the salesman, the bot, the price offer, an earlier Lineup price message), never below the chart's floor - so the price days go down for everyone, from where HE is.
+ *  Who asked a price or a size (ml100 / ml50 / ml20 / price) gets it from DAY 1 (owner, 3 Dec 2026: "he asked the price - why a utility message again? we decided to send
+ *  it lower"): day 1 price, day 2 the utility reminder, day 3 the best follow-up, day 4 price, day 5 utility, day 6 FINAL CALL price.
  *  [type => [day => [template name, line for {{2}}, why]]] */
 function wr7_ln_plan_def(): array
 {
@@ -605,14 +607,15 @@ function wr7_ln_plan_def(): array
     $P3 = ['ln_px_12', $A, '🤖 FINAL CALL + his price, Rs 100 lower again (never below the chart\'s floor)'];
     $PD = ['ln_px_5m', $A, '🤖 "the biggest price drop of the season" + his own price'];
     $PR = ['ln_px_10', $A, '🤖 "your rate is still ready" + his own price'];
+    $RQ2 = ['requested_combo_details', '', 'utility reminder the day after his price (98% delivered - a marketing message reaches fewer) · combo details ready · 6.8% reply'];
     return [
         'pend' => [1 => ['ln_pending_1', '', 'order not confirmed · help with address / payment?'], 2 => ['ln_pending_2', '', 'perfume ready in his name · COD?'], 3 => ['followup', '', 'no confirmation yet? · 7.6% reply'], 4 => $F, 5 => ['personal_followup', '', 'last day + gift'], 6 => ['ln_pending_4', '', 'any problem, tell us']],
         're' => [1 => ['tmph_fu_open_w_care', '', 'care message to an old customer · 1.84 orders per 1,000'], 2 => ['loyalty', '', 'loyalty offer · 5.4% reply'], 4 => ['rs5324_rs5283_rs5239_rs5211_r', '', 'is your perfume running out?'], 5 => ['perfume_sirf_400_v2', '', 'photo of the old bottle → 5 × 50 ml ₹2,000'], 6 => $F],
-        'ml100' => [1 => $RQ, 2 => $P1, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
-        'ml50' => [1 => $RQ, 2 => $P1, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
-        'ml20' => [1 => $TR, 2 => $P1, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
+        'ml100' => [1 => $P1, 2 => $RQ2, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
+        'ml50' => [1 => $P1, 2 => $RQ2, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
+        'ml20' => [1 => $P1, 2 => $TR, 3 => $F, 4 => $P2, 5 => $RS, 6 => $P3],
         'season' => [1 => ['ln_reorder_3_a1', '', 'for yourself or a gift?'], 2 => $PD, 3 => $F, 5 => $PR, 6 => $LD],
-        'price' => [1 => $RQ, 2 => $P1, 3 => $F, 4 => ['price_drop', '', 'the biggest price drop · 7.4% reply'], 5 => $RS, 6 => $P3],
+        'price' => [1 => $P1, 2 => $RQ2, 3 => $F, 4 => $PD, 5 => $RS, 6 => $P3],
         'trust' => [1 => ['rs5351_rs5306_rs5265_rs5189_r', '', '100% original · open the parcel, then pay (COD)'], 2 => $TR, 3 => $F, 5 => $PR, 6 => $LD],
         'size' => [1 => ['ln_size_1p', '', '📷 photo of the bottles · 20 / 50 / 100 ml?'], 2 => ['pradeep_diwali_1104867', '', 'deal by ml, 20 / 50 / 100 buttons · 2.61 orders per 1,000'], 3 => $F, 4 => ['tmph_hm_3916', '', 'first time? 20 ml / 50 ml combo'], 5 => $RS, 6 => $LD],
         'talk' => [1 => $GN, 2 => $F, 3 => $RQ, 4 => $P2, 5 => $RS, 6 => $LD],
@@ -633,6 +636,14 @@ function wr7_ln_plan(PDO $pdo, ?array $tpls = null): array
     $d = [];
     if ($own) { foreach ($s['d'] as $k => $row) if (is_array($row)) foreach ($row as $ty => $c) if (is_array($c) && (int)($c['c'] ?? 0) !== 0) $d[(int)$k][(string)$ty] = ['c' => (int)$c['c'], 'p' => (string)($c['p'] ?? '')]; }
     else foreach ($def as $k => $row) foreach ($row as $ty => $c) $d[$k][$ty] = ['c' => $c['c'], 'p' => $c['p']];
+    // a cell the owner left as it was suggested follows today's suggestion (base = the suggestion when the plan was saved); a cell he changed stays his
+    if ($own && is_array($s['base'] ?? null)) {
+        $B = $s['base']; $cell = function ($a, $k, $ty) { $x = $a[$k][$ty] ?? null; return is_array($x) && (int)($x['c'] ?? 0) !== 0 ? ((int)$x['c']) . '|' . (string)($x['p'] ?? '') : ''; };
+        $ks = []; foreach ([$B, $def] as $a) foreach ($a as $k => $row) if (is_array($row)) foreach ($row as $ty => $x) $ks[(int)$k . ':' . $ty] = [(int)$k, (string)$ty];
+        foreach ($ks as [$k, $ty]) { $b = $cell($B, $k, $ty); $nw = $cell($def, $k, $ty); if ($b === $nw || $cell($d, $k, $ty) !== $b) continue;
+            if ($nw === '') unset($d[$k][$ty]); else $d[$k][$ty] = ['c' => (int)$def[$k][$ty]['c'], 'p' => (string)$def[$k][$ty]['p']]; }
+        foreach ($d as $k => $row) if (!$row) unset($d[$k]);
+    }
     return ['d' => $d, 'def' => $def, 'own' => $own, 'at' => $own ? (string)($s['at'] ?? '') : '', 'miss' => array_keys($miss)];
 }
 /** One change of the plan from the page. null = saved, else the reason in a plain sentence. */
@@ -653,7 +664,8 @@ function wr7_ln_plan_set(PDO $pdo, array $in, int $by): ?string
         if ($c === 0) unset($d[$day][$ty]); else $d[$day][$ty] = ['c' => $c, 'p' => $pl];
     }
     foreach ($d as $k => $row) if (!$row) unset($d[$k]);
-    setting_set($pdo, 'wa_r7_ln_plan', json_encode(['d' => $d, 'at' => date('Y-m-d H:i'), 'by' => $by], JSON_UNESCAPED_UNICODE | JSON_FORCE_OBJECT));
+    $base = array_map(function ($row) { return array_map(function ($c) { return ['c' => $c['c'], 'p' => $c['p']]; }, $row); }, $P['def']);
+    setting_set($pdo, 'wa_r7_ln_plan', json_encode(['d' => $d, 'base' => $base, 'at' => date('Y-m-d H:i'), 'by' => $by], JSON_UNESCAPED_UNICODE | JSON_FORCE_OBJECT));
     return null;
 }
 /** 🤖 The automatic price of up to 8 people of a Lineup type on a day (-1 = all the days), newest writers first - to see it before starting. Sends nothing.
@@ -675,7 +687,7 @@ function wr7_np_preview(PDO $pdo, string $ty, int $day): array
 /** 👁 What a picker value sends (owner, 3 Dec 2026: "I chose a message - I must see what goes in it"): the message as the customer gets it, its fill-ins with an example.
  *  $c < 0 = pre-made message #-$c (with $pl for {{2}}: a typed line or '@price'), $c > 0 = campaign #$c. Sends nothing.
  *  ['name', 'cat', 'head' => IMAGE|VIDEO|DOCUMENT|TEXT|'', 'head_text', 'lib' => photo id, 'body' (with {{n}}), 'footer', 'buttons' => [text], 'vars' => [[sample, what it is, auto 0/1]], 'camp' => name] or ['err']. */
-function wr7_msg_view(PDO $pdo, int $c, string $pl = ''): array
+function wr7_msg_view(PDO $pdo, int $c, string $pl = '', string $ty = ''): array
 {
     if (!function_exists('wa_tpl_row')) return ['err' => 'The pre-made messages module is missing.'];
     $camp = ''; $p = null;
@@ -689,7 +701,7 @@ function wr7_msg_view(PDO $pdo, int $c, string $pl = ''): array
     foreach ($specs as $i => $sp) { $v = (string)$sp['val']; $e = (string)($ex[$i] ?? '');
         switch ($sp['src']) {
             case 'name': $vars[] = ['Rakesh', 'his first name', 1]; break;
-            case 'next_price': $vars[] = ['4 x 50 ml (200 ml) combo sirf Rs 2,100', '🤖 his next price - every customer gets his own, from his chat (this is an example)', 1]; break;
+            case 'next_price': $vars[] = [(['ml100' => '2 x 100 ml (200 ml)', 'ml20' => '10 x 20 ml (200 ml)'][$ty] ?? '4 x 50 ml (200 ml)') . ' combo sirf Rs 2,100', '🤖 his next price - every customer gets his own, from his chat (this is an example)', 1]; break;
             case 'asked_perfume': $vars[] = [$v !== '' ? $v : 'Royal Oud', 'the perfume he asked about', 1]; break;
             case 'last_ordered': $vars[] = [$v !== '' ? $v : 'Royal Oud', 'the perfume he ordered last', 1]; break;
             case 'city': $vars[] = [$v !== '' ? $v : 'Surat', 'his city', 1]; break;
@@ -798,7 +810,7 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
         $er = wr7_ln_plan_set($pdo, $in, (int)($auth['employee_id'] ?? 0)); if ($er !== null) json_response(['error' => $er], 422);
         json_response(['ok' => true, 'lnplan' => wr7_ln_plan($pdo, wr7_tpls($pdo))]);
     }
-    if ($__wr7 === 'wa.r7_msg') { $mv = wr7_msg_view($pdo, (int)($in['camp'] ?? 0), (string)($in['p'] ?? '')); if (isset($mv['err'])) json_response(['error' => $mv['err']], 404); json_response(['ok' => true, 'm' => $mv]); }
+    if ($__wr7 === 'wa.r7_msg') { $mv = wr7_msg_view($pdo, (int)($in['camp'] ?? 0), (string)($in['p'] ?? ''), (string)($in['type'] ?? '')); if (isset($mv['err'])) json_response(['error' => $mv['err']], 404); json_response(['ok' => true, 'm' => $mv]); }
     if ($__wr7 === 'wa.r7_np_preview') json_response(['ok' => true] + wr7_np_preview($pdo, (string)($in['type'] ?? ''), (int)($in['day'] ?? -1)));
     if ($__wr7 === 'wa.r7_plan_del') {   // ⏰ take a timed start back (only one that still waits)
         $id = (string)($in['id'] ?? ''); $ok = false; foreach (wr7_plan($pdo) as $e) if ((string)($e['id'] ?? '') === $id && (string)($e['st'] ?? '') === 'wait') $ok = true;
