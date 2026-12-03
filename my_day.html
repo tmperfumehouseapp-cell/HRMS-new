@@ -248,13 +248,32 @@
       + '<textarea class="bd-in" id="fuT" maxlength="2000" rows="4" placeholder="' + (t.lag ? 'What happened yesterday on this topic?' : 'What happened today on this topic?') + '">' + esc(u.text || '') + '</textarea>'
       + '<div style="display:' + (t.nums && t.nums.length > 1 ? 'none' : 'flex') + ';gap:8px;margin-top:8px"><input class="bd-in" id="fuV" inputmode="decimal" placeholder="Number' + (t.unit ? ' (' + esc(t.unit) + ')' : '') + (t.source ? ' — comes by itself' : ' (if any)') + '" value="' + (u.val != null && !u.auto ? u.val : '') + '">'
       + '<input class="bd-in" id="fuP" inputmode="numeric" placeholder="% done (if any)" value="' + (u.pct != null ? u.pct : '') + '" style="max-width:130px"></div>'
+      + (t.min_words ? '<div id="fuWc" style="font-size:12.5px;font-weight:700;margin-top:6px"></div>' : '')
+      + '<div id="fuErr" style="display:none;margin-top:8px;padding:9px 12px;border-radius:12px;background:#fdecec;color:#b42318;font-size:13px;font-weight:600"></div>'
       + '<div class="acts"><button class="bd-btn" id="fuX">Cancel</button><button class="bd-btn go" id="fuOk">Save update</button></div>', { sticky: true });
+    // owner 3 Dec (Meet, Dispatch): "I write and it does not save" — the reason (e.g. "write at least N words") came as a toast HIDDEN behind this sheet, and a slow network left the button grey.
+    // Now: the word count shows live, every problem is written INSIDE the sheet, and a save that got no answer is checked and sent again.
+    const say = (msg) => { const e = m.querySelector('#fuErr'); e.textContent = msg; e.style.display = msg ? '' : 'none'; };
+    const wcOf = (x) => (x.trim() ? x.trim().split(/\s+/).length : 0);
+    if (t.min_words) { const ta = m.querySelector('#fuT'), el = m.querySelector('#fuWc'); const sh = () => { const n = wcOf(ta.value); el.textContent = n + ' / ' + t.min_words + ' words' + (n >= t.min_words ? ' ✓' : ' — write a little more'); el.style.color = n >= t.min_words ? '#16945a' : '#b45309'; }; ta.addEventListener('input', sh); sh(); }
     m.querySelector('#fuX').onclick = () => BD.close(m);
     m.querySelector('#fuOk').onclick = async () => {
-      const text = m.querySelector('#fuT').value.trim(), v = m.querySelector('#fuV').value.trim(), p = m.querySelector('#fuP').value.trim();
-      if (!text) { toast('Write the update first.'); return; }
-      const body = { topic_id: id, day: t.day, text: text, pct: p }; if (v !== '' || !t.source) body.value = v;
-      try { m.querySelector('#fuOk').disabled = true; const r = await api.post('fup.update_save', body); BD.close(m); toast('Saved ✓'); load(); } catch (e) { m.querySelector('#fuOk').disabled = false; toast(e.message || 'Could not save.'); }
+      const ok = m.querySelector('#fuOk'), text = m.querySelector('#fuT').value.trim(), v = m.querySelector('#fuV').value.trim(), p = m.querySelector('#fuP').value.trim(); say('');
+      if (!text) { say('Write the update first.'); return; }
+      if (t.min_words && wcOf(text) < t.min_words) { say('Write the update in detail: at least ' + t.min_words + ' words. Now ' + wcOf(text) + '.'); m.querySelector('#fuT').focus(); return; }
+      if (v !== '' && !/^-?\d+(\.\d+)?$/.test(v.replace(/[,₹\s]/g, ''))) { say('“Number” takes one number only. Write words in the box above.'); return; }
+      const body = { topic_id: id, day: t.day, text: text, pct: p }; if (v !== '' || !t.source) body.value = v.replace(/[,₹\s]/g, '');
+      ok.disabled = true; const t0 = Math.floor(Date.now() / 1000);
+      for (let i = 0; i < 2; i++) {
+        ok.textContent = i ? 'Saving again…' : 'Saving…';
+        try { await api.post('fup.update_save', body); BD.close(m); toast('Saved ✓'); load(); return; }
+        catch (e) {
+          if (e && e.data && e.data.error && !e.data.retry) { ok.disabled = false; ok.textContent = 'Save update'; say(e.message || e.data.error); return; }      // the server said no, and why
+          ok.textContent = 'Checking…'; await new Promise((r) => setTimeout(r, 1200));
+          try { const x = await api.get('fup.update_one', { topic_id: id, day: t.day }); if (x.row && x.row.ts >= Math.min(t0, x.now) - 5 && String(x.row.txt || '').trim() === text) { BD.close(m); toast('Saved ✓'); load(); return; } } catch (e2) { /* ask again */ }
+        }
+      }
+      ok.disabled = false; ok.textContent = 'Save update'; say('Not saved — the internet did not answer. Your writing is still here: press Save update again.');
     };
   }
   // the update was not clear: Claude's ONE question; the day counts as filled when it is answered
