@@ -88,6 +88,7 @@
     const q = $('rtQ').value.trim(); if (!q) return; const my = ++S.seq; msg(''); $('rtEd').innerHTML = '<div class="rt-mut" style="padding:30px 6px; text-align:center">Searching…</div>';
     try {
       const r = await api.get('rto.find', { q }); if (my !== S.seq) return; const L = r.orders || [];
+      S.people = r.people || []; S.me = r.me || '';
       if (L.length === 1) return open(L[0], !r.full);
       $('rtEd').innerHTML = '<h3>' + L.length + ' orders of this mobile number</h3><div class="rt-tw"><table class="rt-t"><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead><tbody>' + L.map((o) => '<tr data-no="' + esc(o.number) + '"><td><b>' + esc(o.number) + '</b></td><td>' + esc(dm(o.date)) + '</td><td>' + esc(o.customer) + '</td><td>' + inr(o.total) + '</td><td>' + tag(o) + '</td></tr>').join('') + '</tbody></table></div><div class="rt-mut" style="margin-top:6px">Click the order that came back.</div>';
       $('rtEd').querySelectorAll('tr[data-no]').forEach((tr) => { tr.onclick = () => { $('rtQ').value = tr.dataset.no; find(); }; });
@@ -101,7 +102,7 @@
     drawEd(); drawList();
   }
   const total = () => S.items.reduce((s, i) => s + (i.variant_id ? i.price * i.qty : 0), 0);
-  const stateKey = () => JSON.stringify([S.items.map((i) => [i.variant_id, i.qty]), ['aN', 'aP', 'a1', 'a2', 'aC', 'aS', 'aZ', 'rtCod', 'rtPb'].map((k) => ($(k) || {}).value)]);
+  const stateKey = () => JSON.stringify([S.items.map((i) => [i.variant_id, i.qty]), ['aN', 'aP', 'a1', 'a2', 'aC', 'aS', 'aZ', 'rtCod', 'rtPb', 'rtSp'].map((k) => ($(k) || {}).value)]);
 
   function drawEd() {
     const o = S.cur, a = o.addr || {}, done = o.reshipped && o.reshipped.length;
@@ -119,11 +120,13 @@
     h += '<h3 style="margin-top:12px"><span class="rt-n">4</span>COD amount <span class="rt-mut">(must be filled)</span></h3>';
     h += '<div class="rt-row">₹ <input class="rt-in" id="rtCod" inputmode="decimal" style="width:120px; font-weight:800" placeholder="0"><span class="rt-mut" id="rtTot"></span></div>';
     h += '<div class="rt-row" style="margin-top:6px"><span class="rt-mut">Paid before on the returned order (optional): ₹</span><input class="rt-in" id="rtPb" inputmode="decimal" style="width:100px" value="' + (o.paid > 0 ? o.paid : '') + '"></div>';
+    { const pick = o.sp || '', ppl = S.people || [];
+      h += '<div class="rt-row" style="margin-top:8px"><span class="rt-mut">Salesperson of the new order:</span><select class="rt-in" id="rtSp" style="flex:1; min-width:160px"><option value="">Choose the salesperson…</option>' + ppl.map((n) => '<option' + (n === pick ? ' selected' : '') + '>' + esc(n) + '</option>').join('') + '</select></div>' + (pick ? '<div class="rt-mut">' + esc(pick) + ' made the returned order.</div>' : ''); }
     h += '<div id="rtPv"></div><div class="rt-row" style="margin-top:10px"><button type="button" class="rt-b pri" id="rtChk">Check the total</button><button type="button" class="rt-b g" id="rtShip" disabled>↩ Re-ship</button></div>';
     $('rtEd').innerHTML = h; drawItems();
     let tm = 0; $('rtP').oninput = () => { clearTimeout(tm); tm = setTimeout(search, 300); };
     $('rtChk').onclick = check; $('rtShip').onclick = ship;
-    $('rtEd').querySelectorAll('input').forEach((i) => { if (i.id !== 'rtP') i.addEventListener('input', stale); });
+    $('rtEd').querySelectorAll('input').forEach((i) => { if (i.id !== 'rtP') i.addEventListener('input', stale); }); $('rtSp').addEventListener('change', stale);
   }
   function stale() { if (S.pv && S.pvKey !== stateKey()) { S.pv = null; $('rtPv').innerHTML = ''; $('rtShip').disabled = true; } const t = $('rtTot'); if (t) t.textContent = 'Total of the perfumes ' + inr(total()) + ' · the courier collects exactly the amount typed'; }
   function drawItems() {
@@ -141,7 +144,7 @@
       d.querySelectorAll('[data-n]').forEach((el) => { el.onclick = () => { const v = out[+el.dataset.n], ex = S.items.find((i) => i.variant_id === v.variant_id); if (ex) ex.qty = Math.min(99, ex.qty + 1); else S.items.push({ title: v.title, size: v.size, variant_id: v.variant_id, qty: 1, price: v.price, old: '' }); d.hidden = true; $('rtP').value = ''; drawItems(); }; });
     } catch (e) { d.innerHTML = '<div style="color:#b91c1c">' + esc(e.message) + '</div>'; d.hidden = false; }
   }
-  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => ({ variant_id: i.variant_id, qty: i.qty })),
+  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, sp: $('rtSp').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => ({ variant_id: i.variant_id, qty: i.qty })),
     addr: { name: $('aN').value, address1: $('a1').value, address2: $('a2').value, city: $('aC').value, state: $('aS').value, pincode: $('aZ').value } });
   async function check() {
     if (S.busy) return; S.busy = true; $('rtChk').disabled = true; $('rtPv').innerHTML = '<div class="rt-mut" style="margin-top:8px">Asking the website…</div>'; const key = stateKey();

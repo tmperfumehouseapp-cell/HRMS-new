@@ -74,6 +74,13 @@ if (!function_exists('rto_table')) {
         if (!$out && $askSite) { [$d, $e] = tms_get($pdo, '/orders', ['rto_of' => $no, 'limit' => 5]); if ($e === '') foreach ((array)($d['items'] ?? []) as $o) $out[] = (string)($o['number'] ?? ''); }
         return array_values(array_unique(array_filter($out)));
     }
+    /** the salespeople the website knows (kept 10 minutes) */
+    function rto_people(PDO $pdo): array
+    {
+        $run = function () use ($pdo) { [$d, $e] = tms_get($pdo, '/salespeople'); return $e !== '' ? [] : array_column((array)($d['items'] ?? []), 'name'); };
+        $list = function_exists('hrms_memo') ? hrms_memo('wso_sp', 600, $run) : $run(); if (!$list && function_exists('hrms_memo_drop')) hrms_memo_drop('wso_sp');
+        return array_values(array_filter(array_map('strval', (array)$list), fn($x) => trim($x) !== ''));
+    }
     /** the salesperson's name as the website knows it ('' = none) */
     function rto_sp(PDO $pdo, int $emp): string
     {
@@ -97,7 +104,9 @@ if (!function_exists('rto_table')) {
         $cod = round((float)($in['cod'] ?? 0), 2); if ($cod <= 0) return [null, 'Write the COD amount (more than 0).']; $pb = max(0, round((float)($in['paid_before'] ?? 0), 2));
         $b = ['reference' => 'RTO-' . $no, 'items' => $items, 'customer' => ['phone' => $phone, 'name' => $name], 'shipping_address' => ['name' => $name, 'phone' => $phone, 'address1' => $a1, 'address2' => $a2, 'city' => $city, 'state' => $state, 'pincode' => $pin],
             'payment' => ['method' => 'cod'], 'rto' => ['order' => $no, 'cod_amount' => $cod, 'paid_before' => $pb]];
-        $sp = rto_sp($pdo, (int)($in['emp'] ?? 0)); if ($sp !== '') $b['salesperson'] = $sp;
+        // the website asks for a salesperson on every team order: the one chosen on the page (must be one of the website's own list)
+        $want = trim((string)($in['sp'] ?? '')); $sp = ''; foreach (rto_people($pdo) as $x) if ($want !== '' && strcasecmp(trim($x), $want) === 0) { $sp = $x; break; }
+        if ($sp === '') return [null, 'Choose the salesperson.']; $b['salesperson'] = $sp;
         return [$b, ''];
     }
 }
@@ -145,7 +154,9 @@ if ($__rto === 'rto.find') {      // one order by its number, or every order of 
         if (!$out) json_response(['error' => $e !== '' ? $e : 'No order found for ' . $key . '.'], 404);
         usort($out, fn($a, $b) => strcmp((string)$b['date'], (string)$a['date']));
     }
-    json_response(['ok' => true, 'orders' => $out, 'full' => count($out) === 1]);
+    if (count($out) === 1) { $o = &$out[0]; if ($o['src'] === 'tm' && !$o['emp']) { try { $q = $pdo->prepare("SELECT employee_id FROM manual_orders WHERE channel = 'TM Store' AND mp_no = ? LIMIT 1"); $q->execute([$o['number']]); $o['emp'] = (int)$q->fetchColumn(); } catch (Throwable $e3) { } }
+        $o['sp'] = rto_sp($pdo, (int)$o['emp']); unset($o); }      // the salesperson of the returned order, when the website knows that name
+    json_response(['ok' => true, 'orders' => $out, 'full' => count($out) === 1, 'people' => rto_people($pdo), 'me' => rto_sp($pdo, $me)]);
 }
 
 if ($__rto === 'rto.products') {      // the website catalogue: perfumes matching the search, each with its sizes and prices (the 10 ml of the sales team too)
