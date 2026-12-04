@@ -67,7 +67,7 @@ function po_rows(PDO $pdo, string $month, string $kind): array
                 $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)$e['full_name'], 'group' => (string)($e['department_name'] ?? ''), 'amount' => 0.0, 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
                     'tb' => ['sal' => 0, 'comm' => 0, 'store' => 0, 'retail' => 0, 'lead' => 0, 'pen' => 0], 'out' => '', 'zero' => 1, 'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))]; }
             usort($rows, fn($a, $b) => [$a['rank'], strcasecmp($a['group'], $b['group']), strcasecmp($a['name'], $b['name'])] <=> [$b['rank'], 0, 0]);
-            return $rows;
+            return po_section_groups($rows);
         }
         // the same people Total Budgeting pays a salary: NOT the leaders (paid by the leader commission), the Leaders Helper people (paid by their own payout)
         // or anyone set "no pay" in Total Budgeting — they are listed apart, with the reason, and are not in the total
@@ -91,7 +91,11 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         foreach ((array)($j['expenses'] ?? []) as $x) { $nm = trim((string)($x['name'] ?? '')); if ($nm === '') continue;
             $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $nm, 'group' => 'Fixed expense', 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
     }
-    // owner 4 Dec: these people sit in their own group on Payout (shown apart in the top summary): Third party and TM Store
+    return po_section_groups($rows);
+}
+/** owner 4 Dec: these people sit in their own group on Payout (shown apart in the top summary): Third party and TM Store */
+function po_section_groups(array $rows): array
+{
     $own = ['Third party' => ['Rudra Modi', 'Anish Patel'], 'TM Store' => ['Neel Bhatiya', 'Anil Sunar', 'Krish Champeneria']];
     foreach ($rows as &$r) {
         $k = preg_replace('/[^a-z]/', '', mb_strtolower((string)($r['name'] ?? '')));
