@@ -2333,6 +2333,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $pdo->prepare("UPDATE fu_grid SET label = ? WHERE id = ? AND topic_id = ?")->execute([$lb, $rid, $tid]); json_response(['ok' => true]);
             }
             if ($action === 'fup.grid_rows_add') {   // paste from Excel: one product / listing a line (the part before a TAB); a name that is already there is skipped
+                if ((string)($t['gmode'] ?? '') !== 'plan') $pdo->prepare("DELETE FROM fu_grid WHERE topic_id = ? AND TRIM(label) = '' AND (vals IS NULL OR vals = '' OR vals = '{}')")->execute([$tid]);   // the empty starter rows make way for the pasted / uploaded names
                 $have = []; foreach ($pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . $tid)->fetchAll(PDO::FETCH_COLUMN) as $l) $have[mb_strtolower($l)] = 1; $n = count($have);
                 $q = $pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid); $sn = (int)$q->fetchColumn(); $add = 0; $skip = 0;
                 $raw = $in['rows'] ?? []; if (is_string($raw)) $raw = preg_split('/\r\n|\r|\n/u', $raw);
