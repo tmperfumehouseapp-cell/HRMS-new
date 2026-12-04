@@ -646,6 +646,27 @@ function fup_restore_pirates(PDO $pdo): void
         setting_set($pdo, 'fup_pirates_v1', '1');
     } catch (Throwable $e) { error_log('fup_restore_pirates: ' . $e->getMessage()); }
 }
+/** Once (owner 4 Dec): the section "Outerlook" goes inside "Shop Wholesale · Shower Gel · 3rd Party" (same boss, Neel Gandhi). Its topics keep their ids (updates, people, viewers stay) and get the heading "Outerlook"; the old section is only hidden. */
+function fup_outerlook_into_wholesale(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_outerlook_v1', '') === '1') return;
+        $to = 0; $from = 0;
+        foreach ($pdo->query("SELECT id, name FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) {
+            $k = mb_strtolower(trim((string)$r['name']));
+            if (!$to && $k === 'shop wholesale · shower gel · 3rd party') $to = (int)$r['id'];
+            if (!$from && ($k === 'outerlook' || $k === 'outer look')) $from = (int)$r['id'];
+        }
+        if ($to <= 0 || $from <= 0) return;
+        $pdo->beginTransaction();
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $to)->fetchColumn();
+        foreach ($pdo->query("SELECT id, hdr FROM fu_topics WHERE section_id = " . $from . " ORDER BY sort_no, id")->fetchAll() as $t) {
+            $pdo->prepare("UPDATE fu_topics SET section_id = ?, sort_no = ?, hdr = ? WHERE id = ?")->execute([$to, ++$n, (string)$t['hdr'] !== '' ? (string)$t['hdr'] : 'Outerlook', (int)$t['id']]);
+        }
+        $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([$from]);
+        $pdo->commit(); setting_set($pdo, 'fup_outerlook_v1', '1');
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); error_log('fup_outerlook_into_wholesale: ' . $e->getMessage()); }
+}
 /** Once (owner 4 Dec): a new section "Third Party Website Banner" with the banners that change on the third party's website, Third Party Story and Third Party Community.
  *  The three topics are ALSO shown in the existing "3rd Party" section (the same topics, same data). */
 function fup_seed_third_party(PDO $pdo): void
@@ -2120,6 +2141,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_fix_parrots($pdo);
     fup_hide_parrots($pdo);
     fup_restore_pirates($pdo);
+    fup_outerlook_into_wholesale($pdo);
     fup_seed_third_party($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
