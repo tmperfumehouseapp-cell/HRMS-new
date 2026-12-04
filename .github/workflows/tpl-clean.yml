@@ -1,0 +1,84 @@
+# (added at the owner's request, 5 Dec 2026: "check which utility message brings the marketing message and orders; delete the old templates at Meta; make new utility messages - no need to ask me")
+# Runs by itself when this branch is pushed; the mode is the word in .github/tpl-clean.mode:
+#   plan   = READ-ONLY. 1) per utility message of the rescue (last 3 days): people reached, how many got the marketing / offer message after it, how many ordered within 3 days.
+#                       2) the DEAD templates that could be deleted at Meta: every account row is REJECTED / PAUSED / DISABLED / FLAGGED (none approved, pending or retrying), older than 2 days,
+#                          in no setting / map / campaign and not sent in the last 7 days. Counts only.
+#   delete = deletes exactly those dead templates (max 150 per run) at Meta on the accounts that hold them, then from the HRMS library. Approved / pending / in-use messages are never touched.
+name: Template clean-up (plan / delete)
+
+on:
+  push:
+    branches: [claude/tpl-clean-1]
+
+concurrency:
+  group: tpl-clean
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          MODE=$(tr -d ' \r\n' < .github/tpl-clean.mode)
+          case "$MODE" in plan|delete) ;; *) echo "bad mode"; exit 1;; esac
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
+          P="$1"; M="$2"
+          cat > /tmp/tpl_clean.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $mode = $argv[2] ?? "plan";
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 60, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "db: " . substr($e->getMessage(), 0, 120) . "\n"; exit; }
+          date_default_timezone_set("Asia/Kolkata"); $d->exec("SET time_zone = '+05:30'");
+          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) { echo "  (n/a: " . substr($e->getMessage(), 0, 150) . ")\n"; return []; } };
+          $s = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+          echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
+          if ($mode === "plan") {
+            echo "\n=== utility messages of the rescue, last 3 days: people reached -> got the marketing / offer message after it -> ordered within 3 days ===\n";
+            $nm = $d->prepare("SELECT name, LEFT(REPLACE(body, CHAR(10), ' / '), 90) b FROM wa_templates WHERE id = ?");
+            $R = $all("SELECT /*+ MAX_EXECUTION_TIME(90000) */ a.tpl_id, COUNT(DISTINCT a.phone) reached, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL THEN a.phone END) got_offer FROM wa_arsc a LEFT JOIN wa_offer o ON o.phone = a.phone AND o.ok = 1 AND o.at >= a.at AND o.at <= a.at + INTERVAL 1 DAY WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 DAY GROUP BY a.tpl_id ORDER BY got_offer DESC LIMIT 18");
+            $O = []; foreach ($all("SELECT /*+ MAX_EXECUTION_TIME(90000) */ a.tpl_id, COUNT(DISTINCT a.phone) ordered FROM wa_arsc a JOIN shop_orders s ON RIGHT(REGEXP_REPLACE(s.phone, '[^0-9]', ''), 10) = RIGHT(a.phone, 10) AND s.created_at >= a.at AND s.created_at <= a.at + INTERVAL 3 DAY WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 DAY GROUP BY a.tpl_id") as $r) $O[(int)$r["tpl_id"]] = (int)$r["ordered"];
+            foreach ($R as $r) { $nm->execute([(int)$r["tpl_id"]]); $t = $nm->fetch(PDO::FETCH_ASSOC) ?: ["name" => "?", "b" => ""]; $pc = $r["reached"] > 0 ? round(100 * $r["got_offer"] / $r["reached"], 1) : 0;
+              echo "  #" . $r["tpl_id"] . " " . $t["name"] . " · reached " . $r["reached"] . " · got offer " . $r["got_offer"] . " (" . $pc . "%) · ordered " . ($O[(int)$r["tpl_id"]] ?? 0) . "\n      " . $t["b"] . "\n"; }
+          }
+          // the dead templates
+          $maps = $s("wl_map") . $s("wl_tpls") . $s("wcd_tpls") . $s("wcd_tpls_m") . $s("wa_aft_photo_tpls") . $s("wa_aft_tpls");
+          $wk = date("Y-m-d H:i:s", time() - 7 * 86400);
+          $inUse = function ($id) use ($d, $maps, $wk) {
+            if (preg_match('/[^0-9]' . (int)$id . '[^0-9]/', ":" . $maps . ":")) return true;
+            foreach (["SELECT 1 FROM wa_campaigns WHERE tpl_id = ? LIMIT 1" => 0, "SELECT 1 FROM wa_arsc WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_ru_log WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_line_plan WHERE tpl_id = ? AND sent_at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_aft_plan WHERE tpl_id = ? AND sent_at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_cold_log WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1] as $sql => $two) {
+              try { $q = $d->prepare($sql); $q->execute($two ? [(int)$id, $wk] : [(int)$id]); if ($q->fetchColumn()) return true; } catch (Throwable $e) { return true; } }
+            return false; };
+          $cand = $all("SELECT t.id, t.name, t.category FROM wa_templates t WHERE t.created_at < NOW() - INTERVAL 2 DAY AND t.name NOT LIKE 'tmph\\_ord\\_new\\_0512\\_%' AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AND NOT EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) NOT IN ('REJECTED', 'PAUSED', 'DISABLED', 'FLAGGED')) ORDER BY t.id LIMIT 1500");
+          $dead = []; foreach ($cand as $c) if (!$inUse((int)$c["id"])) $dead[] = $c;
+          $by = []; foreach ($dead as $c) $by[$c["category"]] = ($by[$c["category"]] ?? 0) + 1;
+          echo "\n=== dead templates (all accounts rejected / paused / disabled, unused): " . count($dead) . " of " . count($cand) . " checked · by category " . json_encode($by) . " ===\n";
+          foreach (array_slice($dead, 0, 8) as $c) echo "  e.g. #" . $c["id"] . " " . $c["name"] . " · " . $c["category"] . "\n";
+          if ($mode === "delete") {
+            $tok = defined("WA_TOKEN") ? trim((string)WA_TOKEN) : ""; $gv = defined("WA_GRAPH") && trim((string)WA_GRAPH) !== "" ? trim((string)WA_GRAPH) : "v21.0"; if ($tok === "") { echo "no token in config: nothing deleted\n"; exit; }
+            $wq = $d->prepare("SELECT waba_id FROM wa_tpl_waba WHERE tpl_id = ?"); $done = 0; $calls = 0; $bad = 0; $cap = 150;
+            foreach ($dead as $c) {
+              if ($done >= $cap || $bad >= 6) break; $wq->execute([(int)$c["id"]]); $okAll = true;
+              foreach ($wq->fetchAll(PDO::FETCH_COLUMN) as $w) { $ch = curl_init("https://graph.facebook.com/" . $gv . "/" . rawurlencode((string)$w) . "/message_templates?name=" . rawurlencode((string)$c["name"])); curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => "DELETE", CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $tok]]); $r = curl_exec($ch); $hc = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch); $calls++;
+                $j = json_decode((string)$r, true); $gone = $hc === 200 || (isset($j["error"]["code"]) && in_array((int)$j["error"]["code"], [100, 2593002], true) && stripos((string)($j["error"]["message"] ?? ""), "not exist") !== false) || (isset($j["error"]["error_subcode"]) && (int)$j["error"]["error_subcode"] === 2593002);
+                if (!$gone) { $okAll = false; $bad++; echo "  Meta said " . $hc . " for #" . $c["id"] . " · " . substr((string)($j["error"]["message"] ?? $r), 0, 100) . "\n"; break; } usleep(150000); }
+              if ($okAll) { $d->prepare("DELETE FROM wa_tpl_waba WHERE tpl_id = ?")->execute([(int)$c["id"]]); $d->prepare("DELETE FROM wa_templates WHERE id = ?")->execute([(int)$c["id"]]); $done++; } }
+            echo "DELETED " . $done . " dead templates (Meta calls " . $calls . ", problems " . $bad . "); left to delete about " . (count($dead) - $done) . "\n";
+          }
+          PHP
+          php /tmp/tpl_clean.php "$P" "$M"; rm -f /tmp/tpl_clean.php
+          REMOTE
