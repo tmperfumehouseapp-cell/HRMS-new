@@ -109,7 +109,7 @@
   const numOnce = (cid) => { if (!cid) return ''; if (seenCid[cid]) return `<div class="r7-full r7-fl">↑ the same campaign #${cid} as above — one campaign for these parts together, its numbers are shown once</div>`; seenCid[cid] = 1; return numLine(cid); };
   // 💸 the box on top: what the 7-Day campaigns cost in this sales day (the Live page's own number) + sent / delivered / failed / rescued / still to go
   function spendTop() {
-    const H = D.hours || [], T = H.reduce((a, x) => { ['sent', 'md', 'ud', 'f', 'rs', 'rd', 'rs_m', 'rs_u', 'rs_t'].forEach((k) => { a[k] = (a[k] || 0) + (+x[k] || 0); }); return a; }, {}), Y = D.today || {}, L = Y.live, rt = D.rates || {};
+    const H = D.hours || [], T = H.reduce((a, x) => { ['sent', 'md', 'ud', 'f', 'rs', 'rd', 'rs_m', 'rs_u', 'rs_t'].forEach((k) => { a[k] = (a[k] || 0) + (+x[k] || 0); }); return a; }, {}), Y = D.today || {}, L = Y.live && +Y.live.rs > 0 ? Y.live : null, rt = D.rates || {};   // the Live page's number only when it has one; else counted here
     const tot = L ? L.rs : (T.rs_t || 0), m = L ? L.m * (+rt.m || 0) : (T.rs_m || 0), u = L ? L.u * (+rt.u || 0) : (T.rs_u || 0), del = (T.md || 0) + (T.ud || 0), sent = T.sent || 0, f = T.f || 0;
     return `<div class="r7-sp"><div class="r7-sp1"><small>💸 Spent today · 7-Day (${esc(D.day || '')})</small><b>${rs(tot)}</b><span>with 18% GST <b>${rs(tot * 1.18)}</b></span></div>
       <div class="r7-sp2"><div><small>📢 Marketing</small><b>${rs(m)}</b><span>${fmt(L ? L.m : T.md)} delivered × ₹${(+rt.m || 0).toFixed(2)}</span></div><div><small>🔧 Utility + rescue</small><b>${rs(u)}</b><span>${fmt(L ? L.u : (T.ud || 0) + (T.rd || 0))} delivered × ₹${(+rt.u || 0).toFixed(2)}</span></div>
