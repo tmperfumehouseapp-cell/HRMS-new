@@ -113,6 +113,10 @@ function wkw_try(PDO $pdo, string $key, bool $auto = true, string $onlyRule = ''
         if (!empty($c['last_out_at']) && strtotime((string)$c['last_out_at']) >= strtotime((string)$c['last_in_at'])) return false;
         $li = $pdo->prepare("SELECT id, mtype, body, wamid FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $li->execute([$key]); $m = $li->fetch();
         if (!$m || !in_array((string)$m['mtype'], ['text', 'button', 'interactive'], true)) return false;
+        /* owner 4 Dec 2026: the answer to one of our UTILITY rescue messages gets the original marketing message (the offer run) FIRST - the button's own card stayed
+         *  quiet in the bot but still went 1 s after the offer ("Zaroor 🙏 Aap perfume ka naam ya size bata dein"). Same switch as the bot: wag_util_first = 0 */
+        if ((string)setting_get($pdo, 'wag_util_first', '1') !== '0') { try { $__pu = $pdo->prepare("SELECT wamid, mtype FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1"); $__pu->execute([$key, (int)$m['id']]); $__px = $__pu->fetch();
+            if ($__px && (string)$__px['mtype'] === 'template' && (string)$__px['wamid'] !== '') { $__pa = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND wamid = ? AND ok = 1 LIMIT 1"); $__pa->execute([$key, (string)$__px['wamid']]); if ($__pa->fetchColumn()) return false; } } catch (Throwable $e) { } }
         $r = wkw_match($cfg, (string)$m['body']); if (!$r || ($onlyRule !== '' && (string)$r['id'] !== $onlyRule)) return false;
         $mk = 'wkw_' . $key; if ((string)setting_get($pdo, $mk, '') === (string)$m['id']) return false;
         $text = trim((string)$r['text']); if ($text === '' && (int)$r['lib_id'] <= 0 && (int)($r['tpl_id'] ?? 0) <= 0) { setting_set($pdo, $mk, (string)$m['id']); if (function_exists('wa_event')) wa_event($pdo, $key, '⚠ The customer used the button "' . $r['name'] . '" but its message is empty — write it in Campaigns → ⚡ Button replies.'); return false; }
