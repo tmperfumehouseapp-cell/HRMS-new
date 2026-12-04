@@ -35,7 +35,7 @@ jobs:
           $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(unset)' : (string)$v; };
           echo "NOW " . date('H:i:s') . "\n"; foreach (['wa_r7_reply', 'wo_mode', 'wo_fast', 'wag_on', 'wa_bot_on', 'wo_last'] as $k) echo "SET $k = " . mb_substr($g($k), 0, 200) . "\n";
           $since = date('Y-m-d H:i:s', time() - 40 * 60);
-          $rows = $pdo->query("SELECT DISTINCT m.phone FROM wa_messages m JOIN wa_arsc a ON (a.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND a.ok = 1 AND a.at >= CURDATE() AND a.at < m.ts WHERE m.dir = 'in' AND m.ts >= '$since' ORDER BY m.ts DESC LIMIT 25")->fetchAll(PDO::FETCH_COLUMN);
+          $rows = $pdo->query("SELECT m.phone FROM wa_messages m JOIN wa_arsc a ON (a.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND a.ok = 1 AND a.at >= CURDATE() AND a.at < m.ts WHERE m.dir = 'in' AND m.ts >= '$since' GROUP BY m.phone ORDER BY MAX(m.ts) DESC LIMIT 25")->fetchAll(PDO::FETCH_COLUMN);
           echo "CASES " . count($rows) . "\n"; $k = 0; $sum = [];
           foreach ($rows as $ph) { $k++; $mask = '#' . $k . '..' . substr($ph, -3);
             $q = $pdo->prepare("SELECT i.status, COALESCE(i.last_status,'') ls, LEFT(COALESCE(i.err,''),30) err, c.id cid, c.audience FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.name LIKE '🔄 %' AND c.created_at >= ? ORDER BY i.id DESC LIMIT 1"); $q->execute([$ph, date('Y-m-d H:i:s', time() - 4 * 86400)]); $it = $q->fetch();
