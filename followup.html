@@ -88,6 +88,8 @@
   .fu-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.3;}
   .fu-t.side th.tp{min-width:170px;max-width:210px;} .fu-t.side td.dy{min-width:90px;max-width:110px;font-size:11.5px;} .fu-t.side td.c{min-width:170px;max-width:210px;} .fu-t.side td.c .bd-btn,.fu-t.side td.c a{font-size:11px;}
   .fu-t td:first-child .fu-tags{margin-top:2px;gap:2px;} .fu-t td:first-child .fu-tag{margin:0;} .fu-tmore[open]>summary{margin-bottom:2px;} .fu-tmore .fu-tags{flex-wrap:wrap;}
+  /* owner 4 Dec: no blue stripes; a day that is properly filled is GREEN, one that is not stays plain white */
+  .fu-t tbody tr td,.fu-t tbody tr td.c{background:#fff;} .fu-t tbody tr td.c.td{background:#fffbea;} .fu-t tbody tr td.c.okc,.fu-t tbody tr td.c.okc.td{background:#dcf5e6;} .fu-t tbody tr td.c.w:hover{background:#f3faf6;} .fu-t tbody tr td.c.rk{background:#f6ece0;}
   .fu-tt{font-weight:800;font-size:13.5px;line-height:1.3;}
   .fu-tag{display:inline-block;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;margin:4px 4px 0 0;background:#eef2f6;color:#475467;white-space:nowrap;}
   .fu-tag.red{background:#fde8e6;color:#b42318;} .fu-tag.amb{background:#fff3d6;color:#8a5a00;} .fu-tag.grn{background:#e3f6ec;color:#0f7a4d;} .fu-tag.pur{background:#efeafe;color:#5b3fd1;}
@@ -453,7 +455,7 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
       hMid = h;
       // big screens: the Excel sheet. Default = topics side by side (one column a topic), one row a day; the switch turns it (topics down, days across).
       const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub fu-clamp" title="' + esc(t.note) + '">' + esc(t.note) + '</div>' : '') + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
-      const td = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
+      const td = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (d <= D.today && !(t.gcols && t.gcols.length) && t.updates[d] && covered(t, d) ? ' okc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
       const JM = D.jaimin || null;   // Jaimin's layer of this section (null: this person does not see it)
       // 🏷 headings above groups of topics (owner 4 Dec): topics with the same heading sit together
