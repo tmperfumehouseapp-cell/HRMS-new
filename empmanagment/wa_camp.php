@@ -1046,12 +1046,14 @@ function wa_camp_tick_run(PDO $pdo, int $only = 0): array
         $t['by_waba'] = $by; $t['ok_wabas'] = array_map('strval', array_keys($by));   // numeric ids become int keys: back to text
         $ctx = wa_camp_ctx($pdo, $t, (int)$c['switch_after'], array_map('intval', (array)($c['extra']['numbers'] ?? [])), $burstLeft, true);
         // 🛟 owner 4 Dec 2026 ("if it does not reach him, a similar one, then utility"): a 7-Day Lineup campaign whose message is not approved on ANY sending number (Meta paused / moved it; #953 waited all morning with 826 people)
-        //    does not wait: its queued people are handed to the utility rescue, which sends each of them a similar utility message (never this one). Only when at least one number refuses it as "not approved" and no number
-        //    waits only for its room / slow start (that passes by itself). The numbers' reasons of the last such look are kept in wr7_na_last (for the read-only check). Off: wr7_held_util = 0.
+        //    does not wait: its queued people are handed to the utility rescue, which sends each of them a similar utility message (never this one). Only when at least one number refuses it as "not approved", and either no number
+        //    waits for its room / slow start, or the campaign has waited 30 minutes already. The numbers' reasons of the last such look are kept in wr7_na_last (for the read-only check). Off: wr7_held_util = 0.
         if (!$ctx['nums'] && $burstLeft <= 0 && !empty($ctx['skip']) && !empty($c['audience']['r7']['ln']) && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0') {
             $__na = 0; $__ot = 0; foreach ((array)$ctx['skip'] as $__s) { $__s = (string)$__s; if (stripos($__s, 'not approved') !== false) $__na++; elseif (preg_match('/no room|slow start|used in 24h|hourly/i', $__s)) $__ot++; }
-            try { setting_set($pdo, 'wr7_na_last', json_encode(['at' => $now, 'cid' => $id, 'go' => $__na > 0 && $__ot === 0, 'skip' => array_slice(array_map(fn($x) => mb_substr((string)$x, 0, 140), (array)$ctx['skip']), 0, 12)], JSON_UNESCAPED_UNICODE)); } catch (Throwable $e) { }
-            if ($__na > 0 && $__ot === 0) {
+            $__age = $nowTs - (int)strtotime((string)($c['started_at'] ?: $c['created_at']));   // 4 Dec 2026, #953: the only number that has the message approved was at 21,601 of its 5,000 in 24 hours - that room does not come back today: after 30 minutes the people go to utility too
+            $__go = $__na > 0 && ($__ot === 0 || $__age >= 1800);
+            try { setting_set($pdo, 'wr7_na_last', json_encode(['at' => $now, 'cid' => $id, 'go' => $__go, 'age_min' => (int)floor($__age / 60), 'skip' => array_slice(array_map(fn($x) => mb_substr((string)$x, 0, 140), (array)$ctx['skip']), 0, 12)], JSON_UNESCAPED_UNICODE)); } catch (Throwable $e) { }
+            if ($__go) {
                 $__hu = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = ?, err_code = 0 WHERE camp_id = ? AND status = 'queued'"); $__hu->execute([wa_held_util_err(0), $id]); $__nh = $__hu->rowCount();
                 $pdo->prepare("UPDATE wa_campaigns SET note = ?, last_tick = ? WHERE id = ?")->execute([mb_substr('This message is not approved on the sending numbers: its ' . $__nh . ' waiting people get a similar utility message instead (the utility rescue sends it).', 0, 200), $now, $id]);
                 if ($__nh > 0) wa_log($pdo, 'campaign', true, '#' . $id . ' Lineup: the message is not approved on the sending numbers - ' . $__nh . ' people handed to the utility rescue (a similar utility message)');
