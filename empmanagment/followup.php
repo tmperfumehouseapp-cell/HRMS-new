@@ -602,6 +602,9 @@ function fup_seed_website_in_instagram(PDO $pdo): void
             if ($r) { $due = date('Y-m-d', strtotime($today . ' +' . $it[1] . ' day')); $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Website', sort_no = ?, repeat_days = ?, note = ?, due_date = ? WHERE id = ?")->execute([$ig, ++$n, $it[1], $it[2], ((string)$r['due_date'] !== '' && (string)$r['due_date'] <= $due) ? (string)$r['due_date'] : $due, (int)$r['id']]); }
             else $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days, hdr) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, ?, 'Website')")->execute([$ig, $it[0], date('Y-m-d', strtotime($today . ' +' . $it[1] . ' day')), $it[2], ++$n, fup_now(), $it[1]]);
         }
+        // the separate "Website" section made earlier is hidden when nothing else is left in it (a section with other topics stays; nothing is deleted)
+        foreach ($pdo->query("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'website' AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $ws) {
+            if ((int)$pdo->query("SELECT COUNT(*) FROM fu_topics WHERE section_id = " . (int)$ws . " AND active = 1")->fetchColumn() === 0) $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([(int)$ws]); }
         setting_set($pdo, 'fup_web_ig_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_website_in_instagram: ' . $e->getMessage()); }
 }
