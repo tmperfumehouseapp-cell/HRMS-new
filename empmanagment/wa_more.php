@@ -65,6 +65,39 @@ function wa_more_tables(PDO $pdo): bool
     return $ok;
 }
 
+/** 🎫 owner 4 Dec 2026 ("whoever has the complaint tag: after 15 days take it off, for everybody - put it in the system"): a chat marked as a complaint gets no
+ *  automatic offer and no bot answer. The mark now goes by itself 15 days (setting wa_cx_tag_days; 0 = never) after it was set. The day it was set is the newest of
+ *  its complaint tag (wa_ctags.at) and its last complaint ticket (cx_cases.raised_at); a chat where neither is known starts its 15 days now (wa_cx_tagclock).
+ *  An OPEN ticket is not touched (the chat stays with the complaint desk: cx_id) - only the tag. Runs once an hour from the sending job. Returns how many were freed. */
+function wa_cx_tag_expire(PDO $pdo): int
+{
+    $days = (int)setting_get($pdo, 'wa_cx_tag_days', '15'); if ($days <= 0 || !wa_lock($pdo, 'cxtagexp', 3600)) return 0; $n = 0;
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS wa_cx_tagclock (phone VARCHAR(12) NOT NULL PRIMARY KEY, since DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $now = date('Y-m-d H:i:s'); $lim = date('Y-m-d H:i:s', time() - $days * 86400); $tag = []; $ct = []; $cx = [];
+        foreach ($pdo->query("SELECT phone FROM wa_contacts WHERE tag = 'complaint' AND (cx_id IS NULL OR cx_id = 0)")->fetchAll(PDO::FETCH_COLUMN) as $p) $tag[(string)$p] = 1;
+        foreach ($pdo->query("SELECT phone, at FROM wa_ctags WHERE tag = 'complaint' AND at IS NOT NULL")->fetchAll(PDO::FETCH_NUM) as $r) $ct[(string)$r[0]] = (string)$r[1];
+        try { foreach ($pdo->query("SELECT phone, MAX(raised_at) FROM cx_cases WHERE phone <> '' GROUP BY phone")->fetchAll(PDO::FETCH_NUM) as $r) $cx[(string)$r[0]] = (string)$r[1]; } catch (Throwable $e) { }
+        $clk = []; foreach ($pdo->query("SELECT phone, since FROM wa_cx_tagclock")->fetchAll(PDO::FETCH_NUM) as $r) $clk[(string)$r[0]] = (string)$r[1];
+        $put = $pdo->prepare("INSERT INTO wa_cx_tagclock (phone, since) VALUES (?, ?) ON DUPLICATE KEY UPDATE since = VALUES(since)"); $del = $pdo->prepare("DELETE FROM wa_cx_tagclock WHERE phone = ?");
+        foreach ($clk as $p => $x) if (!isset($tag[$p])) $del->execute([$p]);   // the tag went another way (ticket solved, a person took it off)
+        $free = [];
+        foreach ($tag as $p => $one) {
+            $known = max($ct[$p] ?? '', $cx[$p] ?? '');
+            $since = isset($clk[$p]) ? max($clk[$p], $known) : ($known !== '' ? $known : $now);
+            if (!isset($clk[$p]) || $since !== $clk[$p]) $put->execute([$p, $since]);
+            if ($since < $lim) $free[] = $p;
+        }
+        $u = $pdo->prepare("UPDATE wa_contacts SET tag = '' WHERE phone = ? AND tag = 'complaint' AND (cx_id IS NULL OR cx_id = 0)");
+        foreach ($free as $p) { $u->execute([$p]); if ($u->rowCount() < 1) continue; $n++;
+            try { $pdo->prepare("DELETE FROM wa_ctags WHERE phone = ? AND tag = 'complaint'")->execute([$p]); $pdo->prepare("DELETE FROM wa_tagidx WHERE phone = ? AND tag = 'complaint'")->execute([$p]); } catch (Throwable $e) { }
+            $del->execute([$p]); if (function_exists('wa_event')) { try { wa_event($pdo, $p, '🎫 The complaint mark went by itself (' . $days . ' days old, no open ticket): offers and the bot answer this chat again'); } catch (Throwable $e) { } } }
+        setting_set($pdo, 'wa_cx_tag_last', json_encode(['at' => $now, 'tagged' => count($tag), 'freed' => $n]));
+        if ($n > 0 && function_exists('wa_log')) wa_log($pdo, 'engine', true, 'Complaint marks older than ' . $days . ' days taken off: ' . $n);
+    } catch (Throwable $e) { if (function_exists('wa_log')) wa_log($pdo, 'engine', false, 'complaint mark expiry: ' . $e->getMessage()); }
+    return $n;
+}
+
 function wa_lock(PDO $pdo, string $name, int $sec): bool
 {
     $k = 'wa_lock_' . $name; $t = (int)setting_get($pdo, $k, '0'); if ($t > time() - $sec) return false;
@@ -771,6 +804,7 @@ if (in_array($__wm, ['wa.numbers', 'wa.num_profile', 'wa.num_profile_save', 'wa.
         $key = (string)setting_get($pdo, 'wa_cron_key', ''); if ($key === '' || !hash_equals($key, (string)($_GET['key'] ?? ''))) json_response(['error' => 'Wrong key.'], 403);
         try { $pdo->exec('SET SESSION innodb_lock_wait_timeout = 5'); } catch (Throwable $e) { }
         $r = ['ok' => true];
+        try { wa_cx_tag_expire($pdo); } catch (Throwable $e) { }   /* 🎫 owner 4 Dec 2026: complaint marks go after 15 days (once an hour, under its own lock) */
         $__cli = !empty($_GET['cli']) && PHP_SAPI === 'cli';   // cron_line.php (command line): ONLY the Lineup round - no bot workers, campaigns or recovery (they would take web-server workers from the bot)
         try { if (!$__cli && function_exists('wag_bot_spawn') && function_exists('wa_lock') && wa_lock($pdo, 'wagspawn', 15)) $r['bot_workers'] = wag_bot_spawn($pdo, 5); } catch (Throwable $e) { }   // 🤖 fast bot workers: answers within seconds, whoever calls first
         if ($__cli && !empty($_GET['aft'])) { $r['after'] = function_exists('wa_aft_tick') ? wa_aft_tick($pdo, 40) : 'no module'; $r['aft_dbg'] = setting_get($pdo, 'wa_aft_dbg', '-'); json_response($r); }   // diag: one After-Order tick by hand (php cron_line.php test aft)
