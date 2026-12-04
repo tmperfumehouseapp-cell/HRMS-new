@@ -1,0 +1,74 @@
+# READ-ONLY: why the 7-Day Round campaigns of this sales day took fewer people than their parts have - for every campaign, the people of its parts
+# who are NOT in it, counted by the campaign rule that left them out (the same rules as wa_camp_audience). No phone numbers. Changes nothing.
+name: 7-Day who was left out (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/r7_left.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @ini_set('memory_limit', '1024M'); @set_time_limit(600);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 240000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $GLOBALS['pdo'] = $pdo;
+          function json_response($a = null, $b = 200) { }
+          function setting_get($p, $k, $def = '') { try { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } }
+          function setting_set($p, $k, $v) { return true; }   // this check writes nothing
+          function hrms_memo($k, $t, $fn) { return $fn(); }
+          function wa_log(...$a) { }
+          if (!function_exists('wa_valid_phone')) { function wa_valid_phone(string $k): bool { return (bool)preg_match('/^[6-9]\d{9}$/', $k); } }
+          $action = 'none'; require $argv[1] . "empmanagment/wa_round.php"; require $argv[1] . "empmanagment/wa_scale.php";
+          $biz = wr7_bizdate($pdo, time()); echo "BIZ $biz now " . date('H:i') . "\n";
+          $hd = max(1, min(30, (int)setting_get($pdo, 'wa_unreach_days', '5'))); echo "RULES unreach_days $hd gap_default " . setting_get($pdo, 'wa_camp_gap_days', '3') . "\n";
+          $T = [];
+          foreach ($pdo->query("SELECT id, tpl_id, audience, freq_days, created_at FROM wa_campaigns WHERE name LIKE '🔄%' AND name NOT LIKE '🔄 Lineup%' AND created_at >= '$biz 10:00:00' ORDER BY id")->fetchAll() as $c) {
+            $t0 = microtime(true); $cid = (int)$c['id']; $aud = json_decode((string)$c['audience'], true) ?: []; $f = (array)($aud['f'] ?? []); $at = (int)strtotime((string)$c['created_at']);
+            $freq = isset($aud['gap_days']) && $aud['gap_days'] !== '' ? max(0, (int)$aud['gap_days']) : max(0, (int)setting_get($pdo, 'wa_camp_gap_days', '3'));
+            $talk = array_key_exists('skip_talking', $aud) ? (int)$aud['skip_talking'] : 3; $skipGot = !array_key_exists('skip_got', $aud) || !empty($aud['skip_got']);
+            echo "CAMP #$cid rules: gap_days $freq · skip_talking $talk · skip_got " . ($skipGot ? 1 : 0) . " · xf " . json_encode($aud['xf'] ?? null) . " · f " . json_encode(array_diff_key($f, ['r7date' => 1])) . "\n";
+            $in = []; foreach ($pdo->query("SELECT phone FROM wa_camp_items WHERE camp_id = $cid")->fetchAll(PDO::FETCH_COLUMN) as $ph) $in[(string)$ph] = 1;
+            $got = []; if ($skipGot) { $q = $pdo->prepare("SELECT id FROM wa_campaigns WHERE tpl_id = ? AND id <> ? AND status IN ('running', 'done', 'paused', 'scheduled') AND created_at >= ? AND created_at < ?"); $q->execute([(int)$c['tpl_id'], $cid, date('Y-m-d H:i:s', $at - 200 * 86400), $c['created_at']]); $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+              if ($ids) foreach ($pdo->query("SELECT DISTINCT phone FROM wa_camp_items WHERE camp_id IN (" . implode(',', $ids) . ") AND status = 'sent'")->fetchAll(PDO::FETCH_COLUMN) as $ph) $got[(string)$ph] = 1; }
+            $un = []; $q = $pdo->prepare("SELECT phone, code FROM wa_unreach WHERE ((code IN (131049, 131048) AND at >= ?) OR (code IN (131026, 131050) AND at >= ?) OR (code = 130472 AND at >= ?)) AND at < ?"); $q->execute([date('Y-m-d H:i:s', $at - $hd * 86400), date('Y-m-d H:i:s', $at - 90 * 86400), date('Y-m-d H:i:s', $at - 7 * 86400), $c['created_at']]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $u) $un[(string)$u[0]] = (int)$u[1];
+            $rc = []; if ($freq > 0) { $q = $pdo->prepare("SELECT DISTINCT phone FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'campaign' AND status <> 'failed' AND ts >= ? AND ts < ?"); $q->execute([date('Y-m-d H:i:s', $at - $freq * 86400), $c['created_at']]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $rc[(string)$ph] = 1; }
+            $ts = $talk > 0 ? date('Y-m-d H:i:s', $at - min(30, $talk) * 86400) : '';
+            $R = ['matched' => 0, 'in_campaign' => 0, 'got_same_msg_before' => 0, 'meta_held_131049' => 0, 'stopped_mkt_131050' => 0, 'meta_test_130472' => 0, 'not_on_wa_131026' => 0, 'wrote_in_last_days' => 0, 'invalid' => 0, 'optout' => 0, 'got_a_campaign_in_gap_days' => 0, 'other' => 0];
+            [$fq, $p, $PP] = wa_aud_where((string)($aud['src'] ?? 'contacts'), $f, ''); $last = '';
+            while (true) { $s = $pdo->prepare("SELECT " . WA_AUD_SEL . " FROM $fq" . ($last !== '' ? (strpos($fq, ' WHERE ') === false ? ' WHERE ' : ' AND ') . $PP . ' > ?' : '') . " ORDER BY $PP LIMIT 5000"); $s->execute($last !== '' ? array_merge($p, [$last]) : $p); $rows = $s->fetchAll(); if (!$rows) break;
+              foreach ($rows as $r) { $last = (string)$r['phone']; $ph = (string)$r['phone']; $R['matched']++;
+                if (isset($in[$ph])) { $R['in_campaign']++; continue; }
+                if (isset($got[$ph])) { $R['got_same_msg_before']++; continue; }
+                if (isset($un[$ph])) { $k = [131049 => 'meta_held_131049', 131048 => 'meta_held_131049', 131050 => 'stopped_mkt_131050', 130472 => 'meta_test_130472', 131026 => 'not_on_wa_131026'][$un[$ph]] ?? 'other'; $R[$k]++; continue; }
+                if ($ts !== '' && !empty($r['last_in_at']) && (string)$r['last_in_at'] >= $ts) { $R['wrote_in_last_days']++; continue; }
+                if (!wa_valid_phone($ph)) { $R['invalid']++; continue; } if (!empty($r['optout']) || !empty($r['camp_optout'])) { $R['optout']++; continue; }
+                if (isset($rc[$ph])) { $R['got_a_campaign_in_gap_days']++; continue; } $R['other']++; }
+              if (count($rows) < 5000) break; }
+            foreach ($R as $k => $v) $T[$k] = ($T[$k] ?? 0) + $v;
+            echo "LEFT #$cid " . json_encode($R) . " took " . round(microtime(true) - $t0, 1) . "s\n";
+          }
+          echo "TOTAL " . json_encode($T) . "\n";
+          PHP
+          timeout 900 php /tmp/r7_left.php "$P" 2>&1 | head -80; rm -f /tmp/r7_left.php
+          REMOTE

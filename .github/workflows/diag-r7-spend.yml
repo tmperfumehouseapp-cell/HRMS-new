@@ -1,0 +1,49 @@
+# READ-ONLY: what the 7-Day page's money box and hour tiles compute right now (wr7_rates / wr7_hours / wr7_today), plus how today's 7-Day messages stand by status.
+# No phone numbers. Changes nothing (setting writes are switched off in this run).
+name: 7-Day spend check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/r7_spend.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 90000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          function json_response($a = null, $b = 200) { }
+          function setting_get($p, $k, $def = '') { try { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } }
+          function setting_set($p, $k, $v) { return true; }   // this check writes nothing
+          $action = 'none'; require $argv[1] . "empmanagment/wa_round.php";
+          $biz = wr7_bizdate($pdo, time()); echo "BIZ $biz now " . date('H:i') . " tmp " . sys_get_temp_dir() . "\n";
+          echo "RATES " . json_encode(wr7_rates($pdo)) . "\n";
+          echo "TODAY " . json_encode(wr7_today($pdo, $biz)) . "\n";
+          $H = wr7_hours($pdo, $biz); $T = [];
+          foreach ($H as $x) { foreach ($x as $k => $v) if ($k !== 'h') $T[$k] = ($T[$k] ?? 0) + $v; echo "HOUR " . json_encode($x) . "\n"; }
+          echo "HTOTAL " . json_encode($T) . "\n";
+          $ids = wr7_camp_ids($pdo, date('Y-m-d H:i:s', (int)strtotime($biz . ' 10:00:00') - 4 * 86400)); $in = implode(',', array_map('intval', $ids)) ?: '0';
+          foreach ($pdo->query("SELECT status, COALESCE(last_status, '') AS ls, COALESCE(variant, '') AS v, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) AND sent_at >= '$biz 10:00:00' GROUP BY status, ls, v ORDER BY n DESC")->fetchAll() as $r) echo "ST " . json_encode($r) . "\n";
+          PHP
+          php /tmp/r7_spend.php "$P" 2>&1 | head -80; rm -f /tmp/r7_spend.php
+          REMOTE
