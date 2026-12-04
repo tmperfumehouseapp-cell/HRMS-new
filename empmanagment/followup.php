@@ -2007,6 +2007,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     if (!fup_tables($pdo)) json_response(['error' => 'Could not prepare the Follow-up tables.'], 500);
     fup_store_hr_hiring_merge($pdo);
     fup_merge_sections($pdo, 'fup_rent_maintenance_merge_v1', ['rent', 'maintenance'], 'Rent · Maintenance', 'rent');
+    fup_merge_sections($pdo, 'fup_wholesale_shower_3p_merge_v1', ['shop wholesale', 'shower gel', '3rd party'], 'Shop Wholesale · Shower Gel · 3rd Party', 'shop wholesale');
     fup_seed($pdo);
     fup_seed_store_topics($pdo);
     fup_seed_store_topics2($pdo);
