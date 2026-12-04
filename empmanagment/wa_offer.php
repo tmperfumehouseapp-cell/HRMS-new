@@ -236,6 +236,61 @@ if (!function_exists('wof_run')) {
             $out[] = ['n' => $nm, 'for' => array_values(array_map('strval', (array)($o['for'] ?? []))), 'h' => isset($o['h']) ? array_map('intval', (array)$o['h']) : null, 'tpl' => $tid, 'body' => $b, 'sent' => $n[mb_strtolower($nm)] ?? 0]; }
         return ['on' => (string)setting_get($pdo, 'wo_list_on', '1') !== '0', 'items' => $out];
     }
+    /** 💬 owner 4 Dec 2026 ("he tapped 'I Want 300ml Combo' on the Mix & Match offer and you sent '10 x 20 ml Rs 1,600' - that is not even in the offer above; the offer says
+     *  300 ml Rs 2,499 - tell him 'Sir, aaj ye offer me hai, le lijiye'"). The customer's newest message and the message of OURS it answers (a button tap or a swipe reply):
+     *  ['in' => his message, 'q' => our message it answers | null, 'own' => it answers the utility re-send / the 🔄 campaign message itself (the 7-Day answer belongs to those),
+     *   'other' => it answers ANOTHER message of ours]. null = no message / cannot read. */
+    function wof_quote_ctx(PDO $pdo, string $ph): ?array
+    {
+        try {
+            $q = $pdo->prepare("SELECT id, mtype, body, COALESCE(reply_to, '') rt, ts FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $q->execute([$ph]); $m = $q->fetch(PDO::FETCH_ASSOC); if (!$m) return null;
+            $o = ['in' => $m, 'q' => null, 'own' => false, 'other' => false]; $rt = (string)$m['rt']; if ($rt === '') return $o;
+            $w = $pdo->prepare("SELECT id, who, mtype, body, ts FROM wa_messages WHERE wamid = ? AND phone = ? AND dir = 'out' LIMIT 1"); $w->execute([$rt, $ph]); $x = $w->fetch(PDO::FETCH_ASSOC); if (!$x) return $o;
+            $o['q'] = $x;
+            $a = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND wamid = ? LIMIT 1"); $a->execute([$ph, $rt]); if ($a->fetchColumn()) { $o['own'] = true; return $o; }
+            $i = $pdo->prepare("SELECT 1 FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND i.wamid = ? AND c.name LIKE ? LIMIT 1"); $i->execute([$ph, $rt, '🔄 %']); if ($i->fetchColumn()) { $o['own'] = true; return $o; }
+            $o['other'] = true; return $o;
+        } catch (Throwable $e) { return null; }
+    }
+    /** The lines of OUR offer message that answer what he picked: his message names a total ("I Want 300ml Combo", "300 ml") or a pack ("6 x 50") and the offer has a price line for it.
+     *  A size line without a price takes the next line when that one has the price ("🎁 3 x 100 ml (300 ml)" / "💥 Sirf ₹3,000"). [] = none, or unclear (more than 4 lines). */
+    function wof_quote_lines(string $ask, string $offer): array
+    {
+        $a = mb_strtolower($ask); $hasP = function (string $s): bool { return (bool)preg_match('/(₹|rs\.?|inr)\s*[\d,]{3,6}|[\d,]{3,6}\s*\/-|[=➔→]\s*\*?\s*[\d,]{3,6}\b/iu', $s); };
+        $L = array_values(array_map('trim', preg_split('/\R/u', $offer) ?: []));
+        $pk = []; if (preg_match_all('/(?<!\d)(\d{1,2})\s*[x×*]\s*(\d{2,3})(?!\d)/u', $a, $mm, PREG_SET_ORDER)) foreach ($mm as $x) $pk[] = [(int)$x[1], (int)$x[2]];
+        $ml = []; if (!$pk && preg_match_all('/(?<![\d×x*])(\d{2,4})\s*ml/u', $a, $mm)) foreach ($mm[1] as $x) $ml[] = (int)$x;
+        if (!$pk && !$ml) return [];
+        $take = function (callable $hit) use ($L, $hasP): array { $out = []; $n = count($L); for ($i = 0; $i < $n; $i++) { $s = $L[$i]; if ($s === '' || !$hit($s)) continue; if ($hasP($s)) $out[] = $s; elseif ($i + 1 < $n && $hasP($L[$i + 1])) { $out[] = $s . "\n" . $L[$i + 1]; $i++; } } return $out; };
+        if ($pk) $r = $take(function (string $s) use ($pk): bool { foreach ($pk as [$q, $m]) if (preg_match('/(?<!\d)' . $q . '\s*[x×*]\s*' . $m . '\s*ml/iu', $s)) return true; return false; });
+        else {
+            $r = $take(function (string $s) use ($ml): bool { foreach ($ml as $m) if (preg_match('/(?<![\d×x*])(?<![x×*]\s)' . $m . '\s*ml/iu', $s)) return true; return false; });   // a TOTAL ("300ml Combo", "(300 ml)")
+            if (!$r) $r = $take(function (string $s) use ($ml): bool { foreach ($ml as $m) if (preg_match('/[x×*]\s*' . $m . '\s*ml/iu', $s)) return true; return false; });   // else a bottle size ("2 × 100ml")
+        }
+        return count($r) <= 4 ? $r : [];
+    }
+    function wof_quote_text(array $lines): string
+    {
+        return "Sir 😊 aaj ke offer me ye aapke liye ready he 👇\n\n" . implode("\n", $lines) . "\n\nYe offer aaj ke liye he — le lijiye ✅\nKaunse perfumes chahiye? Naam bata dijiye, ya neeche list dekhiye 👇";
+    }
+    /** Answers his pick of a line of our offer (wof_quote_lines) with that same line: "aaj ye offer me he, le lijiye" + the two buttons. No 7-Day message, no other price.
+     *  1 = sent · 2 = someone else already answers this message · 0 = not such a message (nothing sent). $who = who claims the message ('offer' run / 'bot'). Setting wo_quote = 0: off. */
+    function wof_quote_send(PDO $pdo, array $c, string $ph, string $who = 'offer'): int
+    {
+        if ((string)setting_get($pdo, 'wo_quote', '1') === '0') return 0;
+        $x = wof_quote_ctx($pdo, $ph); if (!$x || empty($x['q']) || empty($x['other'])) return 0;
+        if (!in_array((string)$x['in']['mtype'], ['text', 'button', 'interactive'], true) || (int)strtotime((string)$x['in']['ts']) < time() - 6 * 3600) return 0;
+        $L = wof_quote_lines((string)$x['in']['body'], (string)$x['q']['body']); if (!$L) return 0;
+        try { $p = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'out' AND id > ? LIMIT 1"); $p->execute([$ph, (int)$x['in']['id']]); if ($p->fetchColumn()) return 0; } catch (Throwable $e) { }   // somebody already answered it
+        if (function_exists('wq_guard') && !wq_guard($pdo, $ph, (int)$x['in']['id'], 'reply', $who)) return 2;   // one answer per customer message
+        $txt = wof_quote_text($L); $btn = function_exists('wa_btn_texts') ? wa_btn_texts() : ['I want to order', 'Show perfume list'];
+        $r = [false, '']; if (function_exists('wa_send_buttons')) { try { $r = wa_send_buttons($pdo, $c, $txt, $btn, 'offer', 0); } catch (Throwable $e) { $r = [false, $e->getMessage()]; } }
+        if (empty($r[0])) $r = wa_send_text($pdo, $c, $txt, 'offer', 0);
+        if (empty($r[0])) { if (function_exists('wq_guard_release')) wq_guard_release($pdo, $ph, (int)$x['in']['id'], 'reply'); return 0; }
+        if (function_exists('wa_event')) { try { wa_event($pdo, $ph, '💬 He picked “' . mb_substr(trim((string)$x['in']['body']), 0, 40) . '” from our offer: the same offer line went back (“aaj ye offer me he, le lijiye”), no other price'); } catch (Throwable $e) { } }
+        try { wof_tables($pdo); $pdo->prepare("INSERT INTO wa_offer (phone, reply_at, kind, pct, qty, ml, price, asked, mode, ok, why, body, at) VALUES (?, ?, 'quote', 0, 0, 0, 0, 1, 'live', 1, ?, ?, ?)")->execute([$ph, (string)$x['in']['ts'], mb_substr('quote: ' . trim((string)$x['in']['body']), 0, 150), $txt, date('Y-m-d H:i:s')]); } catch (Throwable $e) { }
+        return 1;
+    }
     /** One run (about a minute): up to $cap customers. Returns [candidates looked at, offers made, sent, notes]. */
     function wof_run(PDO $pdo, int $cap = 30, ?array &$samples = null, bool $simulate = false): array
     {
@@ -290,7 +345,12 @@ if (!function_exists('wof_run')) {
             $asked = false; foreach ($in as $b) if (preg_match($pr, $b)) { $asked = true; break; }
             $c = function_exists('wa_contact') ? wa_contact($pdo, $ph) : null; if (!$c) { $note('no contact'); continue; }
             /* 🔄 7-Day Round (owner 3 Dec 2026): "after the utility, the campaign message we chose must go" - his campaign message of the Round failed (he got the utility message instead) and now he writes: the answer is the campaign's OWN message, not the general price offer. When it cannot go, the usual offer below answers him. Off: wa_r7_reply = 0 */
-            if (function_exists('wr7_reply_body')) { $__rb = null; try { $__rb = wr7_reply_body($pdo, $ph, $c, $now); } catch (Throwable $e) { $__rb = null; }
+            /* 💬 owner 4 Dec 2026: his message ANSWERS ANOTHER message of ours (a button tap / swipe reply on an offer, not the utility re-send): he picked a line of that offer ("I Want 300ml Combo")
+               -> that line goes back ("aaj ye offer me he, le lijiye"); a "Show perfume list" tap -> the bot sends the list; and the 7-Day campaign message is never the answer to it */
+            $__qx = function_exists('wof_quote_ctx') ? wof_quote_ctx($pdo, $ph) : null; $__qo = $__qx && !empty($__qx['other']);
+            if ($__qo && !$simulate && $mode === 'live') { $__qs = wof_quote_send($pdo, $c, $ph, 'offer'); if ($__qs === 1) { $res[1]++; $res[2]++; continue; } if ($__qs === 2) { $note('his pick of our offer is answered by the bot'); continue; } }
+            if ($__qx && function_exists('wag_list_tap') && wag_list_tap((string)$__qx['in']['body'])) { $note('list tap: the bot sends the perfume list'); continue; }
+            if (!$__qo && function_exists('wr7_reply_body')) { $__rb = null; try { $__rb = wr7_reply_body($pdo, $ph, $c, $now); } catch (Throwable $e) { $__rb = null; }
                 /* owner 4 Dec 2026: every customer who answers a utility re-send gets a MARKETING message - the campaign's own one (any module), else a similar one of today's campaigns */
                 if (!$__rb && isset($__u7[$ph]) && function_exists('wr7_util_reply_body')) { try { $__rb = wr7_util_reply_body($pdo, $ph, $c, $now); } catch (Throwable $e) { $__rb = null; } }
                 if ($__rb) { if ($simulate || $mode !== 'live') { $res[1]++; continue; } $__rs = [false, '']; try { $__rs = wr7_reply_send($pdo, $c, $__rb); } catch (Throwable $e) { $__rs = [false, $e->getMessage()]; }
