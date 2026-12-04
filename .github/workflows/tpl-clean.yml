@@ -36,7 +36,8 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-clean.mode)
-          case "$MODE" in plan|delete) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in plan|delete|stop) ;; *) echo "bad mode"; exit 1;; esac
+          if [ "$MODE" = stop ]; then ssh "$STAGING_USER@$STAGING_HOST" 'pkill -f tpl_clean.php; sleep 1; echo "left running: $(pgrep -fc tpl_clean.php || true)"' || true; exit 0; fi
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_clean.php <<'PHP'
