@@ -212,7 +212,7 @@ guardPage(); renderSidebar('followup');
   // Claude's check NEVER takes a saved update back: what the person saved counts as filled, whatever Claude thinks of it (his note is for the owner only)
   // 🌴 Sunday is the weekly holiday: nothing is asked for it (an update can still be written, optional)
   const offDay = (d) => { try { return new Date(d + 'T00:00:00').getDay() === 0; } catch (e) { return false; } };
-  const covered = (t, d) => { const u = t.updates[d]; if (!u) return false; if (t.fields.some((f) => f.req)) return !missing(t, u).length && (!t.need_text || !!u.text);
+  const covered = (t, d) => { if (t.gcols && t.gcols.length) return true; const u = t.updates[d]; if (!u) return false; if (t.fields.some((f) => f.req)) return !missing(t, u).length && (!t.need_text || !!u.text);
     return !!(u.text || (!t.need_text && t.source && u.val != null)); };
   const fileUrl = (t, d, k, i) => api.buildUrl('fup.file', { topic_id: t.id, day: d, key: k, i: i || 0, token: api.token() });
   const filesOf = (v) => (v && Array.isArray(v.list) && v.list.length ? v.list : (v && v.f ? [{ f: v.f, n: v.n || 'file' }] : []));
@@ -273,6 +273,8 @@ guardPage(); renderSidebar('followup');
     if (t.status === 'done') h += '<span class="fu-tag grn">Finished</span>';
     else if (t.kind === 'deadline') { const dl = t.days_left; h += '<span class="fu-tag ' + (dl < 0 ? 'red' : dl <= 2 ? 'amb' : '') + '">Deadline ' + esc(new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</span>'; }
     else h += '<span class="fu-tag">' + (t.lag ? 'Every day · filled next day' : 'Every day') + '</span>';
+    if (t.gcols && t.gcols.length) { const sm = t.gsum || { total: 0, cols: {} }; h += '<button type="button" class="fu-tag" data-stop="1" data-grid="' + t.id + '" style="cursor:pointer;border:0;background:#111827;color:#fff;font-weight:800" title="Open the checklist sheet">📊 Open sheet · ' + sm.total + ' rows</button>'
+      + '<div data-stop="1" style="margin-top:5px;font-size:11.5px;color:#4a505c">' + t.gcols.map((c) => { const x = (sm.cols || {})[c.k] || { yes: 0, no: 0 }; return '<div>' + esc(c.label) + ': <b style="color:' + (sm.total && x.yes === sm.total ? '#16945a' : '#b45309') + '">' + x.yes + ' / ' + sm.total + '</b>' + (x.no ? ' <span style="color:#d9423b">· ' + x.no + ' No</span>' : '') + '</div>'; }).join('') + '</div>'; }
     if (t.ahead) h += '<span class="fu-tag" style="background:#e0ecff;color:#1d4ed8">📅 plan ' + t.ahead + ' day' + (t.ahead > 1 ? 's' : '') + ' ahead</span>';
     h += '<span class="fu-tag ' + (t.assignee ? '' : 'amb') + '">' + (t.assignee ? '👤 ' + esc(t.assignee) : 'Not given to anyone') + '</span>' + (t.assignee_emp && OWN_NOW ? callBtns(t.assignee_emp) : '');
     const so = t.source && D.sources.find((x) => x.key === t.source);
@@ -585,6 +587,7 @@ guardPage(); renderSidebar('followup');
     // "All sections": a cell or a section's name opens that section (and the update window of that topic and day)
     document.querySelectorAll('[data-jump]').forEach((b) => { b.onclick = (e) => { if (e.target.closest('[data-stop]')) return; const p = b.dataset.jump.split('|'); SID = Number(p[0]); OPEN_U = Number(p[1]) || 0; OPEN_D = p[2] || ''; setAll(false); load(); }; });
     if ($('daysAll')) $('daysAll').onchange = () => { DAYS = Number($('daysAll').value) || 7; load(); };
+    document.querySelectorAll('[data-grid]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); gridSheet(Number(b.dataset.grid)); }; });
     document.querySelectorAll('[data-lyes]').forEach((b) => { b.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); const p = b.dataset.lyes.split('|'); b.disabled = true;   // ✅ the checker says Yes on a line (or all lines)
       try { const r = await api.post('fup.line_check', { topic_id: Number(p[0]), day: p[1], key: p[2], i: Number(p[3]), ok: Number(p[4]) }); toast(r.message || 'Done.'); await load(true); } catch (x) { b.disabled = false; toast(x.message || 'Could not save the Yes.', true); } }; });
     document.querySelectorAll('[data-up]').forEach((b) => { b.onclick = (e) => { if (e.target.closest('[data-stop]')) return; e.stopPropagation(); writeUp(Number(b.dataset.up), b.dataset.day); }; });
@@ -612,6 +615,38 @@ guardPage(); renderSidebar('followup');
 
   /* ---------------- one day's update of one topic. id = 0: choose the topic too (the "＋ Add update / number" button). The date can be chosen:
      the Admin / HR any earlier date, everybody else today or yesterday. ---------------- */
+  /* 📊 the checklist sheet of a topic: one row a product / listing, one column a check point, each cell Yes / No (click to turn: empty → Yes → No → empty). Every click is saved at once. */
+  async function gridSheet(id) {
+    let G; try { G = await api.get('fup.grid_get', { topic_id: id }); } catch (e) { toast(e.message || 'Could not open the sheet.', true); return; }
+    const m = BD.modal('<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><h3 style="margin:0;flex:1">📊 ' + esc(G.topic.title) + '</h3><button class="bd-btn" id="gX">Close</button></div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0"><input class="bd-in" id="gQ" placeholder="🔍 Search a product…" style="max-width:260px"><select class="bd-in" id="gF" style="max-width:240px"></select>'
+      + (G.can_write ? '<button class="bd-btn sm pri" id="gAdd">＋ Paste rows from Excel</button>' : '') + '<span id="gCnt" class="fu-sub" style="align-self:center"></span></div>'
+      + '<div id="gPaste" style="display:none;margin-bottom:10px"><textarea class="bd-in" id="gPT" rows="6" placeholder="Paste the product / listing names here — one on each line (copy a column from Excel). Names already in the sheet are skipped."></textarea><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="bd-btn sm" id="gPX">Cancel</button><button class="bd-btn sm go" id="gPO">Add these rows</button></div></div>'
+      + '<div id="gT" style="max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:10px"></div>', { sticky: true });
+    m.style.width = '96vw'; m.style.maxWidth = '1150px';
+    const q = (i) => m.querySelector(i), W = G.can_write; let busyG = false;
+    q('#gF').innerHTML = '<option value="">All rows</option><option value="open">Not all Yes yet</option><option value="no">Has a No</option>' + G.cols.map((c) => '<option value="c:' + c.k + '">Not Yes: ' + esc(c.label) + '</option>').join('');
+    const mark = (v) => (v === 'yes' ? '<span style="color:#16945a;font-weight:800">✓ Yes</span>' : v === 'no' ? '<span style="color:#d9423b;font-weight:800">✗ No</span>' : '<span style="color:#9aa0ab">—</span>');
+    const vis = () => { const qq = q('#gQ').value.trim().toLowerCase(), f = q('#gF').value; return G.rows.filter((r) => (!qq || r.label.toLowerCase().indexOf(qq) > -1) && (f === '' || (f === 'open' ? G.cols.some((c) => r.v[c.k] !== 'yes') : f === 'no' ? G.cols.some((c) => r.v[c.k] === 'no') : r.v[f.slice(2)] !== 'yes'))); };
+    const draw = () => { const R = vis(), top = G.rows.length;
+      const cnt = (c) => G.rows.filter((r) => r.v[c.k] === 'yes').length;
+      q('#gCnt').textContent = R.length + ' of ' + top + ' rows shown';
+      q('#gT').innerHTML = '<table class="fu-t" style="min-width:100%"><thead><tr><th style="position:sticky;top:0;z-index:2;background:#fff">Product / listing</th>' + G.cols.map((c) => '<th style="position:sticky;top:0;z-index:2;background:#fff;text-align:center;min-width:120px">' + esc(c.label) + '<div class="fu-sub" style="font-weight:700">' + cnt(c) + ' / ' + top + ' Yes</div>' + (W && R.length ? '<button type="button" class="fu-yesall" data-gall="' + c.k + '|yes">Yes to the ' + R.length + ' shown</button>' : '') + '</th>').join('') + (W ? '<th style="position:sticky;top:0;z-index:2;background:#fff;width:34px"></th>' : '') + '</tr></thead><tbody>'
+        + (R.length ? R.map((r) => '<tr><td style="font-weight:700;overflow-wrap:anywhere">' + esc(r.label) + '</td>' + G.cols.map((c) => '<td style="text-align:center;' + (W ? 'cursor:pointer' : '') + '"' + (W ? ' data-gc="' + r.id + '|' + c.k + '"' : '') + '>' + mark(r.v[c.k]) + '</td>').join('') + (W ? '<td><button type="button" data-gdel="' + r.id + '" title="Remove this row" style="border:0;background:none;cursor:pointer;color:#b42318">✕</button></td>' : '') + '</tr>').join('') : '<tr><td colspan="' + (G.cols.length + 2) + '" class="fu-sub" style="padding:18px;text-align:center">' + (top ? 'No row matches.' : 'No rows yet — press “＋ Paste rows from Excel”.') + '</td></tr>') + '</tbody></table>'; };
+    const sync = async () => { await load(true); };
+    const call = async (a, body) => { if (busyG) return null; busyG = true; try { return await api.post(a, body); } catch (e) { toast(e.message || 'Not saved.', true); return null; } finally { busyG = false; } };
+    q('#gT').addEventListener('click', async (e) => {
+      const c = e.target.closest('[data-gc]'), a = e.target.closest('[data-gall]'), d = e.target.closest('[data-gdel]');
+      if (c && W) { const [rid, k] = c.dataset.gc.split('|'), r = G.rows.find((x) => x.id === Number(rid)); if (!r) return; const was = r.v[k] || '', nx = was === '' ? 'yes' : was === 'yes' ? 'no' : '';
+        if (nx) r.v[k] = nx; else delete r.v[k]; draw(); const res = await call('fup.grid_set', { topic_id: id, col: k, val: nx, ids: [r.id] }); if (!res) { if (was) r.v[k] = was; else delete r.v[k]; draw(); } }
+      else if (a && W) { const [k, v] = a.dataset.gall.split('|'), R = vis(); if (!await BD.confirm('Yes to ' + R.length + ' rows?', 'Every row now shown gets “Yes” in this column.', 'Yes to all', false)) return; const res = await call('fup.grid_set', { topic_id: id, col: k, val: v, ids: R.map((x) => x.id) }); if (res) { R.forEach((x) => { x.v[k] = v; }); draw(); toast('Done: ' + R.length + ' rows.'); } }
+      else if (d && W) { const rid = Number(d.dataset.gdel), r = G.rows.find((x) => x.id === rid); if (!r || !window.confirm('Remove “' + r.label + '” from the sheet?')) return; const res = await call('fup.grid_rows_del', { topic_id: id, ids: [rid] }); if (res) { G.rows = G.rows.filter((x) => x.id !== rid); draw(); } }
+    });
+    q('#gQ').oninput = draw; q('#gF').onchange = draw; q('#gX').onclick = async () => { BD.close(); await sync(); };
+    if (W) { q('#gAdd').onclick = () => { const p = q('#gPaste'); p.style.display = p.style.display === 'none' ? '' : 'none'; q('#gPT').focus(); }; q('#gPX').onclick = () => { q('#gPaste').style.display = 'none'; };
+      q('#gPO').onclick = async () => { const rows = q('#gPT').value; if (!rows.trim()) { toast('Paste the names first.'); return; } const res = await call('fup.grid_rows_add', { topic_id: id, rows }); if (!res) return; toast(res.message); q('#gPT').value = ''; q('#gPaste').style.display = 'none'; try { G = await api.get('fup.grid_get', { topic_id: id }); } catch (x) { /* fine */ } draw(); }; }
+    draw();
+  }
   function writeUp(id, day) {
     const list = D.topics.filter((x) => x.can_write && x.status !== 'done'); let t = D.topics.find((x) => x.id === id) || list[0]; if (!t) return; if (!day) day = t.due_day;
     const u0 = id ? t.updates[day] : null;   // Claude's question (if any) is only a note: the form always opens and a save always counts
@@ -813,6 +848,7 @@ guardPage(); renderSidebar('followup');
       + '<div id="tUw" style="margin-top:8px"><input class="bd-in" id="tU" maxlength="12" placeholder="Unit: ₹, pcs, shops … (optional)" value="' + esc(t ? (t.own_unit || '') : '') + '"></div>'
       + '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:10px;cursor:pointer"><input type="checkbox" id="tNt"' + (t && t.need_text ? ' checked' : '') + ' style="margin-top:3px"><span><b>The person must also write a summary every day</b>: why the numbers moved and what was changed. (Not ticked = when the numbers arrive, the day is complete by itself.)</span></label></div>'
       + '<div class="bd-f" style="margin-top:12px"><label>Minimum words in the update</label><input class="bd-in" id="tMw" type="number" min="0" max="500" inputmode="numeric" placeholder="0 = any length" value="' + (t && t.min_words ? t.min_words : '') + '" style="max-width:180px"><div class="hint">For example 60: the update is not saved with fewer words (words are counted by the spaces between them). Empty or 0 = any length.</div></div>'
+      + '<div class="bd-f" style="margin-top:12px"><label>📊 Checklist sheet — check points <span style="font-weight:500;color:#6b7280">(optional)</span></label><textarea class="bd-in" id="tGc" rows="3" placeholder="One on each line, for example:&#10;Listing done&#10;Pricing right&#10;Grouping right">' + esc(t && t.gcols ? t.gcols.map((c) => c.label).join('\n') : '') + '</textarea><div class="hint">For hundreds of products / listings (Amazon, Myntra …): this topic gets an Excel-like sheet in a popup. One row a product, one column for each check point above, every cell Yes or No. Paste the product names from Excel inside the sheet. Leave empty for a normal daily topic.</div></div>'
       + '<div class="bd-f" style="margin-top:12px"><label>Fields the person fills every day</label><div id="tF"></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="bd-btn sm" id="tFadd" type="button">＋ Add a field</button><button class="bd-btn sm pri" id="tFsub" type="button">＋ Sub-topic</button><button class="bd-btn sm" id="tFln" type="button">📝 ＋ Many lines</button><button class="bd-btn sm" id="tFph" type="button">📷 ＋ Photo</button><button class="bd-btn sm" id="tFvd" type="button">🎥 ＋ Video</button><button class="bd-btn sm" id="tSug" type="button"' + (D.ai ? '' : ' disabled title="Claude is switched off on this server"') + '>✨ Let Claude set this topic up</button></div>'
       + '<div style="margin-top:8px"><select class="bd-in" id="tCp" style="max-width:420px"><option value="">📋 Copy the fields of another topic here …</option>' + (() => { const seen = {}, all = [].concat(D.allTopics || D.topics || [], ...((D.all || []).map((a) => a.topics || []))); return all.filter((x) => x.fields && x.fields.length && (!t || x.id !== t.id) && !seen[x.id] && (seen[x.id] = 1)).map((x) => '<option value="' + x.id + '">' + esc(x.title) + ' (' + x.fields.length + ' fields)</option>').join(''); })() + '</select><div class="hint">Same boxes for another topic (for example Amazon → Myntra): choose the topic and its fields are added here. You can change them after.</div></div>'
       + '<div id="tSp" class="fu-jcard" style="display:none;background:#f6f7f9;border-color:var(--line)"><div class="fu-lb" style="color:#14161a">New sub-topic</div><input class="bd-in" id="sbN" maxlength="60" placeholder="Name: Front display, Banner, Stock shelf …" style="margin-bottom:8px">'
@@ -866,7 +902,7 @@ guardPage(); renderSidebar('followup');
     q('#tNt').addEventListener('change', () => { ntTouched = true; });
     q('#tX').onclick = () => BD.close();
     q('#tOk').onclick = () => run(q('#tOk'), async () => {
-      await api.post('fup.topic_save', { summary: (q('#tSum') || { value: '' }).value, min_words: Math.max(0, Math.min(500, Number(q('#tMw').value) || 0)), id: t ? t.id : 0, section_id: D.section, title: q('#tT').value, note: q('#tN').value, kind: q('#tK').value, due_date: q('#tD').value, assignee_emp: Number(q('#tE').value), metrics: ticks(), fields: readFields(), need_text: q('#tNt').checked ? 1 : 0, unit: q('#tU').value, lag: q('#tL').checked ? 1 : 0, ahead: Number(q('#tAh').value) || 0 });
+      await api.post('fup.topic_save', { summary: (q('#tSum') || { value: '' }).value, min_words: Math.max(0, Math.min(500, Number(q('#tMw').value) || 0)), id: t ? t.id : 0, section_id: D.section, title: q('#tT').value, note: q('#tN').value, kind: q('#tK').value, due_date: q('#tD').value, assignee_emp: Number(q('#tE').value), metrics: ticks(), fields: readFields(), need_text: q('#tNt').checked ? 1 : 0, unit: q('#tU').value, lag: q('#tL').checked ? 1 : 0, ahead: Number(q('#tAh').value) || 0, gcols: q('#tGc').value });
       BD.close(); toast('Topic saved.'); await load(true);
     });
     if (t) {

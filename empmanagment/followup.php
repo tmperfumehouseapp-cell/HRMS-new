@@ -66,6 +66,11 @@ function fup_tables(PDO $pdo): bool
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN ahead TINYINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
             $pdo->query("SELECT ahead FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_ahead', '1');
         }
+        if ((string)setting_get($pdo, 'fup_grid', '') !== '1') {   // owner 4 Dec: an Excel-type checklist sheet inside a topic (hundreds of products / listings x check points, Yes / No)
+            try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN gcols TEXT NULL"); } catch (Throwable $e) { }
+            $pdo->exec("CREATE TABLE IF NOT EXISTS fu_grid (id INT AUTO_INCREMENT PRIMARY KEY, topic_id INT NOT NULL, label VARCHAR(200) NOT NULL, vals TEXT NULL, sort_no INT NOT NULL DEFAULT 0, upd_by VARCHAR(120) NOT NULL DEFAULT '', upd_at DATETIME NULL, KEY k_t (topic_id, sort_no)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $pdo->query("SELECT gcols FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_grid', '1');
+        }
         return $ok = true;
     } catch (Throwable $e) { error_log('fup_tables: ' . $e->getMessage()); return $ok = false; }
 }
@@ -1195,6 +1200,28 @@ function fup_put(PDO $pdo, int $topic, string $day, array $f): void
     foreach (['txt', 'val', 'pct', 'auto', 'emp_id', 'emp_name', 'updated_at', 'ai_verdict', 'ai_note', 'ai_q', 'vals', 'fvals'] as $k) if (array_key_exists($k, $f)) { $set[] = $k . ' = ?'; $arg[] = $f[$k]; }
     if ($set) { $arg[] = $id; $pdo->prepare("UPDATE fu_updates SET " . implode(', ', $set) . " WHERE id = ?")->execute($arg); }
 }
+/* ============================== 📊 checklist sheet (owner 4 Dec) ==============================
+ * A topic can carry a sheet: one ROW per product / listing (pasted from Excel, hundreds), one COLUMN per check point (Listing done, Pricing right, Grouping right …),
+ * every cell Yes / No / empty.  fu_topics.gcols = [{k: c1, label}]    fu_grid(topic_id, label, vals = {c1: yes|no}) */
+function fup_gcols(array $t): array { $j = json_decode((string)($t['gcols'] ?? ''), true); return is_array($j) ? array_values(array_filter($j, function ($c) { return is_array($c) && isset($c['k'], $c['label']); })) : []; }
+/** The column names the owner typed (one a line, or with commas) → the list to keep; a name that was there keeps its key so its Yes / No stay. */
+function fup_gcols_clean($in, array $old = []): array
+{
+    $raw = is_array($in) ? $in : preg_split('/[\r\n,]+/u', (string)$in); $byLabel = []; $max = 0;
+    foreach ($old as $c) { $byLabel[mb_strtolower($c['label'])] = $c['k']; if (preg_match('/^c(\d+)$/', $c['k'], $m)) $max = max($max, (int)$m[1]); }
+    $out = []; $used = [];
+    foreach ($raw as $l) { $l = trim(mb_substr((string)$l, 0, 40)); if ($l === '' || isset($used[mb_strtolower($l)]) || count($out) >= 12) continue; $used[mb_strtolower($l)] = 1; $out[] = ['k' => $byLabel[mb_strtolower($l)] ?? ('c' . (++$max)), 'label' => $l]; }
+    return $out;
+}
+/** Counts for the topic card: {total, cols: {k: {yes, no}}}  (null when the topic has no sheet). */
+function fup_grid_sum(PDO $pdo, array $t): ?array
+{
+    $cols = fup_gcols($t); if (!$cols) return null; $sum = ['total' => 0, 'cols' => []]; foreach ($cols as $c) $sum['cols'][$c['k']] = ['yes' => 0, 'no' => 0];
+    try { $q = $pdo->prepare("SELECT vals FROM fu_grid WHERE topic_id = ?"); $q->execute([(int)$t['id']]);
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $v) { $sum['total']++; $j = json_decode((string)$v, true); if (!is_array($j)) continue; foreach ($sum['cols'] as $k => $_) { if (($j[$k] ?? '') === 'yes') $sum['cols'][$k]['yes']++; elseif (($j[$k] ?? '') === 'no') $sum['cols'][$k]['no']++; } }
+    } catch (Throwable $e) { }
+    return $sum;
+}
 /** The Cleaning & Pantry photos of the store places for one day, as one line: "Cafeteria 5/5 (Anil 10:12) · Store floor 3/5 (Anil 11:40)". '' when there are no photo tasks. */
 function fup_pantry_summary(PDO $pdo, string $day): string
 {
@@ -1383,6 +1410,7 @@ function fup_has_text(?array $u): bool { return $u !== null && trim((string)$u['
 /** Is the day covered? Words written, or (a connected topic) the number came from the HRMS by itself: nobody has to type what the system already knows. */
 function fup_covered(?array $u, array $t): bool
 {
+    if (fup_gcols($t)) return true;   // a checklist-sheet topic is worked in its sheet, not by one update a day
     $req = array_filter(fup_fields($t), function ($f) { return !empty($f['req']); });
     if ($req) {   // a topic with required fields: every one filled, no open question from Claude, and the words too when the topic asks for them
         if ($u === null || fup_fields_missing($t, ['f' => (array)($u['f'] ?? [])])) return false;
@@ -1771,7 +1799,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'gcols' => fup_gcols($t), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']), 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -1822,6 +1850,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn), JSON_UNESCAPED_UNICODE), $id]);
             }
             if (array_key_exists('min_words', $in)) { try { $pdo->prepare("UPDATE fu_topics SET min_words = ? WHERE id = ?")->execute([$minW, $id]); } catch (Throwable $e) { } }
+            if (array_key_exists('gcols', $in)) { try { $tg = $topicRow($id); $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?")->execute([json_encode(fup_gcols_clean($in['gcols'], fup_gcols($tg)), JSON_UNESCAPED_UNICODE), $id]); } catch (Throwable $e) { error_log('gcols: ' . $e->getMessage()); } }
             if (array_key_exists('ahead', $in)) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('summary', $in)) { try { $sm = trim(mb_substr((string)$in['summary'], 0, 4000)); $q0 = $pdo->prepare("SELECT COALESCE(summary, '') FROM fu_topics WHERE id = ?"); $q0->execute([$id]);      // 📝 written in the topic form (new or changed)
                 if ((string)$q0->fetchColumn() !== $sm) $pdo->prepare("UPDATE fu_topics SET summary = ?, summary_by = ?, summary_at = ? WHERE id = ?")->execute([$sm !== '' ? $sm : null, $sm !== '' ? mb_substr($w['name'], 0, 120) : '', $sm !== '' ? fup_now() : null, $id]); } catch (Throwable $e) { } }
@@ -2018,6 +2047,38 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $runAi(); });
             }
             json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
+        }
+
+        case 'fup.grid_get': case 'fup.grid_rows_add': case 'fup.grid_set': case 'fup.grid_rows_del': {   // 📊 the checklist sheet of a topic
+            $isW = $action !== 'fup.grid_get'; if ($isW && !$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = $isW ? json_input() : $_GET; $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $cols = fup_gcols($t); if (!$cols) json_response(['error' => 'This topic has no checklist sheet.'], 404);
+            $mayWrite = fup_owns($sec, $w) || ($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']);
+            if ($isW ? !$mayWrite : !($mayWrite || fup_is_viewer($t, $w))) json_response(['error' => 'This topic is not given to you.'], 403);
+            $tid = (int)$t['id'];
+            if ($action === 'fup.grid_rows_add') {   // paste from Excel: one product / listing a line (the part before a TAB); a name that is already there is skipped
+                $have = []; foreach ($pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . $tid)->fetchAll(PDO::FETCH_COLUMN) as $l) $have[mb_strtolower($l)] = 1; $n = count($have);
+                $q = $pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid); $sn = (int)$q->fetchColumn(); $add = 0; $skip = 0;
+                $raw = $in['rows'] ?? []; if (is_string($raw)) $raw = preg_split('/\r\n|\r|\n/u', $raw);
+                $ins = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, ?, '{}', ?, '', NULL)");
+                foreach ((array)$raw as $l) { $l = trim(mb_substr(trim(explode("\t", (string)$l)[0]), 0, 200)); if ($l === '') continue; if (isset($have[mb_strtolower($l)])) { $skip++; continue; } if ($n >= 3000) json_response(['error' => 'A sheet holds up to 3000 rows.'], 422);
+                    $have[mb_strtolower($l)] = 1; $n++; $add++; $ins->execute([$tid, $l, ++$sn]); }
+                json_response(['ok' => true, 'added' => $add, 'skipped' => $skip, 'message' => $add . ' row' . ($add === 1 ? '' : 's') . ' added' . ($skip ? ', ' . $skip . ' already there' : '') . '.']);
+            }
+            if ($action === 'fup.grid_set') {   // Yes / No / empty on one column of many rows (ids), or of every row (all = 1)
+                $k = (string)($in['col'] ?? ''); if (!in_array($k, array_column($cols, 'k'), true)) json_response(['error' => 'This column is not there.'], 404);
+                $v = (string)($in['val'] ?? ''); if (!in_array($v, ['yes', 'no', ''], true)) json_response(['error' => 'Yes, No or empty.'], 422);
+                $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (empty($in['all']) && !$ids) json_response(['error' => 'No rows chosen.'], 422);
+                $q = $pdo->prepare(!empty($in['all']) ? "SELECT id, vals FROM fu_grid WHERE topic_id = ?" : "SELECT id, vals FROM fu_grid WHERE topic_id = ? AND id IN (" . implode(',', $ids) . ")"); $q->execute([$tid]);
+                $up = $pdo->prepare("UPDATE fu_grid SET vals = ?, upd_by = ?, upd_at = ? WHERE id = ?"); $n = 0; $nm = mb_substr($w['name'], 0, 120);
+                foreach ($q->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); if (!is_array($j)) $j = []; if ($v === '') unset($j[$k]); else $j[$k] = $v; $up->execute([json_encode($j, JSON_UNESCAPED_UNICODE), $nm, fup_now(), (int)$r['id']]); $n++; }
+                json_response(['ok' => true, 'changed' => $n, 'sum' => fup_grid_sum($pdo, $t)]);
+            }
+            if ($action === 'fup.grid_rows_del') {
+                $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (!$ids) json_response(['error' => 'No rows chosen.'], 422);
+                $pdo->prepare("DELETE FROM fu_grid WHERE topic_id = ? AND id IN (" . implode(',', $ids) . ")")->execute([$tid]); json_response(['ok' => true, 'message' => 'Removed.', 'sum' => fup_grid_sum($pdo, $t)]);
+            }
+            $rows = []; foreach ($pdo->query("SELECT id, label, vals, upd_by, upd_at FROM fu_grid WHERE topic_id = " . $tid . " ORDER BY sort_no, id")->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); $rows[] = ['id' => (int)$r['id'], 'label' => (string)$r['label'], 'v' => is_array($j) ? (object)$j : (object)[], 'by' => (string)$r['upd_by'], 'at' => (string)$r['upd_at']]; }
+            json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'sum' => fup_grid_sum($pdo, $t)]);
         }
 
         case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
