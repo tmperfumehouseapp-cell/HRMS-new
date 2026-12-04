@@ -1,0 +1,8 @@
+/* Winter ice theme (switch off by removing the two lines in the page head). Only colours and a snow layer; no layout change. */
+html{--ice-bg-1:#0b2a40;--ice-bg-2:#1d4f72;--ice-bg-3:#bfe6ff;--ice-accent:#4fb3e8;--ice-deep:#1d4f72}
+body{background:linear-gradient(180deg,#0b2a40 0%,#1d4f72 45%,#bfe6ff 100%) fixed !important;min-height:100vh}
+body::before{content:"";position:fixed;left:0;right:0;top:0;height:30px;z-index:1;pointer-events:none;background:linear-gradient(180deg,#fff 0%,#bfe6ff 60%,#4fb3e8 100%);clip-path:polygon(0 0,100% 0,100% 60%,95% 100%,90% 60%,85% 100%,80% 60%,75% 100%,70% 60%,65% 100%,60% 60%,55% 100%,50% 60%,45% 100%,40% 60%,35% 100%,30% 60%,25% 100%,20% 60%,15% 100%,10% 60%,5% 100%,0 60%)}
+.snow-layer{position:fixed;inset:0;pointer-events:none;z-index:9998}
+.snow-layer i{position:absolute;top:-12px;color:#fff;opacity:.9;font-style:normal;animation:ice-fall linear infinite}
+@keyframes ice-fall{to{transform:translateY(110vh) translateX(30px)}}
+@media (prefers-reduced-motion: reduce){.snow-layer{display:none}}
