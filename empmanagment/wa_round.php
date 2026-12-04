@@ -466,12 +466,18 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
         ->execute([mb_substr($name, 0, 80), (int)$p['tpl_id'], json_encode($aud, JSON_UNESCAPED_UNICODE), (string)$p['vars'], (int)$p['rate'], (int)$p['freq_days'], (int)$p['switch_after'], (int)$p['media_lib_id'], (string)$p['media_folder'], (string)$p['push'], (int)$p['retry'], (int)$p['own_hour'], (int)$p['def_hour'], (string)$p['extra'], (int)$p['created_by'], $nowS]);
     $cid = (int)$pdo->lastInsertId();
     try {
-        $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid;
-        [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']);
-        if (!empty($meta['ln']) && $send) { $g0 = wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now); if ($g0) { $k0 = []; foreach ($send as $r0) { if (isset($g0[(string)$r0['phone']])) { $st['today'] = ($st['today'] ?? 0) + 1; continue; } $k0[] = $r0; } $send = $k0; } }
+        $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid; $a2['held_list'] = !empty($meta['ln']) && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0';
+        [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']); $held = (array)($st['held_list'] ?? []); unset($st['held_list']);   // 🛟 who Meta holds for marketing: a utility message instead (below)
+        if (!empty($meta['ln']) && ($send || $held)) { $g0 = wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now); if ($g0) { $k0 = []; foreach ($send as $r0) { if (isset($g0[(string)$r0['phone']])) { $st['today'] = ($st['today'] ?? 0) + 1; continue; } $k0[] = $r0; } $send = $k0; $held = wr7_held_keep($held, $g0, null, ''); } }
         // 🪜 a step of the ladder: only who is on exactly that step now (what this page's Lineup campaigns of his type sent him in his stay) and got nothing in this sales day
-        if (!empty($meta['ln']) && isset($meta['lstep']) && $send) { $lm = wr7_lad_map($pdo, (string)($f['r7date'] ?? ''), $now, (array)($meta['types'] ?? []))['ph']; $k0 = [];
-            foreach ($send as $r0) { $x0 = $lm[(string)$r0['phone']] ?? null; if ($x0 && !$x0['today'] && $x0['k'] === (string)$meta['lstep']) $k0[] = $r0; else $st['step'] = ($st['step'] ?? 0) + 1; } $send = $k0; }
+        if (!empty($meta['ln']) && isset($meta['lstep']) && ($send || $held)) { $lm = wr7_lad_map($pdo, (string)($f['r7date'] ?? ''), $now, (array)($meta['types'] ?? []))['ph']; $k0 = [];
+            foreach ($send as $r0) { $x0 = $lm[(string)$r0['phone']] ?? null; if ($x0 && !$x0['today'] && $x0['k'] === (string)$meta['lstep']) $k0[] = $r0; else $st['step'] = ($st['step'] ?? 0) + 1; } $send = $k0; $held = wr7_held_keep($held, [], $lm, (string)$meta['lstep']); }
+        if (!$send && $held) {   // 🛟 everybody of them is held by Meta for marketing: nothing goes as marketing, each of them gets a utility message instead
+            $nh = wr7_held_put($pdo, $cid, $held); wr7_held_mark($pdo, $cid);
+            $pdo->prepare("UPDATE wa_campaigns SET status = 'done', started_at = ?, finished_at = ?, note = ? WHERE id = ?")->execute([$nowS, $nowS, '7-Day Round: all ' . $nh . ' are held by Meta for marketing - each gets a utility message instead', $cid]);
+            if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' ' . $name . ': all ' . $nh . ' held by Meta for marketing - handed to the utility rescue');
+            return ['st' => 'done', 'from' => $from, 'cid' => $cid, 'n' => 0, 'held' => $nh, 'matched' => (int)($st['matched'] ?? 0), 'note' => $nh . ' held by Meta for marketing get a utility message instead'];
+        }
         if (!$send) {
             $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ?")->execute([$nowS, '7-Day Round: nobody left to message', $cid]);
             return ['st' => 'empty', 'from' => $from, 'cid' => $cid, 'n' => 0, 'matched' => (int)($st['matched'] ?? 0), 'note' => (int)($st['matched'] ?? 0) > 0 ? 'everybody of them already got this message, or is left out by the campaign\'s own rules - choose another campaign' : 'nobody is in it on this day'];
@@ -484,13 +490,69 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
             catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
         }
         $pdo->prepare("UPDATE wa_campaigns SET status = 'running', started_at = ?, note = '' WHERE id = ?")->execute([$nowS, $cid]);
+        $nh = 0; if (!empty($meta['ln'])) { try { $nh = $held ? wr7_held_put($pdo, $cid, $held) : 0; wr7_held_mark($pdo, $cid); } catch (Throwable $e) { } }   // 🛟 the Meta-held ones: a utility message instead (the rescue sends it)
         if (!empty($meta['ln'])) { try { setting_set($pdo, 'wa_r7_lad_c', ''); } catch (Throwable $e) { } }   // 🪜 the ladder shows the new step at once
     } catch (Throwable $e) {   // half made: stopped, nothing of it is sent
         try { $pdo->prepare("DELETE FROM wa_camp_items WHERE camp_id = ? AND status = 'queued'")->execute([$cid]); $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ? AND status = 'draft'")->execute([$nowS, '7-Day Round: could not be made', $cid]); } catch (Throwable $e2) { }
         return ['st' => 'error', 'from' => $from, 'cid' => $cid, 'note' => mb_substr($e->getMessage(), 0, 160)];
     }
-    if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' ' . $name . ' started from the 7-Day Round for ' . count($send) . ' customers (' . ($from < 0 ? 'pre-made message “' . (string)($p['tpl_name'] ?? '') . '”' . (!empty($p['base']) ? ', settings of campaign #' . (int)$p['base'] : '') : 'copy of #' . $from) . ').');
-    return ['st' => 'done', 'from' => $from, 'cid' => $cid, 'n' => count($send), 'matched' => (int)($st['matched'] ?? 0)] + (isset($meta['p']) ? ['p' => (string)$meta['p']] : []);
+    if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' ' . $name . ' started from the 7-Day Round for ' . count($send) . ' customers (' . ($from < 0 ? 'pre-made message “' . (string)($p['tpl_name'] ?? '') . '”' . (!empty($p['base']) ? ', settings of campaign #' . (int)$p['base'] : '') : 'copy of #' . $from) . ')' . ($nh > 0 ? '; ' . $nh . ' held by Meta for marketing get a utility message instead' : '') . '.');
+    return ['st' => 'done', 'from' => $from, 'cid' => $cid, 'n' => count($send), 'matched' => (int)($st['matched'] ?? 0)] + ($nh > 0 ? ['held' => $nh] : []) + (isset($meta['p']) ? ['p' => (string)$meta['p']] : []);
+}
+/** 🛟 owner 4 Dec 2026 ("whoever does not get the marketing message gets a similar one, then utility - that is our rule"): the people a Lineup campaign leaves out ONLY because Meta holds marketing
+ *  to them (131049 held, 131050 stopped marketing, 130472 Meta's test) go into the campaign as 'skipped' rows marked "To utility:" (wa_held_util_err). The utility rescue (wa_arescue.php) sends each of them
+ *  a utility message instead, at its own hourly speed, once a customer a day, never to who opted out or wrote since. Setting wr7_held_util = 0 switches it off. Returns how many rows were added. */
+function wr7_held_put(PDO $pdo, int $cid, array $held): int
+{
+    if (!$held || $cid <= 0) return 0; $n = 0; $have = [];
+    $q = $pdo->prepare("SELECT phone FROM wa_camp_items WHERE camp_id = ?"); $q->execute([$cid]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $have[(string)$ph] = 1;
+    $ins = $pdo->prepare("INSERT INTO wa_camp_items (camp_id, phone, name, status, err, err_code) VALUES (?, ?, ?, 'skipped', ?, ?)");
+    foreach (array_chunk(array_values($held), 300) as $ch) {
+        $pdo->beginTransaction();
+        try { foreach ($ch as $r) { $ph = (string)($r['phone'] ?? ''); if ($ph === '' || isset($have[$ph])) continue; $have[$ph] = 1; $ins->execute([$cid, $ph, mb_substr((string)($r['name'] ?? ''), 0, 120), wa_held_util_err((int)($r['code'] ?? 0)), (int)($r['code'] ?? 0)]); $n++; } $pdo->commit(); }
+        catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    }
+    return $n;
+}
+/** 🛟 The held people who still qualify: not in $got (a campaign message in this sales day), and on exactly the ladder step $step when a ladder map $lm is given. */
+function wr7_held_keep(array $held, array $got, ?array $lm, string $step): array
+{
+    $o = []; foreach ($held as $r) { $ph = (string)($r['phone'] ?? ''); if (isset($got[$ph])) continue; if ($lm !== null) { $x0 = $lm[$ph] ?? null; if (!$x0 || !empty($x0['today']) || (string)$x0['k'] !== $step) continue; } $o[] = $r; }
+    return $o;
+}
+/** 🛟 A Lineup campaign whose Meta-held people were handed over (so the catch-up below leaves it alone). */
+function wr7_held_mark(PDO $pdo, int $cid): void
+{
+    $d = json_decode((string)setting_get($pdo, 'wr7_held_done', ''), true); $d = is_array($d) ? array_map('intval', $d) : [];
+    if (!in_array($cid, $d, true)) { $d[] = $cid; setting_set($pdo, 'wr7_held_done', json_encode(array_slice($d, -400))); }
+}
+/** 🛟 Catch-up (from the campaign tick, once in 3 minutes): the Lineup campaigns of the last 12 hours that were made before the utility rule hand their Meta-held people over now,
+ *  with the same rules as at the making (the same message before, opted out, a campaign message in this sales day, the ladder step). At most $maxSec seconds a time; each campaign once. */
+function wr7_held_fill(PDO $pdo, int $now, int $maxSec = 15): array
+{
+    $o = ['c' => 0, 'n' => 0];
+    try {
+        if ((string)setting_get($pdo, 'wr7_held_util', '1') === '0' || (int)setting_get($pdo, 'wr7_held_fill_at', '0') > $now - 180) return $o;
+        if (function_exists('wa_lock') && !wa_lock($pdo, 'r7heldfill', 300)) return $o;
+        setting_set($pdo, 'wr7_held_fill_at', (string)$now);
+        $done = json_decode((string)setting_get($pdo, 'wr7_held_done', ''), true); $dn = is_array($done) ? array_flip(array_map('intval', $done)) : [];
+        $q = $pdo->prepare("SELECT id, tpl_id, audience FROM wa_campaigns WHERE name LIKE ? AND created_at >= ? AND status IN ('running', 'done', 'paused') ORDER BY id"); $q->execute(['🔄 Lineup%', date('Y-m-d H:i:s', $now - 12 * 3600)]);
+        $t0 = microtime(true); $gotBy = []; $ladBy = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $c) {
+            $cid = (int)$c['id']; if (isset($dn[$cid])) continue; if (microtime(true) - $t0 > $maxSec) break;
+            $aud = json_decode((string)$c['audience'], true); $m = is_array($aud) && is_array($aud['r7'] ?? null) ? $aud['r7'] : [];
+            if (empty($m['ln']) || empty($aud['f'])) { wr7_held_mark($pdo, $cid); $dn[$cid] = 1; continue; }
+            $a2 = $aud; $a2['got_tpl'] = (int)$c['tpl_id']; $a2['got_cid'] = $cid; $a2['held_list'] = true;
+            [, $st] = wa_camp_audience($pdo, $a2, 0); $held = (array)($st['held_list'] ?? []);
+            $biz = (string)($aud['f']['r7date'] ?? '');
+            if ($held) { if (!isset($gotBy[$biz])) $gotBy[$biz] = wr7_got_today($pdo, $biz, $now); $held = wr7_held_keep($held, $gotBy[$biz], null, ''); }
+            if ($held && isset($m['lstep'])) { $lk = $biz . '|' . implode(',', (array)($m['types'] ?? [])); if (!isset($ladBy[$lk])) $ladBy[$lk] = wr7_lad_map($pdo, $biz, $now, (array)($m['types'] ?? []))['ph']; $held = wr7_held_keep($held, [], $ladBy[$lk], (string)$m['lstep']); }
+            $nh = $held ? wr7_held_put($pdo, $cid, $held) : 0; wr7_held_mark($pdo, $cid); $dn[$cid] = 1; $o['c']++; $o['n'] += $nh;
+            if ($nh > 0 && function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $cid . ' Lineup: ' . $nh . ' people held by Meta for marketing get a utility message instead (catch-up)');
+        }
+        if (function_exists('wa_lock')) setting_set($pdo, 'wa_lock_r7heldfill', '0');
+    } catch (Throwable $e) { $o['err'] = mb_substr($e->getMessage(), 0, 160); }
+    return $o;
 }
 /** 🧵 Who already got a campaign message in THIS sales day (from its start, 10 AM), or waits in a campaign made since then: phone => 1. A Lineup campaign leaves them out,
  *  so nobody gets two of our campaign messages in one day (two cells, the Round and the Lineup, a campaign of the Campaigns page). */
@@ -540,10 +602,10 @@ function wr7_lad_map(PDO $pdo, string $biz, int $now, ?array $types = null): arr
     $used = [];
     foreach (array_chunk(array_keys($C), 200) as $ids) {
         $in = implode(',', array_map('intval', $ids)); $res = [];
-        try { foreach ($pdo->query("SELECT x.item_id FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1")->fetchAll(PDO::FETCH_COLUMN) as $iid) $res[(int)$iid] = 1; } catch (Throwable $e) { }
+        try { foreach ($pdo->query("SELECT x.item_id, x.at FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1")->fetchAll(PDO::FETCH_NUM) as $x9) $res[(int)$x9[0]] = (string)$x9[1]; } catch (Throwable $e) { }
         foreach ($pdo->query("SELECT id, phone, camp_id, status, COALESCE(last_status, '') AS ls, sent_at FROM wa_camp_items WHERE camp_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $ph = (string)$r['phone']; if (!isset($P[$ph])) continue; $c = $C[(int)$r['camp_id']]; if (!isset($c['t'][$P[$ph]['t']])) continue;   // a campaign for another type of his: not his ladder now
-            $st = (string)$r['status']; $at = (string)($r['sent_at'] ?? '');
+            $st = (string)$r['status']; $at = (string)($r['sent_at'] ?? ''); if ($at === '' && isset($res[(int)$r['id']])) $at = $res[(int)$r['id']];   // 🛟 a Meta-held person reached by the utility rescue: his step counts at the rescue's time
             if (in_array($st, ['queued', 'sending', 'retry'], true)) { $P[$ph]['today'] = true; continue; }   // waits in a campaign: he gets it soon
             $u = isset($res[(int)$r['id']]); if (!(($st === 'sent' && (string)$r['ls'] !== 'failed') || $u) || $at === '') continue;   // it did not reach him: he stays on his step
             if ($at >= $bs) $P[$ph]['today'] = true;

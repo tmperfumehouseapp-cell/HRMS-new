@@ -4,9 +4,10 @@
 // a customer whose Round message failed gets the campaign's own message as the answer. In-memory database.
 date_default_timezone_set('Asia/Kolkata');
 $src = file_get_contents(__DIR__ . '/../empmanagment/wa_round.php');
-foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_ord_tables', 'wr7_ord_sync', 'wr7_count', 'wr7_log_add', 'wr7_job_make', 'wr7_plan', 'wr7_plan_save', 'wr7_plan_drop', 'wr7_plan_run', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body', 'wr7_got_today', 'wr7_ln_cols', 'wr7_lad_map', 'wr7_lad_label', 'wr7_lad_info'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
+foreach (['wr7_groups', 'wr7_segs', 'wr7_bizdate', 'wr7_day0', 'wr7_part', 'wr7_phone_part', 'wr7_seg_sql', 'wr7_segs_sql', 'wr7_cfg', 'wr7_held', 'wr7_rest_days', 'wr7_ln_days', 'wr7_ln_types', 'wr7_ln_type', 'wr7_ln_sort', 'wr7_make_ln', 'wr7_ord_tables', 'wr7_ord_sync', 'wr7_count', 'wr7_log_add', 'wr7_job_make', 'wr7_plan', 'wr7_plan_save', 'wr7_plan_drop', 'wr7_plan_run', 'wr7_make', 'wr7_make_new', 'wr7_make_f', 'wr7_tick', 'wr7_camp_ids', 'wr7_reply_body', 'wr7_got_today', 'wr7_ln_cols', 'wr7_lad_map', 'wr7_lad_label', 'wr7_lad_info', 'wr7_held_put', 'wr7_held_keep', 'wr7_held_mark', 'wr7_held_fill'] as $f) { if (!preg_match('/\nfunction ' . $f . '\(.*?\n\}\n/s', $src, $m)) { echo "FAIL cannot find $f\n"; exit(1); } eval($m[0]); }
 function wr7_src_name($pdo, $from) { return $from < 0 ? 'tpl' . -$from : 'camp' . $from; }
 if (!preg_match('/\nfunction wr7_short_days\([^\n]*\n/', $src, $m)) { echo "FAIL cannot find wr7_short_days\n"; exit(1); } eval($m[0]);
+$cs = file_get_contents(__DIR__ . '/../empmanagment/wa_camp.php'); if (!preg_match('/\nfunction wa_held_util_err\(.*?\n\}\n/s', $cs, $m)) { echo "FAIL cannot find wa_held_util_err\n"; exit(1); } eval($m[0]);
 $sc = file_get_contents(__DIR__ . '/../empmanagment/wa_scale.php'); if (!preg_match('/\nfunction wa_aud_where\(.*?\n\}\n/s', $sc, $m)) { echo "FAIL cannot find wa_aud_where\n"; exit(1); } eval($m[0]);
 function wa_in(array $ks): string { return implode(',', array_fill(0, count($ks), '?')); }
 $S = ['wa_r7_rest_days' => '0', 'wa_r7_ln_days' => '0'];   /* the first checks are about the parts alone; the boxes (rest 15 days, lineup 7 days) are checked at the end */ function setting_get($p, $k, $d = '') { global $S; return $S[$k] ?? $d; } function setting_set($p, $k, $v) { global $S; $S[$k] = (string)$v; }
@@ -55,7 +56,7 @@ foreach ([['r7seg' => 'nope'], ['r7seg' => 'b1_60,nope'], ['r7seg' => 'b1_60', '
 // ---- 4) the minute job only counts; a start = ONE campaign, a copy of the owner's campaign for parts x day, running at once
 function wa_camp_tpl($pdo, $id, $m = false, $lib = 0) { return $id === 77 ? ['id' => 77, 'nvars' => 1, 'header_text' => '', 'body' => 'Hi {{1}}, winter clearance 🎉', 'footer' => '', 'header_format' => 'IMAGE', 'header_lib_id' => 39, 'buttons' => [['type' => 'QUICK_REPLY', 'text' => 'Haan batao'], ['type' => 'URL', 'text' => 'Shop']]] : null; }
 function wa_camp_user_hours($pdo, $phones) { return []; } function wa_camp_send_at($pdo, $base, $h, $ph) { return $base; }
-function wa_camp_audience($pdo, $aud, $freq) { global $AUD; $AUD = $aud; [$fq, $p] = wa_aud_where((string)$aud['src'], (array)$aud['f']); $q = $pdo->prepare("SELECT c.phone, c.name FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($p); $r = $q->fetchAll(); return [$r, ['matched' => count($r)]]; }
+function wa_camp_audience($pdo, $aud, $freq) { global $AUD, $HELD, $NOSEND; $AUD = $aud; [$fq, $p] = wa_aud_where((string)$aud['src'], (array)$aud['f']); $q = $pdo->prepare("SELECT c.phone, c.name FROM $fq AND COALESCE(c.optout, 0) = 0"); $q->execute($p); $r = empty($NOSEND) ? $q->fetchAll() : []; $st = ['matched' => count($r)]; if (!empty($aud['held_list'])) $st['held_list'] = (array)($HELD ?? []); return [$r, $st]; }
 $pdo->prepare("INSERT INTO wa_campaigns (name, tpl_id, audience, vars, rate, freq_days, switch_after, media_lib_id, media_folder, push, retry, own_hour, def_hour, extra, status, created_by, created_at) VALUES ('My offer', 77, ?, '[{\"src\":\"name\"}]', 240, 0, 2, 5, '', 'normal', 1, 0, 19, '{\"u_pct\":20,\"mix\":true}', 'done', 3, '2026-12-01 10:00:00')")->execute([json_encode(['src' => 'paste', 'paste' => '9999999999', 'f' => ['dsl' => '30'], 'skip_got' => 0, 'gap_days' => 0])]);
 if (wr7_cfg($pdo)['skip_lineup'] !== 1) $fail('default: people in the 60-Day Follow-up are left out');
 $cfg = ['skip_lineup' => 0, 'src' => 'contacts']; $cnt = fn() => (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'];
@@ -164,7 +165,7 @@ if (array_intersect(['9222222221', '9222222222', '9222222223', '9222222224'], $p
 
 // ---- 🪜 the LADDER (owner, 3 Dec 2026): inside a type, who already got which message of this page's Lineup, in order; a step = its own campaign; a failed one counts only when
 //      the utility rescue reached him; his type changes = a new ladder; he writes again inside the 7 days = the ladder goes on; who got one today moves up tomorrow
-$pdo->exec("CREATE TABLE wa_arsc (item_id INT PRIMARY KEY, phone TEXT, ok INT)");
+$pdo->exec("CREATE TABLE wa_arsc (item_id INT PRIMARY KEY, phone TEXT, ok INT, at TEXT)");
 $S['wa_r7_ord_at'] = date('Y-m-d H:i');
 $lad = function () use ($pdo, $biz, $now) { return wr7_lad_map($pdo, $biz, $now, ['ml20', 'rply'])['ph']; };
 foreach (['9333333301', '9333333302', '9333333303', '9333333304', '9333333305'] as $ph1) $wr($ph1, 2, ['20 ml price?']);
@@ -218,4 +219,23 @@ $S['wa_load_pause'] = json_encode(['on' => 1, 'ids' => [5, 6]]); wr7_plan_save($
 if (($pr[0][1] ?? '') !== 'held') $fail('campaigns held for the server load: a timed start he was not asked about does not start by itself: ' . json_encode($pr)); $S['wa_load_pause'] = '';
 wr7_plan_save($pdo, [$mk('cut', time() - 30, ['st' => 'making', 't' => time() - 1000, 'keys' => ['b2_30'], 'segs' => ['b2_30']])]); $before = (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n']; $pr = wr7_plan_run($pdo, time(), 40);
 if (($pr[0][1] ?? '') !== 'error' || (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'] !== $before) $fail('a timed start that was cut off is reported, never made a second time: ' . json_encode($pr));
+// ---- 🛟 owner 4 Dec 2026: who a Lineup campaign leaves out ONLY because Meta holds marketing to him gets a utility message instead ("To utility:" rows for the utility rescue)
+$pdo->exec("ALTER TABLE wa_camp_items ADD COLUMN err TEXT DEFAULT ''"); $pdo->exec("ALTER TABLE wa_camp_items ADD COLUMN err_code INT DEFAULT 0");
+$HELD = [['phone' => '9333333331', 'name' => 'H1', 'code' => 131049], ['phone' => '9222222223', 'name' => 'H2', 'code' => 131050]]; $NOSEND = true;
+$r3 = wr7_make_ln($pdo, ['ml50'], [0], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $c3 = (int)($r3['cid'] ?? 0);
+$hr = $pdo->query("SELECT phone, status, err, err_code FROM wa_camp_items WHERE camp_id = " . $c3)->fetchAll(); $cs3 = (string)$pdo->query("SELECT status FROM wa_campaigns WHERE id = " . $c3)->fetchColumn();
+if (($r3['st'] ?? '') !== 'done' || (int)($r3['held'] ?? 0) !== 1 || count($hr) !== 1 || $hr[0]['phone'] !== '9333333331' || $hr[0]['status'] !== 'skipped' || strpos((string)$hr[0]['err'], 'To utility:') !== 0 || (int)$hr[0]['err_code'] !== 131049 || $cs3 !== 'done' || empty($AUD['held_list']))
+    $fail('all held by Meta: nothing goes as marketing, a utility row for each who got no campaign message today (9222222223 got one): ' . json_encode([$r3, $hr, $cs3]));
+$S['wr7_held_util'] = '0'; $r4 = wr7_make_ln($pdo, ['ml50'], [0], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); if (($r4['st'] ?? '') !== 'empty' || !empty($AUD['held_list'])) $fail('wr7_held_util = 0 switches the utility hand-over off: ' . json_encode($r4)); unset($S['wr7_held_util']);
+$lmT = ['9333333331' => ['k' => '0', 'today' => false], '9333333332' => ['k' => '-5', 'today' => false], '9333333333' => ['k' => '0', 'today' => true]];
+if (array_column(wr7_held_keep([['phone' => '9333333331'], ['phone' => '9333333332'], ['phone' => '9333333333'], ['phone' => '9333333334']], ['9333333334' => 1], $lmT, '0'), 'phone') !== ['9333333331']) $fail('held people keep the ladder step and the one-message-a-day rule');
+// the catch-up: a Lineup campaign made before the rule hands its held people over once
+$pdo->prepare("INSERT INTO wa_campaigns (name, tpl_id, audience, status, created_at) VALUES ('🔄 Lineup · Asked for 50 ml · today (before the rule)', 0, ?, 'done', ?)")->execute([json_encode(['src' => 'contacts', 'f' => ['r7ln' => 'ml50', 'r7lndays' => 7, 'r7date' => $biz], 'r7' => ['ln' => 1, 'types' => ['ml50']]]), date('Y-m-d H:i:s', $now - 3600)]); $c5 = (int)$pdo->lastInsertId();
+$pdo->prepare("INSERT INTO wa_camp_items (camp_id, phone, name, status) VALUES (?, '9333333336', '', 'sent')")->execute([$c5]);
+$HELD = [['phone' => '9333333335', 'name' => 'H5', 'code' => 130472], ['phone' => '9333333336', 'name' => 'H6', 'code' => 131049]]; $S['wr7_held_fill_at'] = '0'; $fo = wr7_held_fill($pdo, $now, 15);
+$h5 = $pdo->query("SELECT phone, err_code FROM wa_camp_items WHERE camp_id = $c5 AND status = 'skipped' AND err LIKE 'To utility:%'")->fetchAll(); $tot = fn() => (int)$pdo->query("SELECT COUNT(*) FROM wa_camp_items WHERE err LIKE 'To utility:%'")->fetchColumn(); $t1 = $tot();
+if (count($h5) !== 1 || $h5[0]['phone'] !== '9333333335' || (int)$h5[0]['err_code'] !== 130472 || $fo['n'] < 1 || isset($fo['err'])) $fail('the catch-up hands the held people of an earlier Lineup campaign over (not who is in it already): ' . json_encode([$fo, $h5]));
+$S['wr7_held_fill_at'] = '0'; $fo2 = wr7_held_fill($pdo, $now, 15); if ($tot() !== $t1 || $fo2['c'] !== 0) $fail('the catch-up does each campaign once: ' . json_encode($fo2));
+$S['wr7_held_fill_at'] = (string)($now - 60); $fo3 = wr7_held_fill($pdo, $now, 15); if ($fo3['c'] !== 0) $fail('the catch-up runs at most once in 3 minutes');
+$HELD = []; $NOSEND = false;
 echo "round7 ok (" . count($segs) . " parts, " . count($exp) . " customers each in one part, 7 days = the whole part, manual start, failed -> own message, 2-module mode leaves out recent writers, the boxes add up, panel orders rest too, new customers = inserted files, lineup types sorted and sent by type, the ladder by what was sent, timed starts)\n";

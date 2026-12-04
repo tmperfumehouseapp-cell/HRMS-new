@@ -529,6 +529,11 @@ function wa_camp_msg_counts(PDO $pdo, array $phones, int $days): array
     }
     return $o;
 }
+/** 🛟 The mark of a campaign row that is not sent as marketing but handed to the utility rescue (wa_arescue.php), which sends the person a utility message instead. */
+function wa_held_util_err(int $code): string
+{
+    return 'To utility: ' . ($code === 131050 ? 'he stopped marketing messages (131050)' : ($code === 130472 ? 'in Meta\'s marketing test (130472)' : ($code === 131049 ? 'held by Meta for marketing (131049)' : 'this message is not approved on the sending numbers'))) . ' - a utility message goes instead';
+}
 function wa_camp_audience(PDO $pdo, array $aud, int $freq, bool $fast = false): array
 {
     $freq = isset($aud['gap_days']) && $aud['gap_days'] !== '' ? max(0, (int)$aud['gap_days']) : max(0, (int)setting_get($pdo, 'wa_camp_gap_days', '3'));   // the campaign's own "days between campaigns" (the Planner sends 0 = everybody in the file) wins over the setting   // no "already got a campaign lately" rule: the owner sends to whoever they pick (setting wa_camp_gap_days > 0 would bring it back)
@@ -564,12 +569,14 @@ function wa_camp_audience(PDO $pdo, array $aud, int $freq, bool $fast = false): 
         } catch (Throwable $e) { $got = []; }
     }
     [$unCond, $unPar] = (array_key_exists('skip_unreach', $aud) && empty($aud['skip_unreach'])) ? ['', []] : wa_unreach_cond($pdo); $unreach = [];
-    if ($unCond !== '') { try { $uq = $pdo->prepare("SELECT phone FROM wa_unreach WHERE $unCond"); $uq->execute($unPar); foreach ($uq->fetchAll(PDO::FETCH_COLUMN) as $ph0) $unreach[(string)$ph0] = true; } catch (Throwable $e) { $unreach = []; } }
+    if ($unCond !== '') { try { $uq = $pdo->prepare("SELECT phone, code FROM wa_unreach WHERE $unCond"); $uq->execute($unPar); foreach ($uq->fetchAll(PDO::FETCH_NUM) as $u0) $unreach[(string)$u0[0]] = (int)$u0[1]; } catch (Throwable $e) { $unreach = []; } }
+    // 🛟 owner 4 Dec 2026 ("marketing fails -> utility, that is our rule"): who is left out ONLY because Meta holds marketing to him (131049 / 131050 / 130472) is listed for the caller ($aud['held_list']), who gives him a utility message instead
+    $wantHeld = !empty($aud['held_list']); $held = []; $mktOnly = [131049 => 1, 131050 => 1, 130472 => 1];
     $send = [];
     foreach ($matchedIt as $r) {
         $st['matched']++;
         if ($got && isset($got[(string)$r['phone']])) { $st['got'] = ($st['got'] ?? 0) + 1; continue; }
-        if ($unreach && isset($unreach[(string)$r['phone']])) { $st['unreach'] = ($st['unreach'] ?? 0) + 1; continue; }
+        if ($unreach && isset($unreach[(string)$r['phone']])) { $st['unreach'] = ($st['unreach'] ?? 0) + 1; if ($wantHeld && isset($mktOnly[$unreach[(string)$r['phone']]]) && wa_valid_phone($r['phone']) && empty($r['optout']) && empty($r['camp_optout'])) $held[] = ['phone' => (string)$r['phone'], 'name' => (string)($r['name'] ?? ''), 'code' => (int)$unreach[(string)$r['phone']]]; continue; }
         if ($talkSince !== '' && !empty($r['last_in_at']) && (string)$r['last_in_at'] >= $talkSince) { $st['talking'] = ($st['talking'] ?? 0) + 1; continue; }   // they are talking to us right now (wrote in the last days): the team answers them, no campaign on top
         if (!wa_valid_phone($r['phone'])) { $st['invalid']++; continue; } if ($r['optout'] || !empty($r['camp_optout'])) { $st['optout']++; continue; } if ($freq > 0 && isset($recent[$r['phone']])) { $st['recent']++; continue; } $send[] = ['phone' => $r['phone'], 'name' => $r['name']];   // only what sending needs — keeps memory small for big audiences
     }
@@ -580,6 +587,7 @@ function wa_camp_audience(PDO $pdo, array $aud, int $freq, bool $fast = false): 
         foreach ($send as $r) { if (($cnt[(string)$r['phone']] ?? 0) >= $xm) { $st['freq']++; continue; } $keep[] = $r; } $send = $keep;
     }
     if ($plusN) { $st['paste_n'] = $plusN; $st['paste_overlap'] = $plusOver; $st['paste_new'] = $plusNew; }
+    if ($wantHeld) $st['held_list'] = $held;
     $st['send'] = count($send); return [$send, $st];
 }
 function wa_camp_counts(PDO $pdo, int $id): array
@@ -956,8 +964,14 @@ function wa_unreach_skip_queued(PDO $pdo, int $nowTs): int
     [$cond, $par] = wa_unreach_cond($pdo); if ($cond === '') return 0;
     if ((int)setting_get($pdo, 'wa_unreach_skip_at', '0') > $nowTs - 300) return 0; setting_set($pdo, 'wa_unreach_skip_at', (string)$nowTs);
     $n = 0;
-    foreach ($pdo->query("SELECT id, extra FROM wa_campaigns WHERE status IN ('running', 'scheduled') ORDER BY id DESC LIMIT 30")->fetchAll() as $cr) {
+    foreach ($pdo->query("SELECT id, name, extra FROM wa_campaigns WHERE status IN ('running', 'scheduled') ORDER BY id DESC LIMIT 30")->fetchAll() as $cr) {
         $cid = (int)$cr['id']; $ex0 = json_decode((string)($cr['extra'] ?? ''), true); if (is_array($ex0) && !empty($ex0['keep_unreach'])) continue;   // the owner chose "send to them too" for this campaign: nobody is skipped for being held / blocked by Meta
+        if (strpos((string)$cr['name'], '🔄 Lineup') === 0 && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0') {   // 🛟 owner 4 Dec 2026: in a 7-Day Lineup campaign the queued people Meta now holds for marketing (131049) or who stopped marketing (131050) get a utility message instead (the utility rescue sends it); not on WhatsApp (131026) is skipped as before
+            try {
+                $q = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = ?, err_code = 131049 WHERE camp_id = ? AND status = 'queued' AND phone IN (SELECT phone FROM wa_unreach WHERE code = 131049 AND at >= ?) LIMIT 5000"); $q->execute([wa_held_util_err(131049), (int)$cid, $par[0]]); $n += $q->rowCount();
+                $q = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = ?, err_code = 131050 WHERE camp_id = ? AND status = 'queued' AND phone IN (SELECT phone FROM wa_unreach WHERE code = 131050 AND at >= ?) LIMIT 5000"); $q->execute([wa_held_util_err(131050), (int)$cid, $par[1]]); $n += $q->rowCount();
+            } catch (Throwable $e) { }
+        }
         try {
             $q = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = 'Held by Meta recently - it gets one more try later', err_code = 131049 WHERE camp_id = ? AND status = 'queued' AND phone IN (SELECT phone FROM wa_unreach WHERE code IN (131049, 131048) AND at >= ?) LIMIT 5000"); $q->execute([(int)$cid, $par[0]]); $n += $q->rowCount();
             $q = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = 'Not on WhatsApp or stopped marketing messages', err_code = 131026 WHERE camp_id = ? AND status = 'queued' AND phone IN (SELECT phone FROM wa_unreach WHERE code IN (131026, 131050) AND at >= ?) LIMIT 5000"); $q->execute([(int)$cid, $par[1]]); $n += $q->rowCount();
@@ -984,6 +998,7 @@ function wa_camp_tick_run(PDO $pdo, int $only = 0): array
     if (!$only) try { wa_camp_held_backfill($pdo, $nowTs); } catch (Throwable $e) { }
     if (!$only) try { wa_camp_rules_backfill($pdo, $nowTs); } catch (Throwable $e) { }
     if (!$only) try { wa_camp_retry_scan($pdo, $nowTs); } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'campaign retries: ' . $e->getMessage()); }
+    if (!$only && function_exists('wr7_held_fill')) try { wr7_held_fill($pdo, $nowTs, 15); } catch (Throwable $e) { }   // 🛟 the Lineup campaigns made before the utility rule: their Meta-held people are handed to the utility rescue too (once each)
     $inWin = wa_camp_in_window($pdo, $nowTs); $due = "((status = 'queued' AND (send_at IS NULL OR send_at <= '$now')) OR (status = 'retry' AND next_try <= '$now'))";
     $dueI = "((i.status = 'queued' AND (i.send_at IS NULL OR i.send_at <= '$now')) OR (i.status = 'retry' AND i.next_try <= '$now'))";
     $dqWorker = $only && !empty($GLOBALS['__dq_worker']);   // ⚙ a daily-plan helper: one more campaign sending at the same time while delivery is good (the plan's cap still applies)
@@ -1030,6 +1045,18 @@ function wa_camp_tick_run(PDO $pdo, int $only = 0): array
         foreach (wa_fam_m_alts($pdo, $t) as $alt) foreach ((array)$alt['ok_wabas'] as $wb) if (!isset($by[(string)$wb])) $by[(string)$wb] = $alt;
         $t['by_waba'] = $by; $t['ok_wabas'] = array_map('strval', array_keys($by));   // numeric ids become int keys: back to text
         $ctx = wa_camp_ctx($pdo, $t, (int)$c['switch_after'], array_map('intval', (array)($c['extra']['numbers'] ?? [])), $burstLeft, true);
+        // 🛟 owner 4 Dec 2026 ("if it does not reach him, a similar one, then utility"): a 7-Day Lineup campaign whose message is not approved on ANY sending number (Meta paused / moved it; #953 waited all morning with 826 people)
+        //    does not wait: its queued people are handed to the utility rescue, which sends each of them a similar utility message (never this one). Only when every number is left out for "not approved" (or is retired / locked),
+        //    never for room, speed or connection, which pass by themselves. Off: wr7_held_util = 0.
+        if (!$ctx['nums'] && $burstLeft <= 0 && !empty($ctx['skip']) && !empty($c['audience']['r7']['ln']) && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0') {
+            $__na = 0; $__ot = 0; foreach ((array)$ctx['skip'] as $__s) { $__s = (string)$__s; if (stripos($__s, 'not approved') !== false) $__na++; elseif (stripos($__s, 'retired') === false && stripos($__s, 'locked') === false) $__ot++; }
+            if ($__na > 0 && $__ot === 0) {
+                $__hu = $pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', err = ?, err_code = 0 WHERE camp_id = ? AND status = 'queued'"); $__hu->execute([wa_held_util_err(0), $id]); $__nh = $__hu->rowCount();
+                $pdo->prepare("UPDATE wa_campaigns SET note = ?, last_tick = ? WHERE id = ?")->execute([mb_substr('This message is not approved on the sending numbers: its ' . $__nh . ' waiting people get a similar utility message instead (the utility rescue sends it).', 0, 200), $now, $id]);
+                if ($__nh > 0) wa_log($pdo, 'campaign', true, '#' . $id . ' Lineup: the message is not approved on the sending numbers - ' . $__nh . ' people handed to the utility rescue (a similar utility message)');
+                $res[$id] = ['sent' => 0, 'failed' => 0, 'skipped' => $__nh, 'stop' => 'not approved - handed to utility']; continue;
+            }
+        }
         $chr = $burstLeft > 0 ? null : wa_camp_hour_room($ctx['port'] ?? []); if ($chr !== null) { $__had = count($ctx['nums']); foreach ($ctx['nums'] as $nid0 => $n0) { $ctx['nums'][$nid0]['hcap'] = (int)($ctx['port']['auto']['nums'][$nid0]['cap'] ?? 0); $ctx['nums'][$nid0]['label'] = (string)($ctx['port']['auto']['nums'][$nid0]['label'] ?? ''); $ctx['nums'][$nid0]['left'] = min((int)$n0['left'], $chr[(int)$nid0] ?? 0); if ($ctx['nums'][$nid0]['left'] <= 0) unset($ctx['nums'][$nid0]); } if ($__had > 0 && !$ctx['nums']) { $ctx['port']['hour_full'] = 1; $ctx['port_left'] = 0; } }   // 📈 each number's own hourly speed · owner (26 Nov 2026): only when a number COULD send and its hour is used. A campaign whose message no number can send (not approved on any sending number's account) said "Waiting for the next hour … 702 of 15,000" and "it carries on by itself" — wrong on both counts; it now says why each number cannot send
         $sent = 0; $failed = 0; $skipped = 0; $stop = ''; $hard = false; $retryOn = (int)$c['retry'] === 1; $usedPieces = [];
         $fe0 = $fastMap[$id] ?? []; $fastPause = max(0.25, (float)($fe0['pause'] ?? 0.25)); $fastBatch = max(20, min(90, (int)($fe0['batch'] ?? 90)));   // ⚡ Send fast runs ~20% gentler than flat out: a pause of 25% of each batch's time; it slows itself further when Meta starts refusing and speeds back up when it is calm
