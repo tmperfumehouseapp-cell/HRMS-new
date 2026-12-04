@@ -63,6 +63,9 @@ jobs:
             $ch->execute([$t['phone'], date('Y-m-d H:i:s', $ts - 720), date('Y-m-d H:i:s', $ts + 900)]);
             foreach ($ch->fetchAll() as $r) echo "   " . substr($r['ts'], 11) . " " . str_pad($r['dir'], 3) . " " . str_pad($r['who'], 10) . " " . str_pad($r['mtype'], 9) . " " . $one($r['body'], 360) . "\n";
           }
+          echo "\n=== the bot's list answers (📋 events) ===\n";
+          $ev = $pdo->prepare("SELECT body, ts FROM wa_messages WHERE id >= ? AND dir = 'sys' AND ts >= ? AND body LIKE '📋 The bot sent the perfume list%' ORDER BY id DESC"); $ev->execute([$lo, $from]); $evs = $ev->fetchAll();
+          echo "bot list answers: " . count($evs) . "\n"; foreach (array_slice($evs, 0, 5) as $r) echo "   " . $r['ts'] . " " . $one($r['body'], 200) . "\n";
           echo "\n=== taught lessons / quick replies that talk about a perfume LIST ===\n";
           try { foreach ($pdo->query("SELECT id, status, LEFT(REPLACE(CONCAT(COALESCE(customer, ''), ' => ', COALESCE(better, ''), ' | ', COALESCE(remark, '')), '\n', ' / '), 300) r FROM lib_teach WHERE LOWER(CONCAT(COALESCE(customer, ''), COALESCE(better, ''), COALESCE(remark, ''))) LIKE '%list%' ORDER BY id DESC LIMIT 15")->fetchAll() as $r) echo "TEACH #" . $r['id'] . " " . $r['status'] . " :: " . $r['r'] . "\n"; } catch (Throwable $e) { echo "lib_teach: " . $e->getMessage() . "\n"; }
           try { foreach ($pdo->query("SELECT id, title, LEFT(REPLACE(body, '\n', ' / '), 200) b FROM wa_quick WHERE LOWER(title) LIKE '%list%' OR LOWER(body) LIKE '%perfume list%' LIMIT 10")->fetchAll() as $r) echo "QUICK #" . $r['id'] . " " . $r['title'] . " :: " . $r['b'] . "\n"; } catch (Throwable $e) { echo "wa_quick: " . $e->getMessage() . "\n"; }
