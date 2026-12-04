@@ -72,6 +72,11 @@ jobs:
           echo "CX " . $g('wa_cx_tag_last') . " · still marked (no open ticket) " . (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE tag = 'complaint' AND (cx_id IS NULL OR cx_id = 0)")->fetchColumn();
           try { $x = $pdo->query("SELECT MIN(since), SUM(since < NOW() - INTERVAL 15 DAY) FROM wa_cx_tagclock")->fetch(PDO::FETCH_NUM); echo " · oldest clock " . $x[0] . " · over 15 days still on: " . (int)$x[1]; } catch (Throwable $e) { echo " · clock " . $e->getMessage(); }
           echo "\nARSC " . $g('wa_arsc_note') . "\n";
+          // 5) reorder reminders to buyers (wa_arescue reorder step)
+          try { $x = $pdo->query("SELECT COUNT(*), SUM(at >= NOW() - INTERVAL 30 MINUTE), COUNT(DISTINCT tpl_id) FROM wa_arsc WHERE ok = 1 AND why = 'rescued (reorder)'")->fetch(PDO::FETCH_NUM); echo "REORDER total " . (int)$x[0] . " · last 30 min " . (int)$x[1] . " · templates " . (int)$x[2];
+            $rr = $pdo->query("SELECT a.phone, a.at FROM wa_arsc a WHERE a.ok = 1 AND a.why = 'rescued (reorder)'")->fetchAll(PDO::FETCH_NUM); $ans = 0; $q = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts > ? LIMIT 1"); foreach ($rr as $r) { $q->execute([$r[0], $r[1]]); if ($q->fetchColumn()) $ans++; } echo " · answered " . $ans;
+            foreach ($pdo->query("SELECT a.tpl_id, COUNT(*) FROM wa_arsc a WHERE a.ok = 1 AND a.why = 'rescued (reorder)' GROUP BY a.tpl_id ORDER BY 2 DESC LIMIT 6")->fetchAll(PDO::FETCH_NUM) as $r) echo " · #" . $r[0] . "=" . $r[1];
+            $e = $pdo->query("SELECT why, COUNT(*) FROM wa_arsc WHERE ok = 0 AND at >= NOW() - INTERVAL 30 MINUTE GROUP BY why ORDER BY 2 DESC LIMIT 5")->fetchAll(PDO::FETCH_NUM); echo "\nARSC_FAIL30 " . json_encode($e, JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo "REORDER err " . $e->getMessage() . "\n"; }
           PHP
           timeout 380 php /tmp/util_rep.php "$P" 2>&1 | head -80; rm -f /tmp/util_rep.php
           REMOTE
