@@ -844,7 +844,8 @@ function wl_tick(PDO $pdo, array $opt = []): array
         if (!$force && function_exists('wa_owner_locked') && wa_owner_locked($pdo)) { $__qh = function_exists('wa_quiet_hours') && wa_quiet_hours();
             if (!$__qh) try { if (is_file(__DIR__ . '/wa_offer.php') && function_exists('wa_lock') && wa_lock($pdo, 'woflk', 25)) { require_once __DIR__ . '/wa_offer.php'; setting_set($pdo, 'wo_hook', date('Y-m-d H:i:s') . ($sendonly ? ' cli' : ' web') . ' lock'); $__wo = wof_run($pdo, 60); $o['offers'] = (int)$__wo[2]; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'offers (lock): ' . $e->getMessage()); }
             if ($sendonly && function_exists('wa_lock')) { try { if (!function_exists('wa_arescue_tick') && is_file(__DIR__ . '/wa_arescue.php')) require_once __DIR__ . '/wa_arescue.php';
-                if (function_exists('wa_arescue_tick')) foreach ([0, 1, 2, 3] as $__rk) if (wa_lock($pdo, 'wlresc' . $__rk, 55)) { $GLOBALS['wa_ru_noquiet'] = true; try { $o['arsc'] = (int)wa_arescue_tick($pdo, time(), 150, 40); } finally { $GLOBALS['wa_ru_noquiet'] = false; } break; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'rescue (lock): ' . $e->getMessage()); } }
+                /* owner 4 Dec 2026 ("6,000 an hour, you have 4-5 numbers"): each message takes ~1 s at Meta and one copy sends one after the other (~37 in its 40 s); 4 copies gave ~140 a minute. The cron starts 8 copies a minute, so 8 lanes now (setting wa_arsc_lanes, 1-8) */
+                if (function_exists('wa_arescue_tick')) foreach (range(0, max(1, min(8, (int)setting_get($pdo, 'wa_arsc_lanes', '8'))) - 1) as $__rk) if (wa_lock($pdo, 'wlresc' . $__rk, 55)) { $GLOBALS['wa_ru_noquiet'] = true; try { $o['arsc'] = (int)wa_arescue_tick($pdo, time(), 150, 40); } finally { $GLOBALS['wa_ru_noquiet'] = false; } break; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'rescue (lock): ' . $e->getMessage()); } }
         }
         return $o;
     }
