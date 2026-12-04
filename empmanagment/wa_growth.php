@@ -2787,6 +2787,7 @@ if (strpos($__wg, 'wa.g_') === 0 && strpos($__wg, 'wa.g_flow') !== 0) {
     $chatOf = function (string $phone) use ($pdo, $auth, $__wg): array {   // the chat, or an error response
         $k = wa_key($phone); $c = $k !== '' ? wa_contact($pdo, $k) : null; if (!$c) json_response(['error' => 'Chat not found.'], 404);
         $read = in_array($__wg, ['wa.g_poll', 'wa.g_customer'], true) && function_exists('wa_can_watch');   // the Team list may READ a colleague's chat (replying needs Take over)
+        if ($read && function_exists('wa_req_locked') && wa_req_locked($pdo, $auth, $c)) json_response(['error' => '✋ Take over first — this chat opens after you take it over.', 'locked' => 1], 403);   // 🔒 owner (4 Dec 2026): a Requests chat opens only after Take over
         if (!($read ? (wa_can_watch($pdo, $auth, $c) || (function_exists('wa_req_peek') && wa_req_peek($pdo, $c) !== '') || (function_exists('wa_was_mine') && wa_was_mine($pdo, $k, (int)($auth['employee_id'] ?? 0)))) : wa_can_chat($pdo, $auth, $c))) json_response(['error' => 'This chat is assigned to someone else.'], 403); return $c;   // 🙋 a Requests chat may be read before Take over
     };
     switch ($__wg) {

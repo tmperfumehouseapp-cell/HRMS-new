@@ -219,6 +219,7 @@
         "wa_raw",
         "wa_redirect_target",
         "wa_reply_early",
+        "wa_req_locked",
         "wa_req_peek",
         "wa_rules_state",
         "wa_sales_ids",

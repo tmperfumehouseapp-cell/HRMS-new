@@ -1823,6 +1823,20 @@ function wq_req_list(PDO $pdo, int $me = 0, int $limit = 200): array
     } catch (Throwable $e) { } }
     $lab = wq_req_last($pdo, array_merge(array_column($o, 'phone'), array_column($late, 'phone')));   // 💬 the customer's last message, readable from the list (photo / voice named)
     foreach ($o as &$x) $x['last_in'] = $lab[$x['phone']] ?? ''; unset($x); foreach ($late as &$x) $x['last_in'] = $lab[$x['phone']] ?? ''; unset($x);
+    // 🆕 owner (4 Dec 2026): a FRESH query (website, Meta ad, a direct "Hello TM Perfume / I want to order") shows ONLY the name, the number and "Fresh query" — its words are not
+    //    even sent to the phone; a campaign / community reply shows everything as before. Campaign = the contact's source or its latest query's source is campaign / community
+    //    (the same rule Auto assign uses). Switch: wq_req_hide = 0 brings the old rows back (and opens the chats before Take over again, wa_req_locked).
+    $__hide = true; try { $__hide = (string)setting_get($pdo, 'wq_req_hide', '1') === '1'; } catch (Throwable $e) { }
+    $__ph = array_values(array_unique(array_merge(array_column($o, 'phone'), array_column($late, 'phone'))));
+    if ($__hide && $__ph) {
+        $__k = $__ph; sort($__k); $__cs = [];
+        try { $__cs = hrms_memo('wq_req_camp:' . md5(implode(',', $__k)), 20, function () use ($pdo, $__k) { $m = [];
+            $q = $pdo->prepare("SELECT phone, source FROM wa_contacts WHERE phone IN (" . wq_in($__k) . ")"); $q->execute($__k); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) if (in_array((string)$t['source'], ['campaign', 'community'], true)) $m[(string)$t['phone']] = 1;
+            $q = $pdo->prepare("SELECT q.phone, q.src FROM wa_queries q JOIN (SELECT phone, MAX(id) id FROM wa_queries WHERE phone IN (" . wq_in($__k) . ") GROUP BY phone) x ON x.id = q.id"); $q->execute($__k); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) if (in_array((string)$t['src'], ['campaign', 'community'], true)) $m[(string)$t['phone']] = 1;
+            return $m; }); } catch (Throwable $e) { $__cs = []; foreach ($o as $x) if (in_array((string)($x['src'] ?? ''), ['campaign', 'community'], true)) $__cs[(string)$x['phone']] = 1; }
+        foreach ($o as &$x) { $x['fresh'] = !isset($__cs[(string)$x['phone']]); if ($x['fresh']) { $x['last_in'] = ''; $x['kind'] = ''; } } unset($x);
+        foreach ($late as &$x) { $x['fresh'] = !isset($__cs[(string)$x['phone']]); if ($x['fresh']) $x['last_in'] = ''; } unset($x);
+    }
     $nd = function_exists('wq_needs') ? wq_needs($pdo, $me) : []; $hi = $me > 0 ? wq_needs_backlog_items($pdo, $me) : [];   // the list is read AFTER the rebuild, and the number is its length, so the box and the list can never disagree
     return ['ok' => true, 'count' => count($o) + count($late), 'items' => $o, 'late' => $late, 'late_min' => wq_late_min($pdo), 'needs' => $nd, 'needs_hold' => count($hi), 'needs_hold_cx' => count(array_filter($hi, fn($x) => $x['kind'] === 'cx')), 'backlog_min' => (int)(wq_get($pdo, 'wq_backlog_min', null) ?: 5), 'needs_hold_items' => $hi];
 }
@@ -1951,6 +1965,7 @@ if (strpos($__wqa, 'wq.') === 0 && in_array($__wqa, ['wq.board', 'wq.mine', 'wq.
             $needGet(); $k = $phoneIn(); if ($k === '') json_response(['error' => 'Chat not found.'], 404); $okp = false;
             foreach (wq_needs($pdo, $me) as $x) if ((string)$x['phone'] === $k) { $okp = true; break; }
             if (!$okp && !$adm) json_response(['error' => 'This chat is not in your list.'], 403);
+            if (!$adm && function_exists('wa_req_locked')) { $c9 = wq_contact($pdo, $k); if ($c9 && wa_req_locked($pdo, $auth, $c9)) json_response(['ok' => true, 'messages' => [], 'locked' => 1]); }   // 🔒 a Requests chat: no messages before Take over
             $q = $pdo->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone = ? AND dir IN ('in', 'out') ORDER BY id DESC LIMIT 10"); $q->execute([$k]); $m = [];
             foreach (array_reverse($q->fetchAll(PDO::FETCH_ASSOC)) as $r) { $t = trim((string)$r['body']); if ($t === '') $t = '[' . ((string)$r['mtype'] !== '' ? $r['mtype'] : 'attachment') . ']'; $m[] = ['dir' => (string)$r['dir'], 'who' => (string)$r['who'], 'text' => mb_substr($t, 0, 400), 'ts' => (string)$r['ts']]; }
             json_response(['ok' => true, 'messages' => $m]);
