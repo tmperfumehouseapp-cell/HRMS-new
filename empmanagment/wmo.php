@@ -41,6 +41,8 @@ function wmo_tables(PDO $pdo): bool
         try { $pdo->exec("CREATE TABLE IF NOT EXISTS wmo_rx_hand (id INT AUTO_INCREMENT PRIMARY KEY, order_id INT NOT NULL, emp_id INT NOT NULL, given_at DATETIME NULL, done_at DATETIME NULL, UNIQUE KEY uq_rxh (order_id, emp_id), KEY k_rxh_emp (emp_id, done_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $pdo->exec("INSERT IGNORE INTO wmo_rx_hand (order_id, emp_id, given_at, done_at) SELECT id, handler_emp, COALESCE(handler_at, NOW()), handler_done FROM wmo_order WHERE handler_emp > 0"); } catch (Throwable $e) { error_log('wmo_rx_hand: ' . $e->getMessage()); }      // several people can have one order; an order given to one person before this table is carried over (new gives clear the old column)
         try { $rc = $pdo->query("SHOW COLUMNS FROM wmo_order LIKE 'rx_reason'")->fetch(); if ($rc && stripos((string)$rc['Type'], 'varchar(200)') === false) $pdo->exec("ALTER TABLE wmo_order MODIFY rx_reason VARCHAR(200) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }      // the reason can hold several choices and typed words
+        // 💸 owner 4 Dec 2026 ("the customer paid 2,000 and then 5,600 - the manual order does not accept it; let me attach several screenshots"): payment 2, 3 … of one order, each with its own two screenshots (kept here, not in wmo_order, so the order lists stay light)
+        try { $pdo->exec("CREATE TABLE IF NOT EXISTS wmo_pay (id INT AUTO_INCREMENT PRIMARY KEY, order_id INT NOT NULL, n TINYINT NOT NULL DEFAULT 2, amount_p INT NOT NULL DEFAULT 0, utr VARCHAR(40) NOT NULL DEFAULT '', gateway VARCHAR(24) NOT NULL DEFAULT '', c_mime VARCHAR(20) NOT NULL DEFAULT '', c_b64 MEDIUMTEXT NULL, r_mime VARCHAR(20) NOT NULL DEFAULT '', r_b64 MEDIUMTEXT NULL, proof_json TEXT NULL, created_at DATETIME NULL, KEY k_wpay_ord (order_id), KEY k_wpay_utr (utr)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) { error_log('wmo_pay: ' . $e->getMessage()); }
         return $ok = true;
     } catch (PDOException $e) { error_log('wmo_tables: ' . $e->getMessage()); return $ok = false; }
 }
@@ -216,8 +218,9 @@ function wmo_ref_used(PDO $pdo, string $ref): string
 {
     if ($ref === '') return '';
     try {
-        $q = $pdo->prepare("SELECT id, order_no FROM wmo_order WHERE utr = ? AND status <> 'cancelled' ORDER BY id DESC LIMIT 20"); $q->execute([$ref]); $store = wmo_store_key();
-        foreach ($q->fetchAll() as $r) {
+        $q = $pdo->prepare("SELECT id, order_no FROM wmo_order WHERE utr = ? AND status <> 'cancelled' ORDER BY id DESC LIMIT 20"); $q->execute([$ref]); $store = wmo_store_key(); $rows = $q->fetchAll();
+        try { $q2 = $pdo->prepare("SELECT o.id, o.order_no FROM wmo_pay p JOIN wmo_order o ON o.id = p.order_id WHERE p.utr = ? AND o.status <> 'cancelled' ORDER BY o.id DESC LIMIT 20"); $q2->execute([$ref]); $rows = array_merge($rows, $q2->fetchAll()); } catch (Throwable $e) { }   // 💸 payment 2, 3 … of an order hold their reference too
+        foreach ($rows as $r) {
             $gone = false; try { $c = $pdo->prepare("SELECT 1 FROM order_cancels WHERE source = ? AND order_id = ? LIMIT 1"); $c->execute([$store, (string)wmo_sid((int)$r['id'])]); $gone = (bool)$c->fetchColumn(); } catch (Throwable $e) { }
             if (!$gone) return (string)$r['order_no'];
         }
@@ -385,7 +388,7 @@ function wmo_dsp_rows(PDO $pdo, string $from, string $to, string $status, string
         if ($bset && function_exists('wch_tax_section')) { $tx = 0; foreach (['perfume' => 'rate_perfume', 'chain' => 'rate_chain'] as $k => $rk) if ($sumP[$k] > 0) { $t = wch_tax_section([$sumP[$k]], (float)$bset[$rk], true); $tx += (int)$t['tax_p']; } $tx = $tx / 100; }
         $o['tax'] = $tx;
         $sj = json_decode((string)($rows[$i]['shot_json'] ?? ''), true) ?: [];
-        $o['gateway'] = (string)($rows[$i]['gateway'] ?? ''); $o['pay_app'] = (string)($sj['app'] ?? ''); $o['has_shot'] = (string)($rows[$i]['shot_mime'] ?? '') !== ''; $o['has_shot2'] = (string)($rows[$i]['shot2_mime'] ?? '') !== ''; $pj = json_decode((string)($rows[$i]['proof_json'] ?? ''), true); $o['proof'] = is_array($pj) ? ['ok' => !empty($pj['ok']), 'reason' => (string)($pj['reason'] ?? ''), 'amount' => (float)($pj['amount'] ?? 0)] : null;
+        $o['gateway'] = (string)($rows[$i]['gateway'] ?? ''); $o['pay_app'] = (string)($sj['app'] ?? ''); $o['has_shot'] = (string)($rows[$i]['shot_mime'] ?? '') !== ''; $o['has_shot2'] = (string)($rows[$i]['shot2_mime'] ?? '') !== ''; $pj = json_decode((string)($rows[$i]['proof_json'] ?? ''), true); $o['proof'] = is_array($pj) ? ['ok' => !empty($pj['ok']), 'reason' => (string)($pj['reason'] ?? ''), 'amount' => (float)($pj['amount'] ?? 0), 'parts' => array_values(array_map(function ($x) { return ['n' => (int)($x['n'] ?? 0), 'amount' => (float)($x['amount'] ?? 0), 'utr' => (string)($x['utr'] ?? '')]; }, (array)($pj['parts'] ?? []))), 'total' => (float)($pj['total'] ?? ($pj['amount'] ?? 0))] : null;   // 💸 parts = payment 1, 2, 3 … when the customer paid in parts
         $o['commission'] = null; $o['com_why'] = '';
         if ($rows[$i]['status'] === 'confirmed' && function_exists('cm_paid_day')) {
             try {
@@ -921,7 +924,9 @@ if (strpos($__wmo, 'wmo.') === 0) {
         }
         case 'wmo.dsp_shot': {   // the payment screenshot of one manual order (Dispatch people / Admin)
             if (!wmo_dsp_ok($pdo, $auth)) json_response(['error' => 'Not allowed.'], 403);
-            $w2 = (int)($in['which'] ?? 1) === 2; $q = $pdo->prepare($w2 ? "SELECT shot2_mime AS shot_mime, shot2_b64 AS shot_b64 FROM wmo_order WHERE id = ?" : "SELECT shot_mime, shot_b64 FROM wmo_order WHERE id = ?"); $q->execute([(int)($in['id'] ?? 0)]); $r = $q->fetch(); if (!$r || (string)$r['shot_b64'] === '') json_response(['error' => 'No payment screenshot was saved for this order.'], 404);
+            $w2 = (int)($in['which'] ?? 1) === 2; $pn = (int)($in['n'] ?? 1);
+            if ($pn >= 2) { $q = $pdo->prepare($w2 ? "SELECT r_mime AS shot_mime, r_b64 AS shot_b64 FROM wmo_pay WHERE order_id = ? AND n = ?" : "SELECT c_mime AS shot_mime, c_b64 AS shot_b64 FROM wmo_pay WHERE order_id = ? AND n = ?"); $q->execute([(int)($in['id'] ?? 0), $pn]); }   // 💸 payment 2, 3 … of the order
+            else { $q = $pdo->prepare($w2 ? "SELECT shot2_mime AS shot_mime, shot2_b64 AS shot_b64 FROM wmo_order WHERE id = ?" : "SELECT shot_mime, shot_b64 FROM wmo_order WHERE id = ?"); $q->execute([(int)($in['id'] ?? 0)]); } $r = $q->fetch(); if (!$r || (string)$r['shot_b64'] === '') json_response(['error' => 'No payment screenshot was saved for this order.'], 404);
             while (ob_get_level() > 0) @ob_end_clean(); header('Content-Type: ' . $r['shot_mime']); header('Cache-Control: private, max-age=600'); echo base64_decode((string)$r['shot_b64']); exit;
         }
         case 'wmo.start': {   // sidebar "Manual order": a customer who is not in HRMS yet → make the chat record (held by the salesperson), then the normal manual-order sheet opens on it
@@ -979,7 +984,18 @@ if (strpos($__wmo, 'wmo.') === 0) {
                 if (strlen($b1) > 6000000 || strlen($b2) > 6000000 || base64_decode($b1, true) === false || base64_decode($b2, true) === false) json_response(['error' => 'Send both screenshots under 4 MB.'], 422);
                 $c1 = wmo_read_shot($pdo, $b1, $m1, 'customer'); $r1 = wmo_read_shot($pdo, $b2, $m2, 'receiver'); $proof = wmo_proof_verdict($c1, $r1, wmo_proof_cfg($pdo), (string)$c['phone']);
                 if (empty($proof['ok']) && !(!empty($in['dup_ok']) && in_array((string)($auth['role'] ?? ''), ['Admin', 'HR'], true) && $c1['dup'] !== '' && strpos((string)$proof['reason'], 'already used') !== false)) json_response(['error' => 'The order cannot be made: ' . $proof['reason'], 'code' => 'proof', 'proof' => $proof], 422);
-                if (abs($proof['amount'] - $paid / 100) > max(1, wmo_proof_cfg($pdo)['tol'])) json_response(['error' => 'The screenshots show ' . wmo_rs((int)round($proof['amount'] * 100)) . ' but the paid amount is ' . wmo_rs($paid) . '. Make them equal.', 'code' => 'amount'], 422);
+                /* 💸 owner 4 Dec 2026: the customer paid in PARTS (2,000 then 5,600): payment 2, 3 … each come with their own two screenshots, each pair is read and checked like the first; the paid amount must equal the SUM. The same payment cannot count twice (same UTR, or the same customer screenshot). */
+                $more = []; $mp = (is_array($in['more'] ?? null) && !$isRx) ? array_slice(array_values($in['more']), 0, 4) : []; $pAmt = (float)$proof['amount'];
+                if ($mp) { $seenU = [strtoupper((string)$proof['utr']) => 1]; $seenS = [sha1($b1) => 1];
+                    foreach ($mp as $j => $x) { $nn = $j + 2; $x = is_array($x) ? $x : []; $mm1 = strtolower((string)($x['shot_mime'] ?? 'image/jpeg')); $mm2 = strtolower((string)($x['shot2_mime'] ?? 'image/jpeg')); $bb1 = preg_replace('/^data:[^,]*,/', '', (string)($x['shot'] ?? '')); $bb2 = preg_replace('/^data:[^,]*,/', '', (string)($x['shot2'] ?? ''));
+                        if (!in_array($mm1, ['image/jpeg', 'image/png', 'image/webp'], true) || !in_array($mm2, ['image/jpeg', 'image/png', 'image/webp'], true) || $bb1 === '' || $bb2 === '' || strlen($bb1) > 6000000 || strlen($bb2) > 6000000 || base64_decode($bb1, true) === false || base64_decode($bb2, true) === false) json_response(['error' => "Payment $nn: upload both screenshots (the customer's paid screen and the receiver's screen) as JPG, PNG or WebP under 4 MB."], 422);
+                        if (isset($seenS[sha1($bb1)])) json_response(['error' => "Payment $nn uses the same customer screenshot as an earlier payment. Each payment needs its own paid screen.", 'code' => 'proof'], 422); $seenS[sha1($bb1)] = 1;
+                        $cx = wmo_read_shot($pdo, $bb1, $mm1, 'customer'); $rx = wmo_read_shot($pdo, $bb2, $mm2, 'receiver'); $px = wmo_proof_verdict($cx, $rx, wmo_proof_cfg($pdo), (string)$c['phone']);
+                        if (empty($px['ok'])) json_response(['error' => "The order cannot be made: payment $nn — " . $px['reason'], 'code' => 'proof', 'proof' => $px], 422);
+                        $uk = strtoupper((string)$px['utr']); if ($uk !== '' && isset($seenU[$uk])) json_response(['error' => "Payment $nn is the same payment as an earlier one (same reference " . $px['utr'] . "). Each payment needs its own screenshots.", 'code' => 'proof'], 422); $seenU[$uk] = 1;
+                        $more[] = ['n' => $nn, 'amount' => (float)$px['amount'], 'utr' => (string)$px['utr'], 'gateway' => (string)$px['gateway'], 'm1' => $mm1, 'b1' => $bb1, 'm2' => $mm2, 'b2' => $bb2, 'proof' => $px + ['customer' => $cx, 'receiver' => $rx]]; $pAmt += (float)$px['amount']; }
+                    $proof['parts'] = array_merge([['n' => 1, 'amount' => (float)$proof['amount'], 'utr' => (string)$proof['utr']]], array_map(function ($m) { return ['n' => $m['n'], 'amount' => $m['amount'], 'utr' => $m['utr']]; }, $more)); $proof['total'] = round($pAmt, 2); }
+                if (abs($pAmt - $paid / 100) > max(1, wmo_proof_cfg($pdo)['tol'])) json_response(['error' => 'The screenshots show ' . wmo_rs((int)round($pAmt * 100)) . ($more ? ' (' . (count($more) + 1) . ' payments)' : '') . ' but the paid amount is ' . wmo_rs($paid) . '. Make them equal.', 'code' => 'amount'], 422);
                 $utr = (string)$proof['utr']; $gate = (string)$proof['gateway'];
             } else $gate = 'Cash / COD';
             if ($utr !== '') { $dn = wmo_ref_used($pdo, $utr); if ($dn && empty($in['dup_ok'])) json_response(['error' => 'This payment reference (UTR) is already used on order ' . $dn . '. The same payment cannot pay two orders.', 'code' => 'dup', 'order' => $dn], 409); }
@@ -997,6 +1013,8 @@ if (strpos($__wmo, 'wmo.') === 0) {
             if (strtolower(trim((string)($in['channel'] ?? ''))) === 'aisensy') { try { $pdo->prepare("UPDATE wmo_order SET channel = 'AiSensy' WHERE id = ?")->execute([$id]); } catch (Throwable $e) { } }   // 🏷 the order came through AiSensy (another WhatsApp platform): the same order in every way, only tagged
             $cu = is_array($in['cust'] ?? null) ? $in['cust'] : []; $ad = []; foreach (['name' => 60, 'addr1' => 160, 'landmark' => 80, 'pin' => 6, 'city' => 60, 'state' => 60] as $k0 => $n0) $ad[$k0] = wmo_clip($cu[$k0] ?? '', $n0);
             try { $pdo->prepare("UPDATE wmo_order SET otype = ?, addr_json = ?, gateway = ?, proof_json = ? WHERE id = ?")->execute([$otype, array_filter($ad) ? json_encode($ad, JSON_UNESCAPED_UNICODE) : null, $gate, $proof ? json_encode($proof + ['customer' => $c1 ?? null, 'receiver' => $r1 ?? null], JSON_UNESCAPED_UNICODE) : null, $id]); if ($pay !== 'cod' && !empty($b2)) { $pdo->prepare("UPDATE wmo_order SET shot2_mime = ?, shot2_b64 = ? WHERE id = ?")->execute([$m2, $b2, $id]); } } catch (Throwable $ex) { }
+            if (!empty($more)) { $ip = $pdo->prepare("INSERT INTO wmo_pay (order_id, n, amount_p, utr, gateway, c_mime, c_b64, r_mime, r_b64, proof_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)");   // 💸 payment 2, 3 … with their screenshots
+                foreach ($more as $m) { try { $ip->execute([$id, $m['n'], (int)round($m['amount'] * 100), $m['utr'], $m['gateway'], $m['m1'], $m['b1'], $m['m2'], $m['b2'], json_encode($m['proof'], JSON_UNESCAPED_UNICODE), $now]); } catch (Throwable $ex) { error_log('wmo_pay insert: ' . $ex->getMessage()); } } }
             $q = $pdo->prepare("SELECT * FROM wmo_order WHERE id = ?"); $q->execute([$id]); json_response(['ok' => true, 'order' => wmo_out($pdo, $q->fetch())]);
         }
         case 'wmo.confirm': {   // the salesperson typed the customer's address on the Manual order page: the order is FINAL at once (no link) — Orders, Allocation, Dispatch, invoice, confirmation message

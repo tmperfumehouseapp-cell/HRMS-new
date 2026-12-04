@@ -115,12 +115,22 @@
   // ------------------------------------------------------------------------------------------------------------------ the new order
   function open(o) {
     o = o || {}; const API = o.api || (typeof api !== 'undefined' ? api : null); if (!API) { alert('Not logged in.'); return; }
-    const S = { pay: 'prepaid', total: '', paid: '', utr: '', shot: null, read: null, reading: false, shot2: null, proof: null, proofing: false, ml: 0, mlIn: '', combo: null, perf: new Map(), chain: new Map(), single: new Map(), otype: o.outside ? 'query' : '', cust: { phone: o.phone || '', name: o.name || '', addr1: '', landmark: '', pin: '', city: '', state: '' }, busy: false, order: null, seq: { perfume: 0, chain: 0, other: 0 }, cache: {}, msg: '', nn: { 10: { q: 0, p: 0 }, 20: { q: 0, p: 0 }, 50: { q: 0, p: 0 }, 100: { q: 0, p: 0 } }, ck: { q: 0, p: 0 } };
+    const S = { pay: 'prepaid', total: '', paid: '', utr: '', shot: null, read: null, reading: false, shot2: null, proof: null, proofing: false, more: [], ml: 0, mlIn: '', combo: null, perf: new Map(), chain: new Map(), single: new Map(), otype: o.outside ? 'query' : '', cust: { phone: o.phone || '', name: o.name || '', addr1: '', landmark: '', pin: '', city: '', state: '' }, busy: false, order: null, seq: { perfume: 0, chain: 0, other: 0 }, cache: {}, msg: '', nn: { 10: { q: 0, p: 0 }, 20: { q: 0, p: 0 }, 50: { q: 0, p: 0 }, 100: { q: 0, p: 0 } }, ck: { q: 0, p: 0 } };
     const NN = !!o.noname;   // 🏷 No Name order: no perfume is picked — sizes + prices + quantities (and a Car kit)
     const { bd, ft, top } = shell(NN ? 'No Name order' : 'Manual order', (o.name || '') + ' · QR / UPI / COD'); top.innerHTML = (o.outside ? '' : '<button type="button" class="mo-lk" id="moNnT" title="' + (NN ? 'Back to the normal order with perfume names' : 'A perfume sold without a name: only the size, the price and the quantity') + '">' + (NN ? '← With names' : '🏷 No Name') + '</button> ') + '<button type="button" class="mo-lk" id="moList">Orders</button>'; top.querySelector('#moList').onclick = () => orders(o);
     if (top.querySelector('#moNnT')) top.querySelector('#moNnT').onclick = () => { try { close(); } catch (e) { } open(Object.assign({}, o, { noname: !NN })); };   // 🏷 owner (24 Nov): the No Name order is one tap away inside the chat too
 
     const needShot = () => S.pay !== 'cod';
+    const amtP = (v) => (v && v.ok ? Math.round((v.amount || 0) * 100) : 0);
+    const vsum = () => amtP(S.proof) + S.more.reduce((a, m) => a + amtP(m.proof), 0);   // 💸 every verified payment together
+    const moreWhy = () => {   // what is still missing on payment 2, 3 … ('' = all verified)
+      const seen = {}; if (S.proof && S.proof.ok && S.proof.utr) seen[String(S.proof.utr).toUpperCase()] = 1;
+      for (let i = 0; i < S.more.length; i++) { const m = S.more[i], n = i + 2;
+        if (!m.shot) return 'Payment ' + n + ": upload the customer's paid screen (or remove payment " + n + ').'; if (!m.shot2) return 'Payment ' + n + ": upload the receiver's screen.";
+        if (m.proofing) return 'Checking payment ' + n + '…'; if (!m.proof) return 'Payment ' + n + ': not checked yet.'; if (!m.proof.ok) return 'Payment ' + n + ': ' + (m.proof.reason || 'not verified');
+        const u = String(m.proof.utr || '').toUpperCase(); if (u && seen[u]) return 'Payment ' + n + ' is the same payment as an earlier one (same reference). Each payment needs its own screenshots.'; if (u) seen[u] = 1; }
+      return ''; };
+    const setPaid = () => { if (S.proof && S.proof.ok && S.more.every((m) => m.proof && m.proof.ok)) S.paid = String(vsum() / 100); };
     const paidP = () => (S.pay === 'cod' ? 0 : paise(num(S.paid)));
     const nnSum = () => { let t = 0; [10, 20, 50, 100].forEach((m) => { t += S.nn[m].q * S.nn[m].p; }); return t + S.ck.q * S.ck.p; };
     const nnMl = () => [10, 20, 50, 100].reduce((a, m) => a + m * S.nn[m].q, 0);
@@ -135,12 +145,14 @@
       const T = totalP(), C = sum(S.chain), SG = sum(S.single), L = sum(S.perf), P = T - C - SG, pd = paidP(), cod = Math.max(0, T - pd);
       let pieces = 0; S.perf.forEach((x) => { pieces += x.qty; });
       const comboOk = !S.perf.size || !S.combo || S.combo.every((c) => filled(c.ml) === c.n) && Array.from(S.perf.values()).every((x) => S.combo.some((c) => c.ml === x.ml));
-      const proofOk = !needShot() || (S.shot && S.shot2 && S.proof && S.proof.ok && Math.abs(pd - Math.round((S.proof.amount || 0) * 100)) <= 100);
-      const why = !needShot() ? '' : !S.shot ? "Upload the customer's paid screen." : !S.shot2 ? "Upload the receiver's screen." : S.proofing ? 'Checking the two screenshots…' : !S.proof ? '' : !S.proof.ok ? S.proof.reason : (Math.abs(pd - Math.round((S.proof.amount || 0) * 100)) > 100 ? 'The amount received must equal the screenshots (' + rs(Math.round(S.proof.amount * 100)) + ').' : '');
+      // 💸 owner 4 Dec 2026: the customer may pay in PARTS (2,000 then 5,600) — payment 2, 3 … each with its own two screenshots; the amount received must equal the SUM
+      const vs = vsum(), mw = moreWhy();
+      const proofOk = !needShot() || (S.shot && S.shot2 && S.proof && S.proof.ok && !mw && Math.abs(pd - vs) <= 100);
+      const why = !needShot() ? '' : !S.shot ? "Upload the customer's paid screen." : !S.shot2 ? "Upload the receiver's screen." : S.proofing ? 'Checking the two screenshots…' : !S.proof ? '' : !S.proof.ok ? S.proof.reason : mw ? mw : (Math.abs(pd - vs) > 100 ? 'The amount received must equal the screenshots (' + rs(vs) + (S.more.length ? ', ' + (S.more.length + 1) + ' payments' : '') + ').' : '');
       const nnAct = NN ? [10, 20, 50, 100].map((m) => S.nn[m]).concat([S.ck]).filter((x) => x.q > 0) : [];
       const nnWhy = NN && S.pay === 'prepaid' && pd > 0 && T > 0 && Math.abs(pd - T) > 100 ? 'The customer paid ' + rs(pd) + ' but the lines add up to ' + rs(T) + ' (price of ONE piece × quantity). Change the price or the quantity so the lines add up to ' + rs(pd) + (nnAct.length === 1 && nnAct[0].q > 0 && pd % nnAct[0].q === 0 ? ' — for ' + nnAct[0].q + ' pieces that is ' + rs(pd / nnAct[0].q) + ' each' : '') + '.' : '';
       const custOk = !o.outside || (S.cust.phone.replace(/\D+/g, '').slice(-10).length === 10); const singlesOk = Array.from(S.single.values()).every((x) => x.price >= 100);
-      const ok = custOk && singlesOk && T >= 10000 && hasItems() && (NN ? (S.pay !== 'prepaid' || Math.abs(pd - T) <= 100) : (S.perf.size ? P >= pieces * 1000 : P === 0)) && (!needShot() || (proofOk && pd >= 100)) && !S.proofing && (S.pay !== 'partial' || (pd >= 100 && pd < T)) && comboOk && !S.reading && !S.busy;
+      const ok = custOk && singlesOk && T >= 10000 && hasItems() && (NN ? (S.pay !== 'prepaid' || Math.abs(pd - T) <= 100) : (S.perf.size ? P >= pieces * 1000 : P === 0)) && (!needShot() || (proofOk && pd >= 100)) && !S.proofing && !S.more.some((m) => m.proofing) && (S.pay !== 'partial' || (pd >= 100 && pd < T)) && comboOk && !S.reading && !S.busy;
       return { T, C, SG, L, P, pd, cod, comboOk, ok, why: why || nnWhy, pieces };
     }
 
@@ -150,7 +162,7 @@
       bd.innerHTML = (o.outside ? custHtml() : '') + '<div class="mo-h">1 · How did the customer pay?</div><div class="mo-seg" id="moPay">'
         + [['prepaid', 'Full prepaid<br><small>QR / UPI</small>'], ['partial', 'Part prepaid<br><small>+ COD balance</small>'], ['cod', 'Full COD<br><small>pay on delivery</small>']].map((x) => '<button type="button" data-p="' + x[0] + '" class="' + (S.pay === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>'
         + (needShot() ? '<div class="mo-h">Payment screenshot <em>Claude reads the amount</em></div><div class="mo-shot"><label style="cursor:pointer;flex:none"><input type="file" id="moFile" accept="image/*" hidden>' + (S.shot ? '<img alt="" src="' + esc(S.shot.url) + '">' : '<div class="mo-btn" style="display:flex;align-items:center">📷 Upload</div>') + '</label><div class="t" id="moRead">' + readHtml() + '</div></div>'
-          + '<div class="mo-h">Receiver screenshot <em>where the money arrived: business app, bank, Razorpay or Quick</em></div><div class="mo-shot"><label style="cursor:pointer;flex:none"><input type="file" id="moFile2" accept="image/*" hidden>' + (S.shot2 ? '<img alt="" src="' + esc(S.shot2.url) + '">' : '<div class="mo-btn" style="display:flex;align-items:center">📷 Upload</div>') + '</label><div class="t" id="moProof">' + proofHtml() + '</div></div>' : '')
+          + '<div class="mo-h">Receiver screenshot <em>where the money arrived: business app, bank, Razorpay or Quick</em></div><div class="mo-shot"><label style="cursor:pointer;flex:none"><input type="file" id="moFile2" accept="image/*" hidden>' + (S.shot2 ? '<img alt="" src="' + esc(S.shot2.url) + '">' : '<div class="mo-btn" style="display:flex;align-items:center">📷 Upload</div>') + '</label><div class="t" id="moProof">' + proofHtml() + '</div></div>' + moreHtml() : '')
         + '<div class="mo-h">Amounts</div><div class="mo-r2">'
         + (needShot() ? '<div><div class="mo-lab">Amount received ₹</div><div class="mo-in"><span>₹</span><input id="moPaid" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(S.paid) + '"></div></div>' : '')
         + (S.pay === 'prepaid' || NN ? '<div><div class="mo-lab">Order total' + (NN ? ' (sum of the lines)' : '') + '</div><div class="mo-in"><span>₹</span><input disabled value="' + (k.T ? esc(String(k.T / 100)) : '') + '" style="color:#54656f"></div></div>' : '<div><div class="mo-lab">Agreed order total ₹</div><div class="mo-in"><span>₹</span><input id="moTot" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(S.total) + '"></div></div>') + '</div>'
@@ -196,9 +208,24 @@
       return v.ok ? '<div><b>✅ Verified</b> · ' + rs(Math.round((v.amount || 0) * 100)) + ' · UTR ' + esc(v.utr || '') + '</div><div style="color:#667781;font-size:12.5px">Gateway: ' + esc(v.gateway || '') + ' · the payment is verified</div>' + (v.note ? '<div class="mo-note" style="margin:6px 0 0">' + esc(v.note) + '</div>' : '')
         : '<div class="mo-note bad" style="margin:0"><b>❌ The order cannot be made.</b><br>' + esc(v.reason || '') + '</div>';
     }
+    // 💸 payment 2, 3 …: the customer paid in parts — each payment has its own paid screen + receiver screen, checked like the first
+    function moreHtml() {
+      const tile = (i, side, sh, t) => '<label style="cursor:pointer;flex:none;text-align:center"><input type="file" data-mf="' + i + '" data-side="' + side + '" accept="image/*" hidden>' + (sh ? '<img alt="" src="' + esc(sh.url) + '">' : '<div class="mo-btn" style="display:flex;align-items:center;font-size:12px">📷 ' + t + '</div>') + '</label>';
+      const st = (m) => (m.proofing ? '<b>🤖 Claude is comparing the two screenshots…</b>' : !m.shot || !m.shot2 ? '<div style="color:#667781">Upload the customer\'s paid screen of this payment and the receiver\'s screen where it arrived.</div>' : !m.proof ? '' : m.proof.ok ? '<div><b>✅ Verified</b> · ' + rs(amtP(m.proof)) + (m.proof.utr ? ' · UTR ' + esc(m.proof.utr) : '') + '</div>' : '<div class="mo-note bad" style="margin:0"><b>❌ Not verified.</b><br>' + esc(m.proof.reason || '') + '</div>');
+      let h = S.more.map((m, i) => '<div class="mo-h">Payment ' + (i + 2) + ' <em>the customer paid in parts</em> <button type="button" class="mo-lk" data-mrm="' + i + '" style="padding:3px 10px;font-size:12px">✕ Remove</button></div><div class="mo-shot">' + tile(i, 1, m.shot, 'Paid screen') + tile(i, 2, m.shot2, 'Receiver') + '<div class="t">' + st(m) + '</div></div>').join('');
+      if (S.more.length) { const parts = [S.proof].concat(S.more.map((m) => m.proof)); h += '<div class="mo-note" style="margin-top:8px">💸 ' + (S.more.length + 1) + ' payments: ' + parts.map((v) => (v && v.ok ? rs(amtP(v)) : '…')).join(' + ') + ' = <b>' + rs(vsum()) + '</b></div>'; }
+      if (S.more.length < 4) h += '<div style="margin-top:8px"><button type="button" class="mo-lk" id="moMore">➕ Add another payment</button> <span style="color:#667781;font-size:12px">the customer paid in 2 or more parts</span></div>';
+      return h;
+    }
+    async function runMore(m) {
+      if (!m.shot || !m.shot2) return; m.proofing = true; m.proof = null; drawAll();
+      try { const d = await API.post('wmo.proof_check', { phone: o.outside ? S.cust.phone : o.phone, image: m.shot.b64, mime: m.shot.mime, image2: m.shot2.b64, mime2: m.shot2.mime }); m.proof = d.verdict || null; }
+      catch (e) { m.proof = { ok: false, reason: errMsg(e), error: errMsg(e) }; }
+      m.proofing = false; setPaid(); drawAll();
+    }
     async function runProof() {
       if (!S.shot || !S.shot2) return; S.proofing = true; S.proof = null; drawAll();
-      try { const d = await API.post('wmo.proof_check', { phone: o.outside ? S.cust.phone : o.phone, image: S.shot.b64, mime: S.shot.mime, image2: S.shot2.b64, mime2: S.shot2.mime }); S.proof = d.verdict || null; if (S.proof && S.proof.ok) { S.paid = String(S.proof.amount); S.utr = S.proof.utr || S.utr; } }
+      try { const d = await API.post('wmo.proof_check', { phone: o.outside ? S.cust.phone : o.phone, image: S.shot.b64, mime: S.shot.mime, image2: S.shot2.b64, mime2: S.shot2.mime }); S.proof = d.verdict || null; if (S.proof && S.proof.ok) { S.utr = S.proof.utr || S.utr; setPaid(); } }
       catch (e) { S.proof = { ok: false, reason: errMsg(e), error: errMsg(e) }; }
       S.proofing = false; drawAll();
     }
@@ -221,7 +248,7 @@
     const fm = (h, cls) => { S.msg = h ? '<div class="mo-note ' + (cls || '') + '">' + h + '</div>' : ''; const el = ft.querySelector('#moFm'); if (el) el.innerHTML = S.msg; };
 
     function bindAll() {
-      bd.querySelector('#moPay').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; S.pay = b.dataset.p; if (S.pay === 'cod') { S.shot = null; S.read = null; S.shot2 = null; S.proof = null; S.paid = ''; } fm(''); drawAll(); };
+      bd.querySelector('#moPay').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; S.pay = b.dataset.p; if (S.pay === 'cod') { S.shot = null; S.read = null; S.shot2 = null; S.proof = null; S.more = []; S.paid = ''; } fm(''); drawAll(); };
       const f = bd.querySelector('#moFile'); if (f) f.onchange = async () => { const file = f.files && f.files[0]; if (!file) return; S.reading = true; S.read = null; S.shot = null; drawAll();
         try { S.shot = await shrink(file); } catch (e) { S.reading = false; fm(esc(errMsg(e)), 'bad'); drawAll(); return; }
         drawAll(); try { S.read = await API.post('wmo.shot_read', { image: S.shot.b64, mime: S.shot.mime }); if (S.read && S.read.amount && !S.paid) S.paid = String(S.read.amount); if (S.read && S.read.utr) S.utr = S.read.utr; } catch (e) { S.read = { error: errMsg(e) }; }
@@ -229,6 +256,11 @@
       const f2 = bd.querySelector('#moFile2'); if (f2) f2.onchange = async () => { const file = f2.files && f2.files[0]; if (!file) return; S.proof = null;
         try { S.shot2 = await shrink(file); } catch (e) { fm(esc(errMsg(e)), 'bad'); drawAll(); return; }
         drawAll(); if (S.shot) runProof(); };
+      const mo = bd.querySelector('#moMore'); if (mo) mo.onclick = () => { if (S.more.length < 4) S.more.push({ shot: null, shot2: null, proof: null, proofing: false }); fm(''); drawAll(); };
+      bd.querySelectorAll('[data-mrm]').forEach((b) => { b.onclick = () => { S.more.splice(+b.dataset.mrm, 1); setPaid(); fm(''); drawAll(); }; });
+      bd.querySelectorAll('[data-mf]').forEach((inp) => { inp.onchange = async () => { const file = inp.files && inp.files[0], m = S.more[+inp.dataset.mf]; if (!file || !m) return; m.proof = null;
+        try { const sh = await shrink(file); if (inp.dataset.side === '1') m.shot = sh; else m.shot2 = sh; } catch (e) { fm(esc(errMsg(e)), 'bad'); drawAll(); return; }
+        drawAll(); if (m.shot && m.shot2) runMore(m); }; });
       const pd = bd.querySelector('#moPaid'); if (pd) pd.oninput = () => { const v = pd.value.replace(/[^\d.]/g, ''); if (v !== pd.value) pd.value = v; S.paid = v; refresh(); };
       const tt = bd.querySelector('#moTot'); if (tt) tt.oninput = () => { const v = tt.value.replace(/[^\d.]/g, ''); if (v !== tt.value) tt.value = v; S.total = v; refresh(); };
       if (NN) {   // 🏷 No Name: + / − and the price of each line
@@ -285,7 +317,7 @@
       try {
         if (!S.order) {
           if (o.outside) { const st = await API.post('wmo.start', { phone: S.cust.phone, name: S.cust.name }); o.phone = st.phone; o.name = S.cust.name || st.name || ''; }
-          const r = await API.post('wmo.create', { kind: NN ? 'noname' : '', nn: NN ? [10, 20, 50, 100].map((m) => ({ ml: m, qty: S.nn[m].q, price: S.nn[m].p / 100 })).filter((x) => x.qty > 0) : [], ck: NN ? { qty: S.ck.q, price: S.ck.p / 100 } : null, channel: o.channel || '', otype: o.outside ? S.otype : '', cust: o.outside ? S.cust : null, singles: Array.from(S.single.values()).map((x) => ({ vid: x.vid, qty: x.qty, price: x.price / 100 })), phone: o.phone, pay: S.pay, total: k.T / 100, paid: k.pd / 100, utr: S.utr, ml: mlOf(), lines: Array.from(S.perf.values()).map((x) => ({ vid: x.vid, qty: x.qty })), chains: Array.from(S.chain.values()).map((x) => ({ vid: x.vid, qty: x.qty })), shot: S.shot ? S.shot.b64 : '', shot_mime: S.shot ? S.shot.mime : '', shot2: S.shot2 ? S.shot2.b64 : '', shot2_mime: S.shot2 ? S.shot2.mime : '', shot_read: S.read && !S.read.error ? S.read : null });
+          const r = await API.post('wmo.create', { kind: NN ? 'noname' : '', nn: NN ? [10, 20, 50, 100].map((m) => ({ ml: m, qty: S.nn[m].q, price: S.nn[m].p / 100 })).filter((x) => x.qty > 0) : [], ck: NN ? { qty: S.ck.q, price: S.ck.p / 100 } : null, channel: o.channel || '', otype: o.outside ? S.otype : '', cust: o.outside ? S.cust : null, singles: Array.from(S.single.values()).map((x) => ({ vid: x.vid, qty: x.qty, price: x.price / 100 })), phone: o.phone, pay: S.pay, total: k.T / 100, paid: k.pd / 100, utr: S.utr, ml: mlOf(), lines: Array.from(S.perf.values()).map((x) => ({ vid: x.vid, qty: x.qty })), chains: Array.from(S.chain.values()).map((x) => ({ vid: x.vid, qty: x.qty })), shot: S.shot ? S.shot.b64 : '', shot_mime: S.shot ? S.shot.mime : '', shot2: S.shot2 ? S.shot2.b64 : '', shot2_mime: S.shot2 ? S.shot2.mime : '', more: S.pay === 'cod' ? [] : S.more.filter((m) => m.shot && m.shot2).map((m) => ({ shot: m.shot.b64, shot_mime: m.shot.mime, shot2: m.shot2.b64, shot2_mime: m.shot2.mime })), shot_read: S.read && !S.read.error ? S.read : null });
           S.order = r.order;
         }
         if (addrOk()) { const r2 = await API.post('wmo.confirm', { id: S.order.id, cust: S.cust }); S.busy = false; S.order.order_no = r2.order_no || S.order.order_no; doneFinal(); if (o.onDone) { try { o.onDone({ stage: 'confirmed', order: S.order }); } catch (e) { } } return; }
