@@ -1,0 +1,52 @@
+# READ-ONLY: the Live page's own WhatsApp spend count (wab_live_spend, the same code the 💸 box uses) for this sales day, every module, marketing / utility, ₹,
+# plus which modules run right now. Prints one JSON line (no phone numbers). Changes nothing (setting writes are switched off in this run).
+name: Live spend now (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Spend now
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/live_spend.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 90000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          function json_response($a = null, $b = 200) { }
+          function setting_get($p, $k, $def = '') { try { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } }
+          function setting_set($p, $k, $v) { return true; }   // this check writes nothing
+          function wa_team_cfg($p) { $j = json_decode(setting_get($p, 'wa_team', ''), true); return is_array($j) ? $j : []; }
+          function wr7_camp_ids($p, $since) { $q = $p->prepare("SELECT id FROM wa_campaigns WHERE created_at >= ? AND name LIKE ?"); $q->execute([$since, '🔄 %']); return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); }
+          $action = 'none'; require $argv[1] . "empmanagment/wa_bill.php";
+          $now = time(); $day = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $sa = $day . ' 10:00:00'; $sb = date('Y-m-d', strtotime($day . ' +1 day')) . ' 10:00:00';
+          $t0 = microtime(true); $r = wab_live_spend($pdo, $sa, $sb);
+          $j = json_decode(setting_get($pdo, 'wa_owner_off', ''), true); $lk = is_array($j) && !empty($j['on']); $lc = json_decode(setting_get($pdo, 'wl_cfg', ''), true);
+          $cnt = function ($sql) use ($pdo) { return (int)$pdo->query($sql)->fetchColumn(); };
+          $r['sw'] = ['A' => $cnt("SELECT COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'scheduled', 'sending') AND name NOT LIKE '🔄%'") > 0, 'B' => !$lk && setting_get($pdo, 'wa_ru_on', '1') !== '0', 'C' => !$lk && setting_get($pdo, 'wa_rc_on', '1') !== '0',
+            'F' => !$lk && setting_get($pdo, 'wa_aft_on', '1') !== '0', 'L' => !$lk && (string)(is_array($lc) ? ($lc['mode'] ?? 'auto') : 'auto') !== 'off', 'K' => !$lk && setting_get($pdo, 'wcd_mode', 'live') !== 'off',
+            'D' => $cnt("SELECT COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'scheduled', 'sending') AND name LIKE '🔄%'") > 0, 'lock' => $lk];
+          $r['ok'] = true; $r['day'] = $day; $r['took'] = round(microtime(true) - $t0, 1);
+          echo "JSON " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n";
+          PHP
+          php /tmp/live_spend.php "$P"; rm -f /tmp/live_spend.php
+          REMOTE
