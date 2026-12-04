@@ -11,7 +11,3 @@ aside,.sidebar,.side,nav.side,[class*="sidebar"]{background:linear-gradient(180d
 aside a,.sidebar a,[class*="sidebar"] a,aside button,.sidebar button{color:var(--ice-ink)}
 /* buttons and active tabs get a cool accent */
 .tab.on,.tab.active,[aria-selected="true"],.nav-item.active,.active{box-shadow:0 0 0 2px rgba(79,179,232,.6) !important}
-@media (prefers-reduced-motion: reduce){.snow-layer{display:none}}
-.snow-layer{position:fixed;inset:0;pointer-events:none;z-index:9998}
-.snow-layer i{position:absolute;top:-12px;color:#fff;opacity:.9;font-style:normal;animation:ice-fall linear infinite}
-@keyframes ice-fall{to{transform:translateY(110vh) translateX(30px)}}
