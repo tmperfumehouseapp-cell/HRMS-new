@@ -540,6 +540,7 @@ function action_permission(string $action): ?string
         'queries.panel_hour_set' => 'assign_queries',
         'queries.' => 'performance',
         'salary' => 'salary',
+        'advance.' => 'salary',              // 💵 the advance ledger on the person card follows the Salary permission
         'commission_rules.' => 'commission_rules',
         'report_detail.' => 'detailed_report',
         'penalties.' => 'penalties',
@@ -26777,6 +26778,10 @@ switch ($action) {
 
     case 'salary_deduct.list': case 'salary_deduct.add': case 'salary_deduct.delete': case 'salary_deduct.pt_save': case 'salary_deduct.rule_save': {      // ➖ Salary → deductions: PT, PF, advance (Admin / HR)
         require_once __DIR__ . '/salary_deduct.php'; sd_handle($pdo, $action); break;
+    }
+
+    case 'advance.list': case 'advance.add': case 'advance.delete': {      // 💵 person card → advance given / cut from salary (Admin / HR)
+        require_once __DIR__ . '/salary_deduct.php'; sd_adv_handle($pdo, $action); break;
     }
 
     case 'salary_extra.list': case 'salary_extra.add': case 'salary_extra.edit': case 'salary_extra.delete': case 'salary_extra.punched': {      // ➕ Salary → extra pay by hand (Admin / HR)

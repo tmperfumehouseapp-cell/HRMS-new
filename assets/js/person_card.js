@@ -167,6 +167,19 @@ window.PersonCard = (function () {
     el.innerHTML = body(c, opts, x, xerr);
     // Total Budgeting passes paySetup / paySummary: the card then carries the Pay setup section too (how paid, group, department, timing, history, and the same window to change it)
     if (opts.paySetup) { const sum = el.querySelector('#pcSum'); if (sum) { const sec = document.createElement('div'); sec.innerHTML = '<h4>Pay setup · Total Budgeting</h4>' + (opts.paySummary ? opts.paySummary(id) : '') + '<button class="pc-btn go" data-a="paysetup" type="button" style="margin-top:8px">Set pay, salary and timing…</button><div class="pc-note" style="margin-top:6px">A change counts from the day you choose; earlier days stay as they were.</div>'; sum.parentNode.insertBefore(sec, sum.nextSibling); } }
+    // 💵 ADVANCE (owner 4 Dec): advance given waits as a balance; a cut is taken from that month's salary (Total Budgeting → Payout) and lowers the balance. Admin / HR only.
+    if (c.can_edit || c.can_docs) {
+      const anchor = el.querySelector('[data-a="paysetup"]') ? el.querySelector('[data-a="paysetup"]').parentNode : el.querySelector('#pcSum');
+      if (anchor) { const sec = document.createElement('div'); sec.id = 'pcAdv'; sec.innerHTML = '<h4>Advance</h4><div class="pc-load">Loading…</div>'; anchor.parentNode.insertBefore(sec, anchor.nextSibling); loadAdv(); }
+    }
+    async function loadAdv() {
+      const sec = el.querySelector('#pcAdv'); if (!sec) return;
+      let d; try { d = await api.get('advance.list', { employee_id: id }); } catch (e) { sec.innerHTML = '<h4>Advance</h4><div class="pc-err">' + esc(e.message || 'Advances could not be loaded.') + '</div>'; return; }
+      sec._d = d;
+      sec.innerHTML = '<h4>Advance</h4><div class="pc-tiles" style="grid-template-columns:repeat(3,1fr)"><div class="pc-tile"><b>' + inr(d.given) + '</b><small>given</small></div><div class="pc-tile"><b>' + inr(d.cut) + '</b><small>cut from salary</small></div><div class="pc-tile"><b' + (d.balance > 0 ? ' style="color:#b3261e"' : '') + '>' + inr(d.balance) + '</b><small>still due</small></div></div>'
+        + (d.rows.length ? '<table class="pc-tbl" style="margin-top:6px"><tr><th>Day</th><th>What</th><th>₹</th><th></th></tr>' + d.rows.map((r) => '<tr><td>' + when(r.date) + '</td><td style="text-align:left">' + (r.kind === 'cut' ? '<span class="pc-chip ok">Cut from salary</span>' : '<span class="pc-chip warn">Advance given</span>') + (r.reason ? ' ' + esc(r.reason) : '') + '</td><td style="color:' + (r.kind === 'cut' ? '#16784a' : '#b3261e') + ';font-weight:700">' + (r.kind === 'cut' ? '−' : '+') + inr(r.amount) + '</td><td><button class="pc-btn red" data-a="adv-del" data-id="' + r.id + '" type="button" style="padding:2px 8px">×</button></td></tr>').join('') + '</table>' : '<div class="pc-note" style="margin-top:6px">No advance yet.</div>')
+        + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="pc-btn go" data-a="adv-form" data-k="given" type="button">+ Advance given</button>' + (d.balance > 0 ? '<button class="pc-btn" data-a="adv-form" data-k="cut" type="button">− Cut from salary</button>' : '') + '</div><div class="pc-f" id="pcAdvF" hidden></div>';
+    }
     api.get('person.summary', { employee_id: id }).then((r) => {
       const b = el.querySelector('#pcSum'); if (!b) return;
       b.innerHTML = '<b>Claude' + (r.by === 'claude' ? '' : ' (quick read)') + '</b>' + esc(r.summary) + ((r.fixes || []).length ? '<ul>' + r.fixes.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '');
@@ -256,6 +269,24 @@ window.PersonCard = (function () {
         inp.onchange = async () => { if (!inp.files[0]) return; const fd = new FormData(); fd.append('employee_id', id); fd.append('document_type_id', b.dataset.type); fd.append('document_file', inp.files[0]); b.disabled = true; b.textContent = 'Uploading…';
           try { await api.upload('employee_documents.upload', fd); again(); } catch (x) { b.disabled = false; b.textContent = 'Upload'; msg(x.message, true); } };
         inp.click(); return;
+      }
+      if (a === 'adv-form') {
+        const f = el.querySelector('#pcAdvF'), k = b.dataset.k, d = el.querySelector('#pcAdv')._d || { balance: 0 };
+        if (!f.hidden && f.dataset.k === k) { f.hidden = true; return; } f.dataset.k = k; f.hidden = false;
+        f.innerHTML = (k === 'cut' ? '<div class="pc-note">Still due ' + inr(d.balance) + '. The cut comes out of the salary of the month of the day you choose.</div>' : '')
+          + '<div class="two"><div><label>' + (k === 'cut' ? 'Cut ₹' : 'Advance ₹') + '</label><input id="avAmt" type="number" min="1"' + (k === 'cut' ? ' max="' + d.balance + '" value="' + d.balance + '"' : '') + '></div><div><label>Day</label><input id="avDate" type="date" value="' + esc(c.today || new Date().toISOString().slice(0, 10)) + '"></div></div>'
+          + '<label>Note</label><input id="avWhy" placeholder="' + (k === 'cut' ? 'e.g. December salary' : 'e.g. family function') + '"><div style="display:flex;justify-content:flex-end"><button class="pc-btn go" data-a="adv-ok" type="button">' + (k === 'cut' ? 'Cut from salary' : 'Add advance') + '</button></div>';
+        return;
+      }
+      if (a === 'adv-ok') {
+        const f = el.querySelector('#pcAdvF'); b.disabled = true;
+        try { const r = await api.post('advance.add', { employee_id: id, kind: f.dataset.k, amount: Number(f.querySelector('#avAmt').value), date: f.querySelector('#avDate').value, reason: f.querySelector('#avWhy').value.trim() }); await loadAdv(); msg(r.message || 'Saved.'); if (opts.onChange) opts.onChange(); } catch (x) { b.disabled = false; msg(x.message, true); }
+        return;
+      }
+      if (a === 'adv-del') {
+        if (!confirm('Remove this line?')) return;
+        try { const r = await api.post('advance.delete', { id: Number(b.dataset.id) }); await loadAdv(); msg(r.message || 'Removed.'); if (opts.onChange) opts.onChange(); } catch (x) { msg(x.message, true); }
+        return;
       }
       if (a === 'padd-ok') {
         try { const r = await api.post('penalties.apply', { employee_id: id, title: el.querySelector('#paTitle').value.trim(), amount: Number(el.querySelector('#paAmt').value), date: el.querySelector('#paDate').value, note: el.querySelector('#paNote').value.trim(), notify: true }); again(); } catch (x) { msg(x.message, true); }

@@ -28,6 +28,12 @@ $o = sd_calc($cfg, [], $adv, '2026-12', 15000);
 $ck('advance + other + PT', $sum($o), 5500.0); $ck('labels', implode(' | ', array_column($o, 'label')), 'Professional Tax (PT) | Advance — festival | Uniform');
 $ck('the advance keeps its id and day', [$o[1]['id'], $o[1]['date']], [7, '2026-12-05']);
 $ck('an advance is cut even with nothing earned', $sum(sd_calc($cfg, [], $adv, '2026-12', 0)), 5300.0);
+// 💵 the advance ledger (owner 4 Dec): given waits as a balance, a cut lowers it and is cut from that month's salary
+$ck('advance balance', sd_adv_balance([['kind' => 'given', 'amount' => '10000'], ['kind' => 'cut', 'amount' => '3000'], ['kind' => 'given', 'amount' => '500']]), 7500.0);
+$ck('nothing given: no balance', sd_adv_balance([]), 0.0);
+$ac = sd_calc($cfg, [], [['id' => 3, 'kind' => 'adv_cut', 'on_date' => '2026-12-31', 'amount' => '3000', 'reason' => 'Dec salary']], '2026-12', 15000);
+$ck('an advance cut comes out of the salary', $sum($ac), 3200.0); $ck('its label', $ac[1]['label'], 'Advance cut — Dec salary');
+$sd = file_get_contents(dirname(__DIR__) . '/empmanagment/salary_deduct.php'); if (strpos($sd, "FROM salary_advances WHERE kind = 'cut'") === false) { echo "FAIL: the salary does not read the advance cuts\n"; $bad++; }
 // the salary engine cuts them last and never goes below zero
 $api = file_get_contents(dirname(__DIR__) . '/empmanagment/api.php');
 foreach (["sd_items(\$pdo, (int)\$empId, (string)\$month, (float)\$earned, (float)\$monthly)", "\$netPay = max(0, round(\$netPay - \$dedTotal, 2));", "'deductions' => \$dedItems", "case 'salary_deduct.list':"] as $w) if (strpos($api, $w) === false) { echo "FAIL: api.php lacks: $w\n"; $bad++; }
