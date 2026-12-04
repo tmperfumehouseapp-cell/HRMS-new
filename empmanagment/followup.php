@@ -62,6 +62,10 @@ function fup_tables(PDO $pdo): bool
             $pdo->query("SELECT ai_verdict, ai_note, ai_q FROM fu_updates LIMIT 1"); $pdo->query("SELECT unit, `lag`, metrics, need_text FROM fu_topics LIMIT 1"); $pdo->query("SELECT vals, fvals FROM fu_updates LIMIT 1"); $pdo->query("SELECT `fields` FROM fu_topics LIMIT 1");   // really there? (else the flag is not set and it is tried again)
             setting_set($pdo, 'fup_schema', '5');
         }
+        if ((string)setting_get($pdo, 'fup_ahead', '') !== '1') {   // owner 4 Dec: a topic can be PLANNED ahead (write tomorrow's / next days' lines today)
+            try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN ahead TINYINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
+            $pdo->query("SELECT ahead FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_ahead', '1');
+        }
         return $ok = true;
     } catch (Throwable $e) { error_log('fup_tables: ' . $e->getMessage()); return $ok = false; }
 }
@@ -1312,7 +1316,7 @@ function fup_start_day(array $t): string { $c = substr((string)$t['created_at'],
 /* ============================== the owner's own fields on a topic ==============================
  * A topic can carry up to 40 fields the person fills every day: a number, a few words, yes / no, a link, one of a list, or a file (photo, PDF, sheet).
  * fu_topics.fields = [{k, label, type: num|text|yesno|link|choice|file, opts: [...], req: 0|1}]      fu_updates.fvals = {k: value}   (a file: {f: stored name, n: its own name}) */
-function fup_field_types(): array { return ['num' => 'Number', 'text' => 'Words', 'yesno' => 'Yes / No', 'link' => 'Link', 'choice' => 'Choose one', 'file' => 'File / photo', 'photo' => 'Photo', 'video' => 'Video']; }
+function fup_field_types(): array { return ['num' => 'Number', 'text' => 'Words', 'yesno' => 'Yes / No', 'link' => 'Link', 'choice' => 'Choose one', 'file' => 'File / photo', 'photo' => 'Photo', 'video' => 'Video', 'list' => 'Many lines (+)']; }
 /** The field types that take an upload (fup.file_put) instead of typed words. */
 function fup_is_upload(string $type): bool { return in_array($type, ['file', 'photo', 'video'], true); }
 function fup_fields(array $t): array { $j = json_decode((string)($t['fields'] ?? ''), true); return is_array($j) ? array_values(array_filter($j, function ($f) { return is_array($f) && isset($f['k'], $f['label'], $f['type']); })) : []; }
@@ -1342,12 +1346,31 @@ function fup_file_list($v): array
     return !empty($v['f']) ? [['f' => (string)$v['f'], 'n' => (string)($v['n'] ?? 'file')]] : [];
 }
 /** Is a field's value there? */
-function fup_fval_set($v): bool { return is_array($v) ? !empty($v['f']) : trim((string)$v) !== ''; }
+function fup_fval_set($v): bool { if (is_array($v) && array_key_exists('lines', $v)) return count(fup_lines($v)) > 0; return is_array($v) ? !empty($v['f']) : trim((string)$v) !== ''; }
+/** 📝 A "Many lines (+)" box: the person adds as many lines as needed (3 videos, 2 stories …); the checker answers Yes on each line.
+ *  Stored in fu_updates.fvals[key] as {lines: [{t: words, ok: 0|1, by: who said yes, at: when}]}. */
+function fup_lines($v): array
+{
+    if (!is_array($v) || !is_array($v['lines'] ?? null)) return []; $o = [];
+    foreach ($v['lines'] as $l) { if (!is_array($l)) continue; $t = trim((string)($l['t'] ?? '')); if ($t === '') continue; $o[] = ['t' => $t, 'ok' => !empty($l['ok']) ? 1 : 0, 'by' => (string)($l['by'] ?? ''), 'at' => (string)($l['at'] ?? '')]; }
+    return $o;
+}
+/** The lines the person sent (strings, or {t}) against the ones saved: a line whose words did not change keeps its Yes; a changed or new line has none. */
+function fup_lines_clean($in, $old): array
+{
+    $keep = []; foreach (fup_lines($old) as $l) $keep[$l['t']][] = $l; $o = [];
+    foreach ((array)$in as $x) {
+        $t = trim(mb_substr((string)(is_array($x) ? ($x['t'] ?? '') : $x), 0, 400)); if ($t === '' || count($o) >= 30) continue;
+        $prev = !empty($keep[$t]) ? array_shift($keep[$t]) : null;
+        $o[] = $prev ?: ['t' => $t, 'ok' => 0, 'by' => '', 'at' => ''];
+    }
+    return $o;
+}
 /** The filled fields of a day's row as words, for Claude and for the checks: "Post link: https://… · Website changed: yes". */
 function fup_fvals_text(array $t, ?array $u): string
 {
     $b = []; $fv = (array)($u['f'] ?? []);
-    foreach (fup_fields($t) as $f) { $v = $fv[$f['k']] ?? null; $b[] = $f['label'] . ': ' . (!fup_fval_set($v) ? '(not filled' . ($f['req'] ? ', REQUIRED' : '') . ')' : (is_array($v) ? (count(fup_file_list($v)) > 1 ? count(fup_file_list($v)) . ' files attached' : 'file attached (' . ($v['n'] ?? 'file') . ')') : mb_substr((string)$v, 0, 300))); }
+    foreach (fup_fields($t) as $f) { $v = $fv[$f['k']] ?? null; $b[] = $f['label'] . ': ' . (!fup_fval_set($v) ? '(not filled' . ($f['req'] ? ', REQUIRED' : '') . ')' : (is_array($v) && array_key_exists('lines', $v) ? count(fup_lines($v)) . ' line(s): ' . mb_substr(implode(' | ', array_column(fup_lines($v), 't')), 0, 300) : (is_array($v) ? (count(fup_file_list($v)) > 1 ? count(fup_file_list($v)) . ' files attached' : 'file attached (' . ($v['n'] ?? 'file') . ')') : mb_substr((string)$v, 0, 300)))); }
     return implode(' · ', $b);
 }
 /** The required fields that are still empty on a row (labels). */
@@ -1739,14 +1762,16 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $sheet = function (array $sec) use ($pdo, $w, $today, $out) {
                 $tOut = []; $cOut = [];
                 $topics = fup_topics($pdo, $sec, $w); fup_autofetch($pdo, $topics, $today);
-                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
+                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, min(14, (int)($t0['ahead'] ?? 0)));
+                if ($maxA > 0) { $upsF = fup_updates($pdo, array_column($topics, 'id'), date('Y-m-d', strtotime($today . ' +1 day')), date('Y-m-d', strtotime($today . ' +' . $maxA . ' day'))); }   // 📅 the planned days after today (never counted in the checks)
+                $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
                 $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
                 foreach ($topics as $t) {
                     $id = (int)$t['id']; $can = !empty($sec['own']) || (int)$t['assignee_emp'] === $w['emp'];
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'updates' => (object)($ups[$id] ?? []),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']), 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -1755,6 +1780,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 return [$tOut, $cOut];
             };
             [$out['topics'], $out['checks']] = $sheet($sec);
+            $ma = 0; foreach ($out['topics'] as $tt0) $ma = max($ma, (int)$tt0['ahead']); $out['future'] = []; for ($i = 1; $i <= $ma; $i++) $out['future'][] = date('Y-m-d', strtotime($today . ' +' . $i . ' day'));
             if (!empty($_GET['all'])) { foreach ($secs as $s2) { [$tt, $cc] = (int)$s2['id'] === $sid ? [$out['topics'], $out['checks']] : $sheet($s2); $out['all'][] = ['id' => (int)$s2['id'], 'topics' => $tt, 'checks' => $cc]; } }
             // Jaimin's layer: the section's boss and the Admin / HR see what Jaimin decided; only the Admin / HR write it
             // the pills on top: light green when Jaimin has written today's decision for that section
@@ -1787,7 +1813,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $mx = ''; if (isset($in['metrics']) && is_array($in['metrics'])) { $ks = fup_topic_metrics(['source' => '', 'metrics' => implode(',', array_map('strval', $in['metrics']))]); $source = $ks ? $ks[0] : ''; $mx = implode(',', array_slice($ks, 1, 30)); }   // the first ticked number is the main one
             $unit = $source !== '' ? '' : trim(mb_substr((string)($in['unit'] ?? ''), 0, 12));
             $needText = !empty($in['need_text']) ? 1 : 0; $fieldsIn = array_key_exists('fields', $in) ? $in['fields'] : null; $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 1000)); $lag = !empty($in['lag']) ? 1 : 0;
-            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0)));
+            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0))); $ahead = max(0, min(14, (int)($in['ahead'] ?? 0)));
             if ($id > 0) { $t = $topicRow($id); $was = (int)$t['assignee_emp']; $pdo->prepare("UPDATE fu_topics SET title = ?, kind = ?, due_date = ?, assignee_emp = ?, source = ?, note = ?, unit = ?, `lag` = ?, metrics = ?, need_text = ? WHERE id = ?")->execute([$title, $kind, $due, $emp, $source, $note, $unit, $lag, $mx, $needText, $id]); $sid = (int)$t['section_id'];
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn, fup_fields($t)), JSON_UNESCAPED_UNICODE), $id]); }
             else {
@@ -1796,6 +1822,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn), JSON_UNESCAPED_UNICODE), $id]);
             }
             if (array_key_exists('min_words', $in)) { try { $pdo->prepare("UPDATE fu_topics SET min_words = ? WHERE id = ?")->execute([$minW, $id]); } catch (Throwable $e) { } }
+            if (array_key_exists('ahead', $in)) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('summary', $in)) { try { $sm = trim(mb_substr((string)$in['summary'], 0, 4000)); $q0 = $pdo->prepare("SELECT COALESCE(summary, '') FROM fu_topics WHERE id = ?"); $q0->execute([$id]);      // 📝 written in the topic form (new or changed)
                 if ((string)$q0->fetchColumn() !== $sm) $pdo->prepare("UPDATE fu_topics SET summary = ?, summary_by = ?, summary_at = ? WHERE id = ?")->execute([$sm !== '' ? $sm : null, $sm !== '' ? mb_substr($w['name'], 0, 120) : '', $sm !== '' ? fup_now() : null, $id]); } catch (Throwable $e) { } }
             if ($source !== '') {   // the last 7 days are filled at once, so the sheet (and Claude) can compare from the first day
@@ -1935,7 +1962,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
             if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
             $today = fup_today($pdo); $day = (string)($in['day'] ?? $today); if (!fup_is_day($day)) $day = $today;
-            if ($day > $today) json_response(['error' => 'You cannot write an update for a day that has not come yet.'], 422);
+            $ahead = max(0, min(14, (int)($t['ahead'] ?? 0)));   // a "plan ahead" topic takes lines for the next days too
+            if ($day > date('Y-m-d', strtotime($today . ' +' . $ahead . ' day'))) json_response(['error' => $ahead > 0 ? 'This topic can be planned only ' . $ahead . ' day(s) ahead.' : 'You cannot write an update for a day that has not come yet.'], 422);
             if (!$w['manager'] && $day < date('Y-m-d', strtotime($today . (!empty($t['lag']) ? ' -2 day' : ' -1 day')))) json_response(['error' => 'Only today and yesterday can be written. Ask the Admin to change an older day.'], 422);
             $text = trim(mb_substr((string)($in['text'] ?? ''), 0, 2000)); $f = ['txt' => $text, 'emp_id' => $w['emp'], 'emp_name' => mb_substr($w['name'], 0, 120), 'updated_at' => fup_now()];
             if (array_key_exists('value', $in)) { $v = $in['value']; if ($v === '' || $v === null) { if ((string)$t['source'] === '') { $f['val'] = null; $f['auto'] = 0; } } elseif (!is_numeric($v)) json_response(['error' => 'The number must be a number.'], 422); else { $f['val'] = round((float)$v, 2); $f['auto'] = 0; } }
@@ -1945,6 +1973,11 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $q1 = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day = ?"); $q1->execute([(int)$t['id'], $day]); $fvNow = json_decode((string)$q1->fetchColumn(), true); if (!is_array($fvNow)) $fvNow = [];
                 foreach ($defs as $fd) {
                     $k = $fd['k']; if (fup_is_upload((string)$fd['type']) || !is_array($in['fields'] ?? null) || !array_key_exists($k, $in['fields'])) continue;   // a file comes through fup.file_put
+                    if ((string)$fd['type'] === 'list') {   // many lines: only the words change here; the checker's Yes of an unchanged line stays
+                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); $same = json_encode(fup_lines($fvNow[$k] ?? null)) === json_encode($nl);
+                        if (!$same) { if ($nl) $fvNow[$k] = ['lines' => $nl]; else unset($fvNow[$k]); $fvChanged = true; }
+                        continue;
+                    }
                     $v = trim((string)$in['fields'][$k]); $lb = '“' . $fd['label'] . '”';
                     if ($v !== '') {
                         if ($fd['type'] === 'num') { $v = str_replace([',', '₹', ' '], '', $v); if (!is_numeric($v)) json_response(['error' => $lb . ' must be a number.'], 422); $v = (string)round((float)$v, 2); }
@@ -1985,6 +2018,21 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $runAi(); });
             }
             json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
+        }
+
+        case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w)) json_response(['error' => 'Only the boss of this section or the Admin / HR can say Yes.'], 403);
+            $day = (string)($in['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $key = (string)($in['key'] ?? ''); $fd = null; foreach (fup_fields($t) as $x) if ($x['k'] === $key && $x['type'] === 'list') $fd = $x; if (!$fd) json_response(['error' => 'This box is not there.'], 404);
+            $q = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $fv = json_decode((string)$q->fetchColumn(), true); if (!is_array($fv)) $fv = [];
+            $lines = fup_lines($fv[$key] ?? null); if (!$lines) json_response(['error' => 'Nothing is written there yet.'], 422);
+            $i = (int)($in['i'] ?? -1); $ok = !empty($in['ok']) ? 1 : 0; $n = 0;
+            foreach ($lines as $j => $l) { if ($i >= 0 && $j !== $i) continue; $lines[$j]['ok'] = $ok; $lines[$j]['by'] = $ok ? mb_substr($w['name'], 0, 120) : ''; $lines[$j]['at'] = $ok ? fup_now() : ''; $n++; }
+            if ($i >= 0 && !$n) json_response(['error' => 'That line is not there any more.'], 404);
+            $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
+            json_response(['ok' => true, 'lines' => $lines, 'message' => $ok ? ($n > 1 ? 'Yes on ' . $n . ' lines.' : 'Yes.') : 'Yes taken back.']);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)
