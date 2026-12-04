@@ -971,7 +971,39 @@ function wr7_today(PDO $pdo, string $biz): array
     $fn = function () use ($pdo, $biz) { $ids = wr7_camp_ids($pdo, date('Y-m-d H:i:s', (int)strtotime($biz . ' 10:00:00') - 4 * 86400)); if (!$ids) return 0;
         return (int)$pdo->query("SELECT COUNT(*) FROM wa_camp_items WHERE camp_id IN (" . implode(',', array_map('intval', $ids)) . ") AND (status IN ('queued', 'sending') OR (status = 'retry' AND COALESCE(last_status, '') <> 'failed'))")->fetchColumn(); };
     try { $o['togo'] = (int)(function_exists('hrms_memo') ? hrms_memo('wr7_togo_' . $biz, 120, $fn) : $fn()); } catch (Throwable $e) { }
+    // 🛟 owner 4 Dec 2026: "how many utility are still to go, and did the failed ones get the utility?" + what happened after they answered (the chain), counted every 5 minutes
+    try { $o += (array)(function_exists('hrms_memo') ? hrms_memo('wr7_util_' . $biz, 300, function () use ($pdo, $biz) { return wr7_util_state($pdo, $biz); }) : wr7_util_state($pdo, $biz)); } catch (Throwable $e) { }
     return $o;
+}
+/** 🛟 The utility side of the 7-Day campaigns in this sales day: hw = handed-over people (Meta holds marketing to them) still waiting for their utility, ho = they got it;
+ *  ff = failed marketing messages, fr = of them got the utility re-send, fw = still waiting for it (Meta's marketing codes), fx = cannot get one (number not on WhatsApp / other errors);
+ *  ch = the chain since the start of the day: us (utility sent), ud (delivered), ua (answered in 24 h), ur (got the campaign message / the chosen offer), uo (got the price offer),
+ *  un (got nothing: thanks / complaint / a salesperson has him / one offer a day), uw (not looked at yet), ord (ordered in 48 h). */
+function wr7_util_state(PDO $pdo, string $biz): array
+{
+    $t0 = (int)strtotime($biz . ' 10:00:00'); $sa = date('Y-m-d H:i:s', $t0); $ids = wr7_camp_ids($pdo, date('Y-m-d H:i:s', $t0 - 4 * 86400)); if (!$ids) return [];
+    $in = implode(',', array_map('intval', $ids)); $o = ['hw' => 0, 'ho' => 0, 'ff' => 0, 'fr' => 0, 'fw' => 0, 'fx' => 0];
+    $x = $pdo->query("SELECT SUM(a.item_id IS NOT NULL AND a.ok = 1), SUM(a.item_id IS NULL) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.status = 'skipped' AND i.err LIKE 'To utility:%'")->fetch(PDO::FETCH_NUM) ?: [0, 0];
+    $o['ho'] = (int)$x[0]; $o['hw'] = (int)$x[1];
+    $mo = function_exists('wln_mkt_codes') ? implode(',', wln_mkt_codes()) : '131049,131050,130472';
+    $x = $pdo->query("SELECT COUNT(*), SUM(a.item_id IS NOT NULL AND a.ok = 1), SUM(a.item_id IS NULL AND i.err_code IN ($mo)) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.sent_at >= '$sa' AND (i.status = 'failed' OR i.last_status = 'failed')")->fetch(PDO::FETCH_NUM) ?: [0, 0, 0];
+    $o['ff'] = (int)$x[0]; $o['fr'] = (int)$x[1]; $o['fw'] = (int)$x[2]; $o['fx'] = max(0, $o['ff'] - $o['fr'] - $o['fw']);
+    // the chain: every utility re-send of these campaigns since the start of the day
+    $rows = $pdo->query("SELECT a.phone, a.at, a.wamid FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 1 AND a.at >= '$sa' AND i.camp_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC);
+    $c = ['us' => count($rows), 'ud' => 0, 'ua' => 0, 'ur' => 0, 'uo' => 0, 'un' => 0, 'uw' => 0, 'ord' => 0]; if (!$rows) return $o + ['ch' => $c];
+    $wm = []; $ph = []; foreach ($rows as $r) { if ((string)$r['wamid'] !== '') $wm[(string)$r['wamid']] = ''; $ph[(string)$r['phone']] = 1; }
+    foreach (array_chunk(array_keys($wm), 800) as $ch) { $q = $pdo->prepare("SELECT wamid, status FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $wm[(string)$x[0]] = (string)$x[1]; }
+    $ans = []; foreach (array_chunk(array_keys($ph), 800) as $ch) { $q = $pdo->prepare("SELECT phone, ts FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute(array_merge([$sa], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $ans[(string)$x[0]][] = (string)$x[1]; }
+    $of = []; foreach (array_chunk(array_keys($ph), 800) as $ch) { $q = $pdo->prepare("SELECT phone, at, ok, kind FROM wa_offer WHERE at >= ? AND mode = 'live' AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute(array_merge([$sa], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $of[(string)$x[0]][] = $x; }
+    $k10 = function ($p) { return substr(preg_replace('/\D+/', '', (string)$p), -10); }; $ord = [];
+    try { $q = $pdo->prepare("SELECT phone, order_date FROM manual_orders WHERE order_date >= ? AND phone IS NOT NULL AND phone <> ''"); $q->execute([$sa]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { }
+    try { $q = $pdo->prepare("SELECT phone, created_at FROM shop_orders WHERE created_at >= ? AND phone IS NOT NULL AND phone <> ''"); $q->execute([$sa]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { }
+    $seen = [];
+    foreach ($rows as $r) { $p = (string)$r['phone']; if (isset($seen[$p])) continue; $seen[$p] = 1; $at = (string)$r['at']; if (in_array($wm[(string)$r['wamid']] ?? '', ['delivered', 'read'], true)) $c['ud']++;
+        foreach ($ord[$k10($p)] ?? [] as $x) if ($x > $at) { $c['ord']++; break; }
+        $rep = null; foreach ($ans[$p] ?? [] as $x) if ($x > $at && $x <= date('Y-m-d H:i:s', strtotime($at) + 86400)) { $rep = $x; break; } if ($rep === null) continue; $c['ua']++;
+        $k = 'uw'; foreach ($of[$p] ?? [] as $x) if ((string)$x[1] >= $rep) { if ((int)$x[2] === 1) { $k = (string)$x[3] === 'round' ? 'ur' : 'uo'; break; } $k = 'un'; } $c[$k]++; }
+    return $o + ['ch' => $c];
 }
 function wr7_report(PDO $pdo, array $log): array
 {
