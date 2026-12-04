@@ -83,6 +83,15 @@ jobs:
             $au = json_decode((string)$c['audience'], true) ?: []; $r7 = (array)($au['r7'] ?? []); $ro = (int)($r7['roff'] ?? 0); $t = $tpl[(int)$c['tpl_id']] ?? null;
             echo "#" . $c['id'] . " " . substr((string)$c['created_at'], 5, 11) . " · people " . $c['n'] . " · " . mb_substr((string)$c['name'], 0, 60) . " · tpl " . ($t ? $t['name'] . ' ' . $t['category'] : '?') . ($ro ? ' · roff ' . $ro : '') . "\n      " . ($t ? $one($t['body'], 170) : '') . "\n"; }
 
+          echo "\n=== the REPLY-OFFER LIST (wa_offer.php wof_list): does each name find its approved template, and how many got it ===\n";
+          echo "wo_list_on " . ($sg('wo_list_on') === '' ? '1(default)' : $sg('wo_list_on')) . " · wo_list setting " . ($sg('wo_list') === '' ? '(code list)' : mb_substr($sg('wo_list'), 0, 200)) . "\n";
+          $ls = []; foreach ($pdo->query("SELECT why, COUNT(*) n, MAX(at) m FROM wa_offer WHERE kind = 'list' AND ok = 1 AND at >= '$from' GROUP BY why")->fetchAll() as $r) $ls[mb_strtolower(substr((string)$r['why'], 5))] = $r;
+          foreach (['160ml at 1999', 'today is not a regular day', 'today specail offer', 'special combo deals 1', 'naked', 'perfume sirf 500', 'surprise deal', 'history offer', 'special midnight deal order', 'mix match offer'] as $nm) {
+            $q = $pdo->prepare("SELECT t.id, t.name, t.category, t.header_format, t.buttons, t.body, (SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ap FROM wa_templates t WHERE LOWER(t.name) = ? OR LOWER(REPLACE(t.name, '_', ' ')) = ? ORDER BY t.id DESC"); $q->execute([$nm, $nm]); $all = $q->fetchAll();
+            $x = $ls[$nm] ?? null; echo "LIST '$nm' · templates found " . count($all) . " · sent " . ($x ? $x['n'] . ' (last ' . substr((string)$x['m'], 11, 5) . ')' : 0) . "\n";
+            foreach (array_slice($all, 0, 3) as $t) { $bt = []; foreach ((array)json_decode((string)$t['buttons'], true) as $b) $bt[] = ($b['type'] ?? '') . ':' . ($b['text'] ?? ''); preg_match_all('/\{\{\d+\}\}/', (string)$t['body'], $vm);
+              echo "   #" . $t['id'] . " " . $t['name'] . " · " . $t['category'] . " · header " . ($t['header_format'] ?: '-') . " · approved on " . $t['ap'] . " · vars " . count($vm[0]) . " · buttons " . implode(' | ', $bt) . "\n      " . $one($t['body'], 160) . "\n"; } }
+
           echo "\n=== approved MARKETING templates (the offers there are) ===\n";
           $ap = []; foreach ($pdo->query("SELECT DISTINCT tpl_id FROM wa_tpl_waba WHERE status = 'APPROVED'")->fetchAll(PDO::FETCH_COLUMN) as $i) $ap[(int)$i] = 1;
           $n = 0; foreach ($tpl as $id => $t) { if (!isset($ap[$id]) || strtoupper((string)$t['category']) !== 'MARKETING') continue; $n++; if ($n > 120) continue; echo "TPL $id " . $t['name'] . " :: " . $one($t['body'], 200) . "\n"; }
