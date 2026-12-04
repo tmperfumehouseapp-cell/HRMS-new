@@ -1,7 +1,7 @@
 /* Winter ice theme: falling snow over every page, and a small ice burst where the user clicks. Turn off by removing the two lines in a page head. */
 (function () {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  var quiet = /(^|\/)(whatsapp|wa_[a-z_]*|store_wa|lineup)\.html$/i.test(location.pathname);   // WhatsApp chat pages: theme colours only, no snow, no ice burst
+  var quiet = /(^|\/)(whatsapp|wa_[a-z_]*|store_wa|lineup)\.html$/i.test(location.pathname) || /(^|[?&])w=whatsapp(&|$)/.test(location.search);   // also the hub page with its WhatsApp view open   // WhatsApp chat pages: theme colours only, no snow, no ice burst
   if (quiet) return;
   var chars = ['❄', '❅', '❆', '•'];
   var layer = document.createElement('div'); layer.className = 'snow-layer'; layer.setAttribute('aria-hidden', 'true');
