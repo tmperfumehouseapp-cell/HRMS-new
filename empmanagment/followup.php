@@ -270,7 +270,10 @@ function fup_merge_sections(PDO $pdo, string $flag, array $names, string $newNam
 {
     try {
         if ((string)setting_get($pdo, $flag, '') === '1') return 0;
-        $old = []; foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = mb_strtolower(trim((string)$r['name'])); if (in_array($k, $names, true) && !isset($old[$k])) $old[$k] = $r; }
+        $norm = function ($x) { return preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower((string)$x)); };   // ignores spaces, dots, dashes and hidden characters in the name
+        $want = array_map($norm, $names); $old = [];
+        foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = $norm($r['name']); if (in_array($k, $want, true) && !isset($old[$k])) $old[$k] = $r; }
+        $names = $want; $bossFrom = $norm($bossFrom);
         if (count($old) < 2) return 0;
         $first = reset($old); $boss = $old[$bossFrom] ?? null; if (!$boss) foreach ($old as $r) if ((int)$r['owner_emp'] > 0) { $boss = $r; break; } if (!$boss) $boss = $first;
         $pdo->beginTransaction();
