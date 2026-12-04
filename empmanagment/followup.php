@@ -75,6 +75,10 @@ function fup_tables(PDO $pdo): bool
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN gmode VARCHAR(8) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }
             $pdo->query("SELECT gmode FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_gmode', '1');
         }
+        if ((string)setting_get($pdo, 'fup_hdr', '') !== '1') {   // owner 4 Dec: a heading above a group of topics (TM Perfume House / TM for You / Store)
+            try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN hdr VARCHAR(60) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }
+            $pdo->query("SELECT hdr FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_hdr', '1');
+        }
         if ((string)setting_get($pdo, 'fup_links', '') !== '1') {   // owner 4 Dec: one topic can be SHOWN in more than one section (the data stays in its own section)
             $pdo->exec("CREATE TABLE IF NOT EXISTS fu_topic_links (topic_id INT NOT NULL, section_id INT NOT NULL, PRIMARY KEY (topic_id, section_id), KEY k_sec (section_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $pdo->query("SELECT topic_id FROM fu_topic_links LIMIT 1"); setting_set($pdo, 'fup_links', '1');
@@ -484,6 +488,26 @@ function fup_seed_market_sheets(PDO $pdo): void
             if ($s1 > 0 && $s2 > 0) setting_set($pdo, 'fup_two_sections_v1', '1');
         }
     } catch (Throwable $e) { error_log('fup_seed_market_sheets: ' . $e->getMessage()); }
+}
+
+/** Once (owner 4 Dec): Instagram Planning gets three headed groups side by side: "TM Perfume House" (the 3 topics it already has), "TM for You" (the same 3) and "Store" (Store Videos, Store Community).
+ *  Nothing existing is changed except the heading text; new topics are added only when a topic with that title and heading is not there yet. */
+function fup_seed_groups(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_hdr_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $f = function ($l) { return json_encode(fup_fields_clean([['label' => $l, 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE); };
+        $pdo->prepare("UPDATE fu_topics SET hdr = 'TM Perfume House' WHERE section_id = ? AND active = 1 AND hdr = '' AND title IN ('Instagram Video', 'Instagram Story', 'Instagram Highlight')")->execute([$sid]);
+        $have = []; foreach ($pdo->query("SELECT title, hdr FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll() as $r) $have[mb_strtolower($r['hdr'] . '|' . $r['title'])] = 1;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?, ?)");
+        foreach ([['TM for You', 'Instagram Video', 'Videos'], ['TM for You', 'Instagram Story', 'Stories'], ['TM for You', 'Instagram Highlight', 'Highlights'], ['Store', 'Store Videos', 'Videos'], ['Store', 'Store Community', 'Posts']] as $x) {
+            if (isset($have[mb_strtolower($x[0] . '|' . $x[1])])) continue;
+            $ins->execute([$sid, $x[1], 'Press “＋ Add another line” for every ' . mb_strtolower($x[2]) . ' planned. The boss presses Yes when it is posted.', $f($x[2]), ++$n, fup_now(), $x[0]]);
+        }
+        setting_set($pdo, 'fup_hdr_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): Amazon, Myntra and Flipkart become ONE section "Amazon / Myntra / Flipkart" holding all their topics (and the Listing Checklist sheets).
@@ -1832,6 +1856,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_hemil_topics($pdo);
     fup_seed_dhvanil_topics($pdo);
     fup_seed_market_sheets($pdo);
+    fup_seed_groups($pdo);
     fup_merge_marketplaces($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
@@ -1918,7 +1943,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']) && !$lk, 'can_check' => $homeO, 'linked' => $lk, 'links' => $w['manager'] ? fup_topic_links($pdo, $id) : [], 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -1974,6 +1999,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $want = array_values(array_unique(array_filter(array_map('intval', $in['links']), function ($x) use ($sid) { return $x > 0 && $x !== $sid; }))); $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ?")->execute([$id]);
                 $ck = $pdo->prepare("SELECT 1 FROM fu_sections WHERE id = ? AND active = 1"); $li = $pdo->prepare("INSERT INTO fu_topic_links (topic_id, section_id) VALUES (?, ?)");
                 foreach ($want as $x) { $ck->execute([$x]); if ($ck->fetchColumn()) $li->execute([$id, $x]); } } catch (Throwable $e) { error_log('links: ' . $e->getMessage()); } }
+            if (array_key_exists('hdr', $in)) { try { $pdo->prepare("UPDATE fu_topics SET hdr = ? WHERE id = ?")->execute([trim(mb_substr((string)$in['hdr'], 0, 60)), $id]); } catch (Throwable $e) { } }
             if (array_key_exists('ahead', $in)) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('summary', $in)) { try { $sm = trim(mb_substr((string)$in['summary'], 0, 4000)); $q0 = $pdo->prepare("SELECT COALESCE(summary, '') FROM fu_topics WHERE id = ?"); $q0->execute([$id]);      // 📝 written in the topic form (new or changed)
                 if ((string)$q0->fetchColumn() !== $sm) $pdo->prepare("UPDATE fu_topics SET summary = ?, summary_by = ?, summary_at = ? WHERE id = ?")->execute([$sm !== '' ? $sm : null, $sm !== '' ? mb_substr($w['name'], 0, 120) : '', $sm !== '' ? fup_now() : null, $id]); } catch (Throwable $e) { } }
