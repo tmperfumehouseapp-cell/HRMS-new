@@ -6,6 +6,8 @@ name: Template study (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/tpl-study-1]
 
 jobs:
   study:
