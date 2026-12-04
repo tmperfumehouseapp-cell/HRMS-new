@@ -442,7 +442,13 @@
       const clock = (m) => { const d = new Date(Date.now() - m * 60000); let h = d.getHours(); const ap = h >= 12 ? 'pm' : 'am'; h = h % 12 || 12; return h + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + ap; };
       const since = (m) => m < 1 ? 'just now' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
       // one request: name · the time the query came · how long ago   [✋ Take over]  /  the customer's last message under it
-      const line = (x, late) => { const m = late ? +x.waiting_min || 0 : +x.mins || 0, red = late || m >= (S.reqMin || 4);
+      const pkOf = (x, late) => x.rescue ? 'rescue' : late ? 'grab' : 'req';
+      // 🆕 owner (4 Dec 2026): a FRESH query (website, Meta ad, a direct message) = the name, the number under it and "Fresh query" — no message, no Ad badge, no time. A campaign reply stays as it was.
+      const fresh = (x, late) => `<div data-peek="${esc(x.phone)}" data-pk="${pkOf(x, late)}" role="button" tabindex="0" style="display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer"><div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px">`
+        + `<b style="max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(x.name || pretty(x.phone))}</b>${x.name ? `<span style="font-size:13.5px;color:#667781">${esc(pretty(x.phone))}</span>` : ''}`
+        + `<span style="margin-top:4px;font-size:12px;font-weight:700;color:#00664f;background:#e3f5ef;border-radius:99px;padding:2px 10px">Fresh query</span></div>`
+        + `<button type="button" data-tk="${esc(x.phone)}" data-pk="${pkOf(x, late)}" style="flex:none;border:0;border-radius:99px;background:#00a884;color:#fff;font-weight:800;font-size:13.5px;padding:9px 14px;min-height:40px;cursor:pointer">✋ Take over</button></div>`;
+      const line = (x, late) => { if (x.fresh && !x.rescue) return fresh(x, late); const m = late ? +x.waiting_min || 0 : +x.mins || 0, red = late || m >= (S.reqMin || 4);
         return `<div data-peek="${esc(x.phone)}" data-pk="${x.rescue ? 'rescue' : late ? 'grab' : 'req'}" role="button" tabindex="0" style="display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer"><div style="flex:1;min-width:0">`
         + `<div style="display:flex;align-items:baseline;gap:6px;min-width:0"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0">${x.rescue ? (x.tier_label || '🛟') + ' ' : ''}${esc(x.name || pretty(x.phone))}</b>${!late && SRC[x.src] ? `<small style="flex:none;font-weight:700;color:#7c3aed;background:#ede9fe;border-radius:99px;padding:1px 7px">${SRC[x.src]}</small>` : ''}<small style="flex:none;font-weight:700;color:${red ? '#dc2626' : '#667781'};white-space:nowrap">🕒 ${clock(m)} · ${since(m)}</small></div>`
         + `<div style="color:var(--ink,#111827);font-size:14.5px;line-height:1.4;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word">${x.last_in ? esc(x.last_in) : '…'}</div>${x.kind ? `<div style="margin-top:3px;font-size:11.5px;font-weight:700;color:#6b7280">${esc(x.kind)}</div>` : ''}</div>`
@@ -457,12 +463,26 @@
       h += '<div class="wx-h">🆕 New — not given to anyone · ' + L.length + '</div>' + (L.length ? '<div class="wx-card wx-lst">' + L.slice().sort(byNew).map((x) => line(x, false)).join('') + '</div>' : '<div class="wx-empty"><b>🙋</b>No new requests — every chat has someone.</div>');
       if (LT.length) h += `<div class="wx-h r">⏱ Waiting ${S.reqMin}+ min — nobody replied · ${LT.length}</div><div class="wx-card wx-lst">${LT.slice().sort(byNewL).map((x) => line(x, true)).join('')}</div>`;
       M.innerHTML = h;
+      const take = async (ph, pk, t, done) => { t.disabled = true; t.textContent = 'Taking…';
+        try { await api.post(pk === 'grab' ? 'wq.grab' : pk === 'rescue' ? 'wq.rescue_take' : 'wq.req_take', { phone: ph }); const x = (S.req || []).concat(S.reqLate || []).find((y) => y.phone === ph) || {}; S.req = (S.req || []).filter((y) => y.phone !== ph); S.reqLate = (S.reqLate || []).filter((y) => y.phone !== ph); S.grab = (S.grab || []).filter((y) => y.phone !== ph); toast('The chat is yours now ✓'); if (done) done(); loadList(true); openChat(ph, { name: x.name || '' }); }
+        catch (er) { toast(er.message, true); t.disabled = false; t.textContent = '✋ Take over'; loadReq(); } };
+      // 🔒 owner (4 Dec 2026): tapping a request does NOT open the chat (fresh or campaign) — only this Take over box. The whole chat opens after ✋ Take over.
+      const askTake = (x, ph, pk) => { const fr = !!x.fresh, sh = sheet('');
+        sh.body.innerHTML = '<div style="display:flex;flex-direction:column;gap:10px;padding-top:2px">'
+          + `<span style="align-self:flex-start;font-size:12px;font-weight:700;border-radius:99px;padding:2px 10px;${fr ? 'color:#00664f;background:#e3f5ef' : 'color:#7c3aed;background:#ede9fe'}">${fr ? 'Fresh query' : '📣 Campaign'}</span>`
+          + `<div style="font-size:20px;font-weight:800;word-break:break-word">${esc(x.name || pretty(ph))}</div>${x.name ? `<div style="font-size:15px;color:#667781">${esc(pretty(ph))}</div>` : ''}`
+          + (!fr && x.last_in ? `<div style="background:#f0f2f5;color:#111;border-radius:12px;padding:9px 11px;white-space:pre-wrap;word-break:break-word;font-size:14.5px;line-height:1.4">${esc(x.last_in)}</div>${x.kind ? `<div style="font-size:11.5px;font-weight:700;color:#6b7280">${esc(x.kind)}</div>` : ''}` : '')
+          + '<div style="font-size:13px;color:#667781;line-height:1.45">The chat opens after you take it over.</div>'
+          + '<button type="button" id="wxRqT" style="margin-top:6px;border:0;border-radius:14px;background:#00a884;color:#fff;font-weight:800;font-size:16px;min-height:50px;cursor:pointer">✋ Take over</button>'
+          + '<button type="button" id="wxRqC" style="border:1px solid #d1d7db;border-radius:14px;background:#fff;color:#3b4a54;font-weight:700;font-size:15px;min-height:46px;cursor:pointer">Cancel</button></div>';
+        sh.body.querySelector('#wxRqC').onclick = () => sh.close();
+        sh.body.querySelector('#wxRqT').onclick = (e) => take(ph, pk, e.currentTarget, () => sh.close()); };
       M.onclick = async (e) => {
         const t = e.target.closest('[data-tk]');
-        if (t) { e.stopPropagation(); const ph = t.dataset.tk, pk = t.dataset.pk; t.disabled = true; t.textContent = 'Taking…';
-          try { await api.post(pk === 'grab' ? 'wq.grab' : pk === 'rescue' ? 'wq.rescue_take' : 'wq.req_take', { phone: ph }); const x = (S.req || []).concat(S.reqLate || []).find((y) => y.phone === ph) || {}; S.req = (S.req || []).filter((y) => y.phone !== ph); S.reqLate = (S.reqLate || []).filter((y) => y.phone !== ph); S.grab = (S.grab || []).filter((y) => y.phone !== ph); toast('The chat is yours now ✓'); loadList(true); openChat(ph, { name: x.name || '' }); }
-          catch (er) { toast(er.message, true); t.disabled = false; t.textContent = '✋ Take over'; loadReq(); } return; }
-        const b = e.target.closest('[data-peek]'); if (!b) return; const ph = b.dataset.peek, pk = b.dataset.pk, x = (S.req || []).concat(S.reqLate || []).find((y) => y.phone === ph) || {}; openChat(ph, { peek: pk === 'grab' ? 'grab' : pk === 'rescue' ? 'rescue' : 'req', name: x.name || '' }); };   // 🙋 owner (22 Nov): tap a request = the WHOLE chat opens, read only; the salesperson takes it by choice (the big ✋ Take over button inside, or the ✋ button on the row)
+        if (t) { e.stopPropagation(); take(t.dataset.tk, t.dataset.pk, t); return; }
+        const b = e.target.closest('[data-peek]'); if (!b) return; const ph = b.dataset.peek, pk = b.dataset.pk, x = (S.req || []).concat(S.reqLate || []).find((y) => y.phone === ph) || {};
+        if (pk !== 'rescue' && 'fresh' in x) { askTake(x, ph, pk); return; }   // switch wq_req_hide = 0 → the server sends no "fresh" flag and the old read-only peek comes back
+        openChat(ph, { peek: pk === 'grab' ? 'grab' : pk === 'rescue' ? 'rescue' : 'req', name: x.name || '' }); };   // 🛟 a Rescue row opens as before
     }
     async function loadList(quiet) {
       try {

@@ -672,6 +672,20 @@ function wa_req_peek(PDO $pdo, array $c): string
     $out = strtotime((string)($c['last_out_at'] ?? '')) ?: 0; $min = function_exists('wq_late_min') ? wq_late_min($pdo) : (function_exists('wag_cfg') ? max(1, (int)(wag_cfg($pdo)['unans_min'] ?? 4)) : 4);
     return ($out < $in && $in <= time() - $min * 60) ? 'grab' : '';
 }
+/** 🔒 owner (4 Dec 2026): "the salesperson may not see the chat until he takes it over". A Requests chat ('req' = nobody has it · 'grab' = its person did not answer) stays CLOSED
+ *  for a salesperson (Sales Executive / Helper / Retailer) until ✋ Take over: no messages, no photos. Not locked: Admin, Sales Head, the chat's own person, a Rescue chat of the
+ *  Rescue team, and everybody outside sales (Feedback, Complaints…). Switch: wq_req_hide = 0 opens it again. */
+function wa_req_locked(PDO $pdo, array $auth, array $c): bool
+{
+    $e = (int)($auth['employee_id'] ?? 0); if ($e <= 0 || (int)($c['assigned_emp'] ?? 0) === $e) return false;
+    try { if ((string)setting_get($pdo, 'wq_req_hide', '1') !== '1') return false; } catch (Throwable $x) { }
+    if (wa_req_peek($pdo, $c) === '') return false;
+    static $kind = [];
+    if (!isset($kind[$e])) { $kind[$e] = ''; try { if (function_exists('sales_role_kind')) { $q = $pdo->prepare("SELECT d.department_name, e.designation FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.employee_id = ?"); $q->execute([$e]); $r = $q->fetch(); $kind[$e] = $r ? sales_role_kind((string)$r['department_name'], (string)$r['designation']) : ''; } } catch (Throwable $x) { $kind[$e] = ''; } }
+    if ($kind[$e] === '' || $kind[$e] === 'head' || wa_is_admin($pdo, $auth)) return false;
+    if (function_exists('wq_rescue_may_read') && wq_rescue_may_read($pdo, $auth, (string)($c['phone'] ?? ''))) return false;   // 🛟 Rescue works as before
+    return true;
+}
 /** Once: an index so "every chat this person ever had" stays fast. */
 function wa_assign_idx(PDO $pdo): void
 {
@@ -1215,9 +1229,9 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
         case 'wa.media_link': {   // a signed link to one customer file (see wa.mfile) — the same check as wa.media: any chat that has this file must be yours
             $id = preg_replace('/[^0-9]/', '', (string)($_GET['id'] ?? '')); if ($id === '') json_response(['error' => 'No media id.'], 422);
             $q = $pdo->prepare("SELECT DISTINCT phone FROM wa_messages WHERE media_id = ? LIMIT 50"); $q->execute([$id]); $phs = $q->fetchAll(PDO::FETCH_COLUMN); if (!$phs) json_response(['error' => 'Media not found.'], 404);
-            $okc = false; foreach ($phs as $ph0) { $c = wa_contact($pdo, (string)$ph0); if ($c && wa_can_watch($pdo, $auth, $c)) { $okc = true; break; } }
+            $okc = false; foreach ($phs as $ph0) { $c = wa_contact($pdo, (string)$ph0); if ($c && wa_can_watch($pdo, $auth, $c) && !wa_req_locked($pdo, $auth, $c)) { $okc = true; break; } }   // 🔒 a Requests chat's photos open only after Take over
             if (!$okc && function_exists('cx_can_media')) $okc = cx_can_media($pdo, $auth, $phs);
-            if (!$okc) foreach ($phs as $ph0) { $c0 = wa_contact($pdo, (string)$ph0); if ($c0 && wa_req_peek($pdo, $c0) !== '') { $okc = true; break; } }
+            if (!$okc) foreach ($phs as $ph0) { $c0 = wa_contact($pdo, (string)$ph0); if ($c0 && wa_req_peek($pdo, $c0) !== '' && !wa_req_locked($pdo, $auth, $c0)) { $okc = true; break; } }
             if (!$okc) json_response(['error' => 'This chat is assigned to someone else.'], 403);
             $e = time() + 3 * 3600; json_response(['ok' => true, 'id' => $id, 'e' => $e, 's' => wa_mfile_sig($pdo, $id, $e), 'cached' => is_file(wa_mcache_dir() . '/' . $id . '.bin')]);   // the page builds the link with api.buildUrl('wa.mfile', {id, e, s})
         }
@@ -1476,6 +1490,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
         case 'wa.chat': {
             $key = wa_key($_GET['phone'] ?? ''); $c = $key !== '' ? wa_contact($pdo, $key) : null;
             if (!$c) json_response(['error' => 'Chat not found.'], 404);
+            if (wa_req_locked($pdo, $auth, $c)) json_response(['error' => '✋ Take over first — this chat opens after you take it over.', 'locked' => 1], 403);   // 🔒 owner (4 Dec 2026): a Requests chat is not shown to a salesperson before Take over
             $peek = ''; if (!wa_can_watch($pdo, $auth, $c)) { $peek = wa_req_peek($pdo, $c); if ($peek === '' && function_exists('wq_rescue_may_read') && wq_rescue_may_read($pdo, $auth, $key)) $peek = 'rescue'; if ($peek === '' && wa_was_mine($pdo, $key, (int)($auth['employee_id'] ?? 0))) $peek = 'tag'; if ($peek === '') json_response(['error' => 'This chat is assigned to someone else.'], 403); }   // 🙋 a Requests chat may be READ before taking it; replying needs Take over
             // 🙋 owner (22 Nov): a Requests chat ('req' = nobody has it · 'grab' = nobody replied for N min) AND a Rescue chat may be READ by the salespeople who may see it first (sending still needs ✋ Take over)
             // "anything new?" — one small query: the newest message, the delivery ticks and the chat's own fields. Same as the page has → {same:1} (the 10-second
@@ -1742,9 +1757,9 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             $id = preg_replace('/[^0-9]/', '', (string)($_GET['id'] ?? '')); if ($id === '') json_response(['error' => 'No media id.'], 422);
             // a library photo keeps the same Meta id for 25 days and goes to many customers: allowed when ANY chat that has it is yours (not just the first one found)
             $q = $pdo->prepare("SELECT DISTINCT phone FROM wa_messages WHERE media_id = ? LIMIT 50"); $q->execute([$id]); $phs = $q->fetchAll(PDO::FETCH_COLUMN); if (!$phs) json_response(['error' => 'Media not found.'], 404);
-            $okc = false; foreach ($phs as $ph0) { $c = wa_contact($pdo, (string)$ph0); if ($c && wa_can_watch($pdo, $auth, $c)) { $okc = true; break; } }
+            $okc = false; foreach ($phs as $ph0) { $c = wa_contact($pdo, (string)$ph0); if ($c && wa_can_watch($pdo, $auth, $c) && !wa_req_locked($pdo, $auth, $c)) { $okc = true; break; } }   // 🔒 a Requests chat's photos open only after Take over
             if (!$okc) $okc = cx_can_media($pdo, $auth, $phs);   // 🎫 the Complaint team sees the customer's photos / videos of a ticket
-            if (!$okc) foreach ($phs as $ph0) { $c0 = wa_contact($pdo, (string)$ph0); if ($c0 && wa_req_peek($pdo, $c0) !== '') { $okc = true; break; } }   // 🙋 a Requests chat being read before Take over
+            if (!$okc) foreach ($phs as $ph0) { $c0 = wa_contact($pdo, (string)$ph0); if ($c0 && wa_req_peek($pdo, $c0) !== '' && !wa_req_locked($pdo, $auth, $c0)) { $okc = true; break; } }   // 🙋 a Requests chat being read before Take over
             if (!$okc) json_response(['error' => 'This chat is assigned to someone else.'], 403);
             @set_time_limit(300); [$path, $mime, $err] = wa_mcache_get($pdo, $id); if ($path === '') json_response(['error' => $err], 502);
             wa_mcache_send($path, $mime); exit;   // ⚡ from our own server (cached), with byte ranges so phones can play / seek videos at once
