@@ -1,0 +1,51 @@
+# READ-ONLY: the pace of the utility rescue - per minute, per number, why rows were skipped, the notes. No phone numbers. Changes nothing.
+# No phone numbers. Changes nothing.
+name: diag-util-reorder
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/util_reo.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @set_time_limit(300);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 200000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          if (!function_exists('setting_get')) { function setting_get($p, $k, $d = '') { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : (string)$v; } }
+          if (!function_exists('setting_set')) { function setting_set($p, $k, $v) { } }
+          ob_start(); try { require_once $argv[1] . "empmanagment/wa_line.php"; } catch (Throwable $e) { echo "LOADERR " . $e->getMessage() . "\n"; } $o0 = ob_get_clean(); echo "LOADOUT " . mb_substr($o0, 0, 200) . "\n";
+          echo "FN " . (function_exists('wln_reorder_pick') ? 'yes' : 'no') . " setting=" . $g('wln_reorder') . "\n";
+          $n = 0; foreach ($pdo->query("SELECT t.id, t.name, t.body, (SELECT GROUP_CONCAT(w.status) FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AS st FROM wa_templates t WHERE t.category = 'UTILITY' AND t.name REGEXP 'refill|reorder'")->fetchAll(PDO::FETCH_NUM) as $r) { $b = (string)$r[2]; preg_match_all('/\{\{(\d+)\}\}/', $b, $mm); $vs = array_unique($mm[1]); sort($vs); $kw = preg_match('/(mahina|kiya tha|liya tha|pehle ka|કર્યો હતો|लिया था|किया था)/u', $b); if ($n++ < 25) echo "TPL #" . $r[0] . " " . $r[1] . " st=" . $r[3] . " vars=" . implode(',', $vs) . " kw=" . $kw . "\n"; }
+          echo "TPL_TOTAL $n\n";
+          $ph = $pdo->query("SELECT phone FROM wa_arsc WHERE ok = 1 AND at >= NOW() - INTERVAL 40 MINUTE ORDER BY at DESC LIMIT 300")->fetchAll(PDO::FETCH_COLUMN);
+          $c = ['np' => 0, 'p_new' => 0, 'p_old' => 0, 'pick' => 0]; $ex = [];
+          foreach ($ph as $p) { [$pf, $at] = wln_last_perfume($pdo, (string)$p); if ($pf === '') { $c['np']++; continue; } if (strtotime($at) > time() - 20 * 86400) $c['p_new']++; else $c['p_old']++; $pk = wln_reorder_pick($pdo, (string)$p); if ($pk) $c['pick']++; if (count($ex) < 8) $ex[] = $pf . ' @' . substr($at, 0, 10) . ' pick=' . count($pk); }
+          echo "PHONES " . count($ph) . " " . json_encode($c) . "\n"; foreach ($ex as $x) echo "EX $x\n";
+          $k10 = 0; foreach ($ph as $p) { $k = substr(preg_replace('/\D+/', '', (string)$p), -10); foreach (["SELECT COUNT(*) FROM wmo_order WHERE phone LIKE ?", "SELECT COUNT(*) FROM manual_orders WHERE phone LIKE ?"] as $i => $sq) { $q = $pdo->prepare($sq); $q->execute(['%' . $k]); if ($q->fetchColumn()) $c2[$i] = ($c2[$i] ?? 0) + 1; } }
+          echo "ANY_ORDER wmo=" . ($c2[0] ?? 0) . " manual=" . ($c2[1] ?? 0) . "\n";
+          $r = $pdo->query("SELECT remarks FROM manual_orders WHERE remarks <> '' ORDER BY id DESC LIMIT 3")->fetchAll(PDO::FETCH_COLUMN); foreach ($r as $x) echo "REM " . preg_replace('/\d{10,}/', '#', mb_substr((string)$x, 0, 120)) . "\n";
+          PHP
+          timeout 280 php /tmp/util_reo.php "$P" 2>&1 | head -60; rm -f /tmp/util_reo.php
+          REMOTE
