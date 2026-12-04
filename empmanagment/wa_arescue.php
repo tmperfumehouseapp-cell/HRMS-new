@@ -2,7 +2,7 @@
 /* Module A RESCUE + FLAG WATCHDOG (owner 25 Nov 2026: "every failed message is sent again as utility within 3-4 hours; a flag stops everything for 2 hours").
  *  wa_arescue_tick: a Module A message whose item failed for a marketing-only reason (131049 / 131050 / 130472) is sent again, on the spot, as a UTILITY twin (the same twins as the Lineup / After-Order rescue), newest failures first,
  *  once per item and once per customer a day; never to an opted-out customer or one who wrote since. Own speed ladder (setting wa_arsc_level, 1,000 -> 6,000 an hour, +500 an hour while the last rescues failed under 8%, back to 1,000 above 20%).
- *  Table wa_arsc (item_id). Off: wa_arsc = 0.
+ *  Table wa_arsc (item_id). Off: wa_arsc = 0. The 7-Day Lineup's "To utility:" people go at a medium pace of their own: wa_arsc_held_hr an hour (default 1,500, at most a 60th of it a minute).
  *  wa_flag_watch: 5 or more receipts of Meta's spam flag (131048) in 30 minutes, anywhere, stop Module A, B, C, the rescue and the Cold funnel for 2 hours (setting wa_flag_pause_until; it uses the native holds of A / B / C). */
 if (!function_exists('wa_arescue_tick')) {
     function wa_flag_paused(PDO $pdo): bool { try { return (int)setting_get($pdo, 'wa_flag_pause_until', '0') > time(); } catch (Throwable $e) { return false; } }
@@ -34,11 +34,17 @@ if (!function_exists('wa_arescue_tick')) {
         /* owner 4 Dec 2026 ("marketing fails -> utility, that is our rule"): the people a 7-Day Lineup campaign handed over without a marketing try - Meta holds marketing to them (131049 / 131050 / 130472), or the
            campaign's message is not approved on the sending numbers - are rows marked "To utility:" (wa_held_util_err) with no send time; they take turns with the failures (from the campaigns of the last 12 hours) */
         try { $q2 = $pdo->prepare("SELECT i.id, i.camp_id, i.phone, i.err_code, c.created_at AS sent_at, c.tpl_id FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE c.created_at >= ? AND i.status = 'skipped' AND i.err LIKE 'To utility:%' AND a.item_id IS NULL ORDER BY i.id LIMIT " . ($cap * 3)); $q2->execute([date('Y-m-d H:i:s', $now - 12 * 3600)]); $hl = $q2->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) { $hl = []; }
+        /* owner 4 Dec 2026: the Lineup people go at a MEDIUM pace - "not too fast, not too slow": wa_arsc_held_hr an hour (default 1,500), spread evenly (at most a 60th of it a minute) */
+        $hHr = max(0, min(6000, (int)setting_get($pdo, 'wa_arsc_held_hr', '1500'))); $hRoom = 0; $hUsed = 0; $hn = 0;
+        if ($hl) { try { $hq = $pdo->prepare("SELECT COUNT(*), SUM(a.at >= ?) FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.at >= ? AND a.ok = 1 AND i.status = 'skipped' AND i.err LIKE 'To utility:%'"); $hq->execute([date('Y-m-d H:i:s', $now - 60), $h1]); $hx = $hq->fetch(PDO::FETCH_NUM) ?: [0, 0]; $hUsed = (int)$hx[0];
+            $hRoom = max(0, min($hHr - $hUsed, (int)ceil($hHr / 60) - (int)$hx[1])); } catch (Throwable $e) { $hRoom = 0; }
+            foreach ($hl as &$__h) $__h['held'] = 1; unset($__h); }
         if ($hl) { $mx = []; for ($k = 0, $kn = max(count($rows), count($hl)); $k < $kn; $k++) { if (isset($rows[$k])) $mx[] = $rows[$k]; if (isset($hl[$k])) $mx[] = $hl[$k]; } $rows = $mx; }   // one failure, one handed-over person, in turn: a big campaign's failures never starve the Lineup people (they have 12 hours from the making)
         $clm = $pdo->prepare("INSERT IGNORE INTO wa_arsc (item_id, phone, at, ok, tpl_id, code, wamid, why) VALUES (?, ?, ?, 0, 0, ?, '', 'claimed')"); $fin = $pdo->prepare("UPDATE wa_arsc SET ok = ?, tpl_id = ?, wamid = ?, why = ?, at = ? WHERE item_id = ?"); $seen = [];   /* several rescuers at the same time: a row is claimed with one INSERT before anything is sent */
         $day = date('Y-m-d H:i:s', $now - 86400); $dq = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1"); $rq = $pdo->prepare("SELECT 1 FROM wa_ru_log WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1");
         foreach ($rows as $r) {
             if ($n >= $cap || microtime(true) - $t0 > $budget) break; $ph = (string)$r['phone']; $iid = (int)$r['id']; $code = (int)$r['err_code'];
+            if (!empty($r['held']) && $hn >= $hRoom) continue;   // the Lineup people's medium pace is used for now: they wait for the next minute (unclaimed)
             $clm->execute([$iid, $ph, date('Y-m-d H:i:s'), $code]); if ($clm->rowCount() !== 1) continue;   // another rescuer has it
             $f = function ($ok, $tid, $wamid, $why) use ($fin, $iid) { $fin->execute([$ok, $tid, $wamid, $why, date('Y-m-d H:i:s'), $iid]); };
             if (isset($seen[$ph])) { $f(0, 0, '', 'same customer in this round'); continue; } $seen[$ph] = 1;
@@ -48,10 +54,10 @@ if (!function_exists('wa_arescue_tick')) {
             if (!empty($c['optout']) || !empty($c['camp_optout'])) { $f(0, 0, '', 'opted out'); continue; }
             if (!empty($c['last_in_at']) && (int)strtotime((string)$c['last_in_at']) > (int)strtotime((string)$r['sent_at'])) { $f(0, 0, '', 'he wrote since'); continue; }
             $tw = wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']); if (!$tw) { $f(0, 0, '', 'no utility message left'); continue; }
-            $done = false; foreach ($tw as [$tid, $key]) { $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; $done = true; break; } }
+            $done = false; foreach ($tw as [$tid, $key]) { $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; if (!empty($r['held'])) $hn++; $done = true; break; } }
             if (!$done) $f(0, 0, '', 'no utility message could go');
         }
-        setting_set($pdo, 'wa_arsc_note', date('H:i') . ' rescued ' . $n . ' · level ' . $lvl . ' · used this hour ' . ($used + $n));
+        setting_set($pdo, 'wa_arsc_note', date('H:i') . ' rescued ' . $n . ' · level ' . $lvl . ' · used this hour ' . ($used + $n) . ($hl ? ' · Lineup people ' . $hn . ' now, ' . ($hUsed + $hn) . ' this hour (medium ' . $hHr . '/h)' : ''));
         return $n;
     }
 }
