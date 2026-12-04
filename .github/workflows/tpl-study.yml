@@ -56,6 +56,9 @@ jobs:
           foreach ($all("SELECT w.status, LEFT(w.reason, 90) reason, COUNT(*) n FROM wa_templates t JOIN wa_tpl_waba w ON w.tpl_id = t.id WHERE t.category = 'UTILITY' AND t.created_at >= NOW() - INTERVAL 7 DAY GROUP BY w.status, reason ORDER BY n DESC LIMIT 8") as $r) echo "  " . $r["status"] . " · " . $r["reason"] . " · " . $r["n"] . "\n";
           echo "\n=== names of the order-type families we already have ===\n";
           foreach ($all("SELECT LEFT(name, 18) fam, category, COUNT(*) n FROM wa_templates WHERE name LIKE '%order%' OR name LIKE 'requested%' GROUP BY fam, category ORDER BY n DESC LIMIT 14") as $r) echo "  " . $r["fam"] . " · " . $r["category"] . " · " . $r["n"] . "\n";
+          echo "\n=== the three new order messages (tmph_ord_new_0512_*): status per account ===\n";
+          foreach ($all("SELECT t.id, t.name, w.waba_id, w.status, LEFT(COALESCE(w.reason, ''), 80) reason FROM wa_templates t LEFT JOIN wa_tpl_waba w ON w.tpl_id = t.id WHERE t.name LIKE 'tmph\\_ord\\_new\\_0512\\_%' ORDER BY t.id, w.waba_id") as $r) echo "  #" . $r["id"] . " " . $r["name"] . " · account …" . substr((string)$r["waba_id"], -4) . " · " . ($r["status"] ?? "not sent yet") . " · " . $r["reason"] . "\n";
+          echo "  off-list: " . $s("wa_tpl_util_off_wabas") . " · auto ticks: "; foreach ($all("SELECT at, LEFT(info, 120) i FROM wa_log WHERE kind = 'template' ORDER BY id DESC LIMIT 4") as $r) echo $r["at"] . " " . $r["i"] . " | "; echo "\n";
           PHP
           php /tmp/tpl_study.php "$P"; rm -f /tmp/tpl_study.php
           REMOTE
