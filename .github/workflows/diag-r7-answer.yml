@@ -76,6 +76,9 @@ jobs:
             $K[$k] = ($K[$k] ?? 0) + 1; if (!isset($S[$k]) || count($S[$k]) < 3) $S[$k][] = $one($m['body'], 60) . ($qm ? '  ⟵ ' . $one($qm['body'], 70) : '') . '  ⇒ ' . $one($r['why'], 30); }
           arsort($K); echo "total " . count($R) . "\n"; foreach ($K as $k => $n) { echo "$n  $k\n"; foreach ($S[$k] as $s) echo "      e.g. $s\n"; }
 
+          echo "\n=== offer-line answers (wa_offer kind quote: he picked a line of our offer, the same line went back) ===\n";
+          $q = $pdo->prepare("SELECT why, body, at FROM wa_offer WHERE kind = 'quote' AND at >= ? ORDER BY id DESC"); $q->execute([$from]); $Q = $q->fetchAll(); echo "sent " . count($Q) . "\n";
+          foreach (array_slice($Q, 0, 6) as $r) echo "   " . substr($r['at'], 11, 5) . " " . $one($r['why'], 60) . "  ⇒ " . $one($r['body'], 160) . "\n";
           echo "\n=== Mix & Match templates ===\n";
           foreach ($pdo->query("SELECT t.id, t.name, t.category, t.buttons, t.body, (SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ap FROM wa_templates t WHERE LOWER(t.name) LIKE '%mix%' OR LOWER(t.body) LIKE '%mix & match%' OR LOWER(t.body) LIKE '%mix and match%' ORDER BY t.id DESC LIMIT 6")->fetchAll() as $t) {
             $bt = []; foreach ((array)json_decode((string)$t['buttons'], true) as $b) $bt[] = ($b['type'] ?? '') . ':' . ($b['text'] ?? '');
