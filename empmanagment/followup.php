@@ -510,6 +510,24 @@ function fup_seed_groups(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): a new section "Marketplace Listings" next to Instagram Planning: one Excel-style sheet each for Amazon, Myntra and Flipkart (same heading, so the page shows them as three tabs).
+ *  Rows = the products (about 100); Yes / No columns = the check points. Small daily topics (duplicates, price changes …) can be added in the section with ＋ Topic. */
+function fup_seed_listing_section(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_listing_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'marketplace listings' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, 0, 0, ?, 1, ?)")->execute(['Marketplace Listings', $sn, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
+        if ($sid <= 0) return;
+        $cols = json_encode(fup_gcols_clean(['Listing done', 'Pricing right (20 / 50 / 100 ml)', 'Photos right', 'Grouping done', 'Old duplicate removed']), JSON_UNESCAPED_UNICODE);
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $x) $have[mb_strtolower((string)$x)] = 1;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, gmode, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, '', ?, 'check', 0, 'open', ?, 1, 0, ?, 'Listings')");
+        foreach (['Amazon', 'Myntra', 'Flipkart'] as $m) { if (isset($have[mb_strtolower($m)])) continue; $ins->execute([$sid, $m, 'One row for each product. Mark every check point Yes or No. Paste the names from Excel or upload an Excel.', $cols, ++$n, fup_now()]); }
+        setting_set($pdo, 'fup_listing_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_listing_section: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): Amazon, Myntra and Flipkart become ONE section "Amazon / Myntra / Flipkart" holding all their topics (and the Listing Checklist sheets).
  *  Nothing is deleted: every topic keeps its id, its updates, who it is given to and who may see it; only its section changes, and its title gets the marketplace in front ("Amazon · …")
  *  so the three sets can be told apart. The three old sections (and the Listing Checklist section) are only HIDDEN. The old place of every topic is kept in the setting fup_market_merge_undo. */
@@ -1857,6 +1875,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_dhvanil_topics($pdo);
     fup_seed_market_sheets($pdo);
     fup_seed_groups($pdo);
+    fup_seed_listing_section($pdo);
     fup_merge_marketplaces($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
@@ -2208,6 +2227,9 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $have = []; foreach ($pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . $tid)->fetchAll(PDO::FETCH_COLUMN) as $l) $have[mb_strtolower($l)] = 1; $n = count($have);
                 $q = $pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid); $sn = (int)$q->fetchColumn(); $add = 0; $skip = 0;
                 $raw = $in['rows'] ?? []; if (is_string($raw)) $raw = preg_split('/\r\n|\r|\n/u', $raw);
+                if (!empty($in['from'])) {   // ⧉ the same product names as another sheet of this section (Amazon → Myntra → Flipkart); only the names, no Yes / No
+                    $ft = $topicRow((int)$in['from']); if ((int)$ft['section_id'] !== (int)$t['section_id']) json_response(['error' => 'Choose a sheet of this section.'], 403);
+                    $raw = $pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . (int)$ft['id'] . " ORDER BY sort_no, id")->fetchAll(PDO::FETCH_COLUMN); }
                 $plan = (string)($t['gmode'] ?? '') === 'plan'; $ynKeys = []; foreach ($cols as $c) if (($c['yn'] ?? 1) != 0) $ynKeys[$c['k']] = 1;
                 $ins = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, ?, ?, ?, ?, ?)"); $nm = mb_substr($w['name'], 0, 120);
                 foreach ((array)$raw as $l) {

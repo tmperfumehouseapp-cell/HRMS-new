@@ -184,7 +184,7 @@ guardPage(); renderSidebar('followup');
   let ALL = true, OPEN_D = '', OWN_NOW = false; try { ALL = localStorage.getItem('fup_all') !== '0' && !new URLSearchParams(location.search).get('s'); } catch (e) { ALL = true; }
   let OPEN_U = 0; try { OPEN_U = Number(new URLSearchParams(location.search).get('u')) || 0; } catch (e) { OPEN_U = 0; }
   let JV = false, JD = null, OPEN_EDIT = 0;   // the Jaimin section (Admin / HR): every section's decision of a day + the final one
-  let D = null, PPL = null, SID = 0, DAYS = 7, busy = false, SIDE = true, PERS = '', GRP = '', LASTSEC = -1, CK = '';
+  let TABS = {}, D = null, PPL = null, SID = 0, DAYS = 7, busy = false, SIDE = true, PERS = '', GRP = '', LASTSEC = -1, CK = '';
   try { CK = localStorage.getItem('fup_ck') || ''; } catch (e) { CK = ''; }
   let PREF = null; try { PREF = localStorage.getItem('fup_side'); } catch (e) { PREF = null; }   // nothing chosen yet: a section with many topics (like a Dispatch sheet) opens as topics down, days across
   SIDE = PREF === null ? true : PREF !== '0';
@@ -412,7 +412,13 @@ guardPage(); renderSidebar('followup');
     else {
       const GT = D.topics.filter((t) => t.gcols && t.gcols.length), DT = D.topics.filter((t) => !(t.gcols && t.gcols.length)); let hMid;
       // 📅 day-wise plans and 📊 Excel sheets open right here in the page (no hidden button)
-      GT.forEach((t) => { h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="fu-tt" style="margin-bottom:2px">' + (t.gmode === 'plan' ? '📅 ' : '📊 ') + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t).replace(/<button[^>]*data-grid[\s\S]*?<\/button>/, '').replace(/<div data-stop="1" style="margin-top:5px[\s\S]*?<\/div>(?=<\/div>$)/, '') + (D.manager && !t.linked ? '<div style="margin:4px 0"><button class="bd-btn sm" data-edit="' + t.id + '">Edit topic</button></div>' : '') + '<div class="gsx" data-ginline="' + t.id + '"></div></div>'; });
+      const tabOf = (t) => t.hdr && t.gmode !== 'plan' && GT.filter((x) => x.hdr === t.hdr && x.gmode !== 'plan').length > 1, seenH = {};
+      const pct = (t) => { const sm = t.gsum || { total: 0, cols: {} }, yc = (t.gcols || []).filter((c) => c.yn !== 0); if (!sm.total || !yc.length) return 0; let y = 0; yc.forEach((c) => { y += ((sm.cols || {})[c.k] || { yes: 0 }).yes; }); return Math.round(100 * y / (sm.total * yc.length)); };
+      GT.forEach((t) => {
+        if (tabOf(t)) { if (seenH[t.hdr]) return; seenH[t.hdr] = 1; const g = GT.filter((x) => x.hdr === t.hdr && x.gmode !== 'plan'), cur = g.find((x) => x.id === TABS[t.hdr]) || g[0];
+          h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="fu-tt" style="margin-bottom:6px">📊 ' + esc(t.hdr) + '</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">' + g.map((x) => '<button type="button" class="fu-pill' + (x.id === cur.id ? ' on' : '') + '" data-gtab="' + esc(t.hdr) + '|' + x.id + '" style="font-weight:800">' + esc(x.title) + ' <small style="opacity:.75">' + (x.gsum ? x.gsum.total : 0) + ' rows · ' + pct(x) + '% Yes</small></button>').join('') + '</div>'
+            + (cur.note ? '<div class="fu-sub">' + esc(cur.note) + '</div>' : '') + (D.manager && !cur.linked ? '<div style="margin:4px 0"><button class="bd-btn sm" data-edit="' + cur.id + '">Edit ' + esc(cur.title) + '</button></div>' : '') + '<div class="gsx" data-ginline="' + cur.id + '"></div></div>'; return; }
+h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="fu-tt" style="margin-bottom:2px">' + (t.gmode === 'plan' ? '📅 ' : '📊 ') + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t).replace(/<button[^>]*data-grid[\s\S]*?<\/button>/, '').replace(/<div data-stop="1" style="margin-top:5px[\s\S]*?<\/div>(?=<\/div>$)/, '') + (D.manager && !t.linked ? '<div style="margin:4px 0"><button class="bd-btn sm" data-edit="' + t.id + '">Edit topic</button></div>' : '') + '<div class="gsx" data-ginline="' + t.id + '"></div></div>'; });
       hMid = h;
       // big screens: the Excel sheet. Default = topics side by side (one column a topic), one row a day; the switch turns it (topics down, days across).
       const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t) + (D.manager ? '<div style="margin-top:6px"><button class="bd-btn sm" data-edit="' + t.id + '">Edit</button></div>' : '');
@@ -614,6 +620,7 @@ guardPage(); renderSidebar('followup');
     // "All sections": a cell or a section's name opens that section (and the update window of that topic and day)
     document.querySelectorAll('[data-jump]').forEach((b) => { b.onclick = (e) => { if (e.target.closest('[data-stop]')) return; const p = b.dataset.jump.split('|'); SID = Number(p[0]); OPEN_U = Number(p[1]) || 0; OPEN_D = p[2] || ''; setAll(false); load(); }; });
     if ($('daysAll')) $('daysAll').onchange = () => { DAYS = Number($('daysAll').value) || 7; load(); };
+    document.querySelectorAll('[data-gtab]').forEach((b) => { b.onclick = () => { const p = b.dataset.gtab.split('|'); TABS[p[0]] = Number(p[1]); render(); }; });
     document.querySelectorAll('[data-ginline]').forEach((h) => { gridSheet(Number(h.dataset.ginline), h); });
     document.querySelectorAll('[data-grid]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); gridSheet(Number(b.dataset.grid)); }; });
     document.querySelectorAll('[data-lyes]').forEach((b) => { b.onclick = async (e) => { e.preventDefault(); e.stopPropagation(); const p = b.dataset.lyes.split('|'); b.disabled = true;   // ✅ the checker says Yes on a line (or all lines)
@@ -650,11 +657,12 @@ guardPage(); renderSidebar('followup');
    * Every change is saved at once. */
   async function gridSheet(id, host) {
     let G; try { G = await api.get('fup.grid_get', { topic_id: id }); } catch (e) { toast(e.message || 'Could not open the sheet.', true); return; }
+    const SIB = (D.topics || []).filter((x) => x.id !== id && x.gcols && x.gcols.length && x.gmode !== 'plan' && G.topic && x.hdr && (D.topics.find((y) => y.id === id) || {}).hdr === x.hdr && x.section_id === (D.topics.find((y) => y.id === id) || {}).section_id);
     const PLAN = G.mode === 'plan', W = G.can_write, isYn = (c) => c.yn !== 0;
     const html = (host ? '' : '<div style="display:flex;align-items:center;gap:8px"><h3 style="margin:0;flex:1;font-size:16px">' + (PLAN ? '📅 ' : '📊 ') + esc(G.topic.title) + '</h3><button class="bd-btn" id="gX">Close</button></div>')
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;align-items:center"><input class="bd-in" id="gQ" placeholder="🔍 Search…" style="max-width:170px;flex:1;padding:7px 10px"><select class="bd-in" id="gF" style="max-width:200px;flex:1;padding:7px 10px"></select>'
       + (W && PLAN ? '<input class="bd-in" id="gDate" type="date" style="max-width:150px;padding:7px 10px"><button class="bd-btn sm pri" id="gAddD">＋ Add date</button><button class="bd-btn sm" id="gAdd7" title="Adds the next 7 days that are not in the sheet yet">＋ Next 7 days</button>' : '')
-      + (W && !PLAN ? '<button class="bd-btn sm pri" id="gAdd">＋ Paste rows</button><button class="bd-btn sm" id="gUp">⬆ Upload Excel</button><input type="file" id="gFile" accept=".xlsx,.csv,.txt" style="display:none">' : '') + '<span id="gCnt" class="fu-sub"></span></div>'
+      + (W && !PLAN ? '<button class="bd-btn sm pri" id="gAdd">＋ Paste rows</button><button class="bd-btn sm" id="gUp">⬆ Upload Excel</button><input type="file" id="gFile" accept=".xlsx,.csv,.txt" style="display:none">' + (SIB.length ? '<select class="bd-in" id="gCp" style="max-width:210px;padding:7px 10px"><option value="">⧉ Copy product names from …</option>' + SIB.map((x) => '<option value="' + x.id + '">' + esc(x.title) + ' (' + ((x.gsum || {}).total || 0) + ')</option>').join('') + '</select>' : '') : '') + '<span id="gCnt" class="fu-sub"></span></div>'
       + '<div id="gPaste" style="display:none;margin-bottom:10px"><textarea class="bd-in" id="gPT" rows="6" placeholder="Paste the product / listing names here — one on each line (copy a column from Excel). Names already in the sheet are skipped."></textarea><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button class="bd-btn sm" id="gPX">Cancel</button><button class="bd-btn sm go" id="gPO">Add these rows</button></div></div>'
       + (W && !PLAN ? '<div class="hint" style="margin:-2px 0 8px">⬆ Upload Excel: the first column = the product / listing. If the Excel has columns with the same names as the check points below (with Yes / No in them), those are filled too.</div>' : '')
       + '<div id="gT" style="max-height:' + (host ? '70vh' : '68vh') + ';overflow:auto;border:1px solid var(--line);border-radius:10px"></div>';
@@ -699,6 +707,7 @@ guardPage(); renderSidebar('followup');
         const wb = new ExcelJS.Workbook(); await wb.xlsx.load(await file.arrayBuffer()); const ws = wb.worksheets[0], rows = [];
         ws.eachRow({ includeEmpty: false }, (row) => { const a = []; row.eachCell({ includeEmpty: true }, (c, i) => { let v = c.value; if (v && typeof v === 'object') v = v.text !== undefined ? v.text : v.result !== undefined ? v.result : v.richText ? v.richText.map((x) => x.text).join('') : ''; a[i - 1] = v == null ? '' : String(v).trim(); }); rows.push(a); }); return rows; };
       const norm = (x) => { x = String(x || '').trim().toLowerCase(); return /^(y|yes|ok|done|✓|✔|true|1)$/.test(x) ? 'yes' : /^(n|no|✗|✘|false|0)$/.test(x) ? 'no' : ''; };
+      if (q('#gCp')) q('#gCp').onchange = async () => { const f = Number(q('#gCp').value); q('#gCp').value = ''; if (!f) return; const nm = (SIB.find((x) => x.id === f) || {}).title || ''; if (!window.confirm('Copy the product names of “' + nm + '” here?\n\nOnly the names are copied (no Yes / No). Names already here are skipped.')) return; const res = await call('fup.grid_rows_add', { topic_id: id, from: f }); if (res) { toast(res.message); await reload(); } };
       q('#gUp').onclick = () => q('#gFile').click();
       q('#gFile').onchange = async () => { const f = q('#gFile').files[0]; q('#gFile').value = ''; if (!f) return;
         try { const rows = await readFile(f); if (!rows.length) { toast('The file is empty.', true); return; }
