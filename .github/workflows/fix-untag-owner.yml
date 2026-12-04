@@ -1,0 +1,41 @@
+# ONE-OFF (owner 4 Dec 2026, yes in chat): takes the complaint mark off the owner's own test chat (the chat named Jaimin that answered at 17:12 today) so the 7-Day offer reaches it. Only when exactly one chat matches and it has no open ticket.
+# No phone numbers. Changes nothing.
+name: Fix - owner test chat complaint mark
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/fix_untag.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $q = $pdo->query("SELECT phone, cx_id, tag, last_in_at FROM wa_contacts WHERE name LIKE 'Jaimin%' AND phone LIKE '%969' AND tag = 'complaint' AND last_in_at >= '2026-12-04 17:00:00'"); $r = $q->fetchAll();
+          echo "MATCH " . count($r) . "\n"; if (count($r) !== 1) { echo "NOTHING DONE\n"; exit; } $p = (string)$r[0]['phone']; if ((int)$r[0]['cx_id'] > 0) { echo "OPEN TICKET cx " . $r[0]['cx_id'] . " - NOTHING DONE\n"; exit; }
+          $u = $pdo->prepare("UPDATE wa_contacts SET tag = '' WHERE phone = ? AND tag = 'complaint'"); $u->execute([$p]); echo "UNTAGGED " . $u->rowCount() . "\n";
+          $pdo->prepare("DELETE FROM wa_ctags WHERE phone = ? AND tag = 'complaint'")->execute([$p]); $pdo->prepare("DELETE FROM wa_tagidx WHERE phone = ? AND tag = 'complaint'")->execute([$p]);
+          try { $pdo->prepare("INSERT INTO wa_events (phone, at, body) VALUES (?, NOW(), ?)")->execute([$p, '🎫 Complaint mark taken off by the owner (test chat)']); } catch (Throwable $e) { }
+          PHP
+          php /tmp/fix_untag.php "$P" 2>&1 | head -20; rm -f /tmp/fix_untag.php
+          REMOTE
