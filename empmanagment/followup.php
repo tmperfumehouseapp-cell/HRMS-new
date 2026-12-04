@@ -452,6 +452,42 @@ function fup_seed_market_sheets(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_market_sheets: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): Amazon, Myntra and Flipkart become ONE section "Amazon / Myntra / Flipkart" holding all their topics (and the Listing Checklist sheets).
+ *  Nothing is deleted: every topic keeps its id, its updates, who it is given to and who may see it; only its section changes, and its title gets the marketplace in front ("Amazon · …")
+ *  so the three sets can be told apart. The three old sections (and the Listing Checklist section) are only HIDDEN. The old place of every topic is kept in the setting fup_market_merge_undo. */
+function fup_merge_marketplaces(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_market_merge_v1', '') === '1') return;
+        $find = function (string $name) use ($pdo): ?array { $q = $pdo->prepare("SELECT * FROM fu_sections WHERE LOWER(TRIM(name)) = ? AND active = 1 ORDER BY id LIMIT 1"); $q->execute([mb_strtolower($name)]); $r = $q->fetch(); $q->closeCursor(); return $r ?: null; };
+        $src = []; foreach (['Amazon', 'Myntra', 'Flipkart'] as $nm) { $r = $find($nm); if ($r) $src[$nm] = $r; }
+        if (!$src) return;   // none of them there (yet): nothing to merge
+        $first = reset($src); $owner = (int)$first['owner_emp']; $dept = (int)$first['owner_dept']; $sort = (int)$first['sort_no'];
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'amazon / myntra / flipkart' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES ('Amazon / Myntra / Flipkart', ?, ?, ?, 1, ?)")->execute([$owner, $dept, $sort, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
+        if ($sid <= 0) return;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn(); $undo = [];
+        $mv = $pdo->prepare("UPDATE fu_topics SET section_id = ?, title = ?, sort_no = ? WHERE id = ?");
+        $groups = $src; $lc = $find('Listing Checklist'); if ($lc) $groups['Listing Checklist'] = $lc;
+        foreach ($groups as $nm => $sec) {
+            $q = $pdo->prepare("SELECT id, title FROM fu_topics WHERE section_id = ? AND active = 1 ORDER BY (status = 'done'), sort_no, id"); $q->execute([(int)$sec['id']]); $rows = $q->fetchAll(); $q->closeCursor();
+            foreach ($rows as $t) {
+                $title = (string)$t['title']; if ($nm !== 'Listing Checklist' && stripos($title, $nm) === false) $title = mb_substr($nm . ' · ' . $title, 0, 160);
+                $undo[(int)$t['id']] = [(int)$sec['id'], $title === (string)$t['title'] ? null : (string)$t['title']]; $mv->execute([$sid, $title, ++$n, (int)$t['id']]);
+            }
+            $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([(int)$sec['id']]);   // hidden, never deleted
+        }
+        // a Flipkart checklist sheet next to the Amazon and Myntra ones
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $t0) $have[mb_strtolower((string)$t0)] = 1;
+        $cols = json_encode(fup_gcols_clean(['Listing done', 'Pricing right', 'Grouping right']), JSON_UNESCAPED_UNICODE);
+        foreach (['Amazon listing', 'Myntra listing', 'Flipkart listing'] as $title) { if (isset($have[mb_strtolower($title)])) continue;
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, '', ?, 0, 'open', ?, 1, 0, ?)")
+                ->execute([$sid, $title, 'Press “Open sheet”. Paste the product / variant names from Excel (one on each line), then mark every check point Yes or No for each listing.', $cols, ++$n, fup_now()]); }
+        setting_set($pdo, 'fup_market_merge_undo', json_encode(['section' => $sid, 'sources' => array_map(function ($r) { return (int)$r['id']; }, $groups), 'topics' => $undo]));
+        setting_set($pdo, 'fup_market_merge_v1', '1');
+    } catch (Throwable $e) { error_log('fup_merge_marketplaces: ' . $e->getMessage()); }
+}
+
 /** Once: the 14 daily tasks of Dhvanil in the owner's "Dispatch" section (the section is made by the owner; this waits for it). One topic a task, the task name only; a number box only where a number is needed. Nobody is assigned (the owner gives them). A task with the same name is not made twice. */
 function fup_seed_dhvanil_topics(PDO $pdo): void
 {
@@ -1747,6 +1783,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_hemil_topics($pdo);
     fup_seed_dhvanil_topics($pdo);
     fup_seed_market_sheets($pdo);
+    fup_merge_marketplaces($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
     fup_nitin_merge($pdo);
