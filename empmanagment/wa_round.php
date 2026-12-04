@@ -1077,6 +1077,20 @@ function wr7_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
     $rb = wr7_reply_render($pdo, (int)$r['tpl_id'], (string)$r['vars'], (int)$r['media_lib_id'], $c, (string)$r['name'], (int)$r['id']);
     return $rb ? $rb + ['cid' => (int)$r['camp_id'], 'item' => (int)$r['id']] : null;
 }
+/** 🛟 owner 4 Dec 2026: the answer to a UTILITY re-send of ANY campaign (not only the 7-Day Round): the campaign's own marketing message (the one that failed / was held), written out
+ *  in his open 24 hours; when it cannot be made, a SIMILAR marketing message - the campaign messages that answered the most utility customers today, newest first. null = none. */
+function wr7_util_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
+{
+    if ((string)setting_get($pdo, 'wa_util_reply', '1') === '0') return null;
+    $q = $pdo->prepare("SELECT a.item_id, i.camp_id, i.name, c.tpl_id, c.vars, c.media_lib_id FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id JOIN wa_campaigns c ON c.id = i.camp_id WHERE a.phone = ? AND a.ok = 1 AND a.at >= ? ORDER BY a.at DESC LIMIT 3");
+    $q->execute([$phone, date('Y-m-d H:i:s', $now - 86400)]);
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $rb = wr7_reply_render($pdo, (int)$r['tpl_id'], (string)$r['vars'], (int)$r['media_lib_id'], $c, (string)$r['name'], (int)$r['item_id']); if ($rb) return $rb + ['cid' => (int)$r['camp_id'], 'item' => (int)$r['item_id'], 'src' => 'own']; }
+    $cnt = []; try { $w = $pdo->prepare("SELECT why FROM wa_offer WHERE kind = 'round' AND ok = 1 AND mode = 'live' AND at >= ? ORDER BY at DESC LIMIT 400"); $w->execute([date('Y-m-d H:i:s', $now - 86400)]); foreach ($w->fetchAll(PDO::FETCH_COLUMN) as $y) if (preg_match('/^sent round #(\d+)/', (string)$y, $mm)) $cnt[(int)$mm[1]] = ($cnt[(int)$mm[1]] ?? 0) + 1; } catch (Throwable $e) { }
+    arsort($cnt); $nm = trim((string)($c['name'] ?? ''));
+    foreach (array_slice(array_keys($cnt), 0, 5) as $cid) { $q2 = $pdo->prepare("SELECT tpl_id, vars, media_lib_id FROM wa_campaigns WHERE id = ?"); $q2->execute([$cid]); $s = $q2->fetch(PDO::FETCH_ASSOC); if (!$s) continue;
+        $rb = wr7_reply_render($pdo, (int)$s['tpl_id'], (string)$s['vars'], (int)$s['media_lib_id'], $c, $nm, 0); if ($rb) return $rb + ['cid' => $cid, 'item' => 0, 'src' => 'similar']; }
+    return null;
+}
 /** A campaign message written out as a plain chat message (his 24 hours are open: free), with its quick-reply buttons and its photo. null = it cannot be made. */
 function wr7_reply_render(PDO $pdo, int $tplId, string $varsJson, int $mediaLib, array $c, string $name, int $itemId, bool $price = false): ?array
 {
