@@ -794,7 +794,16 @@ function wln_release_shard(PDO $pdo, int $k): void { if ($k < 0 || (string)$pdo-
 function wl_tick(PDO $pdo, array $opt = []): array
 {
     $o = ['entered' => 0, 'sent' => 0, 'skipped' => 0, 'failed' => 0, 'waiting' => 0]; if (!wln_tables($pdo)) return $o; $cfg = wl_cfg($pdo); $force = !empty($opt['now']); $sendonly = !empty($opt['sendonly']);   // sendonly = the sending job (wa.cron_send): only the sending round, no bookkeeping
-    if ($cfg['mode'] === 'off') return $o;
+    if ($cfg['mode'] === 'off') {
+        /* 🔒 owner 4 Dec 2026: with everything locked off (wa_owner_off) only the 7-Day Round / Lineup page campaigns run - and for them these two keep working:
+         *  the offers to everybody who replies (within 10 minutes … inside his 24 hours) and the utility re-send of a campaign message that failed (Module A rescue). The Lineup's own steps, Cold and After-Order stay off. */
+        if (!$force && function_exists('wa_owner_locked') && wa_owner_locked($pdo) && !(function_exists('wa_quiet_hours') && wa_quiet_hours())) {
+            try { if (is_file(__DIR__ . '/wa_offer.php') && function_exists('wa_lock') && wa_lock($pdo, 'woflk', 25)) { require_once __DIR__ . '/wa_offer.php'; setting_set($pdo, 'wo_hook', date('Y-m-d H:i:s') . ($sendonly ? ' cli' : ' web') . ' lock'); $__wo = wof_run($pdo, 60); $o['offers'] = (int)$__wo[2]; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'offers (lock): ' . $e->getMessage()); }
+            if ($sendonly && function_exists('wa_lock')) { try { if (!function_exists('wa_arescue_tick') && is_file(__DIR__ . '/wa_arescue.php')) require_once __DIR__ . '/wa_arescue.php';
+                if (function_exists('wa_arescue_tick')) foreach ([0, 1, 2, 3] as $__rk) if (wa_lock($pdo, 'wlresc' . $__rk, 55)) { $o['arsc'] = (int)wa_arescue_tick($pdo, time(), 150, 40); break; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'rescue (lock): ' . $e->getMessage()); } }
+        }
+        return $o;
+    }
     $__tm = microtime(true); $__ts = []; $__mk = function (string $k) use (&$__tm, &$__ts, $pdo, $force, $sendonly) { $n = microtime(true); $__ts[$k] = round($n - $__tm, 1); $__tm = $n; if (!$force && !$sendonly) { try { setting_set($pdo, 'wl_tick_parts', json_encode(['at' => date('Y-m-d H:i:s'), 's' => $__ts])); } catch (Throwable $e) { } } };   // ⏱ which part of the engine's Lineup step takes the time (28 Nov: the step took 132 s of the engine's 110 s, so campaigns, auto-assign and the sales tick were skipped and the HRMS was slow)
     if (!$force && function_exists('wa_quiet_hours') && wa_quiet_hours()) { $o['why'] = 'quiet hours (03:00 to 08:00, setting wa_quiet_end_h)'; return $o; }   // universal rule (owner, 21 Nov)
     if (!$force) { try { if (is_file(__DIR__ . '/wa_offer.php')) { require_once __DIR__ . '/wa_offer.php'; setting_set($pdo, 'wo_hook', date('Y-m-d H:i:s') . ($sendonly ? ' cli' : ' web')); $__wo = wof_run($pdo, 60);   /* owner 27 Nov 2026: "the offer within 5 minutes" - 60 customers a minute (was 30), so nobody waits in the line */ $o['offers'] = (int)$__wo[2]; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'lineup offer: ' . $e->getMessage()); } }   // 🎯 the price offer to the customers who answered (owner 22 Nov; wo_mode dry / live)   // failed as marketing -> sent again as utility on the spot $__mk('offers');
