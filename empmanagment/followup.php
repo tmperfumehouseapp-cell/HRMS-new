@@ -422,24 +422,33 @@ function fup_seed_hemil_topics(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_hemil_topics: ' . $e->getMessage()); }
 }
 
-/** Once (owner 4 Dec): a ready example of the Excel-type checklist sheet: the section "Amazon / Myntra" with a topic for each marketplace (Listing done, Pricing right, Grouping right).
- *  Nobody is assigned (the owner gives them); the product names are pasted inside the sheet. A section / topic with the same name is not made twice. */
+/** Once (owner 4 Dec): the two new sections the owner asked for, with their topics ready (nobody is assigned: the owner gives them; a section / topic with the same name is not made twice).
+ *   "Instagram Planning"  → Instagram Video / Story / Highlight: "Many lines (+)" boxes, planned up to 7 days ahead, the boss presses Yes (= done) on each line.
+ *   "Listing Checklist"   → Amazon listing / Myntra listing: the Excel-type checklist sheet (Listing done, Pricing right, Grouping right). */
 function fup_seed_market_sheets(PDO $pdo): void
 {
     try {
-        if ((string)setting_get($pdo, 'fup_market_sheets_v1', '') === '1') return;
-        $q = $pdo->query("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'amazon / myntra' AND active = 1 ORDER BY id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
-        if ($sid <= 0) { $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES ('Amazon / Myntra', 0, 0, ?, 1, ?)")->execute([$sn, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
-        if ($sid <= 0) return;
-        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $t0) $have[mb_strtolower((string)$t0)] = 1;
-        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
-        $cols = json_encode(fup_gcols_clean(['Listing done', 'Pricing right', 'Grouping right']), JSON_UNESCAPED_UNICODE);
-        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, status, sort_no, active, created_by, created_at) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, '', ?, 'open', ?, 1, 0, ?)");
-        foreach (['Amazon listing' => 'Amazon', 'Myntra listing' => 'Myntra'] as $title => $mp) {
-            if (isset($have[mb_strtolower($title)])) continue;
-            $ins->execute([$sid, $title, 'Press “Open sheet”. Paste the product / variant names from Excel (one on each line), then mark every check point Yes or No for each ' . $mp . ' listing.', $cols, ++$n, fup_now()]);
+        if ((string)setting_get($pdo, 'fup_two_sections_v1', '') !== '1') {
+            $mk = function (string $name) use ($pdo): int {
+                $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = ? AND active = 1 ORDER BY id LIMIT 1"); $q->execute([mb_strtolower($name)]); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+                if ($sid > 0) return $sid;
+                $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, 0, 0, ?, 1, ?)")->execute([$name, $sn, fup_now()]); return (int)$pdo->lastInsertId();
+            };
+            $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, ?, ?, 'open', ?, 1, 0, ?)");
+            $put = function (int $sid, array $list) use ($pdo, $ins) {
+                $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $t0) $have[mb_strtolower((string)$t0)] = 1;
+                $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+                foreach ($list as $x) { if (isset($have[mb_strtolower($x[0])])) continue; $ins->execute([$sid, $x[0], $x[1], $x[2], $x[3], $x[4], ++$n, fup_now()]); }
+            };
+            $s1 = $mk('Instagram Planning'); $s2 = $mk('Listing Checklist');
+            if ($s1 > 0) { $f = function ($l) { return json_encode(fup_fields_clean([['label' => $l, 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE); };
+                $put($s1, [['Instagram Video', 'Press “＋ Add another line” for every video planned (script / idea). You can plan the next 7 days. The boss presses Yes when a video is posted.', $f('Videos'), '', 7],
+                           ['Instagram Story', 'One line for every story planned. You can plan the next 7 days. The boss presses Yes when it is posted.', $f('Stories'), '', 7],
+                           ['Instagram Highlight', 'One line for every highlight to add or change. The boss presses Yes when it is done.', $f('Highlights'), '', 7]]); }
+            if ($s2 > 0) { $cols = json_encode(fup_gcols_clean(['Listing done', 'Pricing right', 'Grouping right']), JSON_UNESCAPED_UNICODE); $how = 'Press “Open sheet”. Paste the product / variant names from Excel (one on each line), then mark every check point Yes or No for each listing.';
+                $put($s2, [['Amazon listing', $how, '', $cols, 0], ['Myntra listing', $how, '', $cols, 0]]); }
+            if ($s1 > 0 && $s2 > 0) setting_set($pdo, 'fup_two_sections_v1', '1');
         }
-        setting_set($pdo, 'fup_market_sheets_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_market_sheets: ' . $e->getMessage()); }
 }
 
