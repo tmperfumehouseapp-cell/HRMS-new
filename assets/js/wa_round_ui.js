@@ -89,6 +89,7 @@
     else if (b.classList.contains('r7-ssel')) { const k = b.dataset.t + '~' + b.dataset.s; if (v) stCamp[k] = v; else delete stCamp[k]; }
     else if (b.classList.contains('r7-gsel')) (D.segs || []).filter((x) => x.group === b.dataset.g && nOf(x) > 0).forEach((x) => { if (v) campOf[x.key] = v; else delete campOf[x.key]; });
     else if (b.id === 'r7NewCamp') newCamp = v;
+    else if (b.id === 'r7Roff') { api.post('wa.r7_roff', { camp: v }).then((d) => { D = d; draw(); toast(v ? 'Offer on reply saved: ' + campName(v) : 'No offer: the usual price offer answers.'); }).catch((e) => toast(e.message, true)); return; }
     draw();
   }
   const chosen = () => (D.segs || []).filter((s) => campOf[s.key] && nOf(s) > 0);
@@ -143,6 +144,8 @@
     // 📊 every customer is in ONE box; the boxes add up to everybody
     const T = [['round', '🔄 7-Day Round', S ? S.round : D.can, 'everybody else · you start the campaigns'], ['ln', '🧵 7-Day Lineup', S ? S.ln : null, `wrote to us in the last ${(D.ln || {}).days || 7} days`], ['new', '🆕 New customers', S && D.imp ? newFree : null, 'numbers you inserted in the last 7 days'], ['rest', '🛍 Ordered · rest', S ? S.rest : null, `ordered in the last ${(D.rest || {}).days || 15} days · no campaign`], ['off', '⚡ Offers today', D.offers && D.offers.inst ? D.offers.inst[3] : null, 'offers after a reply · within 5 / 10 min · 24 hours']];
     h += '<div class="r7-tiles">' + T.map((t) => `<button type="button" class="r7-tile${tab === t[0] ? ' sel' : ''} t-${t[0]}" data-tab="${t[0]}"><span>${t[1]}</span><b>${t[2] === null || t[2] === undefined ? '…' : fmt(t[2])}</b><small>${esc(t[3])}</small></button>`).join('') + '</div>';
+    // 🎁 owner 4 Dec 2026: "when I send a utility message, let me choose an offer message with it - whoever answers the utility gets it on the spot"
+    h += `<div class="r7-roff"><div class="r7-roff-t">🎁 <b>Offer on reply</b> — for every <b>🔧 Utility</b> message you start on this page: whoever answers it gets this message <b>at once</b> (free, inside his 24 hours; also who got the utility re-send). Empty = the usual price offer. Each campaign keeps the offer chosen when it starts.</div><div class="r7-roff-p">${pickBtn('', 'id="r7Roff"', D.roff || 0, 'No offer chosen (the usual price offer)', false)}</div></div>`;
     h += S ? `<div class="r7-sum"><b>${fmt(S.total)}</b> customers in all = 🔄 Round <b>${fmt(S.round)}</b> + 🧵 Lineup <b>${fmt(S.ln)}</b> + 🛍 ordered (rest) <b>${fmt(S.rest)}</b>${S.old ? ' + in the automatic follow-up from before <b>' + fmt(S.old) + '</b>' : ''} + cannot be messaged <b>${fmt(S.cant)}</b>. <span class="r7-n">Everybody is in one box only. 🆕 New customers (${fmt(newFree)}, the files you inserted) are part of the Round's number.</span></div>` : `<div class="r7-sum">${D.count_wait ? 'The boxes are being counted now — a minute or two.' : 'The boxes are not counted yet.'}</div>`;
     if (D.held) h += `<div class="r7-warn">⏸ ${esc(D.held)} A campaign you start here is still made — you are asked once more before it starts.</div>`;
     const off = (D.rescue || []).filter((x) => !x.on).map((x) => x.name), onR = (D.rescue || []).filter((x) => x.on).map((x) => x.name);
