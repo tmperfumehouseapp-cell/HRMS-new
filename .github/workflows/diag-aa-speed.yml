@@ -1,0 +1,84 @@
+# READ-ONLY: how fast Auto assign gives campaign / fresh queries today. For every query the engine gave: how long the customer's message waited before a salesperson got it (per hour),
+# the gaps between gives, what is waiting right now and the engine's own timings. Prints counts and minutes only (no phone numbers, no names). Changes nothing.
+name: Auto assign speed check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Auto assign speed
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/aa_speed.php <<'PHP'
+          <?php
+          date_default_timezone_set('Asia/Kolkata');
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; }
+          require $f;
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 8, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "no database: " . $e->getMessage() . "\n"; exit; }
+          $s = function ($k) use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "(not set)" : (string)$v; } catch (Throwable $e) { return "n/a"; } };
+          $now = time(); $day0 = date("Y-m-d 08:00:00");
+          echo "server time (shop clock): " . date("Y-m-d H:i:s") . " · load " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
+          echo "query mode: wq_mode=" . $s("wq_mode") . " · waa_kind=" . $s("waa_kind") . " (by " . $s("waa_kind_by") . ") · waa_off=" . $s("waa_off") . " · wag_open_market=" . $s("wag_open_market") . "\n";
+          echo "equal-split round: " . $s("waa_eq_lk") . "\n";
+          echo "engine pass: waa_run_at " . (ctype_digit($s("waa_run_at")) ? ($now - (int)$s("waa_run_at")) . " s ago" : $s("waa_run_at")) . " · waa_seen_at " . (ctype_digit($s("waa_seen_at")) ? ($now - (int)$s("waa_seen_at")) . " s ago" : "?") . "\n";
+          echo "last pass: " . $s("waa_last") . "\n";
+          echo "minute job last finished (wa_cron_at) " . $s("wa_cron_at") . " · steps " . substr($s("wa_cron_steps"), 0, 900) . "\n";
+          $pct = function (array $v, float $p) { if (!$v) return "-"; sort($v); return round($v[(int)floor((count($v) - 1) * $p)] / 60, 1); };
+          echo "\n=== given by Auto assign today, per hour: how long the customer's message waited (minutes) ===\n";
+          echo "wait = from the customer's FIRST message that nobody had answered yet, to the moment Auto assign gave the chat\n";
+          $rows = $d->prepare("SELECT id, at, phone, emp_id, kind FROM waa_log WHERE at >= ? AND kind IN ('camp','fresh') ORDER BY id"); $rows->execute([$day0]); $rows = $rows->fetchAll(PDO::FETCH_ASSOC);
+          $lo = $d->prepare("SELECT MAX(ts) FROM wa_messages WHERE phone = ? AND dir = 'out' AND ts < ? AND ts >= ? AND (emp_id > 0 OR who IN ('emp','phone','campaign','followup') OR mtype = 'template')");
+          $fi = $d->prepare("SELECT MIN(ts) FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts > ? AND ts <= ?");
+          $H = []; $all = []; $gaps = []; $prev = []; $slow = [];
+          foreach ($rows as $r) {
+            $at = strtotime($r["at"]); $lo->execute([$r["phone"], $r["at"], date("Y-m-d H:i:s", $at - 86400)]); $o = $lo->fetchColumn();
+            $fi->execute([$r["phone"], $o ?: date("Y-m-d H:i:s", $at - 86400), $r["at"]]); $i = $fi->fetchColumn();
+            $w = $i ? max(0, $at - strtotime($i)) : -1; $h = substr($r["at"], 11, 2); $k = $r["kind"];
+            if (!isset($H[$h])) $H[$h] = ["camp" => [], "fresh" => [], "n" => ["camp" => 0, "fresh" => 0]];
+            $H[$h]["n"][$k]++; if ($w >= 0) { $H[$h][$k][] = $w; $all[$k][] = $w; if ($w > 300 && count($slow) < 40) $slow[] = substr($r["at"], 11, 8) . " " . $k . " waited " . round($w / 60, 1) . " min (first msg " . substr((string)$i, 11, 8) . ")"; }
+            $mk = substr($r["at"], 0, 16); $prev[$k][] = $at;
+          }
+          ksort($H);
+          foreach ($H as $h => $x) foreach (["camp", "fresh"] as $k) if ($x["n"][$k]) { $v = $x[$k]; $c2 = count(array_filter($v, fn($a) => $a > 120)); $c5 = count(array_filter($v, fn($a) => $a > 300)); $c15 = count(array_filter($v, fn($a) => $a > 900));
+            echo "  " . $h . ":00 " . str_pad($k, 5) . " given " . str_pad((string)$x["n"][$k], 4) . " · median " . $pct($v, 0.5) . " · p75 " . $pct($v, 0.75) . " · p90 " . $pct($v, 0.9) . " · max " . $pct($v, 1.0) . " · over 2 min " . $c2 . " · over 5 min " . $c5 . " · over 15 min " . $c15 . "\n"; }
+          foreach (["camp", "fresh"] as $k) if (!empty($all[$k])) echo "  ALL " . $k . ": " . count($all[$k]) . " · median " . $pct($all[$k], 0.5) . " · p90 " . $pct($all[$k], 0.9) . "\n";
+          echo "slowest gives (over 5 min, first 40):\n  " . implode("\n  ", $slow) . "\n";
+          echo "\n=== the engine's rhythm: gives per 5 minutes today (campaign / fresh) ===\n";
+          $B = []; foreach ($rows as $r) { $t = strtotime($r["at"]); $b = date("H:i", $t - $t % 300); $B[$b][$r["kind"]] = ($B[$b][$r["kind"]] ?? 0) + 1; }
+          $line = []; foreach ($B as $b => $x) $line[] = $b . " " . ($x["camp"] ?? 0) . "/" . ($x["fresh"] ?? 0); echo "  " . implode(" · ", $line) . "\n";
+          $ts = array_map(fn($r) => strtotime($r["at"]), $rows); $big = []; for ($i = 1; $i < count($ts); $i++) { $g = $ts[$i] - $ts[$i - 1]; if ($g >= 180) $big[] = date("H:i:s", $ts[$i - 1]) . "->" . date("H:i:s", $ts[$i]) . " (" . round($g / 60, 1) . " min)"; }
+          echo "gaps of 3+ minutes with NO give at all: " . count($big) . "\n  " . implode("\n  ", array_slice($big, -30)) . "\n";
+          $sec = []; foreach ($ts as $t) $sec[$t] = ($sec[$t] ?? 0) + 1; arsort($sec); echo "most given in one second: " . (reset($sec) ?: 0) . "\n";
+          echo "\n=== campaign / fresh replies that came in per hour (query rows opened) vs given ===\n";
+          try { foreach ($d->query("SELECT HOUR(opened_at) h, src, COUNT(*) n FROM wa_queries WHERE opened_at >= " . $d->quote($day0) . " GROUP BY HOUR(opened_at), src ORDER BY h, src")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . str_pad($r["h"], 2, "0", STR_PAD_LEFT) . ":00 " . ($r["src"] === "" ? "(blank)" : $r["src"]) . " " . $r["n"] . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          echo "\n=== campaign chats taken by hand from Requests today (not by Auto assign) ===\n";
+          try { $q = $d->prepare("SELECT HOUR(c.assigned_at) h, COUNT(*) n FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone) WHERE c.assigned_at >= ? AND c.assigned_emp > 0 AND q.src IN ('campaign','community') AND NOT EXISTS (SELECT 1 FROM waa_log l WHERE l.phone = c.phone AND l.at >= ?) GROUP BY HOUR(c.assigned_at) ORDER BY h"); $q->execute([$day0, $day0]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . $r["h"] . ":00 " . $r["n"] . "\n"; } catch (Throwable $e) { echo "  n/a (" . substr($e->getMessage(), 0, 100) . ")\n"; }
+          echo "\n=== waiting RIGHT NOW: open chats nobody holds, customer wrote in the last 24 h ===\n";
+          try { $q = $d->prepare("SELECT q.src, c.last_in_at, (SELECT MAX(h.ts) FROM wa_messages h WHERE h.phone = c.phone AND h.dir = 'out' AND (h.emp_id > 0 OR h.who IN ('emp','phone'))) lh FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone) WHERE c.assigned_emp = 0 AND c.status = 'open' AND c.optout = 0 AND c.cx_id = 0 AND c.last_in_at >= ? ORDER BY c.last_in_at DESC LIMIT 400"); $q->execute([date("Y-m-d H:i:s", $now - 86400 + 600)]);
+            $W = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $k = in_array($r["src"], ["campaign", "community"], true) ? "camp" : ($r["src"] === "query" || $r["src"] === "" ? "fresh" : $r["src"]); $ans = $r["lh"] && $r["lh"] >= $r["last_in_at"]; $a = $now - strtotime($r["last_in_at"]); $b = $a < 120 ? "<2m" : ($a < 600 ? "2-10m" : ($a < 3600 ? "10-60m" : ">1h")); $W[$k . ($ans ? " (answered)" : "")][$b] = ($W[$k . ($ans ? " (answered)" : "")][$b] ?? 0) + 1; }
+            foreach ($W as $k => $x) echo "  " . $k . ": " . json_encode($x) . "\n"; } catch (Throwable $e) { echo "  n/a (" . substr($e->getMessage(), 0, 100) . ")\n"; }
+          echo "\n=== people in the split now ===\n";
+          $st = json_decode($s("waa_st"), true); if (is_array($st)) { $m = ["on" => 0, "off" => 0, "ao" => 0]; foreach ((array)($st["e"] ?? []) as $x) { if (($x["m"] ?? "") === "on") $m["on"]++; if (($x["m"] ?? "") === "off") $m["off"]++; if (!empty($x["ao"])) $m["ao"]++; } echo "  buttons for " . ($st["day"] ?? "?") . ": admin ON " . $m["on"] . " · admin OFF " . $m["off"] . " · ratio OFF " . $m["ao"] . "\n"; }
+          echo "\n=== engine errors today (newest 10) ===\n";
+          try { $q = $d->prepare("SELECT at, kind, info FROM wa_log WHERE at >= ? AND ok = 0 AND (kind = 'engine' OR info LIKE '%assign%') ORDER BY id DESC LIMIT 10"); $q->execute([$day0]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . $r["at"] . " " . substr($r["info"], 0, 180) . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          PHP
+          php /tmp/aa_speed.php "$P"; rm -f /tmp/aa_speed.php
+          REMOTE
