@@ -1,0 +1,49 @@
+# READ-ONLY: for this sales day of the 7-Day Round - how many people each part has on today's day, which parts got a campaign (the page's own log),
+# how many people each of those campaigns took and where they stand. No phone numbers. Changes nothing.
+name: 7-Day today check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/r7_day.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 90000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $sg = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); echo "BIZ $biz now " . date('H:i') . "\n";
+          $cn = json_decode($sg('wa_r7_counts'), true); echo "COUNTS for " . ($cn['for'] ?? '') . " total " . ($cn['total'] ?? '') . " ok " . ($cn['ok'] ?? '') . " days " . json_encode($cn['days'] ?? null) . "\n";
+          foreach ((array)($cn['segs'] ?? []) as $k => $v) echo "SEG $k " . json_encode($v) . "\n";
+          $log = json_decode($sg('wa_r7_log'), true); foreach ((array)$log as $x) if ((string)($x['d'] ?? '') === $biz) { unset($x['ph']); echo "LOG " . mb_substr(json_encode($x, JSON_UNESCAPED_UNICODE), 0, 600) . "\n"; }
+          echo "CFG " . mb_substr($sg('wa_r7_cfg'), 0, 400) . "\n";
+          foreach ($pdo->query("SELECT c.id, c.status, c.name, c.created_at, LEFT(c.audience, 700) AS au FROM wa_campaigns c WHERE c.name LIKE '🔄%' AND c.created_at >= '$biz 10:00:00' ORDER BY c.id")->fetchAll() as $c) {
+            $st = []; foreach ($pdo->query("SELECT status, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = " . (int)$c['id'] . " GROUP BY status")->fetchAll() as $r) $st[$r['status']] = (int)$r['n'];
+            echo "CAMP #" . $c['id'] . " " . $c['status'] . " made " . substr($c['created_at'], 11, 5) . " items " . array_sum($st) . " " . json_encode($st) . " · " . mb_substr($c['name'], 0, 90) . "\n";
+            echo "  AU " . preg_replace('/\d{10,}/', '#', (string)$c['au']) . "\n";
+            foreach ($pdo->query("SELECT LEFT(err, 70) AS e, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = " . (int)$c['id'] . " AND status = 'skipped' GROUP BY e ORDER BY n DESC LIMIT 4")->fetchAll() as $r) echo "  SKIP " . (int)$r['n'] . " · " . preg_replace('/\d{10,}/', '#', (string)$r['e']) . "\n";
+          }
+          PHP
+          php /tmp/r7_day.php "$P" 2>&1 | head -150; rm -f /tmp/r7_day.php
+          REMOTE
