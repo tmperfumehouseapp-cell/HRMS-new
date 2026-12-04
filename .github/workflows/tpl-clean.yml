@@ -58,10 +58,10 @@ jobs:
           $s = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           if ($mode === "plan") {
-            echo "\n=== utility messages of the rescue, last 3 days: people reached -> got the marketing / offer message after it -> ordered within 3 days ===\n";
+            echo "\n=== utility messages of the rescue, newest 20,000 sends of the last 6 h: people reached -> got the marketing / offer message after it (orders: see the app score) ===\n";
             $nm = $d->prepare("SELECT name, LEFT(REPLACE(body, CHAR(10), ' / '), 90) b FROM wa_templates WHERE id = ?");
-            $R = $all("SELECT /*+ MAX_EXECUTION_TIME(90000) */ a.tpl_id, COUNT(DISTINCT a.phone) reached, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL THEN a.phone END) got_offer FROM wa_arsc a LEFT JOIN wa_offer o ON o.phone = a.phone AND o.ok = 1 AND o.at >= a.at AND o.at <= a.at + INTERVAL 1 DAY WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 DAY GROUP BY a.tpl_id ORDER BY got_offer DESC LIMIT 18");
-            $O = []; foreach ($all("SELECT /*+ MAX_EXECUTION_TIME(90000) */ a.tpl_id, COUNT(DISTINCT a.phone) ordered FROM wa_arsc a JOIN shop_orders s ON RIGHT(REGEXP_REPLACE(s.phone, '[^0-9]', ''), 10) = RIGHT(a.phone, 10) AND s.created_at >= a.at AND s.created_at <= a.at + INTERVAL 3 DAY WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 DAY GROUP BY a.tpl_id") as $r) $O[(int)$r["tpl_id"]] = (int)$r["ordered"];
+            $R = $all("SELECT a.tpl_id, COUNT(DISTINCT a.phone) reached, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL THEN a.phone END) got_offer FROM (SELECT tpl_id, phone, at FROM wa_arsc WHERE ok = 1 AND at >= NOW() - INTERVAL 6 HOUR ORDER BY at DESC LIMIT 20000) a LEFT JOIN wa_offer o ON o.phone = a.phone AND o.ok = 1 AND o.at >= a.at AND o.at <= a.at + INTERVAL 6 HOUR GROUP BY a.tpl_id ORDER BY got_offer DESC LIMIT 14");
+            $O = [];
             foreach ($R as $r) { $nm->execute([(int)$r["tpl_id"]]); $t = $nm->fetch(PDO::FETCH_ASSOC) ?: ["name" => "?", "b" => ""]; $pc = $r["reached"] > 0 ? round(100 * $r["got_offer"] / $r["reached"], 1) : 0;
               echo "  #" . $r["tpl_id"] . " " . $t["name"] . " · reached " . $r["reached"] . " · got offer " . $r["got_offer"] . " (" . $pc . "%) · ordered " . ($O[(int)$r["tpl_id"]] ?? 0) . "\n      " . $t["b"] . "\n"; }
           }
@@ -70,10 +70,10 @@ jobs:
           $wk = date("Y-m-d H:i:s", time() - 7 * 86400);
           $inUse = function ($id) use ($d, $maps, $wk) {
             if (preg_match('/[^0-9]' . (int)$id . '[^0-9]/', ":" . $maps . ":")) return true;
-            foreach (["SELECT 1 FROM wa_campaigns WHERE tpl_id = ? LIMIT 1" => 0, "SELECT 1 FROM wa_arsc WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_ru_log WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_line_plan WHERE tpl_id = ? AND sent_at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_aft_plan WHERE tpl_id = ? AND sent_at >= ? LIMIT 1" => 1, "SELECT 1 FROM wa_cold_log WHERE tpl_id = ? AND at >= ? LIMIT 1" => 1] as $sql => $two) {
+            foreach (["SELECT 1 FROM wa_campaigns WHERE tpl_id = ? LIMIT 1" => 0, "SELECT 1 FROM wa_arsc WHERE tpl_id = ? AND at >= ? AND item_id > (SELECT MAX(item_id) - 150000 FROM wa_arsc) LIMIT 1" => 1, "SELECT 1 FROM wa_ru_log WHERE tpl_id = ? AND at >= ? AND id > (SELECT MAX(id) - 250000 FROM wa_ru_log) LIMIT 1" => 1, "SELECT 1 FROM wa_line_plan WHERE tpl_id = ? AND sent_at >= ? AND id > (SELECT MAX(id) - 800000 FROM wa_line_plan) LIMIT 1" => 1, "SELECT 1 FROM wa_aft_plan WHERE tpl_id = ? AND sent_at >= ? AND id > (SELECT MAX(id) - 600000 FROM wa_aft_plan) LIMIT 1" => 1, "SELECT 1 FROM wa_cold_log WHERE tpl_id = ? AND at >= ? AND id > (SELECT MAX(id) - 400000 FROM wa_cold_log) LIMIT 1" => 1] as $sql => $two) {
               try { $q = $d->prepare($sql); $q->execute($two ? [(int)$id, $wk] : [(int)$id]); if ($q->fetchColumn()) return true; } catch (Throwable $e) { return true; } }
             return false; };
-          $cand = $all("SELECT t.id, t.name, t.category FROM wa_templates t WHERE t.created_at < NOW() - INTERVAL 2 DAY AND t.name NOT LIKE 'tmph\\_ord\\_new\\_0512\\_%' AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AND NOT EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) NOT IN ('REJECTED', 'PAUSED', 'DISABLED', 'FLAGGED')) ORDER BY t.id LIMIT 1500");
+          $cand = $all("SELECT t.id, t.name, t.category FROM wa_templates t WHERE t.created_at < NOW() - INTERVAL 2 DAY AND t.name NOT LIKE 'tmph\\_ord\\_new\\_0512\\_%' AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AND NOT EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND UPPER(w.status) NOT IN ('REJECTED', 'PAUSED', 'DISABLED', 'FLAGGED')) ORDER BY t.id LIMIT 400");
           $dead = []; foreach ($cand as $c) if (!$inUse((int)$c["id"])) $dead[] = $c;
           $by = []; foreach ($dead as $c) $by[$c["category"]] = ($by[$c["category"]] ?? 0) + 1;
           echo "\n=== dead templates (all accounts rejected / paused / disabled, unused): " . count($dead) . " of " . count($cand) . " checked · by category " . json_encode($by) . " ===\n";
