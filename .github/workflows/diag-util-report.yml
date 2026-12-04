@@ -1,0 +1,73 @@
+# READ-ONLY: the half-hourly utility report - utility per hour, what is left and when it ends, what the answerers got (the original 7-Day message, the bot quiet, the bot back on the next message), complaint marks. No phone numbers. Changes nothing.
+# No phone numbers. Changes nothing.
+name: Utility report (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/util_rep.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @set_time_limit(400);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 300000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '' : (string)$v; };
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $sa = "$biz 10:00:00"; echo "NOW " . date('Y-m-d H:i') . " biz $biz\n";
+          $held = "i.status = 'skipped' AND i.err LIKE 'To utility:%'";
+          // 1) utility per hour
+          foreach ($pdo->query("SELECT DATE_FORMAT(a.at, '%d %H') h, SUM(a.ok = 1 AND $held) held, SUM(a.ok = 1 AND NOT ($held)) fail, SUM(a.ok = 0) notsent FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.at >= '$sa' GROUP BY DATE_FORMAT(a.at, '%d %H') ORDER BY 1")->fetchAll() as $r) echo "HOUR " . $r['h'] . ":00 meta-held " . $r['held'] . " · failed " . $r['fail'] . " · total " . ($r['held'] + $r['fail']) . " · skipped(dup/opted out) " . $r['notsent'] . "\n";
+          $p30 = (int)$pdo->query("SELECT COUNT(*) FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 1 AND $held AND a.at >= '" . date('Y-m-d H:i:s', $now - 1800) . "'")->fetchColumn();
+          // 2) left + when it ends (the same rows the rescue picks: To-utility rows of campaigns made in the last 24 h with no rescue row yet)
+          $left = (int)$pdo->query("SELECT COUNT(*) FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE c.created_at >= '" . date('Y-m-d H:i:s', $now - 86400) . "' AND $held AND a.item_id IS NULL")->fetchColumn();
+          $old = (int)$pdo->query("SELECT COUNT(*) FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE c.created_at < '" . date('Y-m-d H:i:s', $now - 86400) . "' AND c.created_at >= '" . date('Y-m-d H:i:s', $now - 3 * 86400) . "' AND $held AND a.item_id IS NULL")->fetchColumn();
+          $exp = []; foreach ($pdo->query("SELECT DATE_FORMAT(c.created_at + INTERVAL 24 HOUR, '%d %H:00') e, COUNT(*) n FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE c.created_at >= '" . date('Y-m-d H:i:s', $now - 86400) . "' AND $held AND a.item_id IS NULL GROUP BY 1 ORDER BY 1")->fetchAll() as $r) $exp[$r['e']] = (int)$r['n'];
+          $hr = max(1, $p30 * 2); echo "LEFT $left (meta-held, not sent yet) · pace last 30 min $p30 = $hr/h · ends in " . round($left / $hr, 1) . " h (~" . date('d M H:i', $now + (int)($left / $hr * 3600)) . ") · setting wa_arsc_held_hr=" . ($g('wa_arsc_held_hr') ?: '6000 default') . "\n";
+          echo "LEFT_WINDOW (rows leave the queue 24 h after their campaign was made) " . json_encode($exp) . " · older than 24 h never sent: $old\n";
+          // 3) the answers of the last 30 minutes of customers who got a utility re-send in the last 24 h
+          $s30 = date('Y-m-d H:i:s', $now - 1800); $S = ['answered' => 0, '7-Day: original message went' => 0, '7-Day: nothing went' => 0, 'not 7-Day: price offer' => 0, 'not 7-Day: nothing' => 0, 'bot spoke on top of the offer' => 0, 'wrote again after the offer' => 0, '… answered by the bot' => 0, '… answered by a person' => 0, '… not answered yet' => 0]; $why = [];
+          $ph = $pdo->query("SELECT m.phone FROM wa_messages m WHERE m.dir = 'in' AND m.ts >= '$s30' AND EXISTS (SELECT 1 FROM wa_arsc a WHERE (a.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND a.ok = 1 AND a.at >= '" . date('Y-m-d H:i:s', $now - 86400) . "' AND a.at < m.ts) GROUP BY m.phone")->fetchAll(PDO::FETCH_COLUMN);
+          foreach ($ph as $p) { $S['answered']++;
+            $q = $pdo->prepare("SELECT 1 FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.name LIKE '🔄 %' AND c.created_at >= ? AND (i.status = 'failed' OR i.last_status = 'failed' OR ($held)) LIMIT 1"); $q->execute([$p, date('Y-m-d H:i:s', $now - 4 * 86400)]); $r7 = (bool)$q->fetchColumn();
+            $q = $pdo->prepare("SELECT id, ts, dir, who FROM wa_messages WHERE phone = ? AND ts >= ? AND dir IN ('in', 'out') ORDER BY id"); $q->execute([$p, date('Y-m-d H:i:s', $now - 3 * 3600)]); $ms = $q->fetchAll();
+            $q = $pdo->prepare("SELECT at, ok, kind, why FROM wa_offer WHERE phone = ? AND at >= ? ORDER BY at"); $q->execute([$p, date('Y-m-d H:i:s', $now - 86400)]); $of = $q->fetchAll(); $okR = false; $okP = false; $w = '';
+            foreach ($of as $o) { if ((int)$o['ok'] === 1 && (string)$o['kind'] === 'round') $okR = true; elseif ((int)$o['ok'] === 1) $okP = true; elseif ((string)$o['at'] >= $s30) $w = mb_substr(preg_replace('/\d+/', '#', (string)$o['why']), 0, 50); }
+            if ($r7) { if ($okR) $S['7-Day: original message went']++; else { $S['7-Day: nothing went']++; $cq = $pdo->prepare("SELECT cx_id, tag FROM wa_contacts WHERE phone = ?"); $cq->execute([$p]); $cc = $cq->fetch() ?: []; $k = $w !== '' ? $w : (!empty($cc['cx_id']) ? 'assigned to the complaint desk' : ((string)($cc['tag'] ?? '') === 'complaint' ? 'complaint mark' : 'no offer step yet')); $why[$k] = ($why[$k] ?? 0) + 1; } }
+            else { if ($okP || $okR) $S['not 7-Day: price offer']++; else $S['not 7-Day: nothing']++; }
+            // the offer message, what came right after it, and the next customer message
+            $iOff = -1; foreach ($ms as $i => $m) if ($m['dir'] === 'out' && $m['who'] === 'offer') $iOff = $i;
+            if ($iOff >= 0) { $j = $iOff + 1; $top = false; for (; $j < count($ms); $j++) { if ($ms[$j]['dir'] === 'in') break; if ($ms[$j]['who'] === 'bot') $top = true; } if ($top) $S['bot spoke on top of the offer']++;
+              if ($j < count($ms)) { $S['wrote again after the offer']++; $ans = ''; for ($k2 = $j + 1; $k2 < count($ms); $k2++) if ($ms[$k2]['dir'] === 'out') { $ans = in_array($ms[$k2]['who'], ['bot', 'offer'], true) ? 'bot' : 'person'; break; } if ($ans === 'bot') $S['… answered by the bot']++; elseif ($ans === 'person') $S['… answered by a person']++; else $S['… not answered yet']++; } }
+          }
+          echo "ANSWERS (last 30 min) " . json_encode($S, JSON_UNESCAPED_UNICODE) . "\n"; arsort($why); echo "WHY_NOTHING " . json_encode($why, JSON_UNESCAPED_UNICODE) . "\n";
+          // orders of the utility people
+          $k10 = function ($x) { return substr(preg_replace('/\D+/', '', (string)$x), -10); }; $up = []; foreach ($pdo->query("SELECT phone, MIN(at) FROM wa_arsc WHERE ok = 1 AND at >= '$sa' GROUP BY phone")->fetchAll(PDO::FETCH_NUM) as $r) $up[$k10($r[0])] = (string)$r[1];
+          $ord = 0; try { foreach ($pdo->query("SELECT phone, order_date FROM manual_orders WHERE order_date >= '$sa'")->fetchAll(PDO::FETCH_NUM) as $r) { $k = $k10($r[0]); if (isset($up[$k]) && (string)$r[1] > $up[$k]) $ord++; } } catch (Throwable $e) { }
+          echo "ORDERS since 10:00 by customers after their utility message: $ord (of " . count($up) . " people who got utility)\n";
+          // 4) complaint marks
+          echo "CX " . $g('wa_cx_tag_last') . " · still marked (no open ticket) " . (int)$pdo->query("SELECT COUNT(*) FROM wa_contacts WHERE tag = 'complaint' AND (cx_id IS NULL OR cx_id = 0)")->fetchColumn();
+          try { $x = $pdo->query("SELECT MIN(since), SUM(since < NOW() - INTERVAL 15 DAY) FROM wa_cx_tagclock")->fetch(PDO::FETCH_NUM); echo " · oldest clock " . $x[0] . " · over 15 days still on: " . (int)$x[1]; } catch (Throwable $e) { echo " · clock " . $e->getMessage(); }
+          echo "\nARSC " . $g('wa_arsc_note') . "\n";
+          PHP
+          timeout 380 php /tmp/util_rep.php "$P" 2>&1 | head -80; rm -f /tmp/util_rep.php
+          REMOTE
