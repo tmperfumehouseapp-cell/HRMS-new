@@ -237,21 +237,21 @@ function fup_tm4u_numbers_update(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_tm4u_numbers_update: ' . $e->getMessage()); }
 }
 /** Once: a NEW TM4U topic with the rest of the owner's Uploadings sheet (order IDs, prepaid, COD, buying, courier charges, total profit, Asti 15%); orders and collection are in Today's numbers. Hand-written. */
-/** Owner 4 Dec: sections that the owner puts together become ONE section, each by its own once-only setting.
- *  Topics move as they are (same id, so updates, checks, people and viewers stay; order inside the group is kept).
+/** Owner 4 Dec: the TM Store, HR and Hiring sections become ONE section "TM Store · HR · Hiring" (same way as the marketplace merge).
+ *  Once. Every topic moves as it is (same id, so its updates, checks, people and viewers stay; its order inside the group is kept).
  *  The old sections are only hidden (active = 0), never deleted. Names are matched exactly (trimmed, any case). */
-function fup_group_merge(PDO $pdo, string $key, string $newName, array $names): void
+function fup_store_hr_hiring_merge(PDO $pdo): void
 {
     try {
-        if ((string)setting_get($pdo, $key, '') === '1') return;
-        $old = []; foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = mb_strtolower(trim((string)$r['name'])); if (in_array($k, $names, true) && !isset($old[$k])) $old[$k] = $r; }
+        if ((string)setting_get($pdo, 'fup_store_hr_hiring_merge_v1', '') === '1') return;
+        $old = []; foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = mb_strtolower(trim((string)$r['name'])); if (in_array($k, ['tm store', 'hr', 'hiring'], true) && !isset($old[$k])) $old[$k] = $r; }
         if (count($old) < 2) return;   // not (yet) there by these names: nothing to do
-        $first = $old[$names[0]] ?? reset($old);
+        $first = $old['tm store'] ?? reset($old);
         $pdo->beginTransaction();
         $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")
-            ->execute([$newName, (int)$first['owner_emp'], (int)$first['owner_dept'], (int)$first['sort_no'], fup_now()]);
+            ->execute(['TM Store · HR · Hiring', (int)$first['owner_emp'], (int)$first['owner_dept'], (int)$first['sort_no'], fup_now()]);
         $nid = (int)$pdo->lastInsertId(); $n = 0;
-        foreach ($names as $k) {
+        foreach (['tm store', 'hr', 'hiring'] as $k) {
             if (!isset($old[$k])) continue; $sid = (int)$old[$k]['id'];
             foreach ($pdo->query("SELECT id FROM fu_topics WHERE section_id = " . $sid . " ORDER BY sort_no, id")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
                 $n++; $pdo->prepare("UPDATE fu_topics SET section_id = ?, sort_no = ? WHERE id = ?")->execute([$nid, $n, (int)$tid]);
@@ -259,8 +259,48 @@ function fup_group_merge(PDO $pdo, string $key, string $newName, array $names): 
             $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([$sid]);
         }
         $pdo->commit();
-        setting_set($pdo, $key, '1');
-    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); error_log('fup_group_merge ' . $key . ': ' . $e->getMessage()); }
+        setting_set($pdo, 'fup_store_hr_hiring_merge_v1', '1');
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); error_log('fup_store_hr_hiring_merge: ' . $e->getMessage()); }
+}
+
+/** Owner 4 Dec: sections that become ONE (once each). Every topic moves as it is (same id: updates, checks, people and viewers stay) and gets the old section's name as its HEADING
+ *  (so the page still shows them in groups); the old sections are only hidden. The new section is the boss's of `$bossFrom` (a lower-case old name; else the first with a boss).
+ *  Returns the new section id (0 = nothing done). */
+function fup_merge_sections(PDO $pdo, string $flag, array $names, string $newName, string $bossFrom = ''): int
+{
+    try {
+        if ((string)setting_get($pdo, $flag, '') === '1') return 0;
+        $old = []; foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = mb_strtolower(trim((string)$r['name'])); if (in_array($k, $names, true) && !isset($old[$k])) $old[$k] = $r; }
+        if (count($old) < 2) return 0;
+        $first = reset($old); $boss = $old[$bossFrom] ?? null; if (!$boss) foreach ($old as $r) if ((int)$r['owner_emp'] > 0) { $boss = $r; break; } if (!$boss) $boss = $first;
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")->execute([$newName, (int)$boss['owner_emp'], (int)$boss['owner_dept'], (int)$first['sort_no'], fup_now()]);
+        $nid = (int)$pdo->lastInsertId(); $n = 0;
+        foreach ($names as $k) {
+            if (!isset($old[$k])) continue; $sid = (int)$old[$k]['id'];
+            foreach ($pdo->query("SELECT id, hdr FROM fu_topics WHERE section_id = " . $sid . " ORDER BY sort_no, id")->fetchAll() as $t) {
+                $n++; $pdo->prepare("UPDATE fu_topics SET section_id = ?, sort_no = ?, hdr = ? WHERE id = ?")->execute([$nid, $n, (string)$t['hdr'] !== '' ? (string)$t['hdr'] : trim((string)$old[$k]['name']), (int)$t['id']]);
+            }
+            $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([$sid]);
+        }
+        $pdo->commit(); setting_set($pdo, $flag, '1'); return $nid;
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); error_log('fup_merge_sections ' . $flag . ': ' . $e->getMessage()); return 0; }
+}
+/** Once (owner 4 Dec): Parth follow up + Feedback → one section (Parth is the boss; the people who fill it, e.g. Sanjana, stay on their topics);
+ *  Jewellery Brand + Service Providing + New 3 Store With CC + Franchise → one section, "New 3 Store" becomes "New 4 Store" and gets its four places with a rent deadline (20 Dec). */
+function fup_merge_parth_stores(PDO $pdo): void
+{
+    try {
+        fup_merge_sections($pdo, 'fup_parth_feedback_v1', ['parth follow up', 'feedback'], 'Parth follow up · Feedback', 'parth follow up');
+        $nid = fup_merge_sections($pdo, 'fup_stores_merge_v1', ['new 3 store with cc', 'jewellery brand', 'service providing', 'franchise'], 'New 4 Store · Jewellery · Service · Franchise', 'new 3 store with cc');
+        if ($nid > 0) {
+            $pdo->prepare("UPDATE fu_topics SET hdr = 'New 4 Store' WHERE section_id = ? AND hdr LIKE '%New 3 Store%'")->execute([$nid]);
+            $pdo->prepare("UPDATE fu_topics SET title = REPLACE(REPLACE(title, 'New 3 Store With CC', 'New 4 Store'), 'New 3 Store', 'New 4 Store') WHERE section_id = ? AND title LIKE '%New 3 Store%'")->execute([$nid]);
+            $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, 'New 4 Store')");
+            $y = (int)date('Y', strtotime(fup_today($pdo))); $due = $y . '-12-20'; if ($due < fup_today($pdo)) $due = ($y + 1) . '-12-20'; $n = 0;
+            foreach (['Dehradun', 'Mota Varachha', 'Vadodara', 'Ahmedabad'] as $c) { $n++; $ins->execute([$nid, $c . ' store · finalise the rented place', $due, 'Finalise the place on rent for the ' . $c . ' store. Last date: 20 Dec. Press Finish when it is done.', $n - 10, fup_now()]); }
+        }
+    } catch (Throwable $e) { error_log('fup_merge_parth_stores: ' . $e->getMessage()); }
 }
 
 /** Marketplaces (Flipkart, Myntra, Amazon, Meesho …) are NOT connected to the HRMS: their numbers are written by hand.
@@ -1965,8 +2005,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
         $auth = verify_token((string)$_GET['token']); if (!$auth) json_response(['error' => 'Unauthorized. Please log in again.'], 401); if (function_exists('refresh_auth')) $auth = refresh_auth($auth);
     } else $auth = require_auth();
     if (!fup_tables($pdo)) json_response(['error' => 'Could not prepare the Follow-up tables.'], 500);
-    fup_group_merge($pdo, 'fup_store_hr_hiring_merge_v1', 'TM Store · HR · Hiring', ['tm store', 'hr', 'hiring']);
-    fup_group_merge($pdo, 'fup_rent_maintenance_merge_v1', 'Rent · Maintenance', ['rent', 'maintenance']);
+    fup_store_hr_hiring_merge($pdo);
+    fup_merge_sections($pdo, 'fup_rent_maintenance_merge_v1', ['rent', 'maintenance'], 'Rent · Maintenance', 'rent');
     fup_seed($pdo);
     fup_seed_store_topics($pdo);
     fup_seed_store_topics2($pdo);
