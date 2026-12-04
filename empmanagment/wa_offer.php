@@ -160,6 +160,82 @@ if (!function_exists('wof_run')) {
             if (!empty($s[0])) { $n++; $ins->execute([$ph, $at, 2, 'follow-up sent', $body, date('Y-m-d H:i:s')]); } else $ins->execute([$ph, $at, 0, 'not sent: ' . mb_substr((string)($s[1] ?? ''), 0, 100), '', date('Y-m-d H:i:s')]); }
         return $n;
     }
+    /** 🎁 THE REPLY-OFFER LIST (owner, 4 Dec 2026: "the marketing templates have different offers - why does every customer get the same one? Every customer must see
+     *  another offer, by what he wants; I will send you the offers one by one, keep adding them"). A customer who answers one of our messages gets ONE offer of this list,
+     *  written out as a free chat message inside his 24 hours (its words and its quick-reply buttons, as the 7-Day answer does): the one that fits what he wants and that he
+     *  has not seen yet; between customers the offers go in turn (the one sent least today first), so neighbours get different offers. When he has seen every offer that fits
+     *  him, the price-chart offer below goes as before (and its lower price for the one who asks).
+     *  'n' = the template's name as the Templates page shows it · 'for' = who it fits: any (size not known) / ml20 / ml50 / ml100 (the size he asked for, in this chat or in
+     *  the Lineup sorting) / re (bought from us before) / price (asked the price, or said no to a price) · 'h' = [from, to] minutes of the day it may go (its words name a time).
+     *  The owner's list is kept here; setting wo_list (JSON of the same shape) replaces it. Off: wo_list_on = 0. */
+    function wof_list(PDO $pdo): array
+    {
+        $j = json_decode((string)setting_get($pdo, 'wo_list', ''), true); if (is_array($j) && $j) return $j;
+        return [
+            ['n' => '160ml at 1999', 'for' => ['any', 'ml20', 'ml50', 'ml100', 'price']],                                   // any 1 of 5 combos (20 / 50 / 100 ml) Rs 1,999
+            ['n' => 'today is not a regular day', 'for' => ['any', 'ml20', 'ml50', 'ml100']],                              // 9x20 2,099 · 5x50 2,499 · 6x50 2,899 · 4x100 3,599 (+ 2x10 ml)
+            ['n' => 'today specail offer', 'for' => ['ml50', 'ml100']],                                                    // 50 / 100 ml combos 2,099 - 4,799
+            ['n' => 'special combo deals 1', 'for' => ['ml50', 'ml100', 'price']],                                         // 2x100 or 4x50 Rs 1,999 …
+            ['n' => 'naked', 'for' => ['any', 'ml50']],                                                                    // 3 / 5 x 50 ml + free 20 ml / 10 ml, Rs 2,140 - 3,000
+            ['n' => 'perfume sirf 500', 'for' => ['re']],                                                                  // old TMPH bottle photo: 4x50 ml Rs 2,000
+            ['n' => 'surprise deal', 'for' => ['any']],                                                                    // "a surprise deal - DM to know"
+            ['n' => 'history offer', 'for' => ['ml20', 'ml50', 'price'], 'h' => [540, 1410]],                             // 8-10 x 20 ml, 6-8 x 50 ml · "deadline today 11:59 PM"
+            ['n' => 'special midnight deal order', 'for' => ['any', 'ml20', 'ml50', 'ml100'], 'h' => [1200, 210]],        // "order before 4:00 AM" - 20:00 to 03:30 only
+            ['n' => 'mix match offer', 'for' => ['any', 'ml20', 'ml50', 'ml100', 'price'], 'h' => [540, 1410]],           // 100 / 200 / 300 ml combos Rs 1,499 - 2,499 · "till 12 tonight"
+        ];
+    }
+    /** The template of a list name (as the Templates page shows it: the name with '_' as spaces), approved on at least one number; 0 = not found. */
+    function wof_list_tpl(PDO $pdo, string $n): int
+    {
+        static $m = []; $k = mb_strtolower(trim($n)); if (isset($m[$k])) return $m[$k];
+        try { $q = $pdo->prepare("SELECT t.id FROM wa_templates t WHERE (LOWER(t.name) = ? OR LOWER(REPLACE(t.name, '_', ' ')) = ?) AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ORDER BY t.id DESC LIMIT 1");
+            $q->execute([$k, $k]); return $m[$k] = (int)$q->fetchColumn(); } catch (Throwable $e) { return $m[$k] = 0; }
+    }
+    /** What he wants: ['ml' => 20 / 50 / 100 / 0, 're' => bought before, 'price' => asked the price / said no to one, 'ty' => his Lineup type]. */
+    function wof_list_prefs(PDO $pdo, string $ph, array $in, bool $asked): array
+    {
+        $ml = (int)(wof_want($in, [])[1] ?? 0); $ty = '';   // his own words only (our earlier offers name sizes too)
+        try { $q = $pdo->prepare("SELECT typ FROM wa_r7_ln WHERE phone = ?"); $q->execute([$ph]); $ty = (string)$q->fetchColumn(); } catch (Throwable $e) { }
+        if ($ml === 0 && preg_match('/^ml(20|50|100)$/', $ty, $m)) $ml = (int)$m[1];
+        if (!in_array($ml, [20, 50, 100], true)) $ml = 0;
+        $re = $ty === 're'; if (!$re) { try { $q = $pdo->prepare("SELECT 1 FROM wa_r7_ord WHERE phone = ?"); $q->execute([substr(preg_replace('/\D+/', '', $ph), -10)]); $re = (bool)$q->fetchColumn(); } catch (Throwable $e) { } }
+        return ['ml' => $ml, 're' => $re, 'price' => $asked || in_array($ty, ['price', 'notpx'], true), 'ty' => $ty];
+    }
+    /** His offer of the list, ready to send (['body', 'btn', 'img', 'n', 'tpl', 'for']), or null (list off / nothing fits that he has not seen). */
+    function wof_list_pick(PDO $pdo, string $ph, array $c, array $in, bool $asked, int $now): ?array
+    {
+        if ((string)setting_get($pdo, 'wo_list_on', '1') === '0' || !function_exists('wr7_reply_render')) return null;
+        $L = wof_list($pdo); if (!$L) return null; $P = wof_list_prefs($pdo, $ph, $in, $asked); $hm = (int)date('G', $now) * 60 + (int)date('i', $now);
+        $seen = []; try { $q = $pdo->prepare("SELECT why FROM wa_offer WHERE phone = ? AND kind = 'list' AND ok = 1 AND at >= ?"); $q->execute([$ph, date('Y-m-d H:i:s', $now - 30 * 86400)]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $w) $seen[mb_strtolower(substr((string)$w, 5))] = 1; } catch (Throwable $e) { }
+        $got = []; try { $q = $pdo->prepare("SELECT DISTINCT c.tpl_id FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND i.status = 'sent' AND c.created_at >= ?"); $q->execute([$ph, date('Y-m-d H:i:s', $now - 14 * 86400)]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $t) $got[(int)$t] = 1; } catch (Throwable $e) { }   // the same offer reached him as a campaign in these 2 weeks
+        static $cnt = null; if ($cnt === null) { $cnt = []; try { $q = $pdo->prepare("SELECT why, COUNT(*) FROM wa_offer WHERE kind = 'list' AND ok = 1 AND at >= ? GROUP BY why"); $q->execute([date('Y-m-d H:i:s', $now - 86400)]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $cnt[mb_strtolower(substr((string)$r[0], 5))] = (int)$r[1]; } catch (Throwable $e) { } }
+        $cand = [];
+        foreach ($L as $i => $o) {
+            $n = trim((string)($o['n'] ?? '')); if ($n === '') continue; $k = mb_strtolower($n); $f = array_flip(array_map('strval', (array)($o['for'] ?? []))); if (isset($seen[$k])) continue;
+            $fit = ($P['ml'] > 0 ? isset($f['ml' . $P['ml']]) : isset($f['any'])) || ($P['re'] && isset($f['re'])) || ($P['price'] && $P['ml'] === 0 && isset($f['price']));
+            if (!$fit) continue;
+            if (!empty($o['h']) && count((array)$o['h']) === 2) { [$a, $b] = array_map('intval', (array)$o['h']); if ($a <= $b ? ($hm < $a || $hm > $b) : ($hm < $a && $hm > $b)) continue; }   // its words name a time ("till 12 tonight", "before 4 AM")
+            $tid = wof_list_tpl($pdo, $n); if ($tid <= 0 || isset($got[$tid])) continue;
+            $rank = (($P['re'] && isset($f['re'])) || ($P['price'] && isset($f['price'])) ? 0 : 1);   // what he is: an old customer gets the old-customer offer first, a price asker the cheaper ones first
+            $cand[] = [$rank, $cnt[$k] ?? 0, abs(crc32($ph . '|' . $k)) % 1000, $i, $n, $tid, array_keys($f)];
+        }
+        if (!$cand) return null; usort($cand, function ($a, $b) { return [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]; });
+        foreach ($cand as $x) {
+            $nv = 0; try { $t = function_exists('wa_tpl_row') ? wa_tpl_row($pdo, $x[5]) : null; $nv = $t && function_exists('wa_tpl_vars') ? count(wa_tpl_vars((string)$t['body'])) : 0; } catch (Throwable $e) { }
+            $rb = null; try { $rb = wr7_reply_render($pdo, $x[5], json_encode($nv > 0 ? [['src' => 'name', 'val' => '', 'slot' => '']] : []), 0, $c, (string)($c['name'] ?? ''), 0); } catch (Throwable $e) { $rb = null; }
+            if ($rb) { $cnt[mb_strtolower($x[4])] = ($cnt[mb_strtolower($x[4])] ?? 0) + 1; return $rb + ['n' => $x[4], 'tpl' => $x[5], 'for' => $x[6], 'p' => $P]; }
+        }
+        return null;
+    }
+    /** The 7-Day page's view of the list: each offer, who it fits, its hours, whether its template is found, how many got it since $from. */
+    function wof_list_info(PDO $pdo, string $from): array
+    {
+        $n = []; try { $q = $pdo->prepare("SELECT why, COUNT(*) FROM wa_offer WHERE kind = 'list' AND ok = 1 AND at >= ? GROUP BY why"); $q->execute([$from]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $n[mb_strtolower(substr((string)$r[0], 5))] = (int)$r[1]; } catch (Throwable $e) { }
+        $out = []; foreach (wof_list($pdo) as $o) { $nm = trim((string)($o['n'] ?? '')); if ($nm === '') continue; $tid = wof_list_tpl($pdo, $nm); $b = '';
+            if ($tid > 0) { try { $q = $pdo->prepare("SELECT body FROM wa_templates WHERE id = ?"); $q->execute([$tid]); $b = mb_substr(trim(preg_replace('/\s+/u', ' ', (string)$q->fetchColumn())), 0, 140); } catch (Throwable $e) { } }
+            $out[] = ['n' => $nm, 'for' => array_values(array_map('strval', (array)($o['for'] ?? []))), 'h' => isset($o['h']) ? array_map('intval', (array)$o['h']) : null, 'tpl' => $tid, 'body' => $b, 'sent' => $n[mb_strtolower($nm)] ?? 0]; }
+        return ['on' => (string)setting_get($pdo, 'wo_list_on', '1') !== '0', 'items' => $out];
+    }
     /** One run (about a minute): up to $cap customers. Returns [candidates looked at, offers made, sent, notes]. */
     function wof_run(PDO $pdo, int $cap = 30, ?array &$samples = null, bool $simulate = false): array
     {
@@ -207,7 +283,7 @@ if (!function_exists('wof_run')) {
             if (!$in && $only !== '' && trim((string)($GLOBALS['wo_only_text'] ?? '')) !== '') $in = [(string)$GLOBALS['wo_only_text']];   // his message is being stored right now: the text that just came in is used
             if ($auto) { $note('other business auto-reply'); continue; } /* owner 26 Nov: the offer is made after reading ALL he wrote since our message (not only his first line) */ $real = []; $decl = false; $serv = false; foreach ($in as $b) { $b1 = trim(preg_replace('/\s+/u', ' ', (string)$b)); if ($b1 === '') continue; if (preg_match($svc, $b1)) $serv = true; if (preg_match($dc, $b1)) $decl = true; if (mb_strlen($b1) > 1 && !preg_match($triv, $b1) && !preg_match('/^[\p{So}\p{Sk}\p{P}\s]+$/u', $b1)) $real[] = $b1; }
             $__force = !empty($GLOBALS['wo_force']);   // 🌟 owner (1 Dec 2026): an opinion / a no to our message still gets ONE offer first (wag_fb_resolve) — parcel / complaint words never
-            if ($serv && !($__force && !preg_match('/(parcel|courier|deliver|tracking|track|return|refund|replace|damage|leak|complain|cancel|nahi mila|nahi aaya|not received|wrong)/iu', implode(' ', $in)))) { $note('parcel / return / complaint: a person answers'); continue; } if (($decl || !$real) && !$__force) { $note('decline / thanks / empty'); continue; }
+            if ($serv && !($__force && !preg_match('/(parcel|courier|deliver|tracking|track|return|refund|replace|damage|leak|complain|cancel|nahi mila|nahi aaya|not received|wrong)/iu', implode(' ', $in)))) { $note('parcel / return / complaint: a person answers'); continue; } if (($decl || (!$real && !isset($__u7[$ph]))) && !$__force) { $note('decline / thanks / empty'); continue; }   /* owner 4 Dec 2026: a customer who answered a UTILITY re-send gets the marketing message even for a plain "ok / thanks / 👍" (a real no / stop still gets nothing) */
             if ($emp > 0) { continue; } if (!$in) continue;   // a person talked to him in the last 30 minutes: not now (tried again next minute)
             $k10 = substr(preg_replace('/\D+/', '', $ph), -10); $t1 = (int)strtotime((string)$r['last_in_at']); foreach ($ordK[$k10] ?? [] as $ot) if ($ot >= $t1 - 6 * 3600) { $ordered = true; break; } if ($ordered) { $note('ordered'); continue; }
             if (function_exists('wa_auto_muted') && wa_auto_muted($pdo, $ph)) { $note('muted (order / ticket)'); continue; }
@@ -215,9 +291,17 @@ if (!function_exists('wof_run')) {
             $c = function_exists('wa_contact') ? wa_contact($pdo, $ph) : null; if (!$c) { $note('no contact'); continue; }
             /* 🔄 7-Day Round (owner 3 Dec 2026): "after the utility, the campaign message we chose must go" - his campaign message of the Round failed (he got the utility message instead) and now he writes: the answer is the campaign's OWN message, not the general price offer. When it cannot go, the usual offer below answers him. Off: wa_r7_reply = 0 */
             if (function_exists('wr7_reply_body')) { $__rb = null; try { $__rb = wr7_reply_body($pdo, $ph, $c, $now); } catch (Throwable $e) { $__rb = null; }
+                /* owner 4 Dec 2026: every customer who answers a utility re-send gets a MARKETING message - the campaign's own one (any module), else a similar one of today's campaigns */
+                if (!$__rb && isset($__u7[$ph]) && function_exists('wr7_util_reply_body')) { try { $__rb = wr7_util_reply_body($pdo, $ph, $c, $now); } catch (Throwable $e) { $__rb = null; } }
                 if ($__rb) { if ($simulate || $mode !== 'live') { $res[1]++; continue; } $__rs = [false, '']; try { $__rs = wr7_reply_send($pdo, $c, $__rb); } catch (Throwable $e) { $__rs = [false, $e->getMessage()]; }
-                    if (!empty($__rs[0])) { $res[1]++; $res[2]++; $note('sent round #' . (int)$__rb['cid'] . ' ' . (string)($__rs[1] ?? ''), 1, ['kind' => 'round'], (string)$__rb['body'], (int)$asked); if (function_exists('wa_event')) { try { wa_event($pdo, $ph, !empty($__rb['roff']) ? '🎁 The offer chosen with the 7-Day utility message sent as the answer' : '🔄 Campaign message of the 7-Day Round sent as the answer (its marketing message had failed)'); } catch (Throwable $e) { } } continue; } } }
+                    if (!empty($__rs[0])) { $res[1]++; $res[2]++; $note('sent round #' . (int)$__rb['cid'] . ' ' . (string)($__rs[1] ?? ''), 1, ['kind' => 'round'], (string)$__rb['body'], (int)$asked); if (function_exists('wa_event')) { try { wa_event($pdo, $ph, !empty($__rb['roff']) ? '🎁 The offer chosen with the 7-Day utility message sent as the answer' : (($__rb['src'] ?? '') === 'similar' ? '🔄 A similar campaign message (#' . (int)$__rb['cid'] . ') sent as the answer to the utility message' : (($__rb['src'] ?? '') === 'own' ? '🔄 The campaign\'s own marketing message (#' . (int)$__rb['cid'] . ') sent as the answer to the utility message' : '🔄 Campaign message of the 7-Day Round sent as the answer (its marketing message had failed)'))); } catch (Throwable $e) { } } continue; } } }
             if ($r7only) { $note('one offer a day: got one today, no 7-Day message to send'); continue; }   // only the 7-Day answer could go, and there is none
+            /* 🎁 owner 4 Dec 2026: the REPLY-OFFER LIST - one of the owner's offers, the one that fits what he wants and that he has not seen (wof_list_pick); when none is left for him, the price-chart offer below goes as before */
+            if (function_exists('wof_list_pick')) { $__lo = null; try { $__lo = wof_list_pick($pdo, $ph, $c, $in, $asked, $now); } catch (Throwable $e) { $__lo = null; }
+                if ($__lo) { $res[1]++; $GLOBALS['wo_stat']['list ' . $__lo['n']] = ($GLOBALS['wo_stat']['list ' . $__lo['n']] ?? 0) + 1; if ($samples !== null && count($samples) < 6) $samples[] = 'list ' . $__lo['n'] . ' :: ' . str_replace("\n", ' / ', mb_substr((string)$__lo['body'], 0, 200)); if ($simulate || $mode !== 'live') continue;
+                    $__ls = [false, '']; try { $__ls = wr7_reply_send($pdo, $c, $__lo); } catch (Throwable $e) { $__ls = [false, $e->getMessage()]; }
+                    if (!empty($__ls[0])) { $res[2]++; $note('list:' . $__lo['n'], 1, ['kind' => 'list'], (string)$__lo['body'], (int)$asked); if (function_exists('wa_event')) { try { $__pf = []; if ($__lo['p']['ml'] > 0) $__pf[] = $__lo['p']['ml'] . ' ml'; if ($__lo['p']['re']) $__pf[] = 'bought before'; if ($__lo['p']['price']) $__pf[] = 'asked the price'; wa_event($pdo, $ph, '🎁 Offer from the reply-offer list sent: ' . $__lo['n'] . ($__pf ? ' (he: ' . implode(', ', $__pf) . ')' : '')); } catch (Throwable $e) { } } continue; }
+                    $res[1]--; } }   // it could not go: the price-chart offer below tries
             $why = ''; $o = wof_make($pdo, $c, $ch, $in, $out, $asked, $why); if (!$o) { $note($why, 0, [], '', (int)$asked); continue; } $o['said'] = mb_strtolower(implode(' ', $real)); $o['asked'] = $asked; $body = wof_text($o); $res[1]++; $sk = 'made ' . $o['kind'] . ($asked ? ' asked' : ' not-asked'); $GLOBALS['wo_stat'][$sk] = ($GLOBALS['wo_stat'][$sk] ?? 0) + 1; $GLOBALS['wo_stat']['sum price'] = ($GLOBALS['wo_stat']['sum price'] ?? 0) + $o['price']; if ($samples !== null && count($samples) < 6) $samples[] = $o['kind'] . ' ' . $o['pct'] . '% ' . $o['qty'] . 'x' . $o['ml'] . ' ' . ($asked ? 'asked' : 'not-asked') . ' :: ' . str_replace("\n", ' / ', $body);
             if ($simulate || $mode !== 'live') continue;
             $s = wof_send($pdo, $c, $body); if (!empty($s[0])) { $res[2]++; $note('sent ' . (string)($s[1] ?? ''), 1, $o, $body, (int)$asked); if (function_exists('wa_event')) { try { wa_event($pdo, $ph, '🎯 Price offer sent (' . $o['kind'] . ', ' . $o['pct'] . '% column, ' . $o['qty'] . ' x ' . $o['ml'] . ' ml)'); } catch (Throwable $e) { } } } else $note('not sent: ' . (string)($s[1] ?? ''), 0, $o, $body, (int)$asked);

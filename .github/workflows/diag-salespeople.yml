@@ -1,0 +1,42 @@
+# READ-ONLY: does the Add order salesperson list load (counts only, no names), and the newest PHP errors of that call. Changes nothing.
+name: Add-order salesperson list check (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Salesperson list
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"; date
+          cat > /tmp/sp_check.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          echo "db host " . (defined("DB_HOST") ? DB_HOST : "?") . "\n";
+          try { echo "employees not ex: " . $d->query("SELECT COUNT(*) FROM employees WHERE status != 'ex'")->fetchColumn() . " · all: " . $d->query("SELECT COUNT(*) FROM employees")->fetchColumn() . "\n"; } catch (Throwable $e) { echo "SQL error: " . $e->getMessage() . "\n"; }
+          foreach ($d->query("SELECT status, COUNT(*) n FROM employees GROUP BY status")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  status [" . $r["status"] . "] " . $r["n"] . "\n";
+          $ch = curl_init("https://fourpirates.space/empmanagment/api.php?action=manual_orders.sales_people"); curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => ["X-API-Key: " . API_KEY]]);
+          $b = (string)curl_exec($ch); $code = curl_getinfo($ch, CURLINFO_HTTP_CODE); $j = json_decode($b, true);
+          echo "endpoint HTTP " . $code . " · bytes " . strlen($b) . " · people " . (is_array($j) && isset($j["people"]) ? count($j["people"]) : "none") . " · error " . (is_array($j) ? (string)($j["error"] ?? "") : substr(preg_replace("/[^ -~]/", "", $b), 0, 200)) . "\n";
+          PHP
+          php /tmp/sp_check.php "$P"; rm -f /tmp/sp_check.php
+          H=$(echo "$P" | cut -d/ -f1-3); echo "--- newest PHP errors (not warnings)"; tail -c 3000000 "$H/logs/php/error.log" | grep -E "Fatal|Parse error|Uncaught" | tail -n 8 | cut -c1-300
+          REMOTE

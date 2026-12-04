@@ -1976,6 +1976,11 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
         } catch (Throwable $e) { }
         $li = $pdo->prepare("SELECT id, mtype, body, wamid FROM wa_messages WHERE phone = ? AND dir = 'in' ORDER BY id DESC LIMIT 1"); $li->execute([$key]); $m = $li->fetch();
         if (!$m) continue;
+        /* 🛟 owner 4 Dec 2026 ("after the answer to a utility message the bot must NOT reply itself - the original marketing message must go; the bot does not talk in the first message"):
+           when our last message before his answer is a utility re-send (wa_arsc), the answer belongs to the offer run (the campaign's own message, or a similar one); the bot stays
+           silent on it. Once that message went, his NEXT message is the bot's again. Setting wag_util_first = 0 turns this off. */
+        if ((string)setting_get($pdo, 'wag_util_first', '1') !== '0') { try { $__pu = $pdo->prepare("SELECT wamid, mtype FROM wa_messages WHERE phone = ? AND dir = 'out' AND id < ? ORDER BY id DESC LIMIT 1"); $__pu->execute([$key, (int)$m['id']]); $__px = $__pu->fetch();
+            if ($__px && (string)$__px['mtype'] === 'template' && (string)$__px['wamid'] !== '') { $__pa = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND wamid = ? AND ok = 1 LIMIT 1"); $__pa->execute([$key, (string)$__px['wamid']]); if ($__pa->fetchColumn()) continue; } } catch (Throwable $e) { } }
         if (!in_array((string)$m['mtype'], ['text', 'button', 'interactive'], true)) {   // photos / voice notes / documents are for a person — except in a 🤖 sales-lane chat: the AI reads the photo / voice note first (wa_simple.php) and the lane bot answers it from the chat
             if (!in_array((string)$m['mtype'], ['image', 'sticker', 'audio'], true) || !function_exists('wsimp_media_note') || !function_exists('wsimp_lane_ask') || wsimp_lane_ask($pdo, $key) === '') continue;
             $m['phone'] = $key; if (wsimp_media_note($pdo, $m) === '') continue; }

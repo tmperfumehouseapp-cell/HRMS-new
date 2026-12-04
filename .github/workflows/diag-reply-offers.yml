@@ -1,0 +1,101 @@
+# READ-ONLY: which offers go to the customers who ANSWER a utility / campaign message (owner, 4 Dec 2026: "list what you send when the utility gets a reply -
+# the marketing templates have different offers, why does everyone get the same one?"). Prints, for the last 2 sales days:
+#  - every answer the offer run sent (wa_offer, live, ok): the 7-Day answer (the campaign's own message / the offer chosen with the utility), grouped by campaign,
+#    with its template, how many got it, a sample of the words, and the customer types (Lineup sorting) of the ones who got it;
+#  - the price offers (wof_make) by kind and % column, with a sample;
+#  - why the others got nothing (top reasons);
+#  - the approved MARKETING templates there are (name + first words), so the owner sees which offers exist.
+# Counts and names only (no phone numbers). Changes nothing. Run it by hand: Actions -> "Reply offers (read-only)" -> Run workflow.
+name: Reply offers (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Reply offers
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/rp_off.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 120000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $sg = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          $hide = function ($s) { return preg_replace('/\d{10,}/', '#', (string)$s); };
+          $one = function ($s, $n = 260) use ($hide) { return mb_substr(str_replace(["\r", "\n"], ['', ' / '], $hide($s)), 0, $n); };
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now);
+          $from = date('Y-m-d', strtotime($biz) - 86400) . ' 10:00:00';
+          echo "NOW " . date('Y-m-d H:i') . " · looking from $from · wo_mode " . ($sg('wo_mode') ?: 'live(default)') . " · wa_r7_reply " . ($sg('wa_r7_reply') === '' ? '1(default)' : $sg('wa_r7_reply')) . "\n";
+
+          $typ = []; try { foreach ($pdo->query("SELECT phone, typ FROM wa_r7_ln")->fetchAll(PDO::FETCH_NUM) as $r) $typ[(string)$r[0]] = (string)$r[1]; } catch (Throwable $e) { echo "no wa_r7_ln: " . $e->getMessage() . "\n"; }
+          $tpl = []; foreach ($pdo->query("SELECT id, name, category, body FROM wa_templates")->fetchAll() as $r) $tpl[(int)$r['id']] = $r;
+          $camp = function ($id) use ($pdo, &$tpl) { static $m = []; if (isset($m[$id])) return $m[$id]; $q = $pdo->prepare("SELECT id, name, tpl_id, audience, created_at FROM wa_campaigns WHERE id = ?"); $q->execute([$id]); $r = $q->fetch() ?: []; return $m[$id] = $r; };
+
+          echo "\n=== answers SENT by the offer run since $from (wa_offer, live, ok) ===\n";
+          $rows = $pdo->query("SELECT phone, kind, pct, qty, ml, price, asked, why, body, at FROM wa_offer WHERE mode = 'live' AND ok >= 1 AND at >= '$from' ORDER BY id")->fetchAll();
+          $K = []; $R = []; $bodies = [];
+          foreach ($rows as $r) { $k = (string)$r['kind'];
+            if ($k === 'round') { $cid = preg_match('/round #(\d+)/', (string)$r['why'], $m) ? (int)$m[1] : 0; if (!isset($R[$cid])) $R[$cid] = ['n' => 0, 'ty' => [], 'sample' => (string)$r['body'], 'bodies' => []]; $R[$cid]['n']++; $t = $typ[(string)$r['phone']] ?? '(not in Lineup)'; $R[$cid]['ty'][$t] = ($R[$cid]['ty'][$t] ?? 0) + 1;
+              $nb = mb_substr(preg_replace('/\s+/u', ' ', preg_replace('/^[^\n]*\n/u', '', (string)$r['body'])), 0, 120); $R[$cid]['bodies'][$nb] = 1; }
+            else { $kk = $k . ' · ' . rtrim(rtrim(number_format((float)$r['pct'], 2), '0'), '.') . '%'; if (!isset($K[$kk])) $K[$kk] = ['n' => 0, 'asked' => 0, 'ty' => [], 'sample' => (string)$r['body'], 'ml' => []]; $K[$kk]['n']++; $K[$kk]['asked'] += (int)$r['asked']; $t = $typ[(string)$r['phone']] ?? '(not in Lineup)'; $K[$kk]['ty'][$t] = ($K[$kk]['ty'][$t] ?? 0) + 1; $mk = (int)$r['qty'] . 'x' . (int)$r['ml']; $K[$kk]['ml'][$mk] = ($K[$kk]['ml'][$mk] ?? 0) + 1; }
+          }
+          echo "total sent " . count($rows) . " · 7-Day answers " . array_sum(array_column($R, 'n')) . " · price offers etc " . array_sum(array_column($K, 'n')) . "\n";
+
+          echo "\n--- A) 7-Day answer (the campaign's own message / the offer chosen with the utility) by campaign ---\n";
+          uasort($R, function ($a, $b) { return $b['n'] <=> $a['n']; });
+          foreach ($R as $cid => $x) { $c = $camp($cid); $au = json_decode((string)($c['audience'] ?? ''), true) ?: []; $r7 = (array)($au['r7'] ?? []); $ro = (int)($r7['roff'] ?? 0);
+            $tn = isset($tpl[(int)($c['tpl_id'] ?? 0)]) ? $tpl[(int)$c['tpl_id']]['name'] . ' (' . $tpl[(int)$c['tpl_id']]['category'] . ')' : '?';
+            $rn = $ro < 0 ? ('template ' . ($tpl[-$ro]['name'] ?? '?')) : ($ro > 0 ? ('campaign #' . $ro . ' ' . (string)($camp($ro)['name'] ?? '')) : '-');
+            arsort($x['ty']); $ty = []; foreach ($x['ty'] as $t => $n) $ty[] = "$t $n";
+            echo "CAMP #$cid " . mb_substr((string)($c['name'] ?? '?'), 0, 80) . " · made " . substr((string)($c['created_at'] ?? ''), 5, 11) . "\n";
+            echo "   its template: $tn · offer chosen with it (roff): $rn · parts " . mb_substr(json_encode($r7['segs'] ?? ($r7['types'] ?? ''), JSON_UNESCAPED_UNICODE), 0, 120) . "\n";
+            echo "   SENT AS ANSWER to " . $x['n'] . " · different texts " . count($x['bodies']) . " · their types: " . implode(', ', $ty) . "\n";
+            echo "   TEXT: " . $one($x['sample'], 360) . "\n"; }
+
+          echo "\n--- B) the price offer (wof_make) by kind and % column ---\n";
+          uasort($K, function ($a, $b) { return $b['n'] <=> $a['n']; });
+          foreach ($K as $kk => $x) { arsort($x['ty']); $ty = []; foreach (array_slice($x['ty'], 0, 8, true) as $t => $n) $ty[] = "$t $n"; arsort($x['ml']); $ml = []; foreach (array_slice($x['ml'], 0, 5, true) as $t => $n) $ml[] = "$t $n";
+            echo "OFFER $kk · sent " . $x['n'] . " (asked a price " . $x['asked'] . ") · qty x ml: " . implode(', ', $ml) . " · types: " . implode(', ', $ty) . "\n   TEXT: " . $one($x['sample'], 360) . "\n"; }
+
+          echo "\n=== the customers the offer run looked at but sent nothing (top reasons) ===\n";
+          foreach ($pdo->query("SELECT LEFT(why, 60) w, COUNT(*) n FROM wa_offer WHERE mode = 'live' AND ok = 0 AND at >= '$from' GROUP BY LEFT(why, 60) ORDER BY n DESC LIMIT 14")->fetchAll() as $r) echo sprintf("%6d  %s\n", $r['n'], $hide($r['w']));
+
+          echo "\n=== the Round / Lineup campaigns of these days and the template each one sent (marketing) ===\n";
+          foreach ($pdo->query("SELECT c.id, c.name, c.tpl_id, c.created_at, c.audience, (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id) n FROM wa_campaigns c WHERE c.name LIKE '🔄 %' AND c.created_at >= '$from' ORDER BY c.id")->fetchAll() as $c) {
+            $au = json_decode((string)$c['audience'], true) ?: []; $r7 = (array)($au['r7'] ?? []); $ro = (int)($r7['roff'] ?? 0); $t = $tpl[(int)$c['tpl_id']] ?? null;
+            echo "#" . $c['id'] . " " . substr((string)$c['created_at'], 5, 11) . " · people " . $c['n'] . " · " . mb_substr((string)$c['name'], 0, 60) . " · tpl " . ($t ? $t['name'] . ' ' . $t['category'] : '?') . ($ro ? ' · roff ' . $ro : '') . "\n      " . ($t ? $one($t['body'], 170) : '') . "\n"; }
+
+          echo "\n=== the REPLY-OFFER LIST (wa_offer.php wof_list): does each name find its approved template, and how many got it ===\n";
+          echo "wo_list_on " . ($sg('wo_list_on') === '' ? '1(default)' : $sg('wo_list_on')) . " · wo_list setting " . ($sg('wo_list') === '' ? '(code list)' : mb_substr($sg('wo_list'), 0, 200)) . "\n";
+          $ls = []; foreach ($pdo->query("SELECT why, COUNT(*) n, MAX(at) m FROM wa_offer WHERE kind = 'list' AND ok = 1 AND at >= '$from' GROUP BY why")->fetchAll() as $r) $ls[mb_strtolower(substr((string)$r['why'], 5))] = $r;
+          foreach (['160ml at 1999', 'today is not a regular day', 'today specail offer', 'special combo deals 1', 'naked', 'perfume sirf 500', 'surprise deal', 'history offer', 'special midnight deal order', 'mix match offer'] as $nm) {
+            $q = $pdo->prepare("SELECT t.id, t.name, t.category, t.header_format, t.buttons, t.body, (SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ap FROM wa_templates t WHERE LOWER(t.name) = ? OR LOWER(REPLACE(t.name, '_', ' ')) = ? ORDER BY t.id DESC"); $q->execute([$nm, $nm]); $all = $q->fetchAll();
+            $x = $ls[$nm] ?? null; echo "LIST '$nm' · templates found " . count($all) . " · sent " . ($x ? $x['n'] . ' (last ' . substr((string)$x['m'], 11, 5) . ')' : 0) . "\n";
+            foreach (array_slice($all, 0, 3) as $t) { $bt = []; foreach ((array)json_decode((string)$t['buttons'], true) as $b) $bt[] = ($b['type'] ?? '') . ':' . ($b['text'] ?? ''); preg_match_all('/\{\{\d+\}\}/', (string)$t['body'], $vm);
+              echo "   #" . $t['id'] . " " . $t['name'] . " · " . $t['category'] . " · header " . ($t['header_format'] ?: '-') . " · approved on " . $t['ap'] . " · vars " . count($vm[0]) . " · buttons " . implode(' | ', $bt) . "\n      " . $one($t['body'], 160) . "\n"; } }
+
+          echo "\n=== approved MARKETING templates (the offers there are) ===\n";
+          $ap = []; foreach ($pdo->query("SELECT DISTINCT tpl_id FROM wa_tpl_waba WHERE status = 'APPROVED'")->fetchAll(PDO::FETCH_COLUMN) as $i) $ap[(int)$i] = 1;
+          $n = 0; foreach ($tpl as $id => $t) { if (!isset($ap[$id]) || strtoupper((string)$t['category']) !== 'MARKETING') continue; $n++; if ($n > 120) continue; echo "TPL $id " . $t['name'] . " :: " . $one($t['body'], 200) . "\n"; }
+          echo "approved marketing templates: $n\n";
+          PHP
+          php /tmp/rp_off.php "$P" 2>&1 | head -400; rm -f /tmp/rp_off.php
+          REMOTE
