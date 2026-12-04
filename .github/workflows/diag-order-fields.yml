@@ -1,0 +1,40 @@
+# READ-ONLY: where the perfume names of orders are kept (columns, one sample line without phone/name, coverage). Changes nothing.
+# No phone numbers. Changes nothing.
+name: Order perfume fields (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/ordf.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          foreach (['manual_orders', 'wmo_order', 'shop_orders', 'shop_order_items', 'manual_order_items', 'order_items', 'mo_items'] as $t) { try { $c = $pdo->query("SHOW COLUMNS FROM $t")->fetchAll(PDO::FETCH_COLUMN); echo "COLS $t " . implode(',', $c) . "\n"; } catch (Throwable $e) { echo "COLS $t none\n"; } }
+          foreach ($pdo->query("SHOW TABLES")->fetchAll(PDO::FETCH_COLUMN) as $t) if (preg_match('/(item|line|product|sku)/i', $t) && preg_match('/(order|mo_|ord)/i', $t)) echo "TABLE $t " . (int)$pdo->query("SELECT COUNT(*) FROM `$t`")->fetchColumn() . "\n";
+          try { $r = $pdo->query("SELECT * FROM manual_orders ORDER BY manual_order_id DESC LIMIT 1")->fetch(); foreach ($r as $k => $v) if (!preg_match('/phone|name|address|email|mobile|pin|city|state|utr|token/i', $k)) echo "MO $k = " . mb_substr(preg_replace('/\d{10,}/', '#', (string)$v), 0, 160) . "\n"; } catch (Throwable $e) { echo "MO err " . $e->getMessage() . "\n"; }
+          try { $r = $pdo->query("SELECT lines_json FROM wmo_order WHERE status = 'confirmed' ORDER BY id DESC LIMIT 1")->fetchColumn(); echo "WMO " . mb_substr((string)$r, 0, 400) . "\n"; echo "WMO_N " . (int)$pdo->query("SELECT COUNT(*) FROM wmo_order WHERE status = 'confirmed'")->fetchColumn() . "\n"; } catch (Throwable $e) { echo "WMO err " . $e->getMessage() . "\n"; }
+          PHP
+          php /tmp/ordf.php "$P" 2>&1 | head -120; rm -f /tmp/ordf.php
+          REMOTE
