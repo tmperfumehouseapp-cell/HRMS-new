@@ -49,7 +49,7 @@ jobs:
             global $pdo; $day = $argv[2];
             $j = json_decode($b, true); if (!is_array($j) || empty($j["result"]["rows"])) return "no data " . substr($b, 0, 200) . "\n";
             try {
-              if (!function_exists("dw_real_counts") && is_file(__DIR__ . "/down_watch.php")) { $GLOBALS["dw_funcs_only"] = true; require_once __DIR__ . "/down_watch.php"; unset($GLOBALS["dw_funcs_only"]); }
+              $dwf = $argv[1] . "empmanagment/down_watch.php"; if (!function_exists("dw_real_counts") && is_file($dwf)) { $GLOBALS["dw_funcs_only"] = true; require_once $dwf; unset($GLOBALS["dw_funcs_only"]); }
               [$a, $z] = dw_day_window($pdo, $day);
               $snap = ct_snapshot($pdo, $day); $emps = (array)($snap["emps_all"] ?? $snap["emps"] ?? []);
               $real = null; try { $c0 = function_exists("qa_cut") ? (string)qa_cut($pdo) : ""; if ($c0 !== "" && $day >= $c0) $real = dw_real_counts($pdo, $a, $z); } catch (Throwable $e) { $real = null; }
