@@ -40,19 +40,11 @@ jobs:
           echo "FN " . (function_exists('wln_reorder_pick') ? 'yes' : 'no') . " setting=" . $g('wln_reorder') . "\n";
           $n = 0; foreach ($pdo->query("SELECT t.id, t.name, t.body, (SELECT GROUP_CONCAT(w.status) FROM wa_tpl_waba w WHERE w.tpl_id = t.id) AS st FROM wa_templates t WHERE t.category = 'UTILITY' AND t.name REGEXP 'refill|reorder'")->fetchAll(PDO::FETCH_NUM) as $r) { $b = (string)$r[2]; preg_match_all('/\{\{(\d+)\}\}/', $b, $mm); $vs = array_unique($mm[1]); sort($vs); $kw = preg_match('/(mahina|kiya tha|liya tha|pehle ka|કર્યો હતો|लिया था|किया था)/u', $b); if (strpos((string)$r[3], 'APPROVED') !== false && $n++ < 40) echo "TPL #" . $r[0] . " " . $r[1] . " st=" . $r[3] . " vars=" . implode(',', $vs) . " kw=" . $kw . "\n"; }
           echo "TPL_TOTAL $n\n";
-          $ph = $pdo->query("SELECT phone FROM wa_arsc WHERE ok = 1 AND at >= NOW() - INTERVAL 40 MINUTE ORDER BY at DESC LIMIT 300")->fetchAll(PDO::FETCH_COLUMN);
-          $c = ['np' => 0, 'p_new' => 0, 'p_old' => 0, 'pick' => 0]; $ex = [];
-          foreach ($ph as $p) { [$pf, $at] = wln_last_perfume($pdo, (string)$p); if ($pf === '') { $c['np']++; continue; } if (strtotime($at) > time() - 20 * 86400) $c['p_new']++; else $c['p_old']++; $pk = wln_reorder_pick($pdo, (string)$p); if ($pk) $c['pick']++; if (count($ex) < 8) $ex[] = $pf . ' @' . substr($at, 0, 10) . ' pick=' . count($pk); }
-          echo "PHONES " . count($ph) . " " . json_encode($c) . "\n"; foreach ($ex as $x) echo "EX $x\n";
-          $k10 = 0; foreach ($ph as $p) { $k = substr(preg_replace('/\D+/', '', (string)$p), -10); foreach (["SELECT COUNT(*) FROM wmo_order WHERE phone LIKE ?", "SELECT COUNT(*) FROM manual_orders WHERE phone LIKE ?"] as $i => $sq) { $q = $pdo->prepare($sq); $q->execute(['%' . $k]); if ($q->fetchColumn()) $c2[$i] = ($c2[$i] ?? 0) + 1; } }
-          echo "ANY_ORDER wmo=" . ($c2[0] ?? 0) . " manual=" . ($c2[1] ?? 0) . "\n";
-          $b = ['wa_cust' => 0, 'wa_cust_20d' => 0, 'shop' => 0, 'shop_20d' => 0, 'asked_perfume' => 0]; $q1 = $pdo->prepare("SELECT n, last_order FROM wa_cust WHERE phone = ?"); $q2 = $pdo->prepare("SELECT MAX(created_at) FROM shop_orders WHERE phone LIKE ?");
-          if (!function_exists('wa_prod_last_asked') && is_file($argv[1] . 'empmanagment/wa_prod.php')) { try { ob_start(); require_once $argv[1] . 'empmanagment/wa_prod.php'; ob_end_clean(); } catch (Throwable $e) { } }
-          foreach ($ph as $p) { $k = substr(preg_replace('/\D+/', '', (string)$p), -10); $q1->execute([$k]); $x = $q1->fetch(PDO::FETCH_NUM); if ($x && (int)$x[0] > 0) { $b['wa_cust']++; if ((string)$x[1] !== '' && strtotime((string)$x[1]) < time() - 20 * 86400) $b['wa_cust_20d']++; }
-            try { $q2->execute(['%' . $k]); $m = (string)$q2->fetchColumn(); if ($m !== '') { $b['shop']++; if (strtotime($m) < time() - 20 * 86400) $b['shop_20d']++; } } catch (Throwable $e) { }
-            if (function_exists('wa_prod_last_asked')) { try { if ((string)wa_prod_last_asked($pdo, (string)$p) !== '') $b['asked_perfume']++; } catch (Throwable $e) { } } }
-          echo "BUYERS " . json_encode($b) . " prodfn=" . (function_exists('wa_prod_last_asked') ? 1 : 0) . "\n";
-          $x = $pdo->query("SELECT COUNT(*), SUM(n > 0), SUM(n > 0 AND last_order < NOW() - INTERVAL 20 DAY) FROM wa_cust")->fetch(PDO::FETCH_NUM); echo "WA_CUST all " . json_encode($x) . "\n";
+          foreach ([40097, 40271, 40296, 40298, 40301, 40326, 22369] as $id) { $q = $pdo->prepare("SELECT name, body FROM wa_templates WHERE id = ?"); $q->execute([$id]); $r = $q->fetch(PDO::FETCH_NUM); if ($r) echo "BODY #$id " . $r[0] . " :: " . str_replace("\n", " / ", (string)$r[1]) . "\n"; }
+          $j = json_decode($g('wa_util_score'), true); echo "SCORE at " . date('H:i', (int)($j['at'] ?? 0)) . " from " . ($j['from'] ?? '') . " n=" . count($j['n'] ?? []) . "\n";
+          $n = (array)($j['n'] ?? []); uasort($n, function ($a, $b) { return ($b[2] / max(1, $b[0])) <=> ($a[2] / max(1, $a[0])); }); $i = 0;
+          foreach ($n as $tid => $x) { if ($i++ >= 12) break; $q = $pdo->prepare("SELECT name, LEFT(REPLACE(body, '\n', ' '), 90) FROM wa_templates WHERE id = ?"); $q->execute([(int)$tid]); $t = $q->fetch(PDO::FETCH_NUM) ?: ['', '']; echo "TOP #$tid sent " . $x[0] . " answers " . $x[1] . " orders " . $x[2] . " · " . $t[0] . " :: " . $t[1] . "\n"; }
+          $ph = $pdo->query("SELECT phone FROM wa_arsc WHERE ok = 1 AND at >= NOW() - INTERVAL 40 MINUTE ORDER BY at DESC LIMIT 300")->fetchAll(PDO::FETCH_COLUMN); $nr = 0; $q = $pdo->prepare("SELECT 1 FROM wa_messages WHERE phone = ? AND dir = 'in' LIMIT 1"); foreach ($ph as $p) { $q->execute([$p]); if (!$q->fetchColumn()) $nr++; } echo "NEVER_REPLIED $nr of " . count($ph) . "\n";
           PHP
           timeout 280 php /tmp/util_reo.php "$P" 2>&1 | head -60; rm -f /tmp/util_reo.php
           REMOTE
