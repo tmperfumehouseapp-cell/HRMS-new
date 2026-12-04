@@ -1,0 +1,98 @@
+# READ-ONLY: the 7-Day Lineup over the last 3 sales days (owner, 4 Dec 2026: "I set it up and started it yesterday - did 2, 3, 4, 5, 6 days ago get campaigns too,
+# how many went on each day, and what replies came?"). Prints:
+#  - the page's Start log of these days (who pressed what, when);
+#  - every 🔄 Lineup campaign made in these days: its sales day, its day tab (Today / Yesterday / N days ago), its types, its message, and how many were sent, delivered,
+#    failed, re-sent as utility (rescue), how many of those it reached wrote back within 48 hours, and how many ordered after it;
+#  - a table: sales day x day tab = campaigns, people reached, replies, orders;
+#  - the Lineup right now: people per day tab, and how many of them got a Lineup message in this sales day and in the one before.
+# Counts and names only (no phone numbers). Changes nothing. Run it by hand: Actions -> "Lineup by day (read-only)" -> Run workflow.
+name: Lineup by day (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Lineup by day
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/ln_days.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 120000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $sg = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          $hide = function ($s) { return preg_replace('/\d{10,}/', '#', (string)$s); };
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now);
+          $from = date('Y-m-d', strtotime($biz) - 2 * 86400) . ' 10:00:00';
+          $bizOf = function ($ts) { $t = strtotime((string)$ts); return date('H:i', $t) < '10:00' ? date('Y-m-d', $t - 86400) : date('Y-m-d', $t); };
+          $dn = function ($d) { return $d === 0 ? 'Today' : ($d === 1 ? 'Yesterday' : $d . ' days ago'); };
+          $T = ['pend' => 'address/payment not finished', 'rply' => 'replied to Lineup, no order', 're' => 'bought before, wrote again', 'ml100' => 'asked 100 ml', 'ml50' => 'asked 50 ml', 'ml20' => 'asked 20 ml', 'season' => 'season/gift', 'price' => 'asked price', 'trust' => 'original/COD/reviews', 'size' => 'size/sample', 'talk' => 'chatted 3+', 'hello' => 'only hello', 'notpx' => 'price then no', 'not' => 'said no', 'fresh' => 'wrote after sorting'];
+          echo "NOW " . date('Y-m-d H:i') . " · this sales day $biz (10 AM to 10 AM) · looking from $from\n";
+          echo "Lineup days (wa_r7_ln_days) " . ($sg('wa_r7_ln_days') ?: '7 (default)') . " · plan changed " . (json_decode($sg('wa_r7_ln_plan'), true)['at'] ?? '-') . " · nightly sorting " . mb_substr($sg('wa_r7_ln_sort'), 0, 200) . "\n";
+          echo "load pause " . mb_substr($sg('wa_load_pause'), 0, 160) . " · owner auto-off " . mb_substr($hide($sg('wa_owner_off')), 0, 200) . "\n";
+
+          echo "\n=== the page's Start log (newest first) ===\n";
+          foreach ((array)json_decode($sg('wa_r7_log'), true) as $x) { if ((string)($x['d'] ?? '') < substr($from, 0, 10)) continue; unset($x['ph']); echo "LOG " . mb_substr($hide(json_encode($x, JSON_UNESCAPED_UNICODE)), 0, 420) . "\n"; }
+          $pl = json_decode($sg('wa_r7_plan'), true); $w = 0; foreach ((array)$pl as $e) if ((string)($e['st'] ?? '') === 'wait') { $w++; if ($w <= 20) echo "TIMED wait at " . date('j M H:i', (int)($e['at'] ?? 0)) . " · " . mb_substr($hide(($e['what'] ?? '') . ' · ' . ($e['cname'] ?? '')), 0, 200) . "\n"; }
+          echo "timed starts waiting: $w\n";
+
+          echo "\n=== every Lineup campaign since $from ===\n";
+          $tn = []; $nm = function ($f) use ($pdo, &$tn) { $f = (int)$f; if (isset($tn[$f])) return $tn[$f]; $n = '#' . $f;
+            try { if ($f > 0) { $q = $pdo->prepare("SELECT name FROM wa_campaigns WHERE id = ?"); $q->execute([$f]); $n = (string)($q->fetchColumn() ?: $n); } elseif ($f < 0) { $q = $pdo->prepare("SELECT name, category FROM wa_templates WHERE id = ?"); $q->execute([-$f]); $r = $q->fetch(); if ($r) $n = (strtoupper((string)$r['category']) === 'UTILITY' ? 'UTIL ' : 'MKT ') . $r['name']; } } catch (Throwable $e) { }
+            return $tn[$f] = $n; };
+          $cs = $pdo->prepare("SELECT id, name, status, created_at, audience FROM wa_campaigns WHERE name LIKE ? AND created_at >= ? ORDER BY id"); $cs->execute(['🔄 Lineup%', $from]);
+          $G = []; $tot = 0;
+          foreach ($cs->fetchAll() as $c) {
+            $tot++; $id = (int)$c['id']; $a = json_decode((string)$c['audience'], true); $m = is_array($a) && is_array($a['r7'] ?? null) ? $a['r7'] : [];
+            $days = array_map('intval', (array)($m['days'] ?? [])); $types = array_map('strval', (array)($m['types'] ?? []));
+            $tab = !$days ? 'all days' : implode(' + ', array_map($dn, $days)); $bd = $bizOf($c['created_at']);
+            $st = []; foreach ($pdo->query("SELECT status, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = $id GROUP BY status")->fetchAll() as $r) $st[$r['status']] = (int)$r['n'];
+            $ls = []; foreach ($pdo->query("SELECT COALESCE(last_status, '') AS s, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = $id AND status = 'sent' GROUP BY s")->fetchAll() as $r) $ls[$r['s'] === '' ? 'sent-only' : $r['s']] = (int)$r['n'];
+            $one = function ($sql) use ($pdo) { try { return (int)$pdo->query($sql)->fetchColumn(); } catch (Throwable $e) { return -1; } };
+            $resc = $one("SELECT COUNT(*) FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id = $id AND x.ok = 1");
+            $reachW = "i.camp_id = $id AND ((i.status = 'sent' AND COALESCE(i.last_status, '') <> 'failed') OR x.item_id IS NOT NULL)";
+            $reach = $one("SELECT COUNT(DISTINCT i.phone) FROM wa_camp_items i LEFT JOIN wa_arsc x ON x.item_id = i.id AND x.ok = 1 WHERE $reachW");
+            $rep = $one("SELECT COUNT(DISTINCT i.phone) FROM wa_camp_items i LEFT JOIN wa_arsc x ON x.item_id = i.id AND x.ok = 1 WHERE $reachW AND EXISTS (SELECT 1 FROM wa_messages m WHERE m.phone = i.phone AND m.dir = 'in' AND m.ts > COALESCE(i.sent_at, x.at) AND m.ts <= COALESCE(i.sent_at, x.at) + INTERVAL 48 HOUR)");
+            $ord = $one("SELECT COUNT(DISTINCT i.phone) FROM wa_camp_items i LEFT JOIN wa_arsc x ON x.item_id = i.id AND x.ok = 1 JOIN wa_r7_ord o ON (o.phone COLLATE utf8mb4_unicode_ci) = (RIGHT(i.phone, 10) COLLATE utf8mb4_unicode_ci) WHERE $reachW AND o.last_at >= COALESCE(i.sent_at, x.at)");
+            $first = (string)$pdo->query("SELECT MIN(sent_at) FROM wa_camp_items WHERE camp_id = $id AND sent_at IS NOT NULL")->fetchColumn(); $last = (string)$pdo->query("SELECT MAX(sent_at) FROM wa_camp_items WHERE camp_id = $id AND sent_at IS NOT NULL")->fetchColumn();
+            echo "#$id sales day $bd · made " . substr($c['created_at'], 5, 11) . " · " . $c['status'] . " · TAB $tab · types " . implode(',', array_map(function ($t) use ($T) { return $T[$t] ?? $t; }, $types)) . (isset($m['lstep']) ? ' · step ' . $m['lstep'] : '') . " · msg " . $nm($m['from'] ?? 0) . (isset($m['p']) ? ' {{2}}=' . mb_substr((string)$m['p'], 0, 30) : '') . "\n";
+            echo "   items " . array_sum($st) . " " . json_encode($st) . " · sent " . json_encode($ls) . " · utility-rescued $resc · REACHED $reach · REPLIED(48h) $rep · ORDERED after $ord · sending " . substr($first, 11, 5) . "-" . substr($last, 11, 5) . "\n";
+            foreach ($pdo->query("SELECT LEFT(err, 60) AS e, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = $id AND status IN ('skipped', 'failed') GROUP BY e ORDER BY n DESC LIMIT 3")->fetchAll() as $r) echo "   not sent " . (int)$r['n'] . " · " . $hide($r['e']) . "\n";
+            foreach (($days ?: [-1]) as $d) { $k = $bd . '|' . ($d < 0 ? 'all' : $dn($d)); if (!isset($G[$k])) $G[$k] = ['c' => 0, 'items' => 0, 'reach' => 0, 'rep' => 0, 'ord' => 0]; $G[$k]['c']++; if (count($days) <= 1) { $G[$k]['items'] += array_sum($st); $G[$k]['reach'] += max(0, $reach); $G[$k]['rep'] += max(0, $rep); $G[$k]['ord'] += max(0, $ord); } }
+          }
+          echo "Lineup campaigns made since $from: $tot\n";
+
+          echo "\n=== sales day x day tab ===\n";
+          ksort($G); foreach ($G as $k => $g) { [$bd, $tb] = explode('|', $k); printf("%s · %-12s campaigns %2d · people in them %6d · reached %6d · replied %5d · ordered %4d\n", $bd, $tb, $g['c'], $g['items'], $g['reach'], $g['rep'], $g['ord']); }
+
+          echo "\n=== the Lineup right now (people per day tab of their last message) and who got a Lineup message ===\n";
+          $z = strtotime($biz . ' 10:00:00'); $ld = max(1, (int)($sg('wa_r7_ln_days') ?: 7)); $lo = date('Y-m-d H:i:s', $z - ($ld - 1) * 86400);
+          $ids = []; foreach ($pdo->query("SELECT id, created_at FROM wa_campaigns WHERE name LIKE '🔄 Lineup%' AND created_at >= '" . date('Y-m-d H:i:s', $z - 86400) . "'")->fetchAll() as $r) $ids[(int)$r['id']] = $r['created_at'] >= date('Y-m-d H:i:s', $z) ? 'today' : 'yday';
+          $got = ['today' => [], 'yday' => []];
+          if ($ids) foreach ($pdo->query("SELECT i.phone, i.camp_id FROM wa_camp_items i WHERE i.camp_id IN (" . implode(',', array_keys($ids)) . ") AND i.status IN ('sent', 'queued', 'sending', 'retry')")->fetchAll() as $r) $got[$ids[(int)$r['camp_id']]][(string)$r['phone']] = 1;
+          $D = [];
+          foreach ($pdo->query("SELECT l.phone, l.typ, c.last_in_at FROM wa_r7_ln l JOIN wa_contacts c ON (c.phone COLLATE utf8mb4_unicode_ci) = (l.phone COLLATE utf8mb4_unicode_ci) WHERE c.last_in_at >= '$lo' AND COALESCE(c.optout, 0) = 0")->fetchAll() as $r) {
+            $li = strtotime((string)$r['last_in_at']); $d = $li >= $z ? 0 : (int)floor(($z - $li - 1) / 86400) + 1; if ($d >= $ld) continue; $ph = (string)$r['phone'];
+            if (!isset($D[$d])) $D[$d] = ['n' => 0, 'today' => 0, 'yday' => 0, 'ty' => []]; $D[$d]['n']++; if (isset($got['today'][$ph])) $D[$d]['today']++; if (isset($got['yday'][$ph])) $D[$d]['yday']++; $D[$d]['ty'][$r['typ']] = ($D[$d]['ty'][$r['typ']] ?? 0) + 1; }
+          ksort($D); foreach ($D as $d => $x) { arsort($x['ty']); printf("%-12s people %6d · got a Lineup message THIS sales day %5d · in the sales day before %5d · types %s\n", $dn($d), $x['n'], $x['today'], $x['yday'], json_encode(array_slice($x['ty'], 0, 8))); }
+          PHP
+          php /tmp/ln_days.php "$P" 2>&1 | head -260; rm -f /tmp/ln_days.php
+          REMOTE
