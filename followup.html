@@ -80,6 +80,11 @@
   .fu-t.side th:first-child,.fu-t.side td:first-child{min-width:130px;max-width:150px;white-space:nowrap;font-weight:800;font-size:12px;}
   .fu-t.side th.tp{white-space:normal;min-width:230px;max-width:300px;vertical-align:top;font-weight:400;}
   .fu-t.side td.dy.td{background:#fffbea;}
+  /* compact, Excel-like sheet (owner 4 Dec): small topic cell, tight day cells, the numbers from the system in a row */
+  .fu-t th.tp,.fu-t td:first-child{padding:6px 8px;min-width:190px;max-width:230px;} .fu-t td:first-child .fu-tt{font-size:12.5px;} .fu-t td:first-child .fu-tags{margin-top:3px;gap:3px;} .fu-t td:first-child .fu-tag{font-size:10px;padding:1px 6px;}
+  .fu-tmore{margin-top:3px;} .fu-tmore>summary{cursor:pointer;font-size:10.5px;font-weight:800;color:#1d4ed8;list-style:none;} .fu-tmore>summary::-webkit-details-marker{display:none;}
+  .fu-t td{padding:5px 8px;font-size:12px;} .fu-t td.c{min-width:150px;} .fu-t td .fu-num{font-size:13px;} .fu-t td .fu-cum{font-size:11px !important;padding:3px 6px !important;margin-top:2px !important;} .fu-t td .fu-cum b{font-size:13px !important;}
+  .fu-t td .fu-vals{margin-top:2px;padding-top:2px;gap:0 8px;font-size:11px;}
   .fu-tt{font-weight:800;font-size:13.5px;line-height:1.3;}
   .fu-tag{display:inline-block;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;margin:4px 4px 0 0;background:#eef2f6;color:#475467;white-space:nowrap;}
   .fu-tag.red{background:#fde8e6;color:#b42318;} .fu-tag.amb{background:#fff3d6;color:#8a5a00;} .fu-tag.grn{background:#e3f6ec;color:#0f7a4d;} .fu-tag.pur{background:#efeafe;color:#5b3fd1;}
@@ -278,7 +283,7 @@ guardPage(); renderSidebar('followup');
   }
   async function people() { if (!PPL) PPL = await api.get('fup.people'); return PPL; }
 
-  function tags(t) {
+  function tags(t, compact) {
     let h = '';
     if (t.status === 'done') h += '<span class="fu-tag grn">Finished</span>';
     else if (t.kind === 'deadline') { const dl = t.days_left; h += '<span class="fu-tag ' + (dl < 0 ? 'red' : dl <= 2 ? 'amb' : '') + '">Deadline ' + esc(new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</span>'; if (t.repeat) h += '<span class="fu-tag" style="background:#e0ecff;color:#1d4ed8">🔁 every ' + t.repeat + ' days</span>' + (t.last_done ? '<span class="fu-tag">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</span>' : '') + ((t.can_write || t.can_manage) ? '<button type="button" class="fu-tag grn" data-stop="1" data-rdone="' + t.id + '" style="cursor:pointer;border:0;font-weight:800">✓ Done — next in ' + t.repeat + ' days</button>' : ''); }
@@ -288,6 +293,7 @@ guardPage(); renderSidebar('followup');
     if (t.ahead) h += '<span class="fu-tag" style="background:#e0ecff;color:#1d4ed8">📅 plan ' + t.ahead + ' day' + (t.ahead > 1 ? 's' : '') + ' ahead</span>';
     h += '<span class="fu-tag ' + (t.assignee ? '' : 'amb') + '">' + (t.assignee ? '👤 ' + esc(t.assignee) : 'Not given to anyone') + '</span>' + (t.assignee_emp && OWN_NOW ? callBtns(t.assignee_emp) : '');
     const so = t.source && D.sources.find((x) => x.key === t.source);
+    if (compact) h += '\u0001';
     if (so && t.metrics.length > 1) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none">🔗 Auto · ' + t.metrics.length + ' numbers from the HRMS</a>' + (t.need_text ? '<span class="fu-tag">+ summary by the person</span>' : '');
     else if (so) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none" title="Open ' + esc(so.group) + '">🔗 Auto · ' + esc(so.group) + ' · ' + esc(so.label) + '</a>';
     if (t.min_words) h += '<span class="fu-tag">✍ at least ' + t.min_words + ' words</span>';
@@ -296,6 +302,7 @@ guardPage(); renderSidebar('followup');
     if (t.can_manage) h += '<button type="button" class="fu-tag" data-fuvw="' + t.id + '" style="cursor:pointer;border:0" title="People who can see this topic but do not write it">👀 ' + ((t.viewers || []).length ? (t.viewers || []).length + ' can see' : 'Share to see') + '</button>';
     if (t.summary || t.can_manage) h += '<button type="button" class="fu-tag ' + (t.summary ? 'grn' : '') + '" data-fusum="' + t.id + '" style="cursor:pointer;border:0">📝 ' + (t.summary ? 'Summary' : 'Write summary') + '</button>';
     if (rk(t)) h += '<span class="fu-tag brn">🔍 ' + esc(flName()) + ' checks this himself</span>';
+    if (compact && h.indexOf('\u0001') > -1) { const i = h.indexOf('\u0001'), rest = h.slice(i + 1); h = h.slice(0, i) + (rest ? '<details class="fu-tmore" data-stop="1"><summary>⋯ more</summary><div class="fu-tags">' + rest + '@@EDIT@@</div></details>' : '@@EDIT@@'); }
     return '<div class="fu-tags">' + h + '</div>';
   }
   const fuFind = (id) => (D.topics || []).find((x) => x.id === id) || [].concat(...((D.all || []).map((a) => a.topics || []))).find((x) => x.id === id);
@@ -425,7 +432,7 @@ guardPage(); renderSidebar('followup');
 h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="fu-tt" style="margin-bottom:2px">' + (t.gmode === 'plan' ? '📅 ' : '📊 ') + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t).replace(/<button[^>]*data-grid[\s\S]*?<\/button>/, '').replace(/<div data-stop="1" style="margin-top:5px[\s\S]*?<\/div>(?=<\/div>$)/, '') + (D.manager && !t.linked ? '<div style="margin:4px 0"><button class="bd-btn sm" data-edit="' + t.id + '">Edit topic</button></div>' : '') + '<div class="gsx" data-ginline="' + t.id + '"></div></div>'; });
       hMid = h;
       // big screens: the Excel sheet. Default = topics side by side (one column a topic), one row a day; the switch turns it (topics down, days across).
-      const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t) + (D.manager ? '<div style="margin-top:6px"><button class="bd-btn sm" data-edit="' + t.id + '">Edit</button></div>' : '');
+      const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
       const td = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
       if (PREF === null) SIDE = (D.allTopics || D.topics).filter((x) => !(x.gcols && x.gcols.length)).length <= 8;
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
