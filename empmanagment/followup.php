@@ -514,6 +514,19 @@ function fup_seed_groups(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
+function fup_seed_blank_rows(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_blank_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'marketplace listings' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $ins = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, '', '{}', ?, '', NULL)");
+        foreach ($pdo->query("SELECT id FROM fu_topics WHERE section_id = " . $sid . " AND active = 1 AND hdr = 'Listings'")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
+            if ((int)$pdo->query("SELECT COUNT(*) FROM fu_grid WHERE topic_id = " . (int)$tid)->fetchColumn() > 0) continue; for ($i = 1; $i <= 7; $i++) $ins->execute([(int)$tid, $i]); }
+        setting_set($pdo, 'fup_blank_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_blank_rows: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): a new section "Website": the banners are changed every 7 days and the website UI every 15 days (a deadline that comes back after every Done). */
 function fup_seed_website(PDO $pdo): void
 {
@@ -1898,6 +1911,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_groups($pdo);
     fup_seed_listing_section($pdo);
     fup_seed_website($pdo);
+    fup_seed_blank_rows($pdo);
     fup_merge_marketplaces($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
@@ -2249,12 +2263,34 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             json_response(['ok' => true, 'ai' => $ai, 'saved' => $savedInfo]);
         }
 
-        case 'fup.grid_get': case 'fup.grid_rows_add': case 'fup.grid_set': case 'fup.grid_rows_del': {   // 📊 the checklist sheet of a topic
+        case 'fup.grid_get': case 'fup.grid_rows_add': case 'fup.grid_set': case 'fup.grid_rows_del': case 'fup.grid_cols': {   // 📊 the checklist sheet of a topic
             $isW = $action !== 'fup.grid_get'; if ($isW && !$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = $isW ? json_input() : $_GET; $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $cols = fup_gcols($t); if (!$cols) json_response(['error' => 'This topic has no checklist sheet.'], 404);
             $mayWrite = fup_owns($sec, $w) || ($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']);
             if ($isW ? !$mayWrite : !($mayWrite || fup_is_viewer($t, $w))) json_response(['error' => 'This topic is not given to you.'], 403);
             $tid = (int)$t['id'];
+            if ($action === 'fup.grid_cols') {   // ＋ column / rename / remove: the boss of the section only (an Excel sheet, not a day plan)
+                if (!fup_owns($sec, $w)) json_response(['error' => 'Only the boss of this section changes the columns.'], 403);
+                if ((string)($t['gmode'] ?? '') === 'plan') json_response(['error' => 'Change the columns of a day plan in Edit topic.'], 422);
+                $op = (string)($in['op'] ?? ''); $lab = trim(mb_substr(trim((string)($in['label'] ?? '')), 0, 40)); $k = (string)($in['k'] ?? ''); $new = [];
+                $max = 0; foreach ($cols as $c) if (preg_match('/^c(\d+)$/', $c['k'], $mm)) $max = max($max, (int)$mm[1]);
+                if ($op === 'add') { if ($lab === '') json_response(['error' => 'Write the name of the column.'], 422); if (count($cols) >= 20) json_response(['error' => 'A sheet holds up to 20 columns.'], 422);
+                    foreach ($cols as $c) if (mb_strtolower($c['label']) === mb_strtolower($lab)) json_response(['error' => 'There is already a column with this name.'], 422);
+                    $new = $cols; $new[] = ['k' => 'c' . ($max + 1), 'label' => $lab, 'yn' => !empty($in['words']) ? 0 : 1]; }
+                elseif ($op === 'rename') { if ($lab === '') json_response(['error' => 'Write the name of the column.'], 422); foreach ($cols as $c) { if ($c['k'] === $k) $c['label'] = $lab; $new[] = $c; } }
+                elseif ($op === 'del') { foreach ($cols as $c) if ($c['k'] !== $k) $new[] = $c; if (!$new) json_response(['error' => 'Keep at least one column.'], 422); }
+                else json_response(['error' => 'Unknown change.'], 422);
+                $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?")->execute([json_encode(array_values($new), JSON_UNESCAPED_UNICODE), $tid]);
+                json_response(['ok' => true, 'cols' => array_values($new)]);
+            }
+            if ($action === 'fup.grid_rows_add' && !empty($in['blank'])) {   // ＋ empty rows to type in
+                $nb = max(1, min(50, (int)$in['blank'])); $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid)->fetchColumn(); $ib = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, '', '{}', ?, '', NULL)");
+                for ($i = 0; $i < $nb; $i++) $ib->execute([$tid, ++$sn]); json_response(['ok' => true, 'added' => $nb, 'message' => $nb . ' empty row' . ($nb === 1 ? '' : 's') . ' added.']);
+            }
+            if ($action === 'fup.grid_set' && (string)($in['col'] ?? '') === '_label') {   // the name of one row, typed in the first column
+                $rid = (int)(((array)($in['ids'] ?? []))[0] ?? 0); $lb = trim(mb_substr(trim((string)($in['val'] ?? '')), 0, 200));
+                $pdo->prepare("UPDATE fu_grid SET label = ? WHERE id = ? AND topic_id = ?")->execute([$lb, $rid, $tid]); json_response(['ok' => true]);
+            }
             if ($action === 'fup.grid_rows_add') {   // paste from Excel: one product / listing a line (the part before a TAB); a name that is already there is skipped
                 $have = []; foreach ($pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . $tid)->fetchAll(PDO::FETCH_COLUMN) as $l) $have[mb_strtolower($l)] = 1; $n = count($have);
                 $q = $pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid); $sn = (int)$q->fetchColumn(); $add = 0; $skip = 0;
@@ -2287,7 +2323,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $pdo->prepare("DELETE FROM fu_grid WHERE topic_id = ? AND id IN (" . implode(',', $ids) . ")")->execute([$tid]); json_response(['ok' => true, 'message' => 'Removed.', 'sum' => fup_grid_sum($pdo, $t)]);
             }
             $rows = []; foreach ($pdo->query("SELECT id, label, vals, upd_by, upd_at FROM fu_grid WHERE topic_id = " . $tid . " ORDER BY " . ((string)($t['gmode'] ?? '') === 'plan' ? "label DESC, id DESC" : "sort_no, id"))->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); $rows[] = ['id' => (int)$r['id'], 'label' => (string)$r['label'], 'v' => is_array($j) ? (object)$j : (object)[], 'by' => (string)$r['upd_by'], 'at' => (string)$r['upd_at']]; }
-            json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'mode' => (string)($t['gmode'] ?? '') === 'plan' ? 'plan' : 'check', 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'sum' => fup_grid_sum($pdo, $t)]);
+            json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'mode' => (string)($t['gmode'] ?? '') === 'plan' ? 'plan' : 'check', 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'can_cols' => fup_owns($sec, $w) && (string)($t['gmode'] ?? '') !== 'plan', 'sum' => fup_grid_sum($pdo, $t)]);
         }
 
         case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
