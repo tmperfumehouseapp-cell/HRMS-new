@@ -94,7 +94,10 @@
   }
   const chosen = () => (D.segs || []).filter((s) => campOf[s.key] && nOf(s) > 0);
   const sentOf = (s) => (s.sent && s.sent[day]) ? s.sent[day] : [];
-  const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>`; };
+  // 📊 owner 4 Dec 2026: "under every campaign write how many were sent, how many failed, and how many of the failed the rescue (utility) reached" - from the report's numbers of that campaign
+  const numLine = (cid) => { const r = (D.report || []).find((x) => x.cid === cid && x.nums); if (!r) return ''; const n = r.nums, f = n.failed || 0, rs = n.rescued || 0;
+    return `<div class="r7-nl">📤 <b>${fmt(n.sent + f)}</b> sent · ✅ ${fmt(n.delivered)} delivered · <span class="r7-nf">❌ <b>${fmt(f)}</b> failed</span> · <span class="r7-nr">🛟 <b>${fmt(rs)}</b> rescued (utility${f ? ', ' + Math.round(rs * 100 / f) + '% of failed' : ''})</span>${n.queued ? ' · ⏳ ' + fmt(n.queued) + ' waiting' : ''}${n.util ? ' · 🔧 ' + fmt(n.util) + ' went as utility' : ''}</div>`; };
+  const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>${numLine(x.cid)}`; };
 
   // a link to another WhatsApp screen: inside WhatsApp (this page sits in its frame) it switches the screen there, on its own it opens that page
   const waLinks = (el) => { el.querySelectorAll('a[data-wa]').forEach((a) => { a.onclick = (e) => { try { if (window.parent && window.parent !== window && window.parent.location.pathname.indexOf('whatsapp') >= 0) { e.preventDefault(); window.parent.location.hash = '#' + a.dataset.wa; } } catch (er) { /* another origin: the plain link works */ } }; }); };
@@ -238,7 +241,7 @@
       const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
       const week = Array.from({ length: N }, (x, k) => dname(k) + ' ' + fmt((M[t] || {})[k] || 0)).join(' · ');
       const x = cellOf(t), bad = cellBad(x), sent = lnDay >= 0 ? lnSentOf(t, lnDay) : 0, df = lnDay >= 0 ? defOf(t, lnDay) : null, on = !!x && n > 0 && !bad && !sent; let note = '';
-      if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>`;
+      if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>${numLine(sent)}`;
       else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
       const mo = !!x && !!msgOpen[t + '|' + lnDay];
       if (x) note += `<a href="#" class="r7-eye" data-t="${t}">👁 ${mo ? 'Hide the message' : 'See the message'}</a>` + (mo ? msgHtml(x.c, x.p || '', t) : '');
