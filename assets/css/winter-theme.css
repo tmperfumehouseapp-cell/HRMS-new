@@ -13,7 +13,7 @@ aside a,.sidebar a,[class*="sidebar"] a,aside button,.sidebar button{color:var(-
 .tab.on,.tab.active,[aria-selected="true"],.nav-item.active,.active{box-shadow:0 0 0 2px rgba(79,179,232,.6) !important}
 @media (prefers-reduced-motion: reduce){.snow-layer{display:none}}
 .snow-layer{position:fixed;inset:0;pointer-events:none;z-index:9998}
-.snow-layer i{position:absolute;top:-12px;color:#fff;opacity:.9;font-style:normal;animation:ice-fall linear infinite}
+.snow-layer i{position:absolute;top:-12px;color:#fff;opacity:.55;font-style:normal;animation:ice-fall linear infinite}
 @keyframes ice-fall{to{transform:translateY(110vh) translateX(30px)}}
 /* ice burst on click */
 .ice-burst{position:fixed;z-index:9999;pointer-events:none;color:#e9f6ff;text-shadow:0 0 6px #4fb3e8;font-size:14px;transform:translate(-50%,-50%);animation:ice-burst .7s ease-out forwards}

@@ -1,17 +1,19 @@
 /* Winter ice theme: falling snow over every page, and a small ice burst where the user clicks. Turn off by removing the two lines in a page head. */
 (function () {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var quiet = /(^|\/)(whatsapp|wa_[a-z_]*|store_wa|lineup)\.html$/i.test(location.pathname);   // WhatsApp chat pages: theme colours only, no snow, no ice burst
+  if (quiet) return;
   var chars = ['❄', '❅', '❆', '•'];
   var layer = document.createElement('div'); layer.className = 'snow-layer'; layer.setAttribute('aria-hidden', 'true');
-  for (var i = 0; i < 50; i++) {
+  for (var i = 0; i < 22; i++) {
     var f = document.createElement('i'); f.textContent = chars[i % 4];
-    f.style.left = (Math.random() * 100) + 'vw'; f.style.fontSize = (8 + Math.random() * 16) + 'px';
+    f.style.left = (Math.random() * 100) + 'vw'; f.style.fontSize = (6 + Math.random() * 10) + 'px';
     f.style.animationDuration = (7 + Math.random() * 12) + 's'; f.style.animationDelay = (-Math.random() * 18) + 's';
     layer.appendChild(f);
   }
   document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(layer); });
   document.addEventListener('pointerdown', function (e) {
-    var n = 7;
+    var n = 5;
     for (var j = 0; j < n; j++) {
       var p = document.createElement('span'); p.className = 'ice-burst'; p.textContent = chars[j % 3];
       var a = (Math.PI * 2 * j) / n + Math.random() * 0.5, d = 28 + Math.random() * 22;
