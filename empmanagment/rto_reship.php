@@ -120,6 +120,8 @@ if (!function_exists('rto_table')) {
     function rto_done(PDO $pdo, string $no, bool $askSite): array
     {
         $out = []; try { $q = $pdo->prepare("SELECT new_number FROM rto_reship WHERE old_order = ? AND new_number <> ''"); $q->execute([$no]); $out = array_map('strval', $q->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { }
+        foreach ($out as $k => $n) { if (stripos($n, 'LINK-') !== 0) continue;      // an unpaid prepaid re-ship whose link expired or was cancelled does not block a new one (website rule)
+            [$d, $e] = tms_get($pdo, '/orders/' . rawurlencode($n) . '/payment-link'); if ($e === '' && in_array((string)($d['state'] ?? ''), ['expired', 'cancelled'], true) && (string)($d['payment_status'] ?? '') !== 'paid') unset($out[$k]); }
         if (!$out && $askSite) { [$d, $e] = tms_get($pdo, '/orders', ['rto_of' => $no, 'limit' => 5]); if ($e === '') foreach ((array)($d['items'] ?? []) as $o) $out[] = (string)($o['number'] ?? ''); }
         return array_values(array_unique(array_filter($out)));
     }
@@ -235,9 +237,16 @@ if ($__rto === 'rto.products') {      // the website catalogue: perfumes matchin
 }
 
 if ($__rto === 'rto.link' || $__rto === 'rto.send_link') {      // the payment link of a PREPAID re-ship made from here: its state, and sending its text into the customer's WhatsApp chat
-    $n = strtoupper(trim((string)($in['number'] ?? ''))); if (!preg_match('/^TM\d{3,9}$/', $n)) json_response(['error' => 'Order number missing.'], 422);
-    $q = $pdo->prepare("SELECT phone FROM rto_reship WHERE new_number = ? LIMIT 1"); $q->execute([$n]); $row = $q->fetch(PDO::FETCH_ASSOC); if (!$row) json_response(['error' => $n . ' was not made from this page.'], 404);
-    [$d, $e] = tms_get($pdo, '/orders/' . $n . '/payment-link'); if ($e !== '') json_response(['error' => $e], 422); $wa = (array)($d['whatsapp'] ?? []); $text = (string)($wa['text'] ?? '');
+    $n = strtoupper(trim((string)($in['number'] ?? ''))); if (!preg_match('/^(TM\d{3,9}|LINK-\d{1,9})$/', $n)) json_response(['error' => 'Order number missing.'], 422);
+    $q = $pdo->prepare("SELECT phone, old_order FROM rto_reship WHERE new_number = ? LIMIT 1"); $q->execute([$n]); $row = $q->fetch(PDO::FETCH_ASSOC); if (!$row) json_response(['error' => $n . ' was not made from this page.'], 404);
+    [$d, $e] = tms_get($pdo, '/orders/' . $n . '/payment-link');
+    if ($e !== '') {      // the number changes from LINK-… to TM… when the customer pays: find the paid order by the returned order
+        [$d2, $e2] = tms_get($pdo, '/orders', ['rto_of' => (string)$row['old_order'], 'limit' => 5]); $hit = null;
+        if ($e2 === '') foreach ((array)($d2['items'] ?? []) as $o) if ((string)($o['payment_status'] ?? '') === 'paid') { $hit = $o; break; }
+        if (!$hit) json_response(['error' => $e], 422); $tm = (string)($hit['number'] ?? '');
+        if ($tm !== '') { try { $pdo->prepare("UPDATE rto_reship SET new_number = ? WHERE new_number = ?")->execute([$tm, $n]); } catch (Throwable $ex) { } if (function_exists('hrms_memo_drop')) hrms_memo_drop('rto_list'); }
+        json_response(['ok' => true, 'link' => ['number' => $tm ?: $n, 'url' => '', 'amount' => (float)($hit['amount_paid'] ?? 0), 'state' => 'paid', 'paid' => true, 'expires_at' => '', 'text' => '']]);
+    } $wa = (array)($d['whatsapp'] ?? []); $text = (string)($wa['text'] ?? '');
     $view = ['number' => $n, 'url' => (string)($d['url'] ?? ''), 'amount' => (float)($d['amount'] ?? 0), 'state' => (string)($d['state'] ?? ''), 'paid' => (string)($d['payment_status'] ?? '') === 'paid', 'expires_at' => (string)($d['expires_at'] ?? ''), 'text' => $text];
     if ($__rto === 'rto.link') json_response(['ok' => true, 'link' => $view]);
     if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); if ($view['paid']) json_response(['error' => 'The customer has paid already.'], 422); if ($text === '') json_response(['error' => 'The website gave no message text. Copy the link and send it yourself.'], 422);
@@ -261,7 +270,8 @@ if ($__rto === 'rto.preview' || $__rto === 'rto.reship') {
     if (!$view['can']) json_response(['error' => $probs ? implode(' ', $probs) : 'The website cannot create this order.'], 422);
     $typed = (float)($body['rto']['cod_amount'] ?? $body['rto']['pay_amount']); if (abs($view['collect'] - $typed) > 0.5) json_response(['error' => 'The website would ask ₹' . $view['collect'] . ', not the ₹' . $typed . ' typed. Nothing was sent.'], 422);
     // one row per returned order BEFORE the website is asked: a second press (or a second person) finds it and stops
-    $ref = (string)$body['reference']; $by = (string)($auth['name'] ?? ($auth['username'] ?? ''));
+    $ref = (string)$body['reference'];
+    if ($body['payment']['method'] === 'link') { try { $q = $pdo->prepare("SELECT COUNT(*) FROM rto_reship WHERE old_order = ? AND new_number <> ''"); $q->execute([$no]); $ref .= '-P' . ((int)$q->fetchColumn() + 1); $body['reference'] = $ref; } catch (Throwable $ex) { } } $by = (string)($auth['name'] ?? ($auth['username'] ?? ''));
     try { $pdo->prepare("INSERT INTO rto_reship (old_order, ref, cod, customer, phone, body_json, by_emp, by_name, created_at) VALUES (?,?,?,?,?,?,?,?,NOW())")->execute([$no, $ref, $typed, (string)$body['customer']['name'], (string)$body['customer']['phone'], json_encode($body, JSON_UNESCAPED_UNICODE), $me, mb_substr($by, 0, 80)]); }
     catch (Throwable $ex) { /* the row is there from an earlier press that did not finish: the same reference is sent again, the website creates nothing twice */ }
     [$d, $e] = wso_post($pdo, '/orders', $body);
