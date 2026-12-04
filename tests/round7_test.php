@@ -19,7 +19,7 @@ $pdo->exec("CREATE TABLE wa_contacts (phone TEXT PRIMARY KEY, name TEXT DEFAULT 
 $pdo->exec("CREATE TABLE wa_cust (phone TEXT PRIMARY KEY, name TEXT DEFAULT '', n INT DEFAULT 0, last_order TEXT, spent REAL DEFAULT 0, ign INT DEFAULT 0)");
 $pdo->exec("CREATE TABLE wa_cfun (phone TEXT PRIMARY KEY, in_n INT DEFAULT 0, out_n INT DEFAULT 0, deliv_n INT DEFAULT 0, orders_n INT DEFAULT 0, intent TEXT DEFAULT '')");
 $pdo->exec("CREATE TABLE wa_campaigns (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, tpl_id INT, audience TEXT, vars TEXT, rate INT, win_end TEXT, start_at TEXT, freq_days INT, switch_after INT, media_lib_id INT, media_folder TEXT, push TEXT, retry INT, own_hour INT, def_hour INT, extra TEXT, status TEXT, created_by INT, created_at TEXT, started_at TEXT, finished_at TEXT, note TEXT DEFAULT '')");
-$pdo->exec("CREATE TABLE wa_camp_items (id INTEGER PRIMARY KEY AUTOINCREMENT, camp_id INT, phone TEXT, name TEXT, send_at TEXT, status TEXT DEFAULT 'queued', last_status TEXT)");
+$pdo->exec("CREATE TABLE wa_camp_items (id INTEGER PRIMARY KEY AUTOINCREMENT, camp_id INT, phone TEXT, name TEXT, send_at TEXT, status TEXT DEFAULT 'queued', last_status TEXT, err TEXT DEFAULT '')");
 $now = strtotime('2026-12-03 10:50:00'); $biz = wr7_bizdate(null, $now); $d0 = wr7_day0($biz);
 if ($biz !== '2026-12-03' || wr7_bizdate(null, strtotime('2026-12-03 09:59:00')) !== '2026-12-02' || wr7_part('2026-12-03') !== 4 || wr7_part('2026-12-06') !== 7) $fail('the sales day runs 10 AM to 10 AM; Thursday = day 4'); $ago = fn($days, $h = 12) => date('Y-m-d H:i:s', $d0 - $days * 86400 + $h * 3600);
 // ---- 1) every part has a condition, the keys are unique, and a set of made-up customers falls into exactly one part each
@@ -81,6 +81,14 @@ if (!$rb || $rb['body'] !== 'Hi Ravi, winter clearance 🎉' || $rb['btn'] !== [
 if (wr7_reply_body($pdo, $pB, ['phone' => $pB, 'name' => ''], $now + 600) !== null) $fail('he HAS the campaign message: the usual offer answers him');
 if (wr7_reply_body($pdo, $items[2], ['phone' => $items[2], 'name' => ''], $now + 600) !== null) $fail('still queued: nothing special');
 if (wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => ''], $now + 6 * 86400) !== null) $fail('older than 4 days: the usual offer');
+// owner 4 Dec 2026: Meta held marketing to him, a utility message went instead ('skipped', "To utility: …") - or it failed and waits for a later try ('retry') - he answers: the campaign's own message
+$pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', last_status = NULL, err = 'To utility: held by Meta for marketing (131049)' WHERE phone = ?")->execute([$pA]);
+$rb = wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => 'Ravi'], $now + 600); if (!$rb || empty($rb['body'])) $fail('held by Meta, a utility message went instead: his answer gets the campaign message');
+$pdo->prepare("UPDATE wa_camp_items SET status = 'retry', last_status = 'failed', err = '' WHERE phone = ?")->execute([$pA]);
+$rb = wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => 'Ravi'], $now + 600); if (!$rb || empty($rb['body'])) $fail('failed and put back for a later try: his answer gets the campaign message');
+$pdo->prepare("UPDATE wa_camp_items SET status = 'skipped', last_status = NULL, err = 'Ignored the last 2 campaigns' WHERE phone = ?")->execute([$pA]);
+if (wr7_reply_body($pdo, $pA, ['phone' => $pA, 'name' => ''], $now + 600) !== null) $fail('left out for another reason: the usual offer');
+$pdo->prepare("UPDATE wa_camp_items SET status = 'sent', last_status = 'failed', err = '' WHERE phone = ?")->execute([$pA]);
 // 🎁 a UTILITY campaign with an offer chosen beside it: whoever answers it (delivered, or reached by the utility re-send) gets that offer; queued = nothing yet
 $a0 = $pdo->query("SELECT audience FROM wa_campaigns WHERE id = 2")->fetchColumn(); $aj = json_decode($a0, true); $aj['r7']['roff'] = 1; $pdo->prepare("UPDATE wa_campaigns SET audience = ? WHERE id = 2")->execute([json_encode($aj)]);
 $rb = wr7_reply_body($pdo, $pB, ['phone' => $pB, 'name' => 'Mina'], $now + 600); if (!$rb || (int)($rb['roff'] ?? 0) !== 1 || strpos($rb['body'], 'winter clearance') === false || $rb['cid'] !== 2) $fail('the offer chosen with the utility message answers who replied: ' . json_encode($rb, JSON_UNESCAPED_UNICODE));
@@ -226,7 +234,7 @@ if (($pr[0][1] ?? '') !== 'held') $fail('campaigns held for the server load: a t
 wr7_plan_save($pdo, [$mk('cut', time() - 30, ['st' => 'making', 't' => time() - 1000, 'keys' => ['b2_30'], 'segs' => ['b2_30']])]); $before = (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n']; $pr = wr7_plan_run($pdo, time(), 40);
 if (($pr[0][1] ?? '') !== 'error' || (int)$pdo->query("SELECT COUNT(*) AS n FROM wa_campaigns")->fetch()['n'] !== $before) $fail('a timed start that was cut off is reported, never made a second time: ' . json_encode($pr));
 // ---- 🛟 owner 4 Dec 2026: who a Lineup campaign leaves out ONLY because Meta holds marketing to him gets a utility message instead ("To utility:" rows for the utility rescue)
-$pdo->exec("ALTER TABLE wa_camp_items ADD COLUMN err TEXT DEFAULT ''"); $pdo->exec("ALTER TABLE wa_camp_items ADD COLUMN err_code INT DEFAULT 0");
+$pdo->exec("ALTER TABLE wa_camp_items ADD COLUMN err_code INT DEFAULT 0");
 $HELD = [['phone' => '9333333331', 'name' => 'H1', 'code' => 131049], ['phone' => '9222222223', 'name' => 'H2', 'code' => 131050]]; $NOSEND = true;
 $r3 = wr7_make_ln($pdo, ['ml50'], [0], 1, ['skip_lineup' => 1, 'src' => 'contacts'], $biz, $now); $c3 = (int)($r3['cid'] ?? 0);
 $hr = $pdo->query("SELECT phone, status, err, err_code FROM wa_camp_items WHERE camp_id = " . $c3)->fetchAll(); $cs3 = (string)$pdo->query("SELECT status FROM wa_campaigns WHERE id = " . $c3)->fetchColumn();
