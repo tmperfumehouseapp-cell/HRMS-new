@@ -567,6 +567,40 @@ function fup_seed_blank_rows(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_blank_rows: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): a listing sheet has PRODUCT rows and, under each, its STYLE ID rows. Pricing / Grouping / Photos are checked on every style ID row;
+ *  the product row takes the review notes ("Reviews below 4" and "What was updated"). Existing columns stay; only their level is set and the two review columns are added. */
+function fup_seed_listing_styles(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_styles_v1', '') === '1') return;
+        $up = $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?");
+        foreach ($pdo->query("SELECT * FROM fu_topics WHERE hdr = 'Listings' AND active = 1")->fetchAll() as $t) {
+            $cols = fup_gcols($t); $max = 0; $have = [];
+            foreach ($cols as &$c) { if (preg_match('/^c(\d+)$/', $c['k'], $m)) $max = max($max, (int)$m[1]); $have[mb_strtolower((string)$c['label'])] = 1;
+                if (!isset($c['lv'])) $c['lv'] = (($c['yn'] ?? 1) != 0 && preg_match('/pricing|grouping|photo/i', (string)$c['label'])) ? 's' : 'p'; }
+            unset($c);
+            foreach ([['Reviews below 4 (how many)', 'reviews below'], ['What was updated', 'what was updated']] as $x) if (!isset($have[$x[1]]) && !isset($have[mb_strtolower($x[0])])) $cols[] = ['k' => 'c' . (++$max), 'label' => $x[0], 'yn' => 0, 'lv' => 'p'];
+            $up->execute([json_encode(array_values($cols), JSON_UNESCAPED_UNICODE), (int)$t['id']]);
+        }
+        setting_set($pdo, 'fup_styles_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_listing_styles: ' . $e->getMessage()); }
+}
+
+/** Once (owner 4 Dec): the listing sheets (Amazon / Myntra / Flipkart) take only YES (no "No") and get a "Comment" column; a comment remembers when it was written. */
+function fup_seed_listing_comment(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_comment_v1', '') === '1') return;
+        $up = $pdo->prepare("UPDATE fu_topics SET gcols = ?, gmode = 'checky' WHERE id = ?");
+        foreach ($pdo->query("SELECT * FROM fu_topics WHERE hdr = 'Listings' AND gmode = 'check' AND active = 1")->fetchAll() as $t) {
+            $cols = fup_gcols($t); $has = false; $max = 0; foreach ($cols as $c) { if (preg_match('/comment|remark/i', (string)$c['label'])) $has = true; if (preg_match('/^c(\d+)$/', $c['k'], $m)) $max = max($max, (int)$m[1]); }
+            if (!$has) $cols[] = ['k' => 'c' . ($max + 1), 'label' => 'Comment', 'yn' => 0];
+            $up->execute([json_encode(array_values($cols), JSON_UNESCAPED_UNICODE), (int)$t['id']]);
+        }
+        setting_set($pdo, 'fup_comment_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_listing_comment: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): a new section "Website": the banners are changed every 7 days and the website UI every 15 days (a deadline that comes back after every Done). */
 function fup_seed_website(PDO $pdo): void
 {
@@ -1442,9 +1476,11 @@ function fup_gcols_clean($in, array $old = [], string $mode = 'check'): array
 /** Counts for the topic card: {total, cols: {k: {yes, no}}}  (null when the topic has no sheet). */
 function fup_grid_sum(PDO $pdo, array $t): ?array
 {
-    $cols = array_values(array_filter(fup_gcols($t), function ($c) { return ($c['yn'] ?? 1) != 0; })); if (!fup_gcols($t)) return null; $sum = ['total' => 0, 'cols' => []]; foreach ($cols as $c) $sum['cols'][$c['k']] = ['yes' => 0, 'no' => 0];
+    $all = fup_gcols($t); if (!$all) return null; $cols = array_values(array_filter($all, function ($c) { return ($c['yn'] ?? 1) != 0; })); $sum = ['total' => 0, 'cols' => []];
+    foreach ($cols as $c) $sum['cols'][$c['k']] = ['yes' => 0, 'no' => 0, 'of' => 0, 'lv' => (string)($c['lv'] ?? '')];
     try { $q = $pdo->prepare("SELECT vals FROM fu_grid WHERE topic_id = ?"); $q->execute([(int)$t['id']]);
-        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $v) { $sum['total']++; $j = json_decode((string)$v, true); if (!is_array($j)) continue; foreach ($sum['cols'] as $k => $_) { if (($j[$k] ?? '') === 'yes') $sum['cols'][$k]['yes']++; elseif (($j[$k] ?? '') === 'no') $sum['cols'][$k]['no']++; } }
+        foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $v) { $j = json_decode((string)$v, true); if (!is_array($j)) $j = []; $sub = ($j['_lv'] ?? '') === 's'; if (!$sub) $sum['total']++;   // a row of a style ID sits under its product: the total counts products
+            foreach ($sum['cols'] as $k => $x) { $lv = $x['lv']; if (($lv === 's' && !$sub) || ($lv === 'p' && $sub)) continue; $sum['cols'][$k]['of']++; if (($j[$k] ?? '') === 'yes') $sum['cols'][$k]['yes']++; elseif (($j[$k] ?? '') === 'no') $sum['cols'][$k]['no']++; } }
     } catch (Throwable $e) { }
     return $sum;
 }
@@ -1952,6 +1988,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_listing_section($pdo);
     fup_seed_website($pdo);
     fup_seed_blank_rows($pdo);
+    fup_seed_listing_comment($pdo);
+    fup_seed_listing_styles($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
     fup_seed_dharmik_topics($pdo);
@@ -2090,7 +2128,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn), JSON_UNESCAPED_UNICODE), $id]);
             }
             if (array_key_exists('min_words', $in)) { try { $pdo->prepare("UPDATE fu_topics SET min_words = ? WHERE id = ?")->execute([$minW, $id]); } catch (Throwable $e) { } }
-            if (array_key_exists('gcols', $in)) { try { $tg = $topicRow($id); $gm = (($in['gmode'] ?? '') === 'plan') ? 'plan' : 'check'; $gc = fup_gcols_clean($in['gcols'], fup_gcols($tg), $gm); $pdo->prepare("UPDATE fu_topics SET gcols = ?, gmode = ? WHERE id = ?")->execute([json_encode($gc, JSON_UNESCAPED_UNICODE), $gc ? $gm : '', $id]); } catch (Throwable $e) { error_log('gcols: ' . $e->getMessage()); } }
+            if (array_key_exists('gcols', $in)) { try { $tg = $topicRow($id); $gm = (($in['gmode'] ?? '') === 'plan') ? 'plan' : 'check'; $gc = fup_gcols_clean($in['gcols'], fup_gcols($tg), $gm); if ($gm === 'check' && (string)($tg['gmode'] ?? '') === 'checky') $gm = 'checky'; $pdo->prepare("UPDATE fu_topics SET gcols = ?, gmode = ? WHERE id = ?")->execute([json_encode($gc, JSON_UNESCAPED_UNICODE), $gc ? $gm : '', $id]); } catch (Throwable $e) { error_log('gcols: ' . $e->getMessage()); } }
             if (array_key_exists('links', $in) && is_array($in['links'])) { try {   // 🔗 also show this topic in these sections
                 $want = array_values(array_unique(array_filter(array_map('intval', $in['links']), function ($x) use ($sid) { return $x > 0 && $x !== $sid; }))); $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ?")->execute([$id]);
                 $ck = $pdo->prepare("SELECT 1 FROM fu_sections WHERE id = ? AND active = 1"); $li = $pdo->prepare("INSERT INTO fu_topic_links (topic_id, section_id) VALUES (?, ?)");
@@ -2317,12 +2355,18 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $max = 0; foreach ($cols as $c) if (preg_match('/^c(\d+)$/', $c['k'], $mm)) $max = max($max, (int)$mm[1]);
                 if ($op === 'add') { if ($lab === '') json_response(['error' => 'Write the name of the column.'], 422); if (count($cols) >= 20) json_response(['error' => 'A sheet holds up to 20 columns.'], 422);
                     foreach ($cols as $c) if (mb_strtolower($c['label']) === mb_strtolower($lab)) json_response(['error' => 'There is already a column with this name.'], 422);
-                    $new = $cols; $new[] = ['k' => 'c' . ($max + 1), 'label' => $lab, 'yn' => !empty($in['words']) ? 0 : 1]; }
+                    $new = $cols; $new[] = ['k' => 'c' . ($max + 1), 'label' => $lab, 'yn' => !empty($in['words']) ? 0 : 1] + (in_array((string)($in['lv'] ?? ''), ['s', 'p'], true) ? ['lv' => (string)$in['lv']] : []); }
                 elseif ($op === 'rename') { if ($lab === '') json_response(['error' => 'Write the name of the column.'], 422); foreach ($cols as $c) { if ($c['k'] === $k) $c['label'] = $lab; $new[] = $c; } }
                 elseif ($op === 'del') { foreach ($cols as $c) if ($c['k'] !== $k) $new[] = $c; if (!$new) json_response(['error' => 'Keep at least one column.'], 422); }
                 else json_response(['error' => 'Unknown change.'], 422);
                 $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?")->execute([json_encode(array_values($new), JSON_UNESCAPED_UNICODE), $tid]);
                 json_response(['ok' => true, 'cols' => array_values($new)]);
+            }
+            if ($action === 'fup.grid_rows_add' && !empty($in['style_of'])) {   // ＋ one more style ID under a product
+                $pr = $pdo->prepare("SELECT id, sort_no, vals FROM fu_grid WHERE id = ? AND topic_id = ?"); $pr->execute([(int)$in['style_of'], $tid]); $prow = $pr->fetch(); if (!$prow) json_response(['error' => 'This product is not there.'], 404);
+                $pos = (int)$prow['sort_no'] + 1; foreach ($pdo->query("SELECT sort_no, vals FROM fu_grid WHERE topic_id = " . $tid . " AND sort_no > " . (int)$prow['sort_no'] . " ORDER BY sort_no, id")->fetchAll() as $nr) { if (strpos((string)$nr['vals'], '"_lv"') === false) break; $pos = (int)$nr['sort_no'] + 1; }
+                $pdo->exec("UPDATE fu_grid SET sort_no = sort_no + 1 WHERE topic_id = " . $tid . " AND sort_no >= " . $pos);
+                $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, '', '{\"_lv\":\"s\"}', ?, '', NULL)")->execute([$tid, $pos]); json_response(['ok' => true, 'added' => 1, 'message' => 'Style ID row added.']);
             }
             if ($action === 'fup.grid_rows_add' && !empty($in['blank'])) {   // ＋ empty rows to type in
                 $nb = max(1, min(50, (int)$in['blank'])); $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid)->fetchColumn(); $ib = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, '', '{}', ?, '', NULL)");
@@ -2334,7 +2378,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             }
             if ($action === 'fup.grid_rows_add') {   // paste from Excel: one product / listing a line (the part before a TAB); a name that is already there is skipped
                 if ((string)($t['gmode'] ?? '') !== 'plan') $pdo->prepare("DELETE FROM fu_grid WHERE topic_id = ? AND TRIM(label) = '' AND (vals IS NULL OR vals = '' OR vals = '{}')")->execute([$tid]);   // the empty starter rows make way for the pasted / uploaded names
-                $have = []; foreach ($pdo->query("SELECT label FROM fu_grid WHERE topic_id = " . $tid)->fetchAll(PDO::FETCH_COLUMN) as $l) $have[mb_strtolower($l)] = 1; $n = count($have);
+                $have = []; foreach ($pdo->query("SELECT label, vals FROM fu_grid WHERE topic_id = " . $tid)->fetchAll() as $hr) { if (strpos((string)$hr['vals'], '"_lv"') === false) $have[mb_strtolower((string)$hr['label'])] = 1; } $n = count($have);
                 $q = $pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_grid WHERE topic_id = " . $tid); $sn = (int)$q->fetchColumn(); $add = 0; $skip = 0;
                 $raw = $in['rows'] ?? []; if (is_string($raw)) $raw = preg_split('/\r\n|\r|\n/u', $raw);
                 if (!empty($in['from'])) {   // ⧉ the same product names as another sheet of this section (Amazon → Myntra → Flipkart); only the names, no Yes / No
@@ -2343,11 +2387,12 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $plan = (string)($t['gmode'] ?? '') === 'plan'; $ynKeys = []; foreach ($cols as $c) if (($c['yn'] ?? 1) != 0) $ynKeys[$c['k']] = 1;
                 $ins = $pdo->prepare("INSERT INTO fu_grid (topic_id, label, vals, sort_no, upd_by, upd_at) VALUES (?, ?, ?, ?, ?, ?)"); $nm = mb_substr($w['name'], 0, 120);
                 foreach ((array)$raw as $l) {
-                    $vv = []; if (is_array($l)) { foreach ((array)($l['v'] ?? []) as $k => $x) { $x = strtolower(trim((string)$x)); if (isset($ynKeys[$k]) && ($x === 'yes' || $x === 'no')) $vv[$k] = $x; } $l = (string)($l['label'] ?? ''); }
+                    $vv = []; $subs = []; if (is_array($l)) { foreach ((array)($l['sub'] ?? []) as $sx) { $sx = trim(mb_substr(trim((string)$sx), 0, 200)); if ($sx !== '') $subs[] = $sx; } foreach ((array)($l['v'] ?? []) as $k => $x) { $x = strtolower(trim((string)$x)); if (isset($ynKeys[$k]) && ($x === 'yes' || $x === 'no')) $vv[$k] = $x; } $l = (string)($l['label'] ?? ''); }
                     $l = trim(mb_substr(trim(explode("\t", (string)$l)[0]), 0, 200)); if ($l === '') continue;
                     if ($plan && !fup_is_day($l)) json_response(['error' => 'Choose a date.'], 422);
                     if (isset($have[mb_strtolower($l)])) { $skip++; continue; } if ($n >= 3000) json_response(['error' => 'A sheet holds up to 3000 rows.'], 422);
-                    $have[mb_strtolower($l)] = 1; $n++; $add++; $ins->execute([$tid, $l, $vv ? json_encode($vv) : '{}', ++$sn, $vv ? $nm : '', $vv ? fup_now() : null]); }
+                    $have[mb_strtolower($l)] = 1; $n++; $add++; $ins->execute([$tid, $l, $vv ? json_encode($vv) : '{}', ++$sn, $vv ? $nm : '', $vv ? fup_now() : null]);
+                    foreach (array_slice($subs, 0, 10) as $sx) $ins->execute([$tid, $sx, '{"_lv":"s"}', ++$sn, '', null]); }
                 json_response(['ok' => true, 'added' => $add, 'skipped' => $skip, 'message' => $add . ' row' . ($add === 1 ? '' : 's') . ' added' . ($skip ? ', ' . $skip . ' already there' : '') . '.']);
             }
             if ($action === 'fup.grid_set') {   // Yes / No / empty on one column of many rows (ids), or of every row (all = 1)
@@ -2357,7 +2402,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $ids = array_values(array_filter(array_map('intval', (array)($in['ids'] ?? [])))); if (empty($in['all']) && !$ids) json_response(['error' => 'No rows chosen.'], 422);
                 $q = $pdo->prepare(!empty($in['all']) ? "SELECT id, vals FROM fu_grid WHERE topic_id = ?" : "SELECT id, vals FROM fu_grid WHERE topic_id = ? AND id IN (" . implode(',', $ids) . ")"); $q->execute([$tid]);
                 $up = $pdo->prepare("UPDATE fu_grid SET vals = ?, upd_by = ?, upd_at = ? WHERE id = ?"); $n = 0; $nm = mb_substr($w['name'], 0, 120);
-                foreach ($q->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); if (!is_array($j)) $j = []; if ($v === '') unset($j[$k]); else $j[$k] = $v; $up->execute([json_encode($j, JSON_UNESCAPED_UNICODE), $nm, fup_now(), (int)$r['id']]); $n++; }
+                foreach ($q->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); if (!is_array($j)) $j = []; if ($v === '') { unset($j[$k]); unset($j['_t_' . $k]); } else { $j[$k] = $v; if (!$isYn) $j['_t_' . $k] = fup_now(); } $up->execute([json_encode($j, JSON_UNESCAPED_UNICODE), $nm, fup_now(), (int)$r['id']]); $n++; }
                 json_response(['ok' => true, 'changed' => $n, 'sum' => fup_grid_sum($pdo, $t)]);
             }
             if ($action === 'fup.grid_rows_del') {
@@ -2365,7 +2410,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $pdo->prepare("DELETE FROM fu_grid WHERE topic_id = ? AND id IN (" . implode(',', $ids) . ")")->execute([$tid]); json_response(['ok' => true, 'message' => 'Removed.', 'sum' => fup_grid_sum($pdo, $t)]);
             }
             $rows = []; foreach ($pdo->query("SELECT id, label, vals, upd_by, upd_at FROM fu_grid WHERE topic_id = " . $tid . " ORDER BY " . ((string)($t['gmode'] ?? '') === 'plan' ? "label DESC, id DESC" : "sort_no, id"))->fetchAll() as $r) { $j = json_decode((string)$r['vals'], true); $rows[] = ['id' => (int)$r['id'], 'label' => (string)$r['label'], 'v' => is_array($j) ? (object)$j : (object)[], 'by' => (string)$r['upd_by'], 'at' => (string)$r['upd_at']]; }
-            json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'mode' => (string)($t['gmode'] ?? '') === 'plan' ? 'plan' : 'check', 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'can_cols' => fup_owns($sec, $w) && (string)($t['gmode'] ?? '') !== 'plan', 'sum' => fup_grid_sum($pdo, $t)]);
+            json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'mode' => (string)($t['gmode'] ?? '') === 'plan' ? 'plan' : 'check', 'yes_only' => (string)($t['gmode'] ?? '') === 'checky', 'today' => fup_today($pdo), 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'can_cols' => fup_owns($sec, $w) && (string)($t['gmode'] ?? '') !== 'plan', 'sum' => fup_grid_sum($pdo, $t)]);
         }
 
         case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
