@@ -4,6 +4,13 @@ name: Auto assign speed check (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      from:
+        description: 'Window start for the minute-by-minute part (HH:MM, shop clock)'
+        default: '12:30'
+      to:
+        description: 'Window end (HH:MM)'
+        default: '13:00'
 
 jobs:
   check:
@@ -24,9 +31,12 @@ jobs:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_USER: ${{ secrets.STAGING_USER }}
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          W_FROM: ${{ github.event.inputs.from }}
+          W_TO: ${{ github.event.inputs.to }}
         run: |
-          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
-          P="$1"
+          case "$W_FROM$W_TO" in *[!0-9:]*) echo "bad window"; exit 1;; esac
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$W_FROM" "$W_TO" <<'REMOTE' || true
+          P="$1"; WF="$2"; WT="$3"
           cat > /tmp/aa_speed.php <<'PHP'
           <?php
           date_default_timezone_set('Asia/Kolkata');
@@ -79,6 +89,17 @@ jobs:
           $st = json_decode($s("waa_st"), true); if (is_array($st)) { $m = ["on" => 0, "off" => 0, "ao" => 0]; foreach ((array)($st["e"] ?? []) as $x) { if (($x["m"] ?? "") === "on") $m["on"]++; if (($x["m"] ?? "") === "off") $m["off"]++; if (!empty($x["ao"])) $m["ao"]++; } echo "  buttons for " . ($st["day"] ?? "?") . ": admin ON " . $m["on"] . " · admin OFF " . $m["off"] . " · ratio OFF " . $m["ao"] . "\n"; }
           echo "\n=== engine errors today (newest 10) ===\n";
           try { $q = $d->prepare("SELECT at, kind, info FROM wa_log WHERE at >= ? AND ok = 0 AND (kind = 'engine' OR info LIKE '%assign%') ORDER BY id DESC LIMIT 10"); $q->execute([$day0]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . $r["at"] . " " . substr($r["info"], 0, 180) . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          echo "\n=== query mode / Auto assign switches today ===\n";
+          try { $q = $d->prepare("SELECT at, info FROM wa_log WHERE at >= ? AND (info LIKE 'query mode set%' OR info LIKE 'auto assign gives%' OR info LIKE '%new round%') ORDER BY id"); $q->execute([date("Y-m-d 00:00:00")]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . $r["at"] . " " . substr($r["info"], 0, 160) . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
+          $wf = date("Y-m-d ") . ($argv[2] ?? "12:30") . ":00"; $wt = date("Y-m-d ") . ($argv[3] ?? "13:00") . ":00";
+          echo "\n=== window " . substr($wf, 11, 5) . "-" . substr($wt, 11, 5) . ", minute by minute: customer messages IN on chats nobody held at that moment · gives (camp/fresh) ===\n";
+          try { $q = $d->prepare("SELECT DATE_FORMAT(m.ts, '%H:%i') mi, COUNT(*) n, COUNT(DISTINCT m.phone) p FROM wa_messages m WHERE m.dir = 'in' AND m.ts >= ? AND m.ts < ? GROUP BY mi ORDER BY mi"); $q->execute([$wf, $wt]); $IN = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $IN[$r["mi"]] = $r["p"];
+            $q = $d->prepare("SELECT DATE_FORMAT(at, '%H:%i') mi, kind, COUNT(*) n FROM waa_log WHERE at >= ? AND at < ? GROUP BY mi, kind"); $q->execute([$wf, $wt]); $G = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $G[$r["mi"]][$r["kind"]] = $r["n"];
+            for ($t = strtotime($wf); $t < strtotime($wt); $t += 60) { $mi = date("H:i", $t); echo "  " . $mi . "  in(chats) " . str_pad((string)($IN[$mi] ?? 0), 4) . " given " . ($G[$mi]["camp"] ?? 0) . "/" . ($G[$mi]["fresh"] ?? 0) . "\n"; } } catch (Throwable $e) { echo "  n/a (" . substr($e->getMessage(), 0, 100) . ")\n"; }
+          echo "\n=== every give in the window with its wait ===\n";
+          foreach ($rows as $r) { if ($r["at"] < $wf || $r["at"] >= $wt) continue; $at = strtotime($r["at"]); $lo->execute([$r["phone"], $r["at"], date("Y-m-d H:i:s", $at - 86400)]); $o = $lo->fetchColumn(); $fi->execute([$r["phone"], $o ?: date("Y-m-d H:i:s", $at - 86400), $r["at"]]); $i = $fi->fetchColumn(); echo "  " . substr($r["at"], 11) . " " . $r["kind"] . " first msg " . ($i ? substr($i, 11) : "?") . " · waited " . ($i ? round(($at - strtotime($i)) / 60, 1) : "?") . " min\n"; }
+          echo "\n=== wa_log lines in the window (engine / assign / errors) ===\n";
+          try { $q = $d->prepare("SELECT at, kind, ok, info FROM wa_log WHERE at >= ? AND at < ? AND kind NOT IN ('send','sent','delivered','read') ORDER BY id LIMIT 80"); $q->execute([$wf, $wt]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  " . substr($r["at"], 11) . " [" . $r["kind"] . "/" . ($r["ok"] ? "ok" : "FAIL") . "] " . substr($r["info"], 0, 150) . "\n"; } catch (Throwable $e) { echo "  n/a\n"; }
           PHP
-          php /tmp/aa_speed.php "$P"; rm -f /tmp/aa_speed.php
+          php /tmp/aa_speed.php "$P" "$WF" "$WT"; rm -f /tmp/aa_speed.php
           REMOTE
