@@ -128,3 +128,38 @@ jobs:
           PHP
           sed -i 's/^          //' /tmp/aa_lk.php; php /tmp/aa_lk.php "$P"; rm -f /tmp/aa_lk.php
           REMOTE
+
+      - name: Engine step timings and the auto assign queries timed now (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/aa_tm.php <<'PHP'
+          <?php
+          date_default_timezone_set('Asia/Kolkata');
+          require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          $s = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+          echo "engine small jobs (wa_tick_steps): " . substr($s("wa_tick_steps"), 0, 700) . "\n";
+          echo "wa_tick_at " . $s("wa_tick_at") . "\n";
+          $cp = json_decode($s("waa_cp"), true); echo "waa_cp (Live day rows cache) age: " . (is_array($cp) ? (time() - (int)($cp["at"] ?? 0)) . " s, rows " . count((array)($cp["rows"] ?? [])) : "none") . "\n";
+          $T = function ($label, $sql, $p = []) use ($d) { $t = microtime(true); try { $q = $d->prepare($sql); $q->execute($p); $n = count($q->fetchAll()); echo "  " . str_pad(round(microtime(true) - $t, 3) . " s", 10) . $label . " (" . $n . " rows)\n"; } catch (Throwable $e) { echo "  ERROR " . $label . ": " . substr($e->getMessage(), 0, 150) . "\n"; } };
+          $since = date("Y-m-d H:i:s", time() - 86400 + 600);
+          echo "query timings now:\n";
+          $T("engine scan, all queries (250 newest waiting chats)", "SELECT q.id, q.phone, q.src, q.opened_at FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone) WHERE c.assigned_emp = 0 AND c.status = 'open' AND c.optout = 0 AND c.cx_id = 0 AND c.last_in_at >= ? AND c.last_in_at <= ? AND q.src IN ('query', 'campaign', 'community', '') ORDER BY c.last_in_at DESC LIMIT 250", [$since, date("Y-m-d H:i:s")]);
+          $T("tally of today's gives", "SELECT emp_id, kind, COUNT(*) c, MAX(at) m FROM waa_log WHERE at >= ? GROUP BY emp_id, kind", [date("Y-m-d 00:00:00")]);
+          $T("customers waiting per person", "SELECT assigned_emp, COUNT(*) c FROM wa_contacts WHERE assigned_emp > 0 AND status = 'open' AND last_in_at >= ? AND (last_out_at IS NULL OR last_out_at < last_in_at) GROUP BY assigned_emp", [date("Y-m-d H:i:s", time() - 86400)]);
+          $top = $d->prepare("SELECT assigned_emp, COUNT(*) c FROM wa_contacts WHERE assigned_emp > 0 AND status = 'open' AND last_in_at >= ? AND (last_out_at IS NULL OR last_out_at < last_in_at) GROUP BY assigned_emp ORDER BY c DESC LIMIT 3"); $top->execute([date("Y-m-d H:i:s", time() - 86400)]);
+          foreach ($top->fetchAll(PDO::FETCH_ASSOC) as $r) $T("really-waiting check for a person with " . $r["c"] . " waiting", "SELECT c.phone, (SELECT CONCAT(m.mtype, '|', LEFT(REPLACE(COALESCE(m.body, ''), CHAR(10), ' '), 60)) FROM wa_messages m WHERE m.phone = c.phone AND m.dir = 'in' ORDER BY m.id DESC LIMIT 1) AS lm FROM wa_contacts c WHERE c.assigned_emp = ? AND c.status = 'open' AND c.last_in_at >= ? AND (c.last_out_at IS NULL OR c.last_out_at < c.last_in_at) AND c.optout = 0 AND (c.cx_id IS NULL OR c.cx_id = 0) AND (c.tag IS NULL OR c.tag <> 'complaint') LIMIT 400", [(int)$r["assigned_emp"], date("Y-m-d H:i:s", time() - 86400)]);
+          $ph = $d->query("SELECT phone FROM wa_contacts WHERE last_in_at IS NOT NULL ORDER BY last_in_at DESC LIMIT 20")->fetchAll(PDO::FETCH_COLUMN);
+          $t = microtime(true); $h = $d->prepare("SELECT 1 FROM wa_contacts c JOIN wa_messages h ON h.phone = c.phone WHERE c.phone = ? AND h.dir = 'out' AND (h.emp_id > 0 OR h.who IN ('emp', 'phone')) AND h.ts >= c.last_in_at AND (h.mtype IN ('image', 'video', 'audio', 'document', 'template', 'interactive') OR CHAR_LENGTH(TRIM(COALESCE(h.body, ''))) >= 30) LIMIT 1"); foreach ($ph as $p) { $h->execute([$p]); $h->fetchAll(); } echo "  " . round((microtime(true) - $t) / max(1, count($ph)), 3) . " s each: 'a person answered' check (20 chats)\n";
+          $t = microtime(true); $v1 = $d->prepare("SELECT n, spent FROM wa_cust WHERE phone = ? LIMIT 1"); $v2 = $d->prepare("SELECT orders_n, spent FROM customer_facts WHERE p10 = ? LIMIT 1"); foreach ($ph as $p) { try { $v1->execute([$p]); $v1->fetchAll(); } catch (Throwable $e) { } try { $v2->execute([substr($p, -10)]); $v2->fetchAll(); } catch (Throwable $e) { } } echo "  " . round((microtime(true) - $t) / max(1, count($ph)), 3) . " s each: big-order customer check (20 chats)\n";
+          $t = microtime(true); $c = $d->prepare("SELECT 1 FROM wa_simple_log WHERE phone = ? AND reserved = 1 LIMIT 1"); foreach ($ph as $p) { try { $c->execute([$p]); $c->fetchAll(); } catch (Throwable $e) { } } echo "  " . round((microtime(true) - $t) / max(1, count($ph)), 3) . " s each: bot-held check (20 chats)\n";
+          $T("present (attendance)", "SELECT DISTINCT employee_id FROM attendance WHERE punch_in IS NOT NULL AND punch_out IS NULL AND punch_in >= ?", [date("Y-m-d H:i:s", time() - 72000)]);
+          foreach (["wa_contacts", "wa_queries", "wa_messages", "waa_log", "customer_facts", "wa_simple_log"] as $tb) { try { $r = $d->query("SHOW TABLE STATUS LIKE " . $d->quote($tb))->fetch(PDO::FETCH_ASSOC); echo "  table " . $tb . ": ~" . $r["Rows"] . " rows · collation " . $r["Collation"] . "\n"; } catch (Throwable $e) { } }
+          PHP
+          php /tmp/aa_tm.php "$P"; rm -f /tmp/aa_tm.php
+          REMOTE
