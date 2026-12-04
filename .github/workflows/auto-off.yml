@@ -15,7 +15,7 @@ on:
         description: "list, off or undo"
         required: true
         type: choice
-        options: [list, off, undo]
+        options: ["list", "off", "undo"]
 
 jobs:
   run:
