@@ -55,11 +55,36 @@ if (!function_exists('rto_table')) {
         if (!empty($r['error']) && function_exists('hrms_memo_drop')) hrms_memo_drop('rto_sku:' . strtolower($sku));
         return !empty($r['variant_id']) ? $r : null;
     }
+    /** catalogue search that forgives spelling: the words as typed, then without spaces ("Herring bone" = "Herringbone"), then the longest word. Products [{title, variants[]}] (kept 2 minutes) */
+    function rto_search(PDO $pdo, string $q): array
+    {
+        $q = trim(preg_replace('/\s+/u', ' ', $q)); $try = [$q]; $nos = str_replace(' ', '', $q); if ($nos !== $q) $try[] = $nos;
+        $w = preg_split('/\s+/u', $q) ?: []; usort($w, fn($x, $y) => mb_strlen($y) <=> mb_strlen($x)); if (!empty($w[0]) && mb_strlen($w[0]) >= 4 && $w[0] !== $q) $try[] = $w[0];
+        foreach (array_unique($try) as $t) { if (mb_strlen($t) < 2) continue;
+            $run = function () use ($pdo, $t) { [$d, $e] = tms_get($pdo, '/products', ['q' => $t, 'status' => 'active', 'limit' => 25]); return $e !== '' ? ['error' => $e] : (array)$d; };
+            $d = function_exists('hrms_memo') ? hrms_memo('wso_p:' . strtolower($t), 120, $run) : $run();
+            if (!empty($d['error'])) { if (function_exists('hrms_memo_drop')) hrms_memo_drop('wso_p:' . strtolower($t)); return ['error' => (string)$d['error'], 'items' => []]; }
+            if (!empty($d['items'])) return ['items' => (array)$d['items']]; }
+        return ['items' => []];
+    }
+    /** an old line without a matching SKU: find the catalogue product by its NAME and the variant by its size (50 ml …). null = no safe match */
+    function rto_by_name(PDO $pdo, string $title, string $vt): ?array
+    {
+        $clean = trim(preg_replace('/\s*[|｜].*$/u', '', $title)); $clean = trim(preg_replace('/\s*[-–]\s*(DG|LG|WH)?\s*Inspired.*$/iu', '', $clean)); $clean = trim(preg_replace('/\s*\b(perfume|inspired)\b.*$/iu', '', $clean)); if (mb_strlen($clean) < 3) return null;
+        $norm = fn($x) => preg_replace('/[^a-z0-9]/', '', strtolower(iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', (string)$x) ?: (string)$x)); $nc = $norm($clean); if ($nc === '') return null;
+        $r = rto_search($pdo, $clean); $hit = null;
+        foreach ((array)$r['items'] as $p) { $np = $norm(preg_replace('/\s*[|｜].*$/u', '', (string)($p['title'] ?? ''))); $np = $norm(preg_replace('/\s*[-–]\s*(DG|LG|WH)?\s*Inspired.*$/iu', '', preg_replace('/\s*[|｜].*$/u', '', (string)($p['title'] ?? '')))); if ($np === $nc || ($np !== '' && (strpos($np, $nc) === 0 || strpos($nc, $np) === 0))) { $hit = $p; break; } }
+        if (!$hit) return null; $vs = array_values(array_filter((array)($hit['variants'] ?? []), fn($v) => (float)($v['price'] ?? 0) > 0)); if (!$vs) return null;
+        $ml = preg_match('/(\d{1,4})\s*ml/i', $vt . ' ' . $title, $m) ? $m[1] : '';
+        if ($ml !== '') { foreach ($vs as $v) if (preg_match('/^' . $ml . '\s*ml/i', trim((string)(($v['option1'] ?? '') ?: ($v['title'] ?? ''))))) return ['variant_id' => (int)$v['id'], 'title' => (string)$hit['title'], 'size' => (string)(($v['option1'] ?? '') ?: ($v['title'] ?? '')), 'price' => round((float)$v['price'], 2)]; return null; }
+        if (count($vs) === 1) return ['variant_id' => (int)$vs[0]['id'], 'title' => (string)$hit['title'], 'size' => (string)(($vs[0]['option1'] ?? '') ?: ($vs[0]['title'] ?? '')), 'price' => round((float)$vs[0]['price'], 2)];
+        return null;
+    }
     /** one HRMS manual order (wmo_order row) in the shape the page uses; each line is matched to the website's size by its SKU (no match = the team picks the perfume again) */
     function rto_from_wm(PDO $pdo, array $r, bool $full): array
     {
         $L = json_decode((string)($r['lines_json'] ?? ''), true) ?: []; $cu = json_decode((string)($r['cust_json'] ?? ''), true) ?: []; $ad = json_decode((string)($r['addr_json'] ?? ''), true) ?: []; $items = [];
-        foreach ($L as $l) { $sku = (string)($l['sku'] ?? ''); $qty = max(1, (int)($l['qty'] ?? 1)); $m = $full ? rto_sku($pdo, $sku) : null;
+        foreach ($L as $l) { $sku = (string)($l['sku'] ?? ''); $qty = max(1, (int)($l['qty'] ?? 1)); $m = $full ? (rto_sku($pdo, $sku) ?: rto_by_name($pdo, (string)($l['title'] ?? ($l['short'] ?? '')), (string)($l['label'] ?? ''))) : null;
             $items[] = ['title' => (string)($l['title'] ?? ($l['short'] ?? '')), 'size' => (string)($l['label'] ?? ''), 'sku' => $sku, 'variant_id' => $m ? (int)$m['variant_id'] : 0, 'qty' => $qty, 'price' => $m ? (float)$m['price'] : round(((int)($l['total_p'] ?? 0)) / 100 / $qty, 2), 'web_title' => $m ? (string)$m['title'] : '', 'web_size' => $m ? (string)$m['size'] : '']; }
         $a1 = trim((string)($cu['addr1'] ?? ($ad['addr1'] ?? ''))); $a2 = trim(implode(', ', array_filter([trim((string)($cu['addr2'] ?? '')), trim((string)($cu['landmark'] ?? ($ad['landmark'] ?? '')))])));
         $st = (string)$r['status']; $ship = '';
@@ -81,7 +106,7 @@ if (!function_exists('rto_table')) {
         $o = null; foreach ((array)($j['orders'] ?? []) as $x) if (ltrim((string)($x['name'] ?? ''), '#') === $digits) { $o = $x; break; }
         if (!$o) return [null, 'Shopify has no order #' . $digits . '.'];
         $sh = (array)(($o['shipping_address'] ?? null) ?: ($o['billing_address'] ?? [])); $cu = (array)($o['customer'] ?? []); $items = [];
-        foreach ((array)($o['line_items'] ?? []) as $l) { $q = max(1, (int)($l['quantity'] ?? 1)); if ((float)($l['price'] ?? 0) <= 0 && (int)($l['quantity'] ?? 0) < 1) continue; $sku = (string)($l['sku'] ?? ''); $m = rto_sku($pdo, $sku);
+        foreach ((array)($o['line_items'] ?? []) as $l) { $q = max(1, (int)($l['quantity'] ?? 1)); if ((float)($l['price'] ?? 0) <= 0 && (int)($l['quantity'] ?? 0) < 1) continue; $sku = (string)($l['sku'] ?? ''); $m = rto_sku($pdo, $sku) ?: rto_by_name($pdo, (string)($l['title'] ?? ''), (string)($l['variant_title'] ?? ''));
             $items[] = ['title' => (string)($l['title'] ?? ''), 'size' => (string)($l['variant_title'] ?? ''), 'sku' => $sku, 'variant_id' => $m ? (int)$m['variant_id'] : 0, 'qty' => $q, 'price' => $m ? (float)$m['price'] : round((float)($l['price'] ?? 0), 2), 'web_title' => $m ? (string)$m['title'] : '', 'web_size' => $m ? (string)$m['size'] : '']; }
         $nm = trim((string)($sh['name'] ?? '')) !== '' ? (string)$sh['name'] : trim((string)($cu['first_name'] ?? '') . ' ' . (string)($cu['last_name'] ?? ''));
         $ph = substr(preg_replace('/\D+/', '', (string)(($sh['phone'] ?? '') ?: (($o['phone'] ?? '') ?: ($cu['phone'] ?? '')))), -10); $st = '';
@@ -194,9 +219,7 @@ if ($__rto === 'rto.find') {      // one order by its number, or every order of 
 
 if ($__rto === 'rto.products') {      // the website catalogue: perfumes matching the search, each with its sizes and prices (the 10 ml of the sales team too)
     $q = mb_substr(trim((string)($in['q'] ?? '')), 0, 60); if (mb_strlen($q) < 2) json_response(['ok' => true, 'items' => []]);
-    $run = function () use ($pdo, $q) { [$d, $e] = tms_get($pdo, '/products', ['q' => $q, 'status' => 'active', 'limit' => 25]); return $e !== '' ? ['error' => $e] : (array)$d; };
-    $d = function_exists('hrms_memo') ? hrms_memo('wso_p:' . strtolower($q), 120, $run) : $run();
-    if (!empty($d['error'])) { if (function_exists('hrms_memo_drop')) hrms_memo_drop('wso_p:' . strtolower($q)); json_response(['error' => (string)$d['error']], 422); }
+    $d = rto_search($pdo, $q); if (!empty($d['error'])) json_response(['error' => (string)$d['error']], 422);
     $out = [];
     foreach ((array)($d['items'] ?? []) as $p) { $vs = []; foreach ((array)($p['variants'] ?? []) as $v) { if ((float)($v['price'] ?? 0) <= 0) continue; $vs[] = ['id' => (int)$v['id'], 'size' => (string)(($v['option1'] ?? '') ?: ($v['title'] ?? '')), 'sku' => (string)($v['sku'] ?? ''), 'price' => round((float)$v['price'], 2)]; }
         if ($vs) $out[] = ['title' => (string)($p['title'] ?? ''), 'variants' => $vs]; }
