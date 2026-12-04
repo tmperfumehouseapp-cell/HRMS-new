@@ -1,0 +1,49 @@
+# READ-ONLY: the pace of the utility rescue - per minute, per number, why rows were skipped, the notes. No phone numbers. Changes nothing.
+# No phone numbers. Changes nothing.
+name: Utility pace (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/util_pace.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @set_time_limit(300);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 200000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          echo "NOW " . date('H:i:s') . "\n";
+          foreach (['wa_arsc_note', 'wa_arsc_level', 'wa_arsc_held_hr', 'wa_arsc_last', 'wa_ru_tpl_pause', 'wa_arsc', 'wa_load_pause', 'wa_owner_lock', 'wl_mode'] as $k) echo "SET $k = " . mb_substr($g($k), 0, 300) . "\n";
+          $h1 = date('Y-m-d H:i:s', time() - 3600); $m40 = date('Y-m-d H:i:s', time() - 2400);
+          $q = $pdo->query("SELECT DATE_FORMAT(a.at, '%H:%i') AS m, SUM(a.ok = 1 AND i.status = 'skipped' AND i.err LIKE 'To utility:%') AS held, SUM(a.ok = 1 AND NOT (i.status = 'skipped' AND i.err LIKE 'To utility:%')) AS fail, SUM(a.ok = 0) AS skip, MIN(DATE_FORMAT(a.at, '%s')) AS s0, MAX(DATE_FORMAT(a.at, '%s')) AS s1 FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.at >= '$m40' GROUP BY DATE_FORMAT(a.at, '%H:%i') ORDER BY 1");
+          foreach ($q->fetchAll() as $r) echo "MIN " . $r['m'] . " held " . $r['held'] . " fail " . $r['fail'] . " notsent " . $r['skip'] . " sec " . $r['s0'] . "-" . $r['s1'] . "\n";
+          $q = $pdo->query("SELECT DATE_FORMAT(a.at, '%H') AS h, SUM(a.ok = 1 AND i.status = 'skipped' AND i.err LIKE 'To utility:%') AS held, SUM(a.ok = 1 AND NOT (i.status = 'skipped' AND i.err LIKE 'To utility:%')) AS fail, SUM(a.ok = 0) AS skip FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.at >= '" . date('Y-m-d 10:00:00') . "' GROUP BY DATE_FORMAT(a.at, '%H') ORDER BY 1");
+          foreach ($q->fetchAll() as $r) echo "HOUR " . $r['h'] . " held " . $r['held'] . " fail " . $r['fail'] . " notsent " . $r['skip'] . "\n";
+          foreach ($pdo->query("SELECT why, COUNT(*) AS n FROM wa_arsc WHERE at >= '$h1' AND ok = 0 GROUP BY why ORDER BY n DESC LIMIT 15")->fetchAll() as $r) echo "WHY " . $r['n'] . " " . $r['why'] . "\n";
+          foreach ($pdo->query("SELECT m.number_id, COUNT(*) AS n, SUM(m.status = 'failed') AS f FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= '$h1' GROUP BY m.number_id")->fetchAll() as $r) echo "NUM #" . $r['number_id'] . " sent " . $r['n'] . " failed " . $r['f'] . "\n";
+          try { foreach ($pdo->query("SELECT * FROM wa_numbers")->fetchAll() as $r) { $o = []; foreach ($r as $k => $v) if (!preg_match('/token|secret|key|phone_id|waba|display|number$/i', $k)) $o[$k] = is_string($v) ? mb_substr($v, 0, 40) : $v; echo "NUMBER " . json_encode($o) . "\n"; } } catch (Throwable $e) { echo "NUMBER err " . $e->getMessage() . "\n"; }
+          foreach ($pdo->query("SELECT at, kind, ok, LEFT(info, 200) AS i FROM wa_log WHERE at >= '$m40' AND (info LIKE '%escue%' OR kind = 'engine') ORDER BY id DESC LIMIT 15")->fetchAll() as $r) echo "LOG " . $r['at'] . " " . $r['kind'] . " " . $r['ok'] . " " . preg_replace('/\d{10,}/', '#', $r['i']) . "\n";
+          PHP
+          timeout 280 php /tmp/util_pace.php "$P" 2>&1 | head -120; rm -f /tmp/util_pace.php
+          REMOTE
