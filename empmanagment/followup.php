@@ -225,6 +225,33 @@ function fup_tm4u_numbers_update(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_tm4u_numbers_update: ' . $e->getMessage()); }
 }
 /** Once: a NEW TM4U topic with the rest of the owner's Uploadings sheet (order IDs, prepaid, COD, buying, courier charges, total profit, Asti 15%); orders and collection are in Today's numbers. Hand-written. */
+/** Owner 4 Dec: the Amazon, Myntra and Flipkart sections become ONE section "Marketplace (Amazon · Myntra · Flipkart)".
+ *  Once. Every topic moves as it is (same id, so its updates, checks, checklist sheets, people and viewers stay); fu_topics.grp keeps
+ *  which marketplace it came from (the chips inside the section). The three old sections are only hidden (active = 0), never deleted. */
+function fup_market_merge(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_market_merge_v1', '') === '1') return;
+        try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN grp VARCHAR(40) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }
+        $pdo->query("SELECT grp FROM fu_topics LIMIT 1");
+        $old = []; foreach ($pdo->query("SELECT * FROM fu_sections WHERE active = 1 ORDER BY sort_no, id")->fetchAll() as $r) { $k = mb_strtolower(trim((string)$r['name'])); if (in_array($k, ['amazon', 'myntra', 'flipkart'], true) && !isset($old[$k])) $old[$k] = $r; }
+        if (count($old) < 2) return;   // not (yet) there by these names: nothing to do
+        $first = $old['amazon'] ?? reset($old);
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, ?, ?, ?, 1, ?)")
+            ->execute(['Marketplace (Amazon · Myntra · Flipkart)', (int)$first['owner_emp'], (int)$first['owner_dept'], (int)$first['sort_no'], fup_now()]);
+        $nid = (int)$pdo->lastInsertId(); $n = 0;
+        foreach (['amazon' => 'Amazon', 'myntra' => 'Myntra', 'flipkart' => 'Flipkart'] as $k => $label) {
+            if (!isset($old[$k])) continue; $sid = (int)$old[$k]['id'];
+            foreach ($pdo->query("SELECT id FROM fu_topics WHERE section_id = " . $sid . " ORDER BY (status = 'done'), sort_no, id")->fetchAll(PDO::FETCH_COLUMN) as $tid) {
+                $n++; $pdo->prepare("UPDATE fu_topics SET section_id = ?, grp = ?, sort_no = ? WHERE id = ?")->execute([$nid, $label, $n, (int)$tid]);
+            }
+            $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([$sid]);
+        }
+        $pdo->commit();
+        setting_set($pdo, 'fup_market_merge_v1', '1');
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); error_log('fup_market_merge: ' . $e->getMessage()); }
+}
 /** Marketplaces (Flipkart, Myntra, Amazon, Meesho …) are NOT connected to the HRMS: their numbers are written by hand.
  *  The "online" numbers (on_*) are the own website only — they must never sit on a marketplace topic (owner 1 Dec: Flipkart showed the website's sales and orders). */
 function fup_is_market(string $t): bool { return (bool)preg_match('/flip\s*kart|myntra|amazon|meesho|ajio|nykaa|jiomart|marketplace/i', $t); }
@@ -1766,6 +1793,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
         $auth = verify_token((string)$_GET['token']); if (!$auth) json_response(['error' => 'Unauthorized. Please log in again.'], 401); if (function_exists('refresh_auth')) $auth = refresh_auth($auth);
     } else $auth = require_auth();
     if (!fup_tables($pdo)) json_response(['error' => 'Could not prepare the Follow-up tables.'], 500);
+    fup_market_merge($pdo);
     fup_seed($pdo);
     fup_seed_store_topics($pdo);
     fup_seed_store_topics2($pdo);
@@ -1875,7 +1903,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                         'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']), 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
-                        'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
+                        'grp' => (string)($t['grp'] ?? ''), 'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
                 return [$tOut, $cOut];
