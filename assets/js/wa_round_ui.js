@@ -95,8 +95,16 @@
   const chosen = () => (D.segs || []).filter((s) => campOf[s.key] && nOf(s) > 0);
   const sentOf = (s) => (s.sent && s.sent[day]) ? s.sent[day] : [];
   // 📊 owner 4 Dec 2026: "under every campaign write how many were sent, how many failed, and how many of the failed the rescue (utility) reached" - from the report's numbers of that campaign
-  const numLine = (cid) => { const r = (D.report || []).find((x) => x.cid === cid && x.nums); if (!r) return ''; const n = r.nums, f = n.failed || 0, rs = n.rescued || 0;
-    return `<div class="r7-nl">📤 <b>${fmt(n.sent + f)}</b> sent · ✅ ${fmt(n.delivered)} delivered · <span class="r7-nf">❌ <b>${fmt(f)}</b> failed</span> · <span class="r7-nr">🛟 <b>${fmt(rs)}</b> rescued (utility${f ? ', ' + Math.round(rs * 100 / f) + '% of failed' : ''})</span>${n.queued ? ' · ⏳ ' + fmt(n.queued) + ' waiting' : ''}${n.util ? ' · 🔧 ' + fmt(n.util) + ' went as utility' : ''}</div>`; };
+  const rs = (v) => '₹' + Math.round(+v || 0).toLocaleString('en-IN');
+  // one bar: green = marketing delivered · blue = utility delivered · yellow = sent, not confirmed yet · orange = failed but the utility rescue went · red = failed, no rescue · grey = still waiting to go
+  const barHtml = (n) => { const tot = (n.sent || 0) + (n.failed || 0) + (n.queued || 0); if (!tot) return ''; const rsc = Math.min(n.rescued || 0, n.failed || 0), w = (v) => (v > 0 ? Math.max(0.6, v * 100 / tot) : 0).toFixed(2) + '%';
+    const seg = (v, c, t) => (v > 0 ? `<i style="width:${w(v)};background:${c}" title="${t}: ${fmt(v)}"></i>` : '');
+    return `<div class="r7-bar">${seg(n.md, '#16a34a', 'marketing delivered')}${seg(n.ud, '#2563eb', 'utility delivered')}${seg((n.mw || 0) + (n.uw || 0), '#f5c542', 'sent, not confirmed yet')}${seg(rsc, '#f97316', 'failed, utility rescue went')}${seg((n.failed || 0) - rsc, '#dc2626', 'failed, no rescue')}${seg(n.queued, '#cbd5e1', 'waiting to go')}</div>`; };
+  const numsText = (n) => { const f = n.failed || 0, r = n.rescued || 0;
+    return `<span class="r7-ng">✅ ${fmt(n.md)} 📢</span> + <span class="r7-nb">${fmt(n.ud)} 🔧</span> delivered · <span class="r7-ny">${fmt((n.mw || 0) + (n.uw || 0))} on the way</span> · <span class="r7-nf">❌ ${fmt(f)} failed</span> · <span class="r7-no">🛟 ${fmt(r)} rescued${f ? ' (' + Math.round(r * 100 / f) + '%)' : ''}</span>${n.queued ? ' · ⏳ ' + fmt(n.queued) + ' to go' : ''}`; };
+  const moneyText = (n) => (n && n.rs != null ? `<b class="r7-rs">💸 ${rs(n.rs)}</b> <span class="r7-n">= 📢 ${rs(n.rs_m)} + 🔧 ${rs(n.rs_u)} · with GST ${rs(n.rs * 1.18)}</span>` : '');
+  const numLine = (cid) => { const r = (D.report || []).find((x) => x.cid === cid && x.nums); if (!r) return ''; const n = r.nums;
+    return `<div class="r7-nl">${barHtml(n)}<div>📤 <b>${fmt((n.sent || 0) + (n.failed || 0))}</b> sent · ${numsText(n)}</div><div>${moneyText(n)}</div></div>`; };
   const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>${numLine(x.cid)}`; };
 
   // a link to another WhatsApp screen: inside WhatsApp (this page sits in its frame) it switches the screen there, on its own it opens that page
@@ -156,7 +164,7 @@
     if (D.err) h += `<div class="r7-warn">⚠ ${esc(D.err)}</div>`;
     h += tab === 'ln' ? lnHtml() : tab === 'new' ? newHtml() : tab === 'rest' ? restHtml() : tab === 'off' ? offHtml() : roundHtml();
     h += planHtml();
-    h += report();
+    h += hoursHtml() + report();
     host.innerHTML = h; waLinks(host); bind();
   }
 
@@ -342,6 +350,18 @@
     let h = `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>⏰ Timed starts — ${P.length} waiting</b><span class="r7-n">each one starts by itself at its time, for the people who are in it at that moment</span></div></div><div style="overflow:auto"><table class="r7-rep"><tr><th>Starts at</th><th>For</th><th>Campaign</th><th>State</th><th></th></tr>`;
     P.forEach((x) => { const d = String(x.at).slice(0, 10), dd = dnum(d) - dnum(String(D.now || D.bizdate).slice(0, 10)); h += `<tr><td><b>${esc(String(x.at).slice(11, 16))}</b> <span class="r7-n">${esc(dd === 0 ? 'today' : dd === 1 ? 'tomorrow' : dshow(d))}</span></td><td>${esc(x.kind === 'ln' ? '🧵 ' : x.kind === 'new' ? '🆕 ' : '🔄 ')}${esc(x.what)}</td><td>${x.camp > 0 ? '#' + x.camp + ' ' : ''}${esc(x.cname)}</td><td>${x.st === 'wait' ? 'waiting' : esc(x.st === 'making' ? 'starting now…' : x.st)}</td><td>${x.st === 'wait' ? `<button type="button" class="wp-btn r7-pdel" data-id="${esc(x.id)}">Take back</button>` : ''}</td></tr>`; });
     return h + '</table></div></div>';
+  }
+  // ⏱ owner 4 Dec 2026: hour by hour, how many messages of the 7-Day page's campaigns went in this sales day, what happened to them and what they cost
+  function hoursHtml() {
+    const H = D.hours || []; if (!H.length) return '';
+    const T = H.reduce((a, x) => { ['sent', 'md', 'ud', 'w', 'f', 'rs', 'rd', 'rs_m', 'rs_u', 'rs_t'].forEach((k) => { a[k] = (a[k] || 0) + (+x[k] || 0); }); return a; }, {}), mx = Math.max(1, ...H.map((x) => x.sent + x.rs));
+    const row = (x, tot) => { const n = { md: x.md, ud: x.ud, mw: x.w, failed: x.f, rescued: x.rs, sent: x.sent - x.f };
+      return `<tr${tot ? ' class="tot"' : ''}><td>${tot ? 'Total' : esc(x.h.slice(11)) + ':00–' + String((+x.h.slice(11) + 1) % 24).padStart(2, '0') + ':00'}</td><td><b>${fmt(x.sent)}</b></td><td class="r7-ng">${fmt(x.md)}</td><td class="r7-nb">${fmt(x.ud)}</td><td class="r7-ny">${fmt(x.w)}</td><td class="r7-nf">${fmt(x.f)}</td><td class="r7-no">${fmt(x.rs)}</td><td><b>${rs(x.rs_t)}</b></td><td class="r7-n">${rs(x.rs_m)}</td><td class="r7-n">${rs(x.rs_u)}</td><td style="min-width:140px">${tot ? '' : `<div style="width:${Math.max(4, (x.sent + x.rs) * 100 / mx).toFixed(1)}%">${barHtml(n)}</div>`}</td></tr>`; };
+    const rt = D.rates || {};
+    return `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>⏱ Hour by hour — this sales day (${esc(D.day || '')})</b> <span class="r7-n">messages of the campaigns started on this page</span></div></div>
+      <div class="r7-hsum">💸 <b>${rs(T.rs_t)}</b> spent today = 📢 marketing <b>${rs(T.rs_m)}</b> + 🔧 utility <b>${rs(T.rs_u)}</b> <span class="r7-n">(utility + rescue) · with 18% GST <b>${rs(T.rs_t * 1.18)}</b> · price ${rt.meta ? "Meta's own of today" : 'HRMS rate'}: 📢 ₹${(+rt.m || 0).toFixed(2)} · 🔧 ₹${(+rt.u || 0).toFixed(2)} a delivered message</span></div>
+      <div style="overflow:auto"><table class="r7-rep r7-hrs"><tr><th>Hour</th><th>Sent</th><th>✅ 📢 delivered</th><th>✅ 🔧 delivered</th><th>On the way</th><th>❌ Failed</th><th>🛟 Rescued</th><th>💸 ₹</th><th>📢 ₹</th><th>🔧 ₹</th><th></th></tr>${H.map((x) => row(x)).join('')}${row(Object.assign({ h: '' }, T), true)}</table></div>
+      <div class="r7-n" style="padding:6px 10px">Bar: <span class="r7-ng">■ marketing delivered</span> · <span class="r7-nb">■ utility delivered</span> · <span class="r7-ny">■ on the way</span> · <span class="r7-no">■ failed, rescue went</span> · <span class="r7-nf">■ failed, no rescue</span> · ■ grey = to go. A rescue is counted in the hour it went. ₹ = delivered messages only (Meta does not charge a failed one).</div></div>`;
   }
   function report() {
     const R = D.report || []; if (!R.length) return '<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>📊 Report</b></div></div><div class="r7-n" style="padding:10px">No campaign was started from the Round yet.</div></div>';
