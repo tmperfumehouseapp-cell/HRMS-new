@@ -586,6 +586,26 @@ function fup_seed_listing_styles(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_listing_styles: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): the website work sits in Instagram Planning too, as a third group "Website" next to TM Perfume House / TM for You / Store:
+ *  banners every 7 days, website UI every 10 days (a deadline that comes back after every Done). The two topics of the separate "Website" section (if made) are MOVED here (same ids). */
+function fup_seed_website_in_instagram(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_web_ig_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig)->fetchColumn(); $today = fup_today($pdo);
+        $items = [['Change website banners', 7, 'The banners are changed every 7 days. Press “Done — next in 7 days” when they are changed; the next date comes by itself.'], ['Change website UI', 10, 'The website design / UI is changed every 10 days. Press “Done — next in 10 days” when it is changed; the next date comes by itself.']];
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $ig . " AND hdr = 'Website' AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $x) $have[mb_strtolower((string)$x)] = 1;
+        foreach ($items as $it) {
+            if (isset($have[mb_strtolower($it[0])])) continue;
+            $f = $pdo->prepare("SELECT t.id, t.due_date FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.title = ? AND t.repeat_days > 0 AND t.active = 1 AND LOWER(TRIM(s.name)) = 'website' ORDER BY t.id LIMIT 1"); $f->execute([$it[0]]); $r = $f->fetch(); $f->closeCursor();
+            if ($r) { $due = date('Y-m-d', strtotime($today . ' +' . $it[1] . ' day')); $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Website', sort_no = ?, repeat_days = ?, note = ?, due_date = ? WHERE id = ?")->execute([$ig, ++$n, $it[1], $it[2], ((string)$r['due_date'] !== '' && (string)$r['due_date'] <= $due) ? (string)$r['due_date'] : $due, (int)$r['id']]); }
+            else $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days, hdr) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, ?, 'Website')")->execute([$ig, $it[0], date('Y-m-d', strtotime($today . ' +' . $it[1] . ' day')), $it[2], ++$n, fup_now(), $it[1]]);
+        }
+        setting_set($pdo, 'fup_web_ig_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_website_in_instagram: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the listing sheets (Amazon / Myntra / Flipkart) take only YES (no "No") and get a "Comment" column; a comment remembers when it was written. */
 function fup_seed_listing_comment(PDO $pdo): void
 {
@@ -1990,6 +2010,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_blank_rows($pdo);
     fup_seed_listing_comment($pdo);
     fup_seed_listing_styles($pdo);
+    fup_seed_website_in_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
     fup_seed_dharmik_topics($pdo);
