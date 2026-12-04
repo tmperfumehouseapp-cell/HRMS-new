@@ -1,0 +1,117 @@
+# READ-ONLY: the 7-Day Lineup of this sales day, to see what holds it. For every Lineup campaign of the last 24 hours:
+# - its sending: queued (also for later), retry, sent, failed with Meta's codes, delivered / read / replied;
+# - the utility rescue of its failed people;
+# - who its filter matches but who is NOT in it, and by which rule (same message before, held by Meta, opted out, many campaign messages, another campaign today).
+# It also prints the page's log, the timed starts waiting, the holds / pauses, the daily plan and the rescue engine's state.
+# Counts and names only (no phone numbers). Changes nothing. Run it by hand: Actions -> "Lineup today (read-only)" -> Run workflow.
+name: Lineup today (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Lineup today
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/ln_today.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $d->exec("SET SESSION MAX_EXECUTION_TIME = 30000"); } catch (Throwable $e) { }
+          $set = function ($k, $def = "") use ($d) { try { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } };
+          $tm = function ($v) { $v = (int)$v; return $v > time() - 86400 * 30 ? date("j M H:i", $v) : "-"; };
+          $one = function (string $sql, array $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(PDO::FETCH_NUM); } catch (Throwable $e) { return [["ERR " . mb_substr($e->getMessage(), 0, 90)]]; } };
+          $now = time(); $biz = date("Y-m-d", $now - 36000); $b10 = $biz . " 10:00:00";
+          echo "IST " . date("Y-m-d H:i:s", $now) . " · sales day " . $biz . " · minute job last ran " . $tm($set("wa_r7_tick_at", "0")) . "\n";
+          $wl = json_decode($set("wl_cfg"), true);
+          echo "ENGINES  old 60-day Lineup engine mode " . (is_array($wl) ? (string)($wl["mode"] ?? "?") : "?") . " · utility rescue (wa_arsc) " . ($set("wa_arsc", "1") === "0" ? "OFF" : "on") . " · its note " . $set("wa_arsc_note", "-") . " · level " . $set("wa_arsc_level", "-") . " · last step " . $set("wa_arsc_last", "-") . "\n";
+          echo "HOLDS    flag pause until " . $tm($set("wa_flag_pause_until", "0")) . " · marketing hold until " . $tm($set("wa_dq_hold_until", "0")) . " · marketing pause until " . $tm($set("wa_mkt_pause_until", "0")) . " · utility pause until " . $tm($set("wa_ucat_pause_until", "0")) . " · utility per hour " . $set("wa_ucat_hour", "-") . " · held days " . $set("wa_unreach_days", "5") . " · unreach rule " . ($set("wa_unreach_on", "1") === "0" ? "OFF" : "on") . "\n";
+          echo "PLAN     hourly " . $set("wa_dq_hourly", "-") . " · daily " . $set("wa_dq_daily", "-") . " · pace " . $set("wa_dq_pace", "-") . " · send fast allowed " . $set("wa_fast_ok", "0") . " · utility first " . $set("wa_u_first", "1") . " · stat " . mb_substr($set("wa_dq_stat", "-"), 0, 260) . "\n";
+          echo "CRON     " . mb_substr($set("wa_cron_steps", "-"), 0, 420) . "\n";
+          echo "OLDLN    " . mb_substr($set("wl_tick_parts", "-"), 0, 300) . "\n";
+          $lp = json_decode($set("wa_load_pause"), true); $ls = json_decode($set("wa_load_pause_sched"), true);
+          echo "LOADPAUSE " . (is_array($lp) && !empty($lp["on"]) && !empty($lp["ids"]) ? "ON since " . ($lp["at"] ?? "?") . " · held " . count((array)$lp["ids"]) . " · ids " . implode(",", array_slice(array_map("intval", (array)$lp["ids"]), 0, 60)) . " · lineup back " . ($lp["lineup_back_at"] ?? "-") : "off") . " · scheduled held " . (is_array($ls) ? count($ls) : 0) . "\n";
+          echo "RESCUES  today " . json_encode($one("SELECT ok, COUNT(*) FROM wa_arsc WHERE at >= ? GROUP BY ok", [$b10])) . " · why " . json_encode($one("SELECT why, COUNT(*) n FROM wa_arsc WHERE at >= ? AND ok = 0 GROUP BY why ORDER BY n DESC LIMIT 8", [$b10])) . " · per hour " . json_encode($one("SELECT SUBSTR(at, 12, 2), COUNT(*) FROM wa_arsc WHERE at >= ? AND ok = 1 GROUP BY 1", [$b10])) . "\n";
+          $plan = json_decode($set("wa_r7_plan"), true); $plan = is_array($plan) ? array_values(array_filter($plan, "is_array")) : [];
+          echo "TIMED STARTS waiting " . count($plan) . "\n";
+          foreach ($plan as $e) echo "  " . date("j M H:i", (int)($e["at"] ?? 0)) . " · " . ($e["st"] ?? "") . " · " . ($e["kind"] ?? "") . " · force " . (int)($e["force"] ?? 0) . " · planned " . ($e["made"] ?? "") . " · " . mb_substr((string)($e["what"] ?? ""), 0, 100) . " · " . mb_substr((string)($e["cname"] ?? ""), 0, 50) . "\n";
+          $log = json_decode($set("wa_r7_log"), true); $T = ["c" => 0, "n" => 0, "m" => 0]; $other = [];
+          echo "PAGE LOG " . $biz . "\n";
+          foreach (is_array($log) ? $log : [] as $x) { if ((string)($x["d"] ?? "") !== $biz) continue;
+            echo "  " . ($x["at"] ?? "") . " · timed " . ($x["timed"] ?? "-") . " · " . ($x["st"] ?? "") . " · #" . ($x["cid"] ?? "-") . " · " . implode(",", (array)($x["segs"] ?? [])) . " · " . (int)($x["n"] ?? 0) . " of " . (int)($x["matched"] ?? 0) . (isset($x["note"]) ? " · " . mb_substr((string)$x["note"], 0, 110) : "") . "\n";
+            if (($x["st"] ?? "") === "done") { $T["c"]++; $T["n"] += (int)($x["n"] ?? 0); $T["m"] += (int)($x["matched"] ?? 0); } else $other[(string)($x["st"] ?? "?")] = ($other[(string)($x["st"] ?? "?")] ?? 0) + 1; }
+          echo "  = made " . $T["c"] . " · people " . $T["n"] . " · matched " . $T["m"] . " · not made " . json_encode($other) . "\n";
+          // the page's own functions, to read who each campaign's filter matches NOW (read-only: setting_set writes nothing here)
+          $fn = false;
+          try {
+            $pdo = $d; $GLOBALS["pdo"] = $d;
+            if (!function_exists("json_response")) { function json_response($a = null, $b = 200) { } }
+            if (!function_exists("setting_get")) { function setting_get($p, $k, $def = "") { try { $q = $p->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $def : (string)$v; } catch (Throwable $e) { return $def; } } }
+            if (!function_exists("setting_set")) { function setting_set($p, $k, $v) { return true; } }
+            require_once $argv[1] . "empmanagment/wa_scale.php"; require_once $argv[1] . "empmanagment/wa_round.php"; $fn = function_exists("wa_aud_where");
+          } catch (Throwable $e) { echo "functions: " . mb_substr($e->getMessage(), 0, 160) . "\n"; }
+          $hd = max(1, min(30, (int)$set("wa_unreach_days", "5"))); $unOn = $set("wa_unreach_on", "1") !== "0";
+          $tn = []; foreach ($one("SELECT id, name, category FROM wa_templates") as $t0) if (count($t0) > 1) $tn[(int)$t0[0]] = $t0[1] . " (" . substr((string)$t0[2], 0, 3) . ")";
+          $cs = $d->query("SELECT id, name, status, note, own_hour, rate, push, retry, last_tick, created_at, tpl_id, audience, extra FROM wa_campaigns WHERE name LIKE '%Lineup%' AND created_at >= '" . date("Y-m-d H:i:s", $now - 86400) . "' ORDER BY id")->fetchAll();
+          echo "LINEUP CAMPAIGNS of the last 24 hours: " . count($cs) . "\n";
+          $A = ["items" => [], "dl" => 0, "rd" => 0, "rp" => 0, "resc" => 0, "left" => []];
+          $chunks = function (array $a, int $n = 500) { return array_chunk(array_values($a), $n); };
+          foreach ($cs as $c) { $id = (int)$c["id"]; $aud = json_decode((string)$c["audience"], true); if (!is_array($aud)) $aud = [];
+            $by = []; foreach ($one("SELECT status, COALESCE(variant, ''), COUNT(*) FROM wa_camp_items WHERE camp_id = ? GROUP BY 1, 2", [$id]) as $r) { if (count($r) < 3) continue; $k = $r[0] . ($r[1] !== "" && $r[1] !== "M" ? "/" . $r[1] : ""); $by[$k] = (int)$r[2]; $A["items"][$k] = ($A["items"][$k] ?? 0) + (int)$r[2]; }
+            $later = $one("SELECT COUNT(*), MIN(send_at), MAX(send_at) FROM wa_camp_items WHERE camp_id = ? AND status = 'queued' AND send_at > ?", [$id, date("Y-m-d H:i:s", $now)]);
+            $rtry = $one("SELECT COUNT(*), MIN(next_try), MAX(next_try) FROM wa_camp_items WHERE camp_id = ? AND status = 'retry'", [$id]);
+            $codes = $one("SELECT status, err_code, COUNT(*) FROM wa_camp_items WHERE camp_id = ? AND (status IN ('failed', 'retry', 'skipped') OR last_status = 'failed') GROUP BY 1, 2", [$id]);
+            $dr = $one("SELECT SUM(last_status IN ('delivered', 'read')), SUM(last_status = 'read'), SUM(last_status = 'failed') FROM wa_camp_items WHERE camp_id = ? AND wamid <> ''", [$id]);
+            $rp = $one("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_contacts ct ON ct.phone = i.phone WHERE i.camp_id = ? AND i.status = 'sent' AND i.sent_at IS NOT NULL AND ct.last_in_at > i.sent_at", [$id]);
+            $rs = $one("SELECT a.ok, a.why, COUNT(*) FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE i.camp_id = ? GROUP BY 1, 2", [$id]);
+            $A["dl"] += (int)($dr[0][0] ?? 0); $A["rd"] += (int)($dr[0][1] ?? 0); $A["rp"] += (int)($rp[0][0] ?? 0); foreach ($rs as $r) if (count($r) > 2 && (int)$r[0] === 1) $A["resc"] += (int)$r[2];
+            echo "#" . $id . " · made " . substr((string)$c["created_at"], 5, 11) . " · " . $c["status"] . " · own hour " . (int)$c["own_hour"] . " · rate " . (int)$c["rate"] . " · retry " . (int)$c["retry"] . " · last tick " . substr((string)$c["last_tick"], 11, 8) . " · " . ($tn[(int)$c["tpl_id"]] ?? "tpl " . $c["tpl_id"]) . " · " . mb_substr((string)$c["name"], 0, 70) . "\n";
+            echo "    items " . json_encode($by) . " · queued for later " . json_encode($later[0] ?? []) . " · retry " . json_encode($rtry[0] ?? []) . " · delivered/read/failed " . json_encode($dr[0] ?? []) . " · replied " . (int)($rp[0][0] ?? 0) . "\n";
+            echo "    fail codes " . json_encode($codes) . " · utility rescue " . json_encode($rs) . (trim((string)$c["note"]) !== "" ? " · note " . mb_substr((string)$c["note"], 0, 160) : "") . " · xf " . json_encode($aud["xf"] ?? null) . " · skip_got " . json_encode($aud["skip_got"] ?? "default on") . "\n";
+            // who the filter matches now but is not in the campaign, and why (the same order as the campaign's own rules)
+            if (!$fn || empty($aud["f"])) continue;
+            try {
+              [$fq, $pq] = wa_aud_where("contacts", (array)$aud["f"]); $q = $d->prepare("SELECT c.phone, c.optout, c.camp_optout FROM $fq"); $q->execute($pq); $M = []; foreach ($q->fetchAll() as $r) $M[(string)$r["phone"]] = $r;
+              $in = []; foreach ($d->query("SELECT phone FROM wa_camp_items WHERE camp_id = $id")->fetchAll(PDO::FETCH_COLUMN) as $ph) $in[(string)$ph] = 1;
+              $rest = array_diff_key($M, $in); $why = []; $rp2 = array_map("strval", array_keys($rest));
+              $gotIds = []; if ((int)$c["tpl_id"] > 0 && (!array_key_exists("skip_got", $aud) || !empty($aud["skip_got"]))) foreach ($one("SELECT id FROM wa_campaigns WHERE tpl_id = ? AND id <> ? AND status IN ('running', 'done', 'paused', 'scheduled') AND created_at >= ?", [(int)$c["tpl_id"], $id, date("Y-m-d H:i:s", $now - 200 * 86400)]) as $r) if (is_numeric($r[0])) $gotIds[] = (int)$r[0];
+              $got = []; if ($gotIds) foreach ($chunks($rp2) as $ch) { $q = $d->prepare("SELECT DISTINCT phone FROM wa_camp_items WHERE camp_id IN (" . implode(",", $gotIds) . ") AND status = 'sent' AND phone IN (" . implode(",", array_fill(0, count($ch), "?")) . ")"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $got[(string)$ph] = 1; }
+              $un = []; if ($unOn) foreach ($chunks($rp2) as $ch) { $q = $d->prepare("SELECT phone, code, at FROM wa_unreach WHERE phone IN (" . implode(",", array_fill(0, count($ch), "?")) . ")"); $q->execute($ch);
+                foreach ($q->fetchAll() as $u) { $cd = (int)$u["code"]; $age = $now - (int)strtotime((string)$u["at"]); $k = in_array($cd, [131049, 131048], true) && $age <= $hd * 86400 ? "held_by_meta_" . $cd : (in_array($cd, [131026, 131050], true) && $age <= 90 * 86400 ? "not_wa_or_stopped_mkt_" . $cd : ($cd === 130472 && $age <= 7 * 86400 ? "meta_experiment" : "")); if ($k !== "" && !isset($un[(string)$u["phone"]])) $un[(string)$u["phone"]] = $k; } }
+              $xf = is_array($aud["xf"] ?? null) && (int)($aud["xf"]["min"] ?? 0) > 0 ? $aud["xf"] : null; $cnt = [];
+              if ($xf) { $since = date("Y-m-d H:i:s", $now - max(1, min(60, (int)($xf["days"] ?? 7))) * 86400); foreach ($chunks($rp2) as $ch) { $q = $d->prepare("SELECT phone, COUNT(*) FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'campaign' AND status <> 'failed' AND ts >= ? AND ts < ? AND phone IN (" . implode(",", array_fill(0, count($ch), "?")) . ") GROUP BY phone"); $q->execute(array_merge([$since, (string)$c["created_at"]], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) $cnt[(string)$r[0]] = (int)$r[1]; } }
+              $tod = []; foreach ($chunks($rp2) as $ch) { $ph9 = implode(",", array_fill(0, count($ch), "?"));
+                $q = $d->prepare("SELECT DISTINCT phone FROM wa_messages WHERE dir = 'out' AND mtype = 'template' AND who = 'campaign' AND status <> 'failed' AND ts >= ? AND ts < ? AND phone IN ($ph9)"); $q->execute(array_merge([$b10, (string)$c["created_at"]], $ch)); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $tod[(string)$ph] = 1;
+                $q = $d->prepare("SELECT DISTINCT i.phone FROM wa_camp_items i JOIN wa_campaigns k ON k.id = i.camp_id WHERE k.created_at >= ? AND k.created_at < ? AND k.id <> ? AND i.phone IN ($ph9)"); $q->execute(array_merge([$b10, (string)$c["created_at"], $id], $ch)); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $ph) $tod[(string)$ph] = 1; }
+              foreach ($rest as $ph => $r) { $ph = (string)$ph;
+                $k = isset($got[$ph]) ? "got_same_message_before" : (isset($un[$ph]) ? $un[$ph] : (!preg_match("/^[6-9][0-9]{9}$/", $ph) ? "invalid" : (!empty($r["optout"]) || !empty($r["camp_optout"]) ? "optout" : ($xf && ($cnt[$ph] ?? 0) >= max(1, (int)$xf["min"]) ? "many_campaign_msgs_" . (int)$xf["min"] . "_in_" . (int)($xf["days"] ?? 7) . "d" : (isset($tod[$ph]) ? "got_another_campaign_today" : "other_or_changed_since")))));
+                $why[$k] = ($why[$k] ?? 0) + 1; $A["left"][$k] = ($A["left"][$k] ?? 0) + 1; }
+              arsort($why); echo "    filter now " . count($M) . " · in campaign " . count(array_intersect_key($M, $in)) . " · LEFT OUT " . count($rest) . " " . json_encode($why) . "\n";
+            } catch (Throwable $e) { echo "    left-out check ERR " . mb_substr($e->getMessage(), 0, 160) . "\n"; }
+          }
+          arsort($A["left"]);
+          echo "= ALL: items " . json_encode($A["items"]) . " · delivered " . $A["dl"] . " · read " . $A["rd"] . " · replied " . $A["rp"] . " · rescued as utility " . $A["resc"] . "\n";
+          echo "= LEFT OUT by rule: " . json_encode($A["left"]) . "\n";
+          echo "SENT per 10 min (Lineup items) " . json_encode($one("SELECT SUBSTR(i.sent_at, 12, 4), COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.name LIKE '%Lineup%' AND c.created_at >= ? AND i.sent_at >= ? AND i.status = 'sent' GROUP BY 1", [$b10, $b10])) . "\n";
+          PHP
+          php /tmp/ln_today.php "$P" 2>&1 | head -400
+          rm -f /tmp/ln_today.php
+          REMOTE
