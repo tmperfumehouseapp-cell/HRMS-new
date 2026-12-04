@@ -1009,9 +1009,10 @@ function wr7_overview(PDO $pdo): array
 function wr7_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
 {
     if ((string)setting_get($pdo, 'wa_r7_reply', '1') === '0') return null;
-    $q = $pdo->prepare("SELECT i.id, i.camp_id, i.name, i.status, COALESCE(i.last_status, '') AS ls, c.tpl_id, c.vars, c.media_lib_id, c.audience FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? AND c.name LIKE ? ORDER BY i.id DESC LIMIT 1");
+    $q = $pdo->prepare("SELECT i.id, i.camp_id, i.name, i.status, COALESCE(i.last_status, '') AS ls, COALESCE(i.err, '') AS err, c.tpl_id, c.vars, c.media_lib_id, c.audience FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? AND c.name LIKE ? ORDER BY i.id DESC LIMIT 1");
     $q->execute([$phone, date('Y-m-d H:i:s', $now - 4 * 86400), '🔄 %']); $r = $q->fetch(PDO::FETCH_ASSOC); if (!$r) return null;
-    $failed = (string)$r['status'] === 'failed' || ((string)$r['status'] === 'sent' && (string)$r['ls'] === 'failed');
+    // owner 4 Dec 2026: the marketing message did not reach him = failed, put back for a later try ('retry'), or never sent because Meta holds marketing to him and a utility message went instead ('skipped', "To utility: …")
+    $failed = (string)$r['status'] === 'failed' || (string)$r['ls'] === 'failed' || ((string)$r['status'] === 'skipped' && strpos((string)$r['err'], 'To utility:') === 0);
     // 🎁 the campaign was a UTILITY message with an offer chosen beside it: whoever answers it (it reached him, or its utility re-send did) gets THAT offer on the spot
     $au = json_decode((string)$r['audience'], true); $ro = (int)($au['r7']['roff'] ?? 0);
     if ($ro !== 0 && ((string)$r['status'] === 'sent' || $failed)) {
