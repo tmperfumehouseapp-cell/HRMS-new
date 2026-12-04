@@ -619,6 +619,15 @@ function fup_fix_parrots(PDO $pdo): void
         setting_set($pdo, 'fup_parrots_v1', '1');
     } catch (Throwable $e) { error_log('fup_fix_parrots: ' . $e->getMessage()); }
 }
+/** Once (owner 4 Dec): the Google group of "4 Parrots Ventures LLP" is not wanted: its topics are hidden (never deleted: the same as Remove). */
+function fup_hide_parrots(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_hide_parrots_v1', '') === '1') return;
+        $pdo->exec("UPDATE fu_topics SET active = 0 WHERE active = 1 AND (hdr LIKE '%4 Parrots%' OR hdr LIKE '%4 Paris%' OR note LIKE '%4 Parrots Ventures%' OR note LIKE '%4 Paris Ventures%')");
+        setting_set($pdo, 'fup_hide_parrots_v1', '1');
+    } catch (Throwable $e) { error_log('fup_hide_parrots: ' . $e->getMessage()); }
+}
 /** Once (owner 4 Dec): a new section "Third Party Website Banner" with the banners that change on the third party's website, Third Party Story and Third Party Community.
  *  The three topics are ALSO shown in the existing "3rd Party" section (the same topics, same data). */
 function fup_seed_third_party(PDO $pdo): void
@@ -2091,6 +2100,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_website_in_instagram($pdo);
     fup_seed_google_rating($pdo);
     fup_fix_parrots($pdo);
+    fup_hide_parrots($pdo);
     fup_seed_third_party($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
