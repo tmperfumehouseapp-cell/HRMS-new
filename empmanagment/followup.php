@@ -586,6 +586,27 @@ function fup_seed_listing_styles(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_listing_styles: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): Google rating of the 3 businesses, inside Instagram Planning: for each one a daily topic (5-star reviews got today, 1-star reviews came today,
+ *  1-star reviews removed today, total rating) and a "Google photos update" every 7 days. Each business is one heading ("Google · name"). */
+function fup_seed_google_rating(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_google_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig)->fetchColumn(); $today = fup_today($pdo);
+        $have = []; foreach ($pdo->query("SELECT title, hdr FROM fu_topics WHERE section_id = " . $ig . " AND active = 1")->fetchAll() as $r) $have[mb_strtolower($r['hdr'] . '|' . $r['title'])] = 1;
+        $fields = json_encode(fup_fields_clean([['label' => '5-star reviews got today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews came today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews removed today', 'type' => 'num', 'req' => 1], ['label' => 'Total rating', 'type' => 'num', 'req' => 1]]), JSON_UNESCAPED_UNICODE);
+        $daily = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, 'Google rating (daily)', 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 0, 'open', ?, 1, 0, ?, ?)");
+        $photo = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days, hdr) VALUES (?, 'Google photos update', 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, 7, ?)");
+        foreach (['TM Perfume House Store', 'TM Perfume House', '4 Paris Ventures LLP'] as $b) {
+            $h = 'Google · ' . $b;
+            if (!isset($have[mb_strtolower($h . '|Google rating (daily)')])) $daily->execute([$ig, 'Every day, for ' . $b . ': how many 5-star reviews were got today, how many 1-star reviews came today, how many 1-star reviews were removed today, and the total rating now.', $fields, ++$n, fup_now(), $h]);
+            if (!isset($have[mb_strtolower($h . '|Google photos update')])) $photo->execute([$ig, date('Y-m-d', strtotime($today . ' +7 day')), 'New photos on the Google profile of ' . $b . ' every 7 days. Press “Done — next in 7 days” when they are updated.', ++$n, fup_now(), $h]);
+        }
+        setting_set($pdo, 'fup_google_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_google_rating: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the website work sits in Instagram Planning too, as a third group "Website" next to TM Perfume House / TM for You / Store:
  *  banners every 7 days, website UI every 10 days (a deadline that comes back after every Done). The two topics of the separate "Website" section (if made) are MOVED here (same ids). */
 function fup_seed_website_in_instagram(PDO $pdo): void
@@ -2014,6 +2035,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_listing_comment($pdo);
     fup_seed_listing_styles($pdo);
     fup_seed_website_in_instagram($pdo);
+    fup_seed_google_rating($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
     fup_seed_dharmik_topics($pdo);
