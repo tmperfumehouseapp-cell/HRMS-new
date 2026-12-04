@@ -79,6 +79,10 @@ function fup_tables(PDO $pdo): bool
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN hdr VARCHAR(60) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }
             $pdo->query("SELECT hdr FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_hdr', '1');
         }
+        if ((string)setting_get($pdo, 'fup_repeat', '') !== '1') {   // owner 4 Dec: a deadline topic that comes back every N days (banners every 7 days, website UI every 15)
+            try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN repeat_days INT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
+            $pdo->query("SELECT repeat_days FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_repeat', '1');
+        }
         if ((string)setting_get($pdo, 'fup_links', '') !== '1') {   // owner 4 Dec: one topic can be SHOWN in more than one section (the data stays in its own section)
             $pdo->exec("CREATE TABLE IF NOT EXISTS fu_topic_links (topic_id INT NOT NULL, section_id INT NOT NULL, PRIMARY KEY (topic_id, section_id), KEY k_sec (section_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $pdo->query("SELECT topic_id FROM fu_topic_links LIMIT 1"); setting_set($pdo, 'fup_links', '1');
@@ -508,6 +512,23 @@ function fup_seed_groups(PDO $pdo): void
         }
         setting_set($pdo, 'fup_hdr_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
+}
+
+/** Once (owner 4 Dec): a new section "Website": the banners are changed every 7 days and the website UI every 15 days (a deadline that comes back after every Done). */
+function fup_seed_website(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_website_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'website' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, 0, 0, ?, 1, ?)")->execute(['Website', $sn, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
+        if ($sid <= 0) return;
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $x) $have[mb_strtolower((string)$x)] = 1;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn(); $today = fup_today($pdo);
+        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, ?)");
+        foreach ([['Change website banners', 7, 'The banners are changed every 7 days. Press “Done — next in 7 days” when they are changed; the next date comes by itself.'], ['Change website UI', 15, 'The website design / UI is changed every 15 days. Press “Done — next in 15 days” when it is changed; the next date comes by itself.']] as $x) {
+            if (isset($have[mb_strtolower($x[0])])) continue; $ins->execute([$sid, $x[0], date('Y-m-d', strtotime($today . ' +' . $x[1] . ' day')), $x[2], ++$n, fup_now(), $x[1]]); }
+        setting_set($pdo, 'fup_website_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_website: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): a new section "Marketplace Listings" next to Instagram Planning: one Excel-style sheet each for Amazon, Myntra and Flipkart (same heading, so the page shows them as three tabs).
@@ -1876,6 +1897,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_market_sheets($pdo);
     fup_seed_groups($pdo);
     fup_seed_listing_section($pdo);
+    fup_seed_website($pdo);
     fup_merge_marketplaces($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
@@ -1962,7 +1984,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'repeat' => (int)($t['repeat_days'] ?? 0), 'last_done' => (string)($t['done_at'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']) && !$lk, 'can_check' => $homeO, 'linked' => $lk, 'links' => $w['manager'] ? fup_topic_links($pdo, $id) : [], 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -2018,6 +2040,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 $want = array_values(array_unique(array_filter(array_map('intval', $in['links']), function ($x) use ($sid) { return $x > 0 && $x !== $sid; }))); $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ?")->execute([$id]);
                 $ck = $pdo->prepare("SELECT 1 FROM fu_sections WHERE id = ? AND active = 1"); $li = $pdo->prepare("INSERT INTO fu_topic_links (topic_id, section_id) VALUES (?, ?)");
                 foreach ($want as $x) { $ck->execute([$x]); if ($ck->fetchColumn()) $li->execute([$id, $x]); } } catch (Throwable $e) { error_log('links: ' . $e->getMessage()); } }
+            if (array_key_exists('repeat', $in)) { try { $rp = max(0, min(365, (int)$in['repeat'])); $pdo->prepare("UPDATE fu_topics SET repeat_days = ? WHERE id = ?")->execute([$kind === 'deadline' ? $rp : 0, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('hdr', $in)) { try { $pdo->prepare("UPDATE fu_topics SET hdr = ? WHERE id = ?")->execute([trim(mb_substr((string)$in['hdr'], 0, 60)), $id]); } catch (Throwable $e) { } }
             if (array_key_exists('ahead', $in)) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('summary', $in)) { try { $sm = trim(mb_substr((string)$in['summary'], 0, 4000)); $q0 = $pdo->prepare("SELECT COALESCE(summary, '') FROM fu_topics WHERE id = ?"); $q0->execute([$id]);      // 📝 written in the topic form (new or changed)
@@ -2029,6 +2052,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 try { $s = $secRow($sid); push_send_employee($pdo, $emp, ['title' => 'New follow-up topic for you', 'body' => $s['name'] . ' · ' . $title . ' — write one update every day.', 'url' => 'followup.html?s=' . $sid, 'tag' => 'fup-' . $id]); } catch (Throwable $e) { }
             }
             json_response(['ok' => true, 'id' => $id]);
+        }
+        case 'fup.repeat_done': {   // 🔁 "Done" on a topic that repeats: the next last date = today + N days; the topic stays open
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $rp = (int)($t['repeat_days'] ?? 0);
+            if (!(fup_owns($sec, $w) || ($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']))) json_response(['error' => 'This topic is not given to you.'], 403);
+            if ($rp <= 0 || (string)$t['kind'] !== 'deadline') json_response(['error' => 'This topic does not repeat.'], 422);
+            $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . $rp . ' day'));
+            $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
+            json_response(['ok' => true, 'message' => 'Done. Next date: ' . date('j M', strtotime($nx)) . '.', 'due_date' => $nx]);
         }
         case 'fup.topic_done': {
             $needMgr(); $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $on = !empty($in['done']);
