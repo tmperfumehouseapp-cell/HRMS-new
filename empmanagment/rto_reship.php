@@ -30,6 +30,7 @@ if (!function_exists('rto_table')) {
         $q = strtoupper(trim(ltrim(trim($q), '#')));
         if (preg_match('/^WM[\s\/\-_]*0*(\d{1,7})$/', $q, $m)) return ['wm', 'WM-' . str_pad($m[1], 5, '0', STR_PAD_LEFT)];
         if (preg_match('/^TM[\s\/\-_]*(\d{3,9})$/', $q, $m)) return ['tm', 'TM' . $m[1]];
+        if (preg_match('/^(\d{3,9})$/', $q, $m)) return ['sh', $m[1]];      // an old Shopify order: 12345 or #12345
         $d = preg_replace('/\D+/', '', $q); if (strlen($d) >= 10 && strlen($d) <= 13 && !preg_match('/[A-Z]/', $q)) return ['phone', substr($d, -10)];
         return ['', ''];
     }
@@ -67,6 +68,29 @@ if (!function_exists('rto_table')) {
             'addr' => ['name' => (string)($cu['name'] ?? ($ad['name'] ?? '')), 'address1' => $a1, 'address2' => $a2, 'city' => (string)($cu['city'] ?? ($ad['city'] ?? '')), 'state' => (string)($cu['state'] ?? ($ad['state'] ?? '')), 'pincode' => (string)($cu['pin'] ?? ($ad['pin'] ?? ''))],
             'items' => $items, 'total' => ((int)$r['total_p']) / 100, 'paid' => ((int)$r['paid_p']) / 100, 'pay' => (string)$r['pay'], 'status' => $ship !== '' ? $ship : $st, 'awb' => (string)($r['trk_no'] ?? ''), 'reshipped' => [], 'reship_of' => '', 'emp' => (int)($r['assign_emp'] ?: $r['emp_id'])];
     }
+    /** one OLD Shopify order (before the website of 28 Nov), read live from Shopify by its number. [order shape, error] */
+    function rto_from_shopify(PDO $pdo, string $digits): array
+    {
+        if (!function_exists('shopify_stores') || !function_exists('shopify_get_token')) return [null, 'Shopify is not connected in the HRMS.'];
+        $stores = shopify_stores(); $key = isset($stores['tmperfumehouse']) ? 'tmperfumehouse' : (string)array_key_first($stores); if ($key === '') return [null, 'Shopify is not connected in the HRMS.'];
+        $tok = shopify_get_token($key, $stores[$key]); if (is_array($tok)) return [null, (string)($tok['error'] ?? 'Shopify did not give access.')];
+        $ch = curl_init('https://' . $stores[$key]['domain'] . '/admin/api/2024-10/orders.json?' . http_build_query(['name' => '#' . $digits, 'status' => 'any', 'limit' => 5, 'fields' => 'id,name,created_at,total_price,financial_status,fulfillment_status,customer,line_items,phone,shipping_address,billing_address,cancelled_at']));
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_HTTPHEADER => ['X-Shopify-Access-Token: ' . $tok]]);
+        $out = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        $j = json_decode((string)$out, true); if ($code !== 200 || !is_array($j)) return [null, 'Shopify did not answer (HTTP ' . $code . '). Try again in a moment.'];
+        $o = null; foreach ((array)($j['orders'] ?? []) as $x) if (ltrim((string)($x['name'] ?? ''), '#') === $digits) { $o = $x; break; }
+        if (!$o) return [null, 'Shopify has no order #' . $digits . '.'];
+        $sh = (array)(($o['shipping_address'] ?? null) ?: ($o['billing_address'] ?? [])); $cu = (array)($o['customer'] ?? []); $items = [];
+        foreach ((array)($o['line_items'] ?? []) as $l) { $q = max(1, (int)($l['quantity'] ?? 1)); if ((float)($l['price'] ?? 0) <= 0 && (int)($l['quantity'] ?? 0) < 1) continue; $sku = (string)($l['sku'] ?? ''); $m = rto_sku($pdo, $sku);
+            $items[] = ['title' => (string)($l['title'] ?? ''), 'size' => (string)($l['variant_title'] ?? ''), 'sku' => $sku, 'variant_id' => $m ? (int)$m['variant_id'] : 0, 'qty' => $q, 'price' => $m ? (float)$m['price'] : round((float)($l['price'] ?? 0), 2), 'web_title' => $m ? (string)$m['title'] : '', 'web_size' => $m ? (string)$m['size'] : '']; }
+        $nm = trim((string)($sh['name'] ?? '')) !== '' ? (string)$sh['name'] : trim((string)($cu['first_name'] ?? '') . ' ' . (string)($cu['last_name'] ?? ''));
+        $ph = substr(preg_replace('/\D+/', '', (string)(($sh['phone'] ?? '') ?: (($o['phone'] ?? '') ?: ($cu['phone'] ?? '')))), -10); $st = '';
+        try { $q = $pdo->prepare("SELECT status FROM dp_dsp_parcels WHERE order_name IN (?, ?) ORDER BY id DESC LIMIT 1"); $q->execute(['#' . $digits, $digits]); $st = (string)($q->fetchColumn() ?: ''); } catch (Throwable $e) { }
+        $tot = round((float)($o['total_price'] ?? 0), 2); $paidOk = strtolower((string)($o['financial_status'] ?? '')) === 'paid';
+        return [['src' => 'sh', 'number' => '#' . $digits, 'date' => substr((string)($o['created_at'] ?? ''), 0, 10), 'customer' => $nm, 'phone' => $ph,
+            'addr' => ['name' => $nm, 'address1' => (string)($sh['address1'] ?? ''), 'address2' => (string)($sh['address2'] ?? ''), 'city' => (string)($sh['city'] ?? ''), 'state' => (string)($sh['province'] ?? ''), 'pincode' => (string)($sh['zip'] ?? '')],
+            'items' => $items, 'total' => $tot, 'paid' => $paidOk ? $tot : 0, 'pay' => (string)($o['financial_status'] ?? ''), 'status' => $st !== '' ? $st : (string)($o['fulfillment_status'] ?? ''), 'awb' => '', 'reshipped' => [], 'reship_of' => '', 'emp' => 0], ''];
+    }
     /** the TM orders that already re-ship this order: our own table first, then the website (which also knows the re-ships made in its admin) */
     function rto_done(PDO $pdo, string $no, bool $askSite): array
     {
@@ -94,7 +118,7 @@ if (!function_exists('rto_table')) {
     /** what the page sent → the website's order body. [body, error] */
     function rto_body(PDO $pdo, array $in): array
     {
-        [$kind, $no] = rto_kind((string)($in['order'] ?? '')); if ($kind !== 'wm' && $kind !== 'tm') return [null, 'The returned order number is missing.'];
+        [$kind, $no] = rto_kind((string)($in['order'] ?? '')); if ($kind !== 'wm' && $kind !== 'tm' && $kind !== 'sh') return [null, 'The returned order number is missing.']; if ($kind === 'sh') $no = '#' . $no;
         $items = []; foreach (array_slice((array)($in['items'] ?? []), 0, 50) as $l) { $v = (int)($l['variant_id'] ?? 0); $q = (int)($l['qty'] ?? 0); if ($v < 1) return [null, 'One perfume is not chosen from the website list yet: pick it again or remove it.']; if ($q < 1 || $q > 99) return [null, 'A quantity must be 1 to 99.']; $items[] = ['variant_id' => $v, 'quantity' => $q]; }
         if (!$items) return [null, 'Add at least one perfume.'];
         $a = (array)($in['addr'] ?? []); $c = fn($k, $n) => mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($a[$k] ?? ''))), 0, $n);
@@ -119,6 +143,14 @@ if (!rto_table($pdo)) json_response(['error' => 'Storage is not available.'], 50
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $in = $isPost ? json_input() : $_GET; $me = (int)($auth['employee_id'] ?? 0);
 $today = gmdate('Y-m-d', time() + 19800);
 
+if ($__rto === 'rto.list' && (string)($in['src'] ?? '') === 'sh') {      // the OLD Shopify orders whose parcel came back (Dispatch knows the status), newest first
+    $rows = []; $since = gmdate('Y-m-d', time() + 19800 - 150 * 86400); $mine = [];
+    try { $q = $pdo->prepare("SELECT p.order_name, p.created_at, p.customer, p.phone, COALESCE(o.total, 0) AS total FROM dp_dsp_parcels p LEFT JOIN shop_orders o ON o.shopify_id = p.shopify_id AND o.store_key = p.store_key WHERE p.status = 'rto' AND p.order_name REGEXP '^#?[0-9]+$' AND p.created_at >= ? ORDER BY p.id DESC LIMIT 400"); $q->execute([$since . ' 00:00:00']);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $rows[] = ['src' => 'sh', 'number' => '#' . ltrim((string)$r['order_name'], '#'), 'date' => substr((string)$r['created_at'], 0, 10), 'customer' => (string)$r['customer'], 'phone' => substr(preg_replace('/\D+/', '', (string)$r['phone']), -10), 'total' => (float)$r['total'], 'status' => 'rto', 'reshipped' => []]; } catch (Throwable $e) { }
+    try { $q = $pdo->query("SELECT old_order, new_number FROM rto_reship WHERE new_number <> '' AND old_order LIKE '#%'"); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $h) $mine[(string)$h['old_order']][] = (string)$h['new_number']; } catch (Throwable $e) { }
+    foreach ($rows as &$x) { if (!empty($mine[$x['number']])) $x['reshipped'] = $mine[$x['number']]; } unset($x);
+    json_response(['ok' => true, 'rows' => $rows, 'history' => [], 'since' => $since, 'warn' => '']);
+}
 if ($__rto === 'rto.list') {      // the website's RTO orders of the last 60 days (newest first) + every re-ship made from the HRMS
     $since = gmdate('Y-m-d', time() + 19800 - 60 * 86400);
     $run = function () use ($pdo, $since) { $rows = []; for ($p = 1; $p <= 5; $p++) { [$d, $e] = tms_get($pdo, '/orders', ['fulfillment_status' => 'rto', 'placed_since' => $since, 'limit' => 100, 'page' => $p]); if ($e !== '') return ['error' => $e, 'rows' => $rows];
@@ -144,6 +176,7 @@ if ($__rto === 'rto.find') {      // one order by its number, or every order of 
     [$kind, $key] = rto_kind((string)($in['q'] ?? '')); if ($kind === '') json_response(['error' => 'Type an order number (WM-00302 or TM10174) or a 10-digit mobile number.'], 422);
     $out = [];
     if ($kind === 'tm') { [$d, $e] = tms_get($pdo, '/orders/' . rawurlencode($key)); if ($e !== '') json_response(['error' => stripos($e, '404') !== false ? 'The website has no order ' . $key . '.' : $e], 422); $o = rto_from_tm((array)$d); if (!$o['reshipped']) $o['reshipped'] = rto_done($pdo, $o['number'], false); $out[] = $o; }
+    if ($kind === 'sh') { [$o, $e] = rto_from_shopify($pdo, $key); if (!$o) json_response(['error' => $e], 422); $o['reshipped'] = rto_done($pdo, $o['number'], true); $out[] = $o; }
     if ($kind === 'wm') { if (!function_exists('wmo_tables') || !wmo_tables($pdo)) json_response(['error' => 'Manual orders are not installed.'], 500);
         $q = $pdo->prepare("SELECT * FROM wmo_order WHERE order_no = ? LIMIT 1"); $q->execute([$key]); $r = $q->fetch(PDO::FETCH_ASSOC); if (!$r) json_response(['error' => 'The HRMS has no order ' . $key . '.'], 404);
         $o = rto_from_wm($pdo, $r, true); $o['reshipped'] = rto_done($pdo, $o['number'], true); $out[] = $o; }

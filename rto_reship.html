@@ -44,6 +44,7 @@
         <div class="rt-g">
           <div class="rt-card">
             <h3><span class="rt-n">1</span>Find the RTO order</h3>
+            <div class="rt-tabs" style="margin-top:0"><button type="button" class="rt-b on" data-src="tm">TM / HRMS orders</button><button type="button" class="rt-b" data-src="sh">Shopify (old orders)</button></div>
             <div class="rt-row"><input class="rt-in" id="rtQ" placeholder="Order ID (WM-00302 / TM10174) or mobile number" style="flex:1" autocomplete="off"><button type="button" class="rt-b pri" id="rtGo">Search</button></div>
             <div class="rt-tabs"><button type="button" class="rt-b on" data-tab="rto">RTO orders · 60 days</button><button type="button" class="rt-b" data-tab="hist">Re-shipped from HRMS</button><span style="flex:1"></span><button type="button" class="rt-b" id="rtRef">↻</button></div>
             <div class="rt-tw" id="rtList"><div style="padding:24px; text-align:center" class="rt-mut">Loading…</div></div>
@@ -66,7 +67,7 @@
   const inr = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   const dm = (d) => { const p = String(d || '').split('-'); return p.length === 3 ? p[2] + '-' + p[1] : (d || ''); };
   const shortT = (t) => String(t || '').replace(/\s*[|｜].*$/, '').replace(/\s*[-–]\s*(DG|LG|WH)?\s*Inspired.*$/i, '').trim();
-  const S = { tab: 'rto', rows: [], hist: [], cur: null, items: [], pv: null, pvKey: '', busy: false, seq: 0 };
+  const S = { src: 'tm', tab: 'rto', rows: [], hist: [], cur: null, items: [], pv: null, pvKey: '', busy: false, seq: 0 };
   const msg = (t, cls) => { $('rtMsg').innerHTML = t ? '<div class="rt-msg ' + (cls || 'in') + '">' + t + '</div>' : ''; };
   const tag = (r) => (r.reshipped && r.reshipped.length) ? '<span class="rt-tag ok">Re-shipped as ' + esc(r.reshipped.join(', ')) + '</span>' : (/rto/i.test(r.status || '') ? '<span class="rt-tag rto">RTO</span>' : '<span class="rt-tag gy">' + esc(r.status || '—') + '</span>');
 
@@ -80,7 +81,7 @@
     $('rtList').querySelectorAll('tr[data-no]').forEach((tr) => { tr.onclick = () => { $('rtQ').value = tr.dataset.no; find(); }; });
   }
   async function loadList(fresh) {
-    try { const r = await api.get('rto.list', fresh ? { fresh: 1 } : {}); S.rows = r.rows || []; S.hist = r.history || []; if (r.warn) msg('The website list could not be read fully: ' + esc(r.warn), 'wn'); drawList(); }
+    try { const r = await api.get('rto.list', Object.assign(fresh ? { fresh: 1 } : {}, S.src === 'sh' ? { src: 'sh' } : {})); S.rows = r.rows || []; S.hist = r.history || []; if (r.warn) msg('The website list could not be read fully: ' + esc(r.warn), 'wn'); drawList(); }
     catch (e) { $('rtList').innerHTML = '<div class="rt-msg bad" style="margin:10px">' + esc(e.message) + '</div>'; }
   }
 
@@ -171,6 +172,7 @@
   $('rtGo').onclick = find; $('rtQ').onkeydown = (e) => { if (e.key === 'Enter') find(); };
   $('rtRef').onclick = () => loadList(true);
   document.querySelectorAll('.rt-tabs [data-tab]').forEach((b) => { b.onclick = () => { S.tab = b.dataset.tab; drawList(); }; });
+  document.querySelectorAll('[data-src]').forEach((b) => { b.onclick = () => { S.src = b.dataset.src; S.tab = 'rto'; document.querySelectorAll('[data-src]').forEach((x) => x.classList.toggle('on', x === b)); $('rtQ').placeholder = S.src === 'sh' ? 'Old Shopify order number, e.g. 12345 or #12345' : 'Order ID (WM-00302 / TM10174) or mobile number'; $('rtList').innerHTML = '<div style="padding:24px; text-align:center" class="rt-mut">Loading…</div>'; document.querySelector('[data-tab="rto"]').textContent = S.src === 'sh' ? 'Shopify RTO orders' : 'RTO orders · 60 days'; document.querySelector('[data-tab="hist"]').style.display = S.src === 'sh' ? 'none' : ''; loadList(false); }; });
   document.addEventListener('click', (e) => { const d = $('rtDrop'); if (d && !e.target.closest('.rt-pick')) d.hidden = true; });
   loadList(false);
 </script>
