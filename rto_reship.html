@@ -103,7 +103,7 @@
     drawEd(); drawList();
   }
   const total = () => S.items.reduce((s, i) => s + i.price * i.qty, 0);
-  const stateKey = () => JSON.stringify([S.items.map((i) => [i.variant_id, i.qty]), ['aN', 'aP', 'a1', 'a2', 'aC', 'aS', 'aZ', 'rtCod', 'rtPb', 'rtSp'].map((k) => ($(k) || {}).value)]);
+  const stateKey = () => JSON.stringify([S.items.map((i) => [i.variant_id, i.qty]), ['aN', 'aP', 'a1', 'a2', 'aC', 'aS', 'aZ', 'rtCod', 'rtPb', 'rtSp', 'rtMode', 'rtHrs'].map((k) => ($(k) || {}).value)]);
 
   function drawEd() {
     const o = S.cur, a = o.addr || {}, done = o.reshipped && o.reshipped.length;
@@ -118,7 +118,8 @@
     h += '<div class="rt-row" style="margin-top:6px"><input class="rt-in" id="a1" placeholder="Address" style="flex:1" value="' + esc(a.address1) + '"></div>';
     h += '<div class="rt-row" style="margin-top:6px"><input class="rt-in" id="a2" placeholder="Landmark / area (optional)" style="flex:1" value="' + esc(a.address2) + '"></div>';
     h += '<div class="rt-row" style="margin-top:6px"><input class="rt-in" id="aC" placeholder="City" style="flex:1" value="' + esc(a.city) + '"><input class="rt-in" id="aS" placeholder="State" style="flex:1" value="' + esc(a.state) + '"><input class="rt-in" id="aZ" placeholder="Pincode" style="width:100px" inputmode="numeric" maxlength="6" value="' + esc(a.pincode) + '"></div>';
-    h += '<h3 style="margin-top:12px"><span class="rt-n">4</span>COD amount <span class="rt-mut">(must be filled)</span></h3>';
+    h += '<h3 style="margin-top:12px"><span class="rt-n">4</span>How does the customer pay? <span class="rt-mut">(amount must be filled)</span></h3>';
+    h += '<div class="rt-row" style="margin-bottom:6px"><select class="rt-in" id="rtMode"><option value="cod">COD — courier collects</option><option value="link">Prepaid — payment link (Cashfree)</option></select><span id="rtHrsW" style="display:none" class="rt-mut">Link valid for <select class="rt-in" id="rtHrs"><option value="24">24 hours</option><option value="48" selected>48 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></span></div>';
     h += '<div class="rt-row">₹ <input class="rt-in" id="rtCod" inputmode="decimal" style="width:120px; font-weight:800" placeholder="0"><span class="rt-mut" id="rtTot"></span></div>';
     h += '<div class="rt-row" style="margin-top:6px"><span class="rt-mut">Paid before on the returned order (optional): ₹</span><input class="rt-in" id="rtPb" inputmode="decimal" style="width:100px" value="' + (o.paid > 0 ? o.paid : '') + '"></div>';
     { const pick = o.sp || '', ppl = S.people || [];
@@ -127,9 +128,9 @@
     $('rtEd').innerHTML = h; drawItems();
     let tm = 0; $('rtP').oninput = () => { clearTimeout(tm); tm = setTimeout(search, 300); };
     $('rtChk').onclick = check; $('rtShip').onclick = ship;
-    $('rtEd').querySelectorAll('input').forEach((i) => { if (i.id !== 'rtP') i.addEventListener('input', stale); }); $('rtSp').addEventListener('change', stale);
+    $('rtEd').querySelectorAll('input').forEach((i) => { if (i.id !== 'rtP') i.addEventListener('input', stale); }); $('rtSp').addEventListener('change', stale); $('rtHrs').addEventListener('change', stale); $('rtMode').addEventListener('change', () => { $('rtHrsW').style.display = $('rtMode').value === 'link' ? '' : 'none'; stale(); });
   }
-  function stale() { if (S.pv && S.pvKey !== stateKey()) { S.pv = null; $('rtPv').innerHTML = ''; $('rtShip').disabled = true; } const t = $('rtTot'); if (t) t.textContent = 'Total of the perfumes ' + inr(total()) + ' · the courier collects exactly the amount typed'; }
+  function stale() { if (S.pv && S.pvKey !== stateKey()) { S.pv = null; $('rtPv').innerHTML = ''; $('rtShip').disabled = true; } const t = $('rtTot'); if (t) t.textContent = 'Total of the perfumes ' + inr(total()) + ' · ' + ($('rtMode') && $('rtMode').value === 'link' ? 'the customer pays exactly the amount typed, online' : 'the courier collects exactly the amount typed'); }
   function drawItems() {
     $('rtItems').innerHTML = S.items.length ? S.items.map((i, n) => '<tr><td>' + (i.variant_id ? '<b>' + esc(shortT(i.title)) + '</b>' : '<b style="color:#b45309">' + esc(shortT(i.old)) + '</b><br><span class="rt-mut">Old product: goes by its name and its old price. Or search the same perfume below, or press Remove.</span>') + '</td><td>' + esc(i.size) + '</td><td><input class="rt-in" data-q="' + n + '" value="' + i.qty + '" inputmode="numeric" style="width:54px"></td><td>' + (inr(i.price) + (i.variant_id ? '' : '<br><span class="rt-mut">old price</span>')) + '</td><td><button type="button" class="rt-b r" data-x="' + n + '">Remove</button></td></tr>').join('') : '<tr><td colspan="5" class="rt-mut" style="text-align:center">No perfume. Add one below.</td></tr>';
     $('rtItems').querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { S.items.splice(+b.dataset.x, 1); drawItems(); }; });
@@ -145,7 +146,7 @@
       d.querySelectorAll('[data-n]').forEach((el) => { el.onclick = () => { const v = out[+el.dataset.n], ex = S.items.find((i) => i.variant_id === v.variant_id); if (ex) ex.qty = Math.min(99, ex.qty + 1); else S.items.push({ title: v.title, size: v.size, variant_id: v.variant_id, qty: 1, price: v.price, old: '' }); d.hidden = true; $('rtP').value = ''; drawItems(); }; });
     } catch (e) { d.innerHTML = '<div style="color:#b91c1c">' + esc(e.message) + '</div>'; d.hidden = false; }
   }
-  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, sp: $('rtSp').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => i.variant_id ? { variant_id: i.variant_id, qty: i.qty } : { variant_id: 0, qty: i.qty, title: i.old.split(' · ')[0], size: (i.old.split(' · ')[1] || ''), price: i.price }),
+  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, sp: $('rtSp').value, pay: $('rtMode').value, hours: $('rtHrs').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => i.variant_id ? { variant_id: i.variant_id, qty: i.qty } : { variant_id: 0, qty: i.qty, title: i.old.split(' · ')[0], size: (i.old.split(' · ')[1] || ''), price: i.price }),
     addr: { name: $('aN').value, address1: $('a1').value, address2: $('a2').value, city: $('aC').value, state: $('aS').value, pincode: $('aZ').value } });
   async function check() {
     if (S.busy) return; S.busy = true; $('rtChk').disabled = true; $('rtPv').innerHTML = '<div class="rt-mut" style="margin-top:8px">Asking the website…</div>'; const key = stateKey();
@@ -153,18 +154,28 @@
       const r = await api.post('rto.preview', body()), p = r.preview;
       if (!p.can) { $('rtPv').innerHTML = '<div class="rt-msg bad">' + esc((p.problems || []).join(' ') || 'The website cannot create this order.') + '</div>'; }
       else { S.pv = p; S.pvKey = key;
-        $('rtPv').innerHTML = '<div class="rt-sum"><b><span class="rt-n">5</span>Check before sending</b><div style="margin-top:4px">' + p.items.map((i) => i.qty + ' × ' + esc(shortT(i.title)) + ' ' + esc(i.size) + ' — ' + inr(i.line)).join('<br>') + '</div><div style="margin-top:6px">Perfumes ' + inr(p.subtotal) + (p.discount > 0 ? ' · discount ' + inr(p.discount) : '') + (p.shipping > 0 ? ' · shipping ' + inr(p.shipping) : '') + (p.cod_fee > 0 ? ' · COD fee ' + inr(p.cod_fee) : '') + '</div><div style="margin-top:4px; font-size:15px"><b>The courier collects ' + inr(p.collect) + '</b></div><div class="rt-mut" style="margin-top:4px">Goes to Shiprocket through the website as "RTO RE-SHIP of ' + esc(r.order) + '". Nothing is sent until you press Re-ship.</div></div>';
+        $('rtPv').innerHTML = '<div class="rt-sum"><b><span class="rt-n">5</span>Check before sending</b><div style="margin-top:4px">' + p.items.map((i) => i.qty + ' × ' + esc(shortT(i.title)) + ' ' + esc(i.size) + ' — ' + inr(i.line)).join('<br>') + '</div><div style="margin-top:6px">Perfumes ' + inr(p.subtotal) + (p.discount > 0 ? ' · discount ' + inr(p.discount) : '') + (p.shipping > 0 ? ' · shipping ' + inr(p.shipping) : '') + (p.cod_fee > 0 ? ' · COD fee ' + inr(p.cod_fee) : '') + '</div><div style="margin-top:4px; font-size:15px"><b>' + (p.mode === 'link' ? 'The customer pays ' + inr(p.collect) + ' by link' : 'The courier collects ' + inr(p.collect)) + '</b></div><div class="rt-mut" style="margin-top:4px">' + (p.mode === 'link' ? 'A payment link is made. The parcel goes to Shiprocket only after the customer pays.' : 'Goes to Shiprocket through the website as "RTO RE-SHIP of ' + esc(r.order) + '".') + ' Nothing is sent until you press Re-ship.</div></div>';
         $('rtShip').disabled = false; }
     } catch (e) { $('rtPv').innerHTML = '<div class="rt-msg bad">' + esc(e.message) + '</div>'; }
     S.busy = false; $('rtChk').disabled = false;
   }
+  function linkBox(no, l) {
+    if (!l || !l.url) return '<div class="rt-msg bad" style="margin-top:6px">The website gave no link. Open ' + esc(no) + ' on the website and copy it there.</div>';
+    return '<div class="rt-sum" style="margin-top:8px" data-no="' + esc(no) + '"><b>Payment link ' + inr(l.amount) + '</b>' + (l.expires_at ? ' <span class="rt-mut">valid till ' + esc(String(l.expires_at).replace('T', ' ').slice(0, 16)) + '</span>' : '') + '<div style="word-break:break-all; margin:4px 0"><a href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.url) + '</a></div><div class="rt-row"><button type="button" class="rt-b" data-act="cp" data-v="' + esc(l.text || l.url) + '">Copy message</button><button type="button" class="rt-b pri" data-act="wa">Send in WhatsApp chat</button></div><div class="rt-mut" id="rtLm"></div></div>';
+  }
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-act="cp"],[data-act="wa"]'); if (!b) return; const box = b.closest('[data-no]'), m = $('rtLm');
+    if (b.dataset.act === 'cp') { try { await navigator.clipboard.writeText(b.dataset.v); m.textContent = 'Copied.'; } catch (e) { m.textContent = 'Could not copy. Select the link and copy it.'; } return; }
+    b.disabled = true; m.textContent = 'Sending…';
+    try { await api.post('rto.send_link', { number: box.dataset.no }); m.textContent = '✓ Sent in the customer\'s WhatsApp chat.'; } catch (e) { m.textContent = e.message; } b.disabled = false;
+  });
   async function ship() {
     if (S.busy || !S.pv || S.pvKey !== stateKey()) return;
-    if (!confirm('Re-ship ' + S.cur.number + '?\n\nCOD ' + inr(S.pv.collect) + ' · ' + $('aN').value + ', ' + $('aC').value + ' ' + $('aZ').value + '\n\nA new parcel will be made. This cannot be undone here.')) return;
+    if (!confirm('Re-ship ' + S.cur.number + '?\n\n' + (S.pv.mode === 'link' ? 'PREPAID link ' : 'COD ') + '' + inr(S.pv.collect) + ' · ' + $('aN').value + ', ' + $('aC').value + ' ' + $('aZ').value + '\n\nA new parcel will be made. This cannot be undone here.')) return;
     S.busy = true; $('rtShip').disabled = true; $('rtChk').disabled = true; $('rtShip').textContent = 'Sending…';
     try {
       const r = await api.post('rto.reship', body());
-      S.cur.reshipped = [r.number]; $('rtEd').innerHTML = '<div class="rt-msg ok" style="font-size:15px"><b>✓ ' + esc(r.old) + ' is re-shipped as ' + esc(r.number) + '.</b><br>The courier collects ' + inr(r.collect) + '. The website sends it to Shiprocket.' + (r.again ? '<br>(This order was made by an earlier press; nothing was made twice.)' : '') + '</div>';
+      S.cur.reshipped = [r.number]; $('rtEd').innerHTML = '<div class="rt-msg ok" style="font-size:15px"><b>✓ ' + esc(r.old) + ' is re-shipped as ' + esc(r.number) + '.</b><br>' + (r.link ? 'The customer pays ' + inr(r.collect) + ' by link; the parcel goes to Shiprocket after payment.' + linkBox(r.number, r.link) : 'The courier collects ' + inr(r.collect) + '. The website sends it to Shiprocket.') + (r.again ? '<br>(This order was made by an earlier press; nothing was made twice.)' : '') + '</div>';
       loadList(true);
     } catch (e) { $('rtPv').insertAdjacentHTML('beforeend', '<div class="rt-msg bad"><b>Not sent.</b> ' + esc(e.message) + '</div>'); $('rtShip').textContent = '↩ Re-ship'; $('rtChk').disabled = false; S.pv = null; }
     S.busy = false;
