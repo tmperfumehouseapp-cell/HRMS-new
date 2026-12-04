@@ -276,6 +276,14 @@ function wa_query_mode(PDO $pdo): string
         if ((string)setting_get($pdo, 'wag_open_market', '') === '1') return 'om';
         return (string)setting_get($pdo, 'waa_off', '1') === '0' ? 'aa' : 'no'; } catch (Throwable $e) { return 'om'; }
 }
+/** 📢 What Auto assign gives (Team performance, owner 4 Dec 2026): 'all' = every query by the rules · 'camp' = ONLY campaign / community queries, split equally among the punched-in salespeople. */
+function wa_aa_kind(PDO $pdo): string { try { return (string)setting_get($pdo, 'waa_kind', 'all') === 'camp' ? 'camp' : 'all'; } catch (Throwable $e) { return 'all'; } }
+/** Auto assign on "Campaign queries only": a FRESH chat is not given by the system, so anybody may take it from Requests (the Auto assign "taking a new query is closed" rule is only for what the system gives). */
+function wa_aa_fresh_free(PDO $pdo, string $phone): bool
+{
+    if (wa_query_mode($pdo) !== 'aa' || wa_aa_kind($pdo) !== 'camp') return false;
+    try { $q = $pdo->prepare("SELECT src FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); return !in_array((string)$q->fetchColumn(), ['campaign', 'community'], true); } catch (Throwable $e) { return false; }
+}
 /** 🕘 Is this a HISTORY chat (the same rule as the History list)? Closed AND (the customer's last message is over 24 hours old, OR he opted out, OR he said Stop / Not now — tag 'declined').
  *  A message WE send to such a chat (a pre-made message, a bulk send) must not put it back in Requests: it comes back only when the customer writes (owner, 25 Nov: 277 "Not now" chats came back into Requests after one bulk pre-made message). */
 function wa_is_history_chat(PDO $pdo, array $c): bool
@@ -1682,7 +1690,7 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
                 $me = (int)($auth['employee_id'] ?? 0);
                 if ($me <= 0 || $emp !== $me) json_response(['error' => 'Only an admin can assign a chat to someone else. Use Transfer for your own chats.'], 403);
                 if ((int)$c0['assigned_emp'] > 0) json_response(['error' => 'This chat is already with ' . (employee_names_by_id($pdo)[(int)$c0['assigned_emp']] ?? 'someone') . '.'], 409);
-                if (wa_query_mode($pdo) === 'aa' && (string)setting_get($pdo, 'wq_aa_req_take', '0') !== '1' && !wa_is_open_chat($pdo, $key)) json_response(['error' => '🔒 Auto assign is on: the system gives the queries one by one. Taking a chat yourself (Take it) is closed for salespeople (owner\'s rule). Wait for your next query.'], 409);   // owner, 1 Dec 2026: the same rule as Requests
+                if (wa_query_mode($pdo) === 'aa' && (string)setting_get($pdo, 'wq_aa_req_take', '0') !== '1' && !wa_is_open_chat($pdo, $key) && !wa_aa_fresh_free($pdo, $key)) json_response(['error' => '🔒 Auto assign is on: the system gives the queries one by one. Taking a chat yourself (Take it) is closed for salespeople (owner\'s rule). Wait for your next query.'], 409);   // owner, 1 Dec 2026: the same rule as Requests
                 if (function_exists('wag_bot_block_msg') && ($__bm = wag_bot_block_msg($pdo, $c0)) !== '') json_response(['error' => $__bm, 'bot_lock' => 1], 423);
                 if (function_exists('wag_mkt_gate_msg') && ($__gm = wag_mkt_gate_msg($pdo, $me, $c0)) !== '') json_response(['error' => $__gm, 'gate' => 1], 423);
                 wa_assign_to($pdo, $key, $me, $me, 'take'); json_response(['ok' => true]);

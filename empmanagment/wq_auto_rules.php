@@ -155,3 +155,30 @@ function waa_night(int $hour): bool { return $hour >= 0 && $hour < 10; }
 function waa_night_block(bool $below, bool $manualOn, int $picked): bool { return !$manualOn && $below && $picked >= WAA_NIGHT_MAX; }
 
 }
+
+/**
+ * 📢 CAMPAIGN ONLY · EQUAL SPLIT (Team performance, owner 4 Dec 2026): only campaign / community queries are given, the SAME number to everybody in the split.
+ * $cand = [emp => ['cnt' => campaign queries given to him in this round, 'last' => time of his last campaign query (0 = none)]].
+ * $base = [emp => [offset, time of the last give he was in the split for]] — kept between gives (updated here); $lastGive = time of the round's last give (0 = none yet).
+ * A person who was NOT in the split at the last give (punched in late, button back ON) starts level with the lowest of the others — he never gets a pile of catch-up queries.
+ * Returns [emp => the count the split goes by].
+ */
+function waa_eq_counts(array $cand, array &$base, int $lastGive, int $now): array
+{
+    $known = [];
+    foreach ($cand as $e => $x) { $b = $base[$e] ?? null; if ($lastGive > 0 && is_array($b) && (int)($b[1] ?? 0) >= $lastGive) $known[$e] = (int)$x['cnt'] + (int)($b[0] ?? 0); }
+    $m = $known ? min($known) : null; $out = [];
+    foreach ($cand as $e => $x) {
+        $c = (int)$x['cnt']; $b = $base[$e] ?? null; $old = is_array($b) ? max(0, (int)($b[0] ?? 0)) : 0;
+        $off = isset($known[$e]) ? $old : ($m === null ? $old : max($old, $m - $c));
+        $base[$e] = [$off, $now]; $out[$e] = $c + $off;
+    }
+    return $out;
+}
+/** Who gets the next campaign query in the equal split: the fewest in this round; on a tie, whoever got one longest ago (none yet = first); then the lowest id. 0 = nobody. */
+function waa_pick_eq(array $cand, array $eff): int
+{
+    $best = 0; $bk = null;
+    foreach ($cand as $e => $x) { $k = [(int)($eff[$e] ?? $x['cnt'] ?? 0), (int)($x['last'] ?? 0), (int)$e]; if ($bk === null || $k < $bk) { $bk = $k; $best = (int)$e; } }
+    return $best;
+}

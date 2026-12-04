@@ -74,6 +74,22 @@ $F[7]['rest'] = true; $eq('not while he rests', waa_pick_force($F, 1), 1); $F[7]
 $seq = []; $F = [1 => $g(12, 0, ['last' => 10]), 2 => $g(12, 0, ['last' => 20]), 3 => $g(12, 0, ['last' => 30]), 7 => $g(18, 1, ['last' => 0, 'force' => true])]; $clock = 100;
 for ($i = 0; $i < 8; $i++) { $e = waa_pick_force($F, waa_pick_tiers($F, 5, 0)); $seq[] = $e; $F[$e]['last'] = ++$clock; $F[$e]['cnt']++; }
 $eq('over 8 queries he gets 2, like everybody else', count(array_keys($seq, 7)), 2);
+// 📢 campaign only · equal split (owner, 4 Dec 2026)
+$cand = [1 => ['cnt' => 0, 'last' => 0], 2 => ['cnt' => 0, 'last' => 0], 3 => ['cnt' => 0, 'last' => 0]]; $base = []; $lg = 0; $n = [1 => 0, 2 => 0, 3 => 0]; $t = 1000;
+for ($i = 0; $i < 30; $i++) { $t++; $eff = waa_eq_counts($cand, $base, $lg, $t); $e = waa_pick_eq($cand, $eff); $n[$e]++; $cand[$e]['cnt']++; $cand[$e]['last'] = $t; $lg = $t; }
+$eq('equal: 30 queries to 3 people = 10 each', $n, [1 => 10, 2 => 10, 3 => 10]);
+$eq('equal: one at a time in turn', (function () { $c = [7 => ['cnt' => 0, 'last' => 0], 4 => ['cnt' => 0, 'last' => 0]]; $b = []; $o = []; $lg = 0; for ($t = 1; $t <= 4; $t++) { $f = waa_eq_counts($c, $b, $lg, $t); $e = waa_pick_eq($c, $f); $o[] = $e; $c[$e]['cnt']++; $c[$e]['last'] = $t; $lg = $t; } return $o; })(), [4, 7, 4, 7]);
+$eq('equal: tie → the one who got a query longest ago', waa_pick_eq([1 => ['cnt' => 2, 'last' => 500], 2 => ['cnt' => 2, 'last' => 300]], [1 => 2, 2 => 2]), 2);
+$eq('equal: nobody', waa_pick_eq([], []), 0);
+// a person who joins late (10 each already) starts level: no pile of 10 catch-up queries
+$cand[4] = ['cnt' => 0, 'last' => 0]; $m = [1 => 0, 2 => 0, 3 => 0, 4 => 0];
+for ($i = 0; $i < 8; $i++) { $t++; $eff = waa_eq_counts($cand, $base, $lg, $t); $e = waa_pick_eq($cand, $eff); $m[$e]++; $cand[$e]['cnt']++; $cand[$e]['last'] = $t; $lg = $t; }
+$eq('equal: a late joiner gets his turn, not a pile', $m, [1 => 2, 2 => 2, 3 => 2, 4 => 2]);
+// a person out of the split for a while (button OFF) comes back at the back of the line
+unset($cand[2]); for ($i = 0; $i < 6; $i++) { $t++; $eff = waa_eq_counts($cand, $base, $lg, $t); $e = waa_pick_eq($cand, $eff); $cand[$e]['cnt']++; $cand[$e]['last'] = $t; $lg = $t; }
+$cand[2] = ['cnt' => 12, 'last' => 1]; $t++; $eff = waa_eq_counts($cand, $base, $lg, $t); $eq('equal: back after OFF = level with the lowest', [$eff[2], min($eff[1], $eff[3], $eff[4])], [14, 14]);
+// with no gives for a long time nobody is re-levelled (the offsets stay)
+$b2 = [1 => [0, 50], 2 => [3, 50]]; $f2 = waa_eq_counts([1 => ['cnt' => 5, 'last' => 0], 2 => ['cnt' => 2, 'last' => 0]], $b2, 50, 9999); $eq('equal: the offsets stay between quiet hours', $f2, [1 => 5, 2 => 5]);
 // a customer's last message that needs no answer (it must not count as "waiting for his answer")
 foreach (['ok', 'Ok thank you', 'K', 'thanks!', '👍', 'Already Ordered', 'order ho gaya', 'Thank you.'] as $b) $eq('no answer needed: ' . $b, waa_no_answer_needed('text', $b), true);
 foreach (['Sir ??', 'Kb tk aaega', 'Bro where is my tracking id?', 'Please call me', 'Change address', 'Aa rakho'] as $b) $eq('needs an answer: ' . $b, waa_no_answer_needed('text', $b), false);

@@ -11,7 +11,9 @@
  *   • CAMPAIGN queries: equal for everybody, 2× for people below the band (the button never stops campaign queries; only Admin / Sales Head OFF or no punch-in does)
  *   • OVERNIGHT (12 am – 10 am): anybody may pick from Requests; a person below the band at most 5
  * Numbers (queries, orders, campaign queries / orders, target, punch-in) are Sales → Live's own day rows (cp_day_rows) — the same ones Team performance shows.
- * Actions: wq.aa_get (the table), wq.aa_set (the button).
+ *   • 📢 CAMPAIGN ONLY (owner, 4 Dec 2026; setting waa_kind = camp): ONLY campaign / community queries are given, the SAME number to every punched-in salesperson whose button is not OFF
+ *     (fewest in the round first; no ratio / speed / target / ticket / waiting rule). Fresh queries stay in Requests and anybody may take them. A round starts at the switch, at "Start a new round" and at the business-day start.
+ * Actions: wq.aa_get (the table), wq.aa_set (the button), wq.aa_kind (all / camp), wq.aa_round (a new equal-split round).
  */
 require_once __DIR__ . '/wq_auto_rules.php';
 require_once __DIR__ . '/tk_lib.php';   // 🎯 ticket goal: the Ticket column, the ratio relief and the optional hold
@@ -25,6 +27,46 @@ function waa_tables(PDO $pdo): bool
 /** The master switch. OFF until the owner starts it (setting waa_off = 0): the table and the buttons work, but nothing is given out and no overnight limit applies. */
 function waa_engine_on(PDO $pdo): bool { if (function_exists('wa_query_mode')) return wa_query_mode($pdo) === 'aa'; return (string)setting_get($pdo, 'wag_open_market', '') !== '1' && (string)setting_get($pdo, 'waa_off', '1') === '0'; }   // 🔀 the Query mode decides (Team performance → Query mode); it stays on until an Admin changes it
 function waa_dt(int $t): string { return date('Y-m-d H:i:s', $t); }
+/** 📢 What Auto assign gives (owner, 4 Dec 2026): false = every query by the rules (as before) · true = ONLY campaign / community queries, split equally (fresh queries stay in Requests for anybody to take). */
+function waa_camp_only(PDO $pdo): bool { if (function_exists('wa_aa_kind')) return wa_aa_kind($pdo) === 'camp'; try { return (string)setting_get($pdo, 'waa_kind', 'all') === 'camp'; } catch (Throwable $e) { return false; } }
+/** The equal split's round: since the button press (or the start of the business day, whichever is later). ['at' => start, 'lt' => last give, 'b' => [emp => [offset, seen]], 'n0' => waiting at the start, 'p0' => people at the start, 'by' => name].
+ *  The key ends in _lk so every request reads the table's own value (it changes with every give). */
+function waa_eq_round(PDO $pdo): array
+{
+    $ds = waa_day_start($pdo); $j = json_decode((string)setting_get($pdo, 'waa_eq_lk', ''), true); if (!is_array($j)) $j = [];
+    if ((int)($j['at'] ?? 0) < $ds) return ['at' => $ds, 'lt' => 0, 'b' => [], 'n0' => null, 'p0' => null, 'by' => '', 'day' => 1];   // a new business day starts a new round by itself
+    $b = []; foreach ((array)($j['b'] ?? []) as $e => $x) if (is_array($x)) $b[(int)$e] = [(int)($x[0] ?? 0), (int)($x[1] ?? 0)];
+    return ['at' => (int)$j['at'], 'lt' => (int)($j['lt'] ?? 0), 'b' => $b, 'n0' => isset($j['n0']) ? (int)$j['n0'] : null, 'p0' => isset($j['p0']) ? (int)$j['p0'] : null, 'by' => (string)($j['by'] ?? ''), 'day' => 0];
+}
+function waa_eq_round_put(PDO $pdo, array $R): void { unset($R['day']); setting_set($pdo, 'waa_eq_lk', json_encode($R)); }
+/** Campaign queries given by Auto assign in this round: [emp => n]. */
+function waa_eq_tally(PDO $pdo, int $since): array
+{
+    $o = []; try { $q = $pdo->prepare("SELECT emp_id, COUNT(*) c FROM waa_log WHERE at >= ? AND kind = 'camp' GROUP BY emp_id"); $q->execute([waa_dt($since)]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[(int)$r['emp_id']] = (int)$r['c']; } catch (Throwable $e) { }
+    return $o;
+}
+/** Who is in the equal split: punched in (or working by Admin / Sales Head ON) and the button not OFF. No ratio, speed, target, ticket or "customers waiting" rule. */
+function waa_eq_cand(array $V, array $RT, array $T): array
+{
+    $c = []; foreach ($V['people'] as $e => $p) { if (empty($p['present']) || (string)$p['m'] === 'off') continue; $c[(int)$e] = ['cnt' => (int)($RT[$e] ?? 0), 'last' => (int)($T[$e]['last_camp'] ?? 0)]; }
+    return $c;
+}
+/** The chats waiting for a person (nobody holds them, open, the customer wrote in the last 24 h): ['camp' => n, 'fresh' => n]. */
+function waa_waiting(PDO $pdo): array
+{
+    $o = ['camp' => 0, 'fresh' => 0];
+    try { $q = $pdo->prepare("SELECT q.src, COUNT(*) n FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone)
+            WHERE c.assigned_emp = 0 AND c.status = 'open' AND c.optout = 0 AND c.cx_id = 0 AND c.last_in_at >= ? AND q.src IN ('query', 'campaign', 'community', '') GROUP BY q.src"); $q->execute([waa_dt(time() - 86400 + 600)]);
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[in_array((string)$r['src'], ['campaign', 'community'], true) ? 'camp' : 'fresh'] += (int)$r['n']; } catch (Throwable $e) { }
+    return $o;
+}
+/** Start a new round of the equal split (the button, or switching to Campaign only): everybody starts from 0 again. */
+function waa_eq_start(PDO $pdo, string $by): array
+{
+    $V = waa_view($pdo, true); $T = waa_tally($pdo); $w = waa_waiting($pdo);
+    $R = ['at' => time(), 'lt' => 0, 'b' => [], 'n0' => (int)$w['camp'], 'p0' => count(waa_eq_cand($V, [], $T)), 'by' => $by];
+    waa_eq_round_put($pdo, $R); setting_set($pdo, 'waa_run_at', '0'); return $R;
+}
 function waa_day(PDO $pdo): string { return function_exists('biz_today') ? (string)biz_today($pdo) : date('Y-m-d'); }
 /** Start of the business day (10 am by the panel's day timing). */
 function waa_day_start(PDO $pdo): int
@@ -192,6 +234,7 @@ function waa_give_one(PDO $pdo, array $r, ?array $c, array &$V, array &$T, int $
 function waa_give_pick(PDO $pdo, array $r, array $c, array &$V, array &$T, int $now, array &$dbg, string $ph): bool
 {
     $camp = in_array((string)$r['src'], ['campaign', 'community'], true); $cand = [];   // a Community query is given like a Campaign query (owner, 17 Nov)
+    if (waa_camp_only($pdo)) { if (!$camp) { $dbg['fresh_free'] = ($dbg['fresh_free'] ?? 0) + 1; return false; } return waa_give_eq($pdo, $V, $T, $now, $dbg, $ph); }   // 📢 Campaign only: equal split, no other rule; a fresh query stays in Requests
     $avgT = (float)$V['avg_target'];
     $vip = false; try { $tkc = tk_cfg($pdo); if ($tkc['on'] && $tkc['goal'] > 0) $vip = waa_is_vip($pdo, $ph, (float)$tkc['goal']); } catch (Throwable $e) { }   // big-order customer → a seller who reaches the ticket goal
     foreach ($V['people'] as $e => $p) {
@@ -215,6 +258,22 @@ function waa_give_pick(PDO $pdo, array $r, array $c, array &$V, array &$T, int $
     } catch (Throwable $e) { error_log('waa give: ' . $e->getMessage()); $dbg['give_error'] = mb_substr($e->getMessage(), 0, 160); return false; }
     finally { try { $pdo->query("SELECT RELEASE_LOCK(" . $pdo->quote('waa_p_' . $ph) . ")"); } catch (Throwable $e) { } }
 }
+/** 📢 Campaign only: ONE campaign / community query to the person with the fewest in this round (equal split; ties → the one who got one longest ago). Runs inside the waa_pick lock. */
+function waa_give_eq(PDO $pdo, array &$V, array &$T, int $now, array &$dbg, string $ph): bool
+{
+    $R = waa_eq_round($pdo); $cand = waa_eq_cand($V, waa_eq_tally($pdo, (int)$R['at']), $T); if (!$cand) { $dbg['nobody']++; return false; }
+    $base = $R['b']; $eff = waa_eq_counts($cand, $base, (int)$R['lt'], $now); $to = waa_pick_eq($cand, $eff); if ($to <= 0) { $dbg['nobody']++; return false; }
+    $lk = 0; try { $lk = (int)$pdo->query("SELECT GET_LOCK(" . $pdo->quote('waa_p_' . $ph) . ", 0)")->fetchColumn(); } catch (Throwable $e) { } if ($lk !== 1) return false;
+    try {
+        $chk = $pdo->prepare("SELECT assigned_emp FROM wa_contacts WHERE phone = ?"); $chk->execute([$ph]); if ((int)$chk->fetchColumn() > 0) { $dbg['held']++; return false; }   // somebody just took it
+        wa_assign_to($pdo, $ph, $to, 0, 'auto');
+        $pdo->prepare("INSERT INTO waa_log (at, phone, emp_id, kind, why) VALUES (?, ?, ?, 'camp', ?)")->execute([waa_dt($now), $ph, $to, mb_substr('campaign only · equal split · his ' . ($cand[$to]['cnt'] + 1) . ' in this round (' . count($cand) . ' people)', 0, 160)]);
+        $R['b'] = $base; $R['lt'] = $now; waa_eq_round_put($pdo, $R);
+        $T[$to]['camp'] = (int)($T[$to]['camp'] ?? 0) + 1; $T[$to]['last_camp'] = $now; $V['people'][$to]['cq']++;
+        waa_cp_bump($pdo, $to, true); waa_typed($pdo, $to, true); return true;
+    } catch (Throwable $e) { error_log('waa give eq: ' . $e->getMessage()); $dbg['give_error'] = mb_substr($e->getMessage(), 0, 160); return false; }
+    finally { try { $pdo->query("SELECT RELEASE_LOCK(" . $pdo->quote('waa_p_' . $ph) . ")"); } catch (Throwable $e) { } }
+}
 /** Customer whose average past order is at or above the ticket goal (own orders table, then customer facts). */
 function waa_is_vip(PDO $pdo, string $phone, float $goal): bool
 {
@@ -235,7 +294,7 @@ function waa_give_now(PDO $pdo, string $phone): void
         }
         if (!waa_tables($pdo) || !waa_engine_on($pdo)) return; $now = time();
         $q = $pdo->prepare("SELECT id, phone, src, opened_at, emp_id FROM wa_queries WHERE phone = ? ORDER BY id DESC LIMIT 1"); $q->execute([$phone]); $r = $q->fetch(PDO::FETCH_ASSOC);
-        if (!$r || !in_array((string)$r['src'], ['query', 'campaign', 'community', ''], true)) return;   // the chat itself decides (assigned / open / written in the last 24 h are checked in waa_give_one); an old query row or a stale owner on the row no longer blocks
+        if (!$r || !in_array((string)$r['src'], waa_camp_only($pdo) ? ['campaign', 'community'] : ['query', 'campaign', 'community', ''], true)) return;   // 📢 Campaign only: a fresh query is not given (it stays in Requests) · the chat itself decides (assigned / open / written in the last 24 h are checked in waa_give_one); an old query row or a stale owner on the row no longer blocks
         $c = $pdo->prepare("SELECT phone, name, assigned_emp, last_in_at, status, optout, cx_id, tag FROM wa_contacts WHERE phone = ?"); $c->execute([$phone]); $row = $c->fetch(PDO::FETCH_ASSOC) ?: null;
         $V = waa_view($pdo, false, 900); $T = waa_tally($pdo); $dbg = waa_dbg0();
         waa_give_one($pdo, $r, $row, $V, $T, $now, $dbg);
@@ -269,8 +328,8 @@ function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45): array
         // 18 Nov (owner: "why are these queries not given?"): the check workflow showed 25 of the 60 newest open unassigned chats were skipped only because their query ROW was opened more than 24 h ago (a customer who keeps writing
         // inside 24 h stays in the same query), 3 because the row still named an old owner although the chat is unassigned, and the 250 scanned rows were mostly CLOSED chats. Now the list is the CHATS nobody holds that are OPEN and whose
         // customer wrote in the last 24 h (newest first), each with its latest query row — the same rules (complaint / opt-out / a person answered / another business's auto-reply) are still applied one by one.
-        $since = waa_dt($now - 86400 + 600); $st0 = $pdo->prepare("SELECT q.id, q.phone, q.src, q.opened_at FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone)
-            WHERE c.assigned_emp = 0 AND c.status = 'open' AND c.optout = 0 AND c.cx_id = 0 AND c.last_in_at >= ? AND c.last_in_at <= ? AND q.src IN ('query', 'campaign', 'community', '') ORDER BY c.last_in_at DESC LIMIT 250");
+        $since = waa_dt($now - 86400 + 600); $srcIn = waa_camp_only($pdo) ? "('campaign', 'community')" : "('query', 'campaign', 'community', '')"; $st0 = $pdo->prepare("SELECT q.id, q.phone, q.src, q.opened_at FROM wa_contacts c JOIN wa_queries q ON q.phone = c.phone AND q.id = (SELECT MAX(q2.id) FROM wa_queries q2 WHERE q2.phone = c.phone)
+            WHERE c.assigned_emp = 0 AND c.status = 'open' AND c.optout = 0 AND c.cx_id = 0 AND c.last_in_at >= ? AND c.last_in_at <= ? AND q.src IN $srcIn ORDER BY c.last_in_at DESC LIMIT 250");   // 📢 Campaign only: only campaign / community chats
         $st0->execute([$since, waa_dt($now - 2)]); $qs = $st0->fetchAll(PDO::FETCH_ASSOC);
         if ($qs) {
             $phs = array_values(array_unique(array_map(function ($r) { return (string)$r['phone']; }, $qs))); $C = [];
@@ -305,7 +364,7 @@ function waa_count_taken(PDO $pdo, int $emp, string $phone): void
 function waa_pick_block(PDO $pdo, int $emp): string
 {
     try {
-        if (!waa_night((int)date('G')) || !waa_engine_on($pdo) || !in_array($emp, waa_sales($pdo), true) || !waa_tables($pdo)) return '';
+        if (!waa_night((int)date('G')) || !waa_engine_on($pdo) || waa_camp_only($pdo) || !in_array($emp, waa_sales($pdo), true) || !waa_tables($pdo)) return '';   // 📢 Campaign only: fresh queries are free for anybody
         $V = waa_view($pdo); $p = $V['people'][$emp] ?? null; if (!$p) return '';
         $below = (bool)($p['below'] || $p['ao']); if (!$below || $p['m'] === 'on') return '';
         $q = $pdo->prepare("SELECT COUNT(*) FROM wa_assign_log WHERE to_emp = ? AND by_emp = ? AND how = 'request' AND at >= ?"); $q->execute([$emp, $emp, date('Y-m-d 00:00:00')]);
@@ -333,7 +392,7 @@ if ($__waa === 'wq.aa_cx') {   // 🎫 the complaints that left ONE person's que
     usort($out, function ($a, $b) { return strcmp((string)$b['at'], (string)$a['at']); });
     json_response(['ok' => true, 'day' => waa_day($pdo), 'rows' => $out]);
 }
-if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine') {
+if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine' || $__waa === 'wq.aa_kind' || $__waa === 'wq.aa_round') {
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth(); $me = (int)($auth['employee_id'] ?? 0);
     if (!waa_tables($pdo)) json_response(['error' => 'Storage for Auto assign is not available.'], 500);
     $adm = function_exists('wa_is_admin') ? wa_is_admin($pdo, $auth) : in_array((string)($auth['role'] ?? ''), ['Admin', 'HR'], true);
@@ -347,6 +406,19 @@ if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine
         setting_set($pdo, 'wq_mode', $md); setting_set($pdo, 'wag_open_market', $md === 'om' ? '1' : '0'); setting_set($pdo, 'waa_off', $md === 'aa' ? '0' : '1'); setting_set($pdo, 'waa_on_day', $md === 'aa' ? waa_day($pdo) : ''); setting_set($pdo, 'waa_run_at', '0');
         setting_set($pdo, 'wq_mode_by', json_encode(['by' => (string)($nm[$me] ?? $me), 'at' => date('Y-m-d H:i:s')])); if (function_exists('hrms_settings_bump')) hrms_settings_bump();
         if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'query mode set to ' . ['aa' => 'AUTO ASSIGN', 'om' => 'OPEN MARKET', 'no' => 'NO RULES (both off)'][$md] . ' by ' . ($nm[$me] ?? $me));
+    }
+    if ($__waa === 'wq.aa_kind' || $__waa === 'wq.aa_round') {   // 📢 What Auto assign gives: 'all' (by the rules) · 'camp' (campaign queries only, equal split) — and "Start a new round" of the split. Admin / Sales Head.
+        if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+        $nm = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : []; $who = (string)($nm[$me] ?? $me);
+        if ($__waa === 'wq.aa_kind') {
+            $in = json_input(); $kd = (string)($in['kind'] ?? '') === 'camp' ? 'camp' : 'all'; $was = waa_camp_only($pdo) ? 'camp' : 'all';
+            setting_set($pdo, 'waa_kind', $kd); setting_set($pdo, 'waa_kind_by', json_encode(['by' => $who, 'at' => date('Y-m-d H:i:s')])); setting_set($pdo, 'waa_run_at', '0');
+            if ($kd === 'camp' && $was !== 'camp') waa_eq_start($pdo, $who);   // switching to Campaign only starts a fresh round: everybody from 0
+            if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'auto assign gives: ' . ($kd === 'camp' ? 'CAMPAIGN QUERIES ONLY · equal split' : 'ALL QUERIES · by the rules') . ' · set by ' . $who);
+        } else {
+            if (!waa_camp_only($pdo)) json_response(['error' => 'A round is only for "Campaign queries only".'], 409);
+            waa_eq_start($pdo, $who); if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'auto assign: new equal-split round started by ' . $who);
+        }
     }
     if ($__waa === 'wq.aa_set') {
         if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
@@ -370,6 +442,11 @@ if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine
     try { if (function_exists('wag_rsm_table') && wag_rsm_table($pdo)) { $rq0 = $pdo->prepare("SELECT emp_id, kind, COUNT(*) n FROM wq_res_minus WHERE day = ? GROUP BY emp_id, kind"); $rq0->execute([waa_day($pdo)]);   // ✅ resolved by Admin / Sales Head (owner, 3 Dec 2026)
         foreach ($rq0->fetchAll(PDO::FETCH_ASSOC) as $r0) $CX[(int)$r0['emp_id']][(string)$r0['kind']] = ($CX[(int)$r0['emp_id']][(string)$r0['kind']] ?? 0) + (int)$r0['n']; } } catch (Throwable $e) { }
     foreach ($rows as &$__r) { $__r['cx_f'] = (int)($CX[(int)$__r['emp_id']]['fresh'] ?? 0); $__r['cx_c'] = (int)($CX[(int)$__r['emp_id']]['camp'] ?? 0); } unset($__r);
+    $EQ = null; if (waa_camp_only($pdo)) {   // 📢 Campaign only: this round's numbers, who is in the split and who gets the next one
+        $R = waa_eq_round($pdo); $RT = waa_eq_tally($pdo, (int)$R['at']); $cand = waa_eq_cand($V, $RT, $T); $b0 = $R['b']; $nx = $cand ? waa_pick_eq($cand, waa_eq_counts($cand, $b0, (int)$R['lt'], time())) : 0; $w = waa_waiting($pdo);
+        foreach ($rows as &$__r) { $e0 = (int)$__r['emp_id']; $__r['eq'] = isset($cand[$e0]); $__r['r_n'] = (int)($RT[$e0] ?? 0); $__r['next'] = $e0 === $nx; $__r['m_off'] = (string)($V['people'][$e0]['m'] ?? '') === 'off'; } unset($__r);
+        $EQ = ['at' => date('Y-m-d H:i:s', (int)$R['at']), 'auto' => (int)$R['day'], 'n0' => $R['n0'], 'p0' => $R['p0'], 'by' => $R['by'], 'given' => array_sum($RT), 'people' => count($cand), 'next' => $nx, 'wait_camp' => $w['camp'], 'wait_fresh' => $w['fresh']];
+    }
     usort($rows, function ($a, $b) { return [$b['present'] ? 1 : 0, $a['name']] <=> [$a['present'] ? 1 : 0, $b['name']]; });
-    json_response(['ok' => true, 'max_wait' => WAA_MAX_WAIT, 'is_admin' => (function_exists('wa_is_admin') ? (bool)wa_is_admin($pdo, $auth) : in_array((string)($auth['role'] ?? ''), ['Admin'], true)), 'tk_goal' => (int)$tcfg['goal'], 'tk_offer' => $tcfg['offer'], 'tk_cust' => $tcfg['cust'], 'tk_hold' => (bool)$tcfg['hold'], 'engine' => waa_engine_on($pdo), 'mode' => (function_exists('wa_query_mode') ? wa_query_mode($pdo) : 'om'), 'mode_by' => (json_decode((string)setting_get($pdo, 'wq_mode_by', ''), true) ?: null), 'hour' => (int)date('G'), 'day' => $V['day'], 'team_ratio' => $V['team_ratio'], 'floor' => $V['floor'], 'team_speed' => $V['team_speed'], 'rows' => $rows]);
+    json_response(['ok' => true, 'kind' => waa_camp_only($pdo) ? 'camp' : 'all', 'kind_by' => (json_decode((string)setting_get($pdo, 'waa_kind_by', ''), true) ?: null), 'eq' => $EQ, 'max_wait' => WAA_MAX_WAIT, 'is_admin' => (function_exists('wa_is_admin') ? (bool)wa_is_admin($pdo, $auth) : in_array((string)($auth['role'] ?? ''), ['Admin'], true)), 'tk_goal' => (int)$tcfg['goal'], 'tk_offer' => $tcfg['offer'], 'tk_cust' => $tcfg['cust'], 'tk_hold' => (bool)$tcfg['hold'], 'engine' => waa_engine_on($pdo), 'mode' => (function_exists('wa_query_mode') ? wa_query_mode($pdo) : 'om'), 'mode_by' => (json_decode((string)setting_get($pdo, 'wq_mode_by', ''), true) ?: null), 'hour' => (int)date('G'), 'day' => $V['day'], 'team_ratio' => $V['team_ratio'], 'floor' => $V['floor'], 'team_speed' => $V['team_speed'], 'rows' => $rows]);
 }
