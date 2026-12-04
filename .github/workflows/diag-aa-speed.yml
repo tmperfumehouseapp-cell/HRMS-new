@@ -47,7 +47,7 @@ jobs:
           $now = time(); $day0 = date("Y-m-d 08:00:00");
           echo "server time (shop clock): " . date("Y-m-d H:i:s") . " · load " . trim((string)@file_get_contents("/proc/loadavg")) . "\n";
           echo "query mode: wq_mode=" . $s("wq_mode") . " · waa_kind=" . $s("waa_kind") . " (by " . $s("waa_kind_by") . ") · waa_off=" . $s("waa_off") . " · wag_open_market=" . $s("wag_open_market") . "\n";
-          echo "equal-split round: " . $s("waa_eq_lk") . "\n";
+          echo "query mode last set: " . $s("wq_mode_by") . " · waa_on_day " . $s("waa_on_day") . "\n"; echo "equal-split round: " . substr($s("waa_eq_lk"), 0, 160) . "\n";
           echo "engine pass: waa_run_at " . (ctype_digit($s("waa_run_at")) ? ($now - (int)$s("waa_run_at")) . " s ago" : $s("waa_run_at")) . " · waa_seen_at " . (ctype_digit($s("waa_seen_at")) ? ($now - (int)$s("waa_seen_at")) . " s ago" : "?") . "\n";
           echo "last pass: " . $s("waa_last") . "\n";
           echo "minute job last finished (wa_cron_at) " . $s("wa_cron_at") . " · steps " . substr($s("wa_cron_steps"), 0, 900) . "\n";
