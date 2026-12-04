@@ -2278,6 +2278,19 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             }
             json_response(['ok' => true, 'id' => $id]);
         }
+        case 'fup.penalty': {   // ⚠ Add penalty (Admin / HR only): 50 / 60 / 100 on the person of the topic (or the boss of the section); it goes to the HRMS Penalties
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            if (empty($w['manager'])) json_response(['error' => 'Only the Admin / HR can add a penalty.'], 403);
+            $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            $amt = (int)($in['amount'] ?? 0); if (!in_array($amt, [50, 60, 100], true)) json_response(['error' => 'Choose 50, 60 or 100.'], 422);
+            $emp = (int)($in['emp'] ?? 0); if (!in_array($emp, [(int)$t['assignee_emp'], (int)$sec['owner_emp']], true) || $emp <= 0) json_response(['error' => 'Choose the person of this topic or the boss of the section.'], 422);
+            if (!function_exists('penalty_employee') || !function_exists('penalty_create')) json_response(['error' => 'The Penalties part is not available.'], 500);
+            $e = penalty_employee($pdo, $emp); if (!$e) json_response(['error' => 'Person not found.'], 404);
+            $day = (string)($in['day'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $day)) $day = fup_today($pdo);
+            $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 120));
+            $pid = penalty_create($pdo, $e, null, 'Follow-up: ' . mb_substr((string)$t['title'], 0, 100), $day, (float)$amt, 'manual', 'Follow-up · ' . $sec['name'] . ' · ' . $t['title'] . ' · ' . $day . ($note !== '' ? ' · ' . $note : ''), (string)$w['name'], null, true);
+            json_response(['ok' => true, 'id' => $pid, 'message' => '₹' . $amt . ' penalty added for ' . (string)$e['full_name'] . '.']);
+        }
         case 'fup.repeat_done': {   // 🔁 "Done" on a topic that repeats: the next last date = today + N days; the topic stays open
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $rp = (int)($t['repeat_days'] ?? 0);

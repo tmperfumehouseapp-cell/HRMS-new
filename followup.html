@@ -303,6 +303,7 @@ guardPage(); renderSidebar('followup');
     if (t.viewer) h += '<span class="fu-tag">👀 Only to look</span>';
     if (t.can_manage) h += '<button type="button" class="fu-tag" data-fuvw="' + t.id + '" style="cursor:pointer;border:0" title="People who can see this topic but do not write it">👀 ' + ((t.viewers || []).length ? (t.viewers || []).length + ' can see' : 'Share to see') + '</button>';
     if (t.summary || t.can_manage) h += '<button type="button" class="fu-tag ' + (t.summary ? 'grn' : '') + '" data-fusum="' + t.id + '" style="cursor:pointer;border:0">📝 ' + (t.summary ? 'Summary' : 'Write summary') + '</button>';
+    if (D.manager && t.status !== 'done') h += '<button type="button" class="fu-tag" data-fupen="' + t.id + '" style="cursor:pointer;border:0;background:#fee4e2;color:#b42318">⚠ Add penalty</button>';
     if (rk(t)) h += '<span class="fu-tag brn">🔍 ' + esc(flName()) + ' checks this himself</span>';
     if (compact && h.indexOf('\u0001') > -1) { const i = h.indexOf('\u0001'), rest = h.slice(i + 1); h = h.slice(0, i) + (rest ? '<details class="fu-tmore" data-stop="1"><summary>⋯ more</summary><div class="fu-tags">' + rest + '@@EDIT@@</div></details>' : '@@EDIT@@'); }
     return '<div class="fu-tags">' + h + '</div>';
@@ -322,6 +323,23 @@ guardPage(); renderSidebar('followup');
     q('#vwX').onclick = () => BD.close(m);
     q('#vwOk').onclick = async () => { try { const r = await api.post('fup.topic_viewers', { id: t.id, viewers: [...sel] }); BD.close(m); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } };
   }
+  // ⚠ Add penalty (owner 4 Dec): the Admin / HR picks the person (the topic's person, or the boss of the section), the day, 50 / 60 / 100 and presses Done: the penalty is added to that person's Penalties (it comes off the salary / commission)
+  function fuPenalty(t) {
+    const secn = sec(), ids = []; [t.assignee_emp, secn && secn.owner_emp].forEach((x) => { if (x > 0 && !ids.includes(x) && person(x)) ids.push(x); });
+    if (!ids.length) { toast('This topic is not given to anyone yet — give it to a person first.', true); return; }
+    const days = (D.days || []).slice(0, 7); let amt = 0;
+    const m = BD.modal('<h3>⚠ Add penalty · ' + esc(t.title) + '</h3>'
+      + '<label class="hint">Who</label><select class="bd-in" id="pnW">' + ids.map((x) => '<option value="' + x + '">' + esc(person(x).name) + (x === t.assignee_emp ? ' (topic)' : ' (boss)') + '</option>').join('') + '</select>'
+      + '<label class="hint" style="margin-top:8px;display:block">For which day</label><select class="bd-in" id="pnD">' + days.map((d) => '<option value="' + d + '">' + esc(dayName(d, D.today)) + '</option>').join('') + '</select>'
+      + '<label class="hint" style="margin-top:8px;display:block">Amount (₹)</label><div style="display:flex;gap:8px" id="pnA">' + [50, 60, 100].map((n) => '<button type="button" class="bd-btn" data-pa="' + n + '" style="flex:1">₹' + n + '</button>').join('') + '</div>'
+      + '<label class="hint" style="margin-top:8px;display:block">Note (optional)</label><input class="bd-in" id="pnN" maxlength="150" placeholder="Why?"><div id="pnE" class="hint" style="color:#b42318"></div>'
+      + '<div class="acts"><button class="bd-btn" id="pnX">Cancel</button><button class="bd-btn go" id="pnOk">Done</button></div>', { sticky: true });
+    const q = (i) => m.querySelector(i); q('#pnX').onclick = () => BD.close(m);
+    m.querySelectorAll('[data-pa]').forEach((b) => b.onclick = () => { amt = Number(b.dataset.pa); m.querySelectorAll('[data-pa]').forEach((x) => { x.style.background = x === b ? '#b42318' : ''; x.style.color = x === b ? '#fff' : ''; }); });
+    q('#pnOk').onclick = async () => { if (!amt) { q('#pnE').textContent = 'Choose 50, 60 or 100.'; return; } q('#pnOk').disabled = true;
+      try { const r = await api.post('fup.penalty', { id: t.id, emp: Number(q('#pnW').value), day: q('#pnD').value, amount: amt, note: q('#pnN').value.trim() }); BD.close(m); toast(r.message || 'Penalty added.'); } catch (x) { q('#pnOk').disabled = false; q('#pnE').textContent = x.message || 'Could not add the penalty.'; } };
+  }
+  document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('[data-fupen]'); if (!a) return; e.preventDefault(); e.stopPropagation(); const t = fuFind(Number(a.dataset.fupen)); if (t) fuPenalty(t); }, true);
   // 📝 the topic's summary: everybody who sees the topic reads it; the boss writes it, or asks Claude for a draft of the last 7 / 30 days and changes it
   function fuSummary(t) {
     const ed = !!t.can_manage, when = t.summary_at ? new Date(String(t.summary_at).replace(' ', 'T')).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
