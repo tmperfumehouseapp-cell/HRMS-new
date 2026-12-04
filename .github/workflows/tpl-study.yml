@@ -1,0 +1,59 @@
+# READ-ONLY (added at the owner's request, 5 Dec 2026): which utility messages brought ORDERS (the 12-hour-old score the app keeps in wa_util_score),
+# their wording / category / buttons / status per WhatsApp account, which accounts have "no new utility messages" switched off (wa_tpl_util_off_wabas),
+# the weekly-block settings and which number belongs to which account. No phone numbers, no names. Changes nothing.
+# Run it by hand: Actions -> "Template study (read-only)" -> Run workflow.
+name: Template study (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Study
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tpl_study.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; }
+          require $f;
+          try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "db: " . substr($e->getMessage(), 0, 120) . "\n"; exit; }
+          $s = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
+          $all = function ($sql, $p = []) use ($d) { try { $q = $d->prepare($sql); $q->execute($p); return $q->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) { echo "  (n/a: " . substr($e->getMessage(), 0, 140) . ")\n"; return []; } };
+          echo "now " . $d->query("SELECT NOW()")->fetchColumn() . "\n";
+          echo "\n=== switches ===\n";
+          foreach (["wa_tpl_util_off_wabas", "wa_tpl_auto", "wa_tpl_wk_block", "wa_util_score_at"] as $k) echo "  " . $k . " = " . substr($s($k), 0, 400) . "\n";
+          foreach ($all("SELECT setting_key k, LEFT(setting_value, 200) v FROM hrms_settings WHERE setting_key LIKE 'wa\\_tpl\\_wk\\_block\\_%' OR setting_key LIKE 'wa\\_tpl\\_%limit%'") as $r) echo "  " . $r["k"] . " = " . $r["v"] . "\n";
+          echo "\n=== numbers -> WhatsApp account (last 4 digits) ===\n";
+          foreach ($all("SELECT id, label, waba_id, camp_ok, retired, hold FROM wa_numbers ORDER BY id") as $n) echo "  #" . $n["id"] . " " . $n["label"] . " · account …" . substr((string)$n["waba_id"], -4) . " (" . $n["waba_id"] . ") · camp_ok " . $n["camp_ok"] . " · retired " . $n["retired"] . " · hold " . $n["hold"] . "\n";
+          echo "\n=== utility messages by ORDERS (score kept by the app: sent / answered / orders) ===\n";
+          $j = json_decode($s("wa_util_score"), true); $n = (array)($j["n"] ?? []); echo "  score made at " . (isset($j["at"]) ? date("Y-m-d H:i", (int)$j["at"]) : "?") . " · from " . ($j["from"] ?? "?") . " · templates scored " . count($n) . "\n";
+          uasort($n, function ($a, $b) { return [(int)$b[2], (int)$b[1]] <=> [(int)$a[2], (int)$a[1]]; });
+          $tq = $d->prepare("SELECT id, name, category, language, header, body, footer, buttons FROM wa_templates WHERE id = ?"); $st = $d->prepare("SELECT w.status, COUNT(*) n FROM wa_tpl_waba w WHERE w.tpl_id = ? GROUP BY w.status");
+          $i = 0; foreach ($n as $tid => $x) { if ($i++ >= 14) break; $tq->execute([(int)$tid]); $t = $tq->fetch(PDO::FETCH_ASSOC); if (!$t) continue; $st->execute([(int)$tid]); $sts = []; foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) $sts[] = $r["status"] . " " . $r["n"];
+            echo "\n#" . $t["id"] . " " . $t["name"] . " · " . $t["category"] . " · sent " . $x[0] . " · answered " . $x[1] . " · ORDERS " . $x[2] . " · " . implode(", ", $sts) . "\n   header: " . mb_substr(str_replace("\n", " ", (string)$t["header"]), 0, 120) . "\n   body: " . mb_substr(str_replace("\n", " / ", (string)$t["body"]), 0, 600) . "\n   footer: " . $t["footer"] . " · buttons: " . mb_substr((string)$t["buttons"], 0, 300) . "\n"; }
+          echo "\n=== orders that came after a utility message of the rescue (by template, last 14 days, order within 3 days) ===\n";
+          foreach ($all("SELECT a.tpl_id, COUNT(DISTINCT a.phone) people, COUNT(DISTINCT o.id) orders, ROUND(SUM(o.total)) revenue FROM wa_arsc a JOIN shop_orders o ON RIGHT(REGEXP_REPLACE(o.phone, '[^0-9]', ''), 10) = RIGHT(a.phone, 10) AND o.created_at >= a.at AND o.created_at <= a.at + INTERVAL 3 DAY WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 14 DAY GROUP BY a.tpl_id ORDER BY orders DESC LIMIT 12") as $r) { $tq->execute([(int)$r["tpl_id"]]); $t = $tq->fetch(PDO::FETCH_ASSOC); echo "  #" . $r["tpl_id"] . " " . ($t["name"] ?? "?") . " · people " . $r["people"] . " · orders " . $r["orders"] . " · Rs " . $r["revenue"] . "\n"; }
+          echo "\n=== utility messages made in the last 24 h: Meta's reason (count) ===\n";
+          foreach ($all("SELECT w.status, LEFT(w.reason, 90) reason, COUNT(*) n FROM wa_templates t JOIN wa_tpl_waba w ON w.tpl_id = t.id WHERE t.category = 'UTILITY' AND t.created_at >= NOW() - INTERVAL 7 DAY GROUP BY w.status, reason ORDER BY n DESC LIMIT 8") as $r) echo "  " . $r["status"] . " · " . $r["reason"] . " · " . $r["n"] . "\n";
+          echo "\n=== names of the order-type families we already have ===\n";
+          foreach ($all("SELECT LEFT(name, 18) fam, category, COUNT(*) n FROM wa_templates WHERE name LIKE '%order%' OR name LIKE 'requested%' GROUP BY fam, category ORDER BY n DESC LIMIT 14") as $r) echo "  " . $r["fam"] . " · " . $r["category"] . " · " . $r["n"] . "\n";
+          PHP
+          php /tmp/tpl_study.php "$P"; rm -f /tmp/tpl_study.php
+          REMOTE
