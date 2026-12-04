@@ -89,7 +89,10 @@ function po_rows(PDO $pdo, string $month, string $kind): array
     } else {
         $j = json_decode((string)setting_get($pdo, 'budget_cfg', '{}'), true);
         foreach ((array)($j['expenses'] ?? []) as $x) { $nm = trim((string)($x['name'] ?? '')); if ($nm === '') continue;
-            $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $nm, 'group' => 'Fixed expense', 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
+            // 4 Dec: "Section › Item" shows as its own section (picking the section in the list shows its items under it)
+            $sec = 'Fixed expense'; $item = $nm;
+            if (strpos($nm, ' › ') !== false) { [$sec, $item] = array_map('trim', explode(' › ', $nm, 2)); }
+            $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $item, 'group' => $sec, 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
     }
     return po_section_groups($rows);
 }
