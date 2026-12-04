@@ -251,7 +251,7 @@ function waa_give_pick(PDO $pdo, array $r, array $c, array &$V, array &$T, int $
     try {
         $chk = $pdo->prepare("SELECT assigned_emp FROM wa_contacts WHERE phone = ?"); $chk->execute([$ph]); if ((int)$chk->fetchColumn() > 0) { $dbg['held']++; return false; }   // somebody just took it
         wa_assign_to($pdo, $ph, $to, 0, 'auto');
-        $pdo->prepare("INSERT INTO waa_log (at, phone, emp_id, kind, why) VALUES (?, ?, ?, ?, ?)")->execute([waa_dt($now), $ph, $to, $camp ? 'camp' : 'fresh', mb_substr(($vip ? '⭐ big-order customer · ' : '') . ($camp ? 'campaign query' : 'fresh query') . ' · weight ' . round($cand[$to]['w']) . ' · so far ' . $cand[$to]['cnt'] . ($turn ? ' · No rules: his turn in the line' : ''), 0, 160)]);
+        $pdo->prepare("INSERT INTO waa_log (at, phone, emp_id, kind, why) VALUES (?, ?, ?, ?, ?)")->execute([waa_dt(time()), $ph, $to, $camp ? 'camp' : 'fresh', mb_substr(($vip ? '⭐ big-order customer · ' : '') . ($camp ? 'campaign query' : 'fresh query') . ' · weight ' . round($cand[$to]['w']) . ' · so far ' . $cand[$to]['cnt'] . ($turn ? ' · No rules: his turn in the line' : ''), 0, 160)]);
         $T[$to][$camp ? 'camp' : 'fresh'] = (int)($T[$to][$camp ? 'camp' : 'fresh'] ?? 0) + 1; if (!$camp) $T[$to]['last_fresh'] = $now; if (!$camp) $V['people'][$to]['q']++; else $V['people'][$to]['cq']++;
         if (!$camp && in_array((int)($cand[$to]['tier'] ?? 2), [1, 2], true)) setting_set($pdo, 'waa_cyc', (string)($pos + 1));
         waa_cp_bump($pdo, $to, $camp); waa_typed($pdo, $to, $camp); return true;
@@ -267,7 +267,7 @@ function waa_give_eq(PDO $pdo, array &$V, array &$T, int $now, array &$dbg, stri
     try {
         $chk = $pdo->prepare("SELECT assigned_emp FROM wa_contacts WHERE phone = ?"); $chk->execute([$ph]); if ((int)$chk->fetchColumn() > 0) { $dbg['held']++; return false; }   // somebody just took it
         wa_assign_to($pdo, $ph, $to, 0, 'auto');
-        $pdo->prepare("INSERT INTO waa_log (at, phone, emp_id, kind, why) VALUES (?, ?, ?, 'camp', ?)")->execute([waa_dt($now), $ph, $to, mb_substr('campaign only · equal split · his ' . ($cand[$to]['cnt'] + 1) . ' in this round (' . count($cand) . ' people)', 0, 160)]);
+        $pdo->prepare("INSERT INTO waa_log (at, phone, emp_id, kind, why) VALUES (?, ?, ?, 'camp', ?)")->execute([waa_dt(time()), $ph, $to, mb_substr('campaign only · equal split · his ' . ($cand[$to]['cnt'] + 1) . ' in this round (' . count($cand) . ' people)', 0, 160)]);
         $R['b'] = $base; $R['lt'] = $now; waa_eq_round_put($pdo, $R);
         $T[$to]['camp'] = (int)($T[$to]['camp'] ?? 0) + 1; $T[$to]['last_camp'] = $now; $V['people'][$to]['cq']++;
         waa_cp_bump($pdo, $to, true); waa_typed($pdo, $to, true); return true;
@@ -303,9 +303,21 @@ function waa_give_now(PDO $pdo, string $phone): void
 
 /** A pass any page poll can start (answer first, then this): every 8 seconds at most, so a query nobody could take yet is given the moment somebody can. */
 function waa_catchup(PDO $pdo): void { try { waa_tick($pdo, 8, 120); } catch (Throwable $e) { } }
+/** ⚡ Give what waits RIGHT AFTER the answer has gone (Query mode switched to Auto assign, "Campaign only" switched, a new round, a person's button ON).
+ *  Owner, 4 Dec ("auto transfer was slow"): Auto assign was switched on at 12:47:33 and the 70+ chats that waited were given only at 12:56:24 — the next engine pass that fitted
+ *  into the minute job after Lineup and campaign sending had used up its time budget. Now the press itself gives them (up to three passes of 45 s). */
+function waa_kick_after(PDO $pdo): void
+{
+    static $on = false; if ($on) return; $on = true;
+    register_shutdown_function(function () use ($pdo) {
+        if (function_exists('hrms_release')) hrms_release(); elseif (function_exists('fastcgi_finish_request')) @fastcgi_finish_request(); @set_time_limit(170);
+        try { for ($i = 0; $i < 3; $i++) { setting_set($pdo, 'waa_run_at', '0'); $r = waa_tick($pdo, 0, 120, 45); if (empty($r['more'])) break; } } catch (Throwable $e) { error_log('waa_kick_after: ' . $e->getMessage()); }
+    });
+}
 
-/** One engine pass: (1) the ratio rule switches people off, (2) waiting queries are given out. $every = seconds between passes, $maxAge = how old the cached day rows may be. */
-function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45): array
+/** One engine pass: (1) the ratio rule switches people off, (2) waiting queries are given out. $every = seconds between passes, $maxAge = how old the cached day rows may be,
+ *  $maxSec = how long this pass may keep giving (it stops there and says 'more' => 1; the next pass goes on). */
+function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45, int $maxSec = 25): array
 {
     try { if ((int)setting_get($pdo, 'waa_seen_at', '0') < time() - 30) setting_set($pdo, 'waa_seen_at', (string)time()); } catch (Throwable $e) { }   // proof for the check workflow: the engine reached this function
     if (!waa_tables($pdo)) return ['error' => 'storage'];
@@ -334,9 +346,9 @@ function waa_tick(PDO $pdo, int $every = 20, int $maxAge = 45): array
         if ($qs) {
             $phs = array_values(array_unique(array_map(function ($r) { return (string)$r['phone']; }, $qs))); $C = [];
             $cq = $pdo->prepare("SELECT phone, name, assigned_emp, last_in_at, status, optout, cx_id, tag FROM wa_contacts WHERE phone IN (" . implode(',', array_fill(0, count($phs), '?')) . ")"); $cq->execute($phs); foreach ($cq->fetchAll(PDO::FETCH_ASSOC) as $r) $C[(string)$r['phone']] = $r;
-            $T = waa_tally($pdo);
+            $T = waa_tally($pdo); $t0 = microtime(true);
             foreach ($qs as $r) {
-                if ($res['given'] >= 40) break;   // at most 40 a pass
+                if ($res['given'] >= 300 || microtime(true) - $t0 >= $maxSec) { $res['more'] = 1; break; }   // a time limit, not "40 a pass": on 4 Dec a backlog of 79 needed two passes 3 minutes apart
                 $dbg['scanned']++; if (waa_give_one($pdo, $r, $C[(string)$r['phone']] ?? null, $V, $T, $now, $dbg)) $res['given']++;
             }
         }
@@ -405,9 +417,10 @@ if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine
         $nm = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : [];
         setting_set($pdo, 'wq_mode', $md); setting_set($pdo, 'wag_open_market', $md === 'om' ? '1' : '0'); setting_set($pdo, 'waa_off', $md === 'aa' ? '0' : '1'); setting_set($pdo, 'waa_on_day', $md === 'aa' ? waa_day($pdo) : ''); setting_set($pdo, 'waa_run_at', '0');
         setting_set($pdo, 'wq_mode_by', json_encode(['by' => (string)($nm[$me] ?? $me), 'at' => date('Y-m-d H:i:s')])); if (function_exists('hrms_settings_bump')) hrms_settings_bump();
+        if ($md === 'aa') waa_kick_after($pdo);   // ⚡ what waits is given right after this answer, not at the next minute-job pass
         if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'query mode set to ' . ['aa' => 'AUTO ASSIGN', 'om' => 'OPEN MARKET', 'no' => 'NO RULES (both off)'][$md] . ' by ' . ($nm[$me] ?? $me));
     }
-    if ($__waa === 'wq.aa_kind' || $__waa === 'wq.aa_round') {   // 📢 What Auto assign gives: 'all' (by the rules) · 'camp' (campaign queries only, equal split) — and "Start a new round" of the split. Admin / Sales Head.
+    if ($__waa === 'wq.aa_kind' || $__waa === 'wq.aa_round') { if ($isPost) waa_kick_after($pdo);   // 📢 What Auto assign gives: 'all' (by the rules) · 'camp' (campaign queries only, equal split) — and "Start a new round" of the split. Admin / Sales Head.
         if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
         $nm = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : []; $who = (string)($nm[$me] ?? $me);
         if ($__waa === 'wq.aa_kind') {
@@ -424,6 +437,7 @@ if ($__waa === 'wq.aa_get' || $__waa === 'wq.aa_set' || $__waa === 'wq.aa_engine
         if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
         $in = json_input(); $emp = (int)($in['emp_id'] ?? 0); $on = !empty($in['on']);
         if (!in_array($emp, waa_sales($pdo), true)) json_response(['error' => 'This person is not in the Sales department.'], 422);
+        if ($on) waa_kick_after($pdo);   // ⚡ a button switched ON: what waits can go to this person at once
         $st = waa_state($pdo); $prevF = !empty($st['e'][$emp]['f']) && (($st['e'][$emp]['m'] ?? '') === 'on');
         if (array_key_exists('force', $in)) {   // the "No rules" switch: Admin only
             $isAdm = function_exists('wa_is_admin') ? wa_is_admin($pdo, $auth) : in_array((string)($auth['role'] ?? ''), ['Admin'], true); if (!$isAdm) json_response(['error' => 'Only an Admin can switch the rules off for a person.'], 403);
