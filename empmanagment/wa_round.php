@@ -28,6 +28,7 @@
  *                                  lowest price our side told him, never below the chart's floor; nothing told = the chart's 6% price) - campaign variable source next_price
  *   wa.r7_ln_plan POST (admin)  {day, type, camp, p} one cell of the Lineup plan (camp 0 = nothing) · {reset: 1, day: 1-6 | -1 = all} back to the suggestion   (see wr7_ln_plan)
  *                               {np_step: 10-1000} 🤖 rupees less each time for the automatic price (setting wa_np_step, default 100)
+ *   wa.oldmods GET / wa.oldmods_set POST {key | all, on} (admin)   ⏻ the old modules' switches (Module B, C, Cold funnel, second try)
  *   wa.r7_np_preview POST (admin) {type, day}   🤖 the automatic price of up to 8 people of that type and day, with why (nothing is sent)
  *   wa.r7_msg    POST (admin)   {camp, p, type?}   👁 the message a picker value sends, as the customer sees it, with its fill-ins (wr7_msg_view)
  *   wa.r7_save   POST (admin)   {skip_lineup}
@@ -950,6 +951,7 @@ function wr7_overview(PDO $pdo): array
     $camps = [];
     try { foreach ($pdo->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl, UPPER(COALESCE(t.header_format, '')) AS hf FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $r) $camps[] = ['id' => (int)$r['id'], 'name' => (string)$r['name'], 'status' => (string)$r['status'], 'tpl' => (string)$r['tpl'], 'media' => in_array((string)$r['hf'], ['IMAGE', 'VIDEO'], true) ? strtolower((string)$r['hf']) : '', 'on' => substr((string)$r['created_at'], 0, 10)]; } catch (Throwable $e) { }
     $fu = []; foreach (['wa_arsc' => 'Utility re-send on the spot (Module A rescue)', 'wa_ru_on' => 'Module B', 'wa_rc_on' => 'Module C', 'wa_rec_on' => 'Second try from another number'] as $k => $nm) $fu[] = ['name' => $nm, 'on' => (string)setting_get($pdo, $k, '1') !== '0'];
+    $fu[] = ['name' => 'Lineup people → utility (medium, ' . number_format(max(0, (int)setting_get($pdo, 'wa_arsc_held_hr', '1500'))) . ' an hour)', 'on' => (string)setting_get($pdo, 'wa_arsc', '1') !== '0' && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0'];   // owner 4 Dec 2026: medium pace
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'imp_from' => (string)($cn['imp_from'] ?? ''), 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? '')]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
@@ -980,16 +982,57 @@ function wr7_reply_send(PDO $pdo, array $c, array $rb): array
 
 }   // function_exists guard
 
+/** ⏻ The OLD follow-up modules (owner, 4 Dec 2026: "the 7-Day Lineup is on, so the utility modules A B C D should be switched off - give a button"). One switch each and one for all, on the Campaigns page.
+ *  Module A (the campaigns, with its utility re-send) is NOT one of them: the 7-Day Round and the Lineup send through it, and its re-send is the rule "marketing fails -> utility".
+ *  key => [label, what it does, setting, value when off, value when on]. */
+if (!function_exists('wr7_oldmods')) {
+function wr7_oldmods(): array
+{
+    return [
+        'modb' => ['Module B', 'Utility follow-up to people whose marketing failed (asked in 90 days or ordered in 180).', 'wa_ru_on', '0', '1'],
+        'modc' => ['Module C', 'One utility message to people whose marketing failed and who never wrote.', 'wa_rc_on', '0', '1'],
+        'cold' => ['Cold funnel', 'Utility messages to people who got our message but never wrote.', 'wcd_mode', 'off', 'live'],
+        'rec' => ['Second try from another number', 'A failed campaign message sent again from a different number.', 'wa_rec_on', '0', '1'],
+    ];
+}
+function wr7_oldmods_state(PDO $pdo): array
+{
+    $o = []; foreach (wr7_oldmods() as $k => $m) { $v = (string)setting_get($pdo, $m[2], $m[4]); if ($v === '') $v = $m[4]; $o[] = ['key' => $k, 'label' => $m[0], 'what' => $m[1], 'on' => $v !== $m[3]]; }
+    $by = json_decode((string)setting_get($pdo, 'wa_oldmods_by', ''), true); return ['mods' => $o, 'by' => is_array($by) ? $by : null];
+}
+/** Switch some old modules OFF or back ON. OFF remembers the value it had (the Cold funnel's 'dry' comes back as 'dry'); ON lifts the module's own pause like its own switch does. */
+function wr7_oldmods_set(PDO $pdo, array $keys, bool $on, string $who): array
+{
+    $M = wr7_oldmods(); $prev = json_decode((string)setting_get($pdo, 'wa_oldmods_prev', ''), true); if (!is_array($prev)) $prev = []; $done = [];
+    foreach ($keys as $k) {
+        if (!isset($M[$k])) continue; $m = $M[$k]; $cur = (string)setting_get($pdo, $m[2], $m[4]); if ($cur === '') $cur = $m[4];
+        if (!$on) { if ($cur !== $m[3]) $prev[$k] = $cur; setting_set($pdo, $m[2], $m[3]); }
+        else { $back = (string)($prev[$k] ?? $m[4]); if ($back === '' || $back === $m[3]) $back = $m[4]; setting_set($pdo, $m[2], $back); unset($prev[$k]);
+            if ($k === 'modb') setting_set($pdo, 'wa_ru_pause_until', '0'); if ($k === 'rec') setting_set($pdo, 'wa_rec_pause_until', '0'); }   // the same as the module's own ON switch
+        $done[] = $m[0];
+    }
+    setting_set($pdo, 'wa_oldmods_prev', json_encode($prev));
+    if ($done) { setting_set($pdo, 'wa_oldmods_by', json_encode(['by' => $who, 'at' => date('Y-m-d H:i:s'), 'what' => ($on ? 'ON: ' : 'OFF: ') . implode(', ', $done)])); if (function_exists('wa_log')) wa_log($pdo, 'engine', true, 'old modules ' . ($on ? 'ON' : 'OFF') . ': ' . implode(', ', $done) . ' (by ' . $who . ')'); }
+    return wr7_oldmods_state($pdo);
+}
+}
+
 // ------------------------------------------------------------------------------------------------------------------ router
 $__wr7 = (string)($action ?? ($_GET['action'] ?? ''));
-if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_ln_plan', 'wa.r7_np_preview', 'wa.r7_msg'], true)) {
+if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_ln_plan', 'wa.r7_np_preview', 'wa.r7_msg', 'wa.oldmods', 'wa.oldmods_set'], true)) {
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth();
     if (!function_exists('wa_tables') || !wa_tables($pdo)) json_response(['error' => 'Storage is not available.'], 500);
     if (function_exists('wa_more_tables')) { try { wa_more_tables($pdo); } catch (Throwable $e) { } }
     wa_guard_admin($pdo, $auth);
     if ($__wr7 === 'wa.r7_get') json_response(['ok' => true] + wr7_overview($pdo));
+    if ($__wr7 === 'wa.oldmods') json_response(['ok' => true] + wr7_oldmods_state($pdo));   // ⏻ the old modules' switches (Campaigns page)
     if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input();
+    if ($__wr7 === 'wa.oldmods_set') {   // POST {key, on} or {all: 1, on}
+        $nm = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : []; $me0 = (int)($auth['employee_id'] ?? 0);
+        $keys = !empty($in['all']) ? array_keys(wr7_oldmods()) : [(string)($in['key'] ?? '')]; if (!array_filter($keys, function ($k) { return isset(wr7_oldmods()[$k]); })) json_response(['error' => 'Unknown module.'], 422);
+        json_response(['ok' => true] + wr7_oldmods_set($pdo, $keys, !empty($in['on']), (string)($nm[$me0] ?? ('#' . $me0))));
+    }
     if ($__wr7 === 'wa.r7_mode') {   // 🖐 the ONE switch of the 2-module mode: on = the lineup is the short one (5 days, utility), off = the long lineup as before (what was cancelled meanwhile stays cancelled)
         $on = !empty($in['on']); $was = wr7_short_days($pdo);
         if ($on && empty($in['sure'])) json_response(['error' => 'Confirm the switch first.', 'need' => 'sure'], 409);

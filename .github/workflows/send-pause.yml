@@ -9,6 +9,7 @@
 #   followups_on  = those three go back to the value they had.
 #   bc_on = ONLY Module B (wa_ru_on) and Module C (wa_rc_on) are switched on (owner, 3 Dec: "switch Module B and C on"); the recovery (wa_rec_on) stays as it is,
 #           and the note of followups_off stays, so a later followups_on still puts the recovery back.
+#   list = READ-ONLY: the campaigns this workflow holds (paused + scheduled): id, name, message, made, people still waiting. Nothing changes.
 # Chats, the bot's answers, orders and everything else are not touched.
 name: Pause or resume automatic sending (by hand)
 
@@ -19,7 +20,7 @@ on:
         description: "pause or resume"
         required: true
         type: choice
-        options: [pause, resume, campaigns, lineup, followups_off, followups_on, bc_on]
+        options: [list, pause, resume, campaigns, lineup, followups_off, followups_on, bc_on]
 
 jobs:
   run:
@@ -42,16 +43,25 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
           WHAT: ${{ inputs.what }}
         run: |
-          case "$WHAT" in pause|resume|campaigns|lineup|followups_off|followups_on|bc_on) ;; *) echo "bad input"; exit 1;; esac
+          case "$WHAT" in list|pause|resume|campaigns|lineup|followups_off|followups_on|bc_on) ;; *) echo "bad input"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" <<'REMOTE' || true
           P="$1"; W="$2"
           cat > /tmp/sendpause.php <<'PHP'
           <?php
-          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["resume", "campaigns", "lineup", "followups_off", "followups_on", "bc_on"], true) ? $argv[2] : "pause";
+          $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["list", "resume", "campaigns", "lineup", "followups_off", "followups_on", "bc_on"], true) ? $argv[2] : "pause";
           try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "database: " . $e->getMessage() . "\n"; exit; }
           $d->exec("SET SESSION innodb_lock_wait_timeout = 20");
           $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? "" : (string)$v; };
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
+          if ($what === "list") {   // read-only: what this workflow holds
+            $st = json_decode($get("wa_load_pause"), true); $ids = is_array($st) ? array_values(array_filter(array_map("intval", (array)($st["ids"] ?? [])))) : []; $sch = json_decode($get("wa_load_pause_sched"), true); $sch = is_array($sch) ? array_values(array_filter(array_map("intval", $sch))) : [];
+            echo "pause note: " . json_encode(is_array($st) ? array_diff_key($st, ["ids" => 1]) : null) . " · held running: " . count($ids) . " · held scheduled: " . count($sch) . "\n";
+            foreach (["RUNNING when paused" => $ids, "SCHEDULED when paused" => $sch] as $lab => $L) { if (!$L) continue; echo "== " . $lab . "\n";
+              $q = $d->query("SELECT c.id, c.name, c.status, c.created_at, c.start_at, COALESCE(t.name, '') AS tpl, (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id AND i.status = 'queued') AS q, (SELECT COUNT(*) FROM wa_camp_items i WHERE i.camp_id = c.id AND i.status = 'sent') AS s FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.id IN (" . implode(",", $L) . ") ORDER BY c.id");
+              $tq = 0; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $tq += (int)$r["q"]; echo "#" . $r["id"] . " · " . $r["status"] . " · made " . substr((string)$r["created_at"], 5, 11) . ($r["start_at"] ? " · for " . substr((string)$r["start_at"], 5, 11) : "") . " · " . mb_substr((string)$r["name"], 0, 60) . " · msg " . $r["tpl"] . " · waiting " . $r["q"] . " · sent " . $r["s"] . "\n"; }
+              echo "   people still waiting: " . $tq . "\n"; }
+            echo "load average: " . trim((string)@file_get_contents("/proc/loadavg")) . "\n"; exit;
+          }
           if ($what === "bc_on") {   // only Module B and Module C on; the recovery switch and the note of followups_off are left as they are
             $keys = ["wa_rec_on", "wa_ru_on", "wa_rc_on"]; $fu = json_decode($get("wa_load_pause_fu"), true); if (!is_array($fu)) $fu = [];
             echo "before:"; foreach ($keys as $k) echo " " . $k . "=" . ($get($k) === "0" ? "off" : "on"); echo " · value before the pause: " . json_encode($fu["old"] ?? null) . "\n";
