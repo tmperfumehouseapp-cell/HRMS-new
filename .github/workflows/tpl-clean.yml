@@ -37,9 +37,18 @@ jobs:
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-clean.mode)
           case "$MODE" in plan|delete|stop) ;; *) echo "bad mode"; exit 1;; esac
-          if [ "$MODE" = stop ]; then ssh "$STAGING_USER@$STAGING_HOST" 'pkill -f tpl_clean.php; sleep 1; echo "left running: $(pgrep -fc tpl_clean.php || true)"' || true; exit 0; fi
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
+          if [ "$M" = stop ]; then
+            pkill -f "[t]pl_clean.php"; sleep 1; echo "tpl_clean processes left: $(pgrep -fc "[t]pl_clean.php")"
+            cat > /tmp/tpl_stop.php <<'PHP2'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS);
+          foreach ($d->query("SELECT TIME, LEFT(INFO, 90) q FROM information_schema.processlist WHERE COMMAND = 'Query' AND TIME >= 20 AND ID <> CONNECTION_ID() ORDER BY TIME DESC LIMIT 6")->fetchAll(PDO::FETCH_NUM) as $r) echo "long query " . $r[0] . "s: " . $r[1] . "\n";
+          echo "check done\n";
+          PHP2
+            php /tmp/tpl_stop.php "$P"; rm -f /tmp/tpl_stop.php; exit 0
+          fi
           cat > /tmp/tpl_clean.php <<'PHP'
           <?php
           $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $mode = $argv[2] ?? "plan";
