@@ -15,3 +15,9 @@ aside a,.sidebar a,[class*="sidebar"] a,aside button,.sidebar button{color:var(-
 .snow-layer{position:fixed;inset:0;pointer-events:none;z-index:9998}
 .snow-layer i{position:absolute;top:-12px;color:#fff;opacity:.9;font-style:normal;animation:ice-fall linear infinite}
 @keyframes ice-fall{to{transform:translateY(110vh) translateX(30px)}}
+/* ice burst on click */
+.ice-burst{position:fixed;z-index:9999;pointer-events:none;color:#e9f6ff;text-shadow:0 0 6px #4fb3e8;font-size:14px;transform:translate(-50%,-50%);animation:ice-burst .7s ease-out forwards}
+@keyframes ice-burst{0%{opacity:1;transform:translate(-50%,-50%) scale(.6)}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.2) rotate(90deg)}}
+/* table rows: a light icy tint, not white */
+table tr,.row,[class*="-row"]{background-color:rgba(233,246,255,.82)}
+table tr:nth-child(even),[class*="-row"]:nth-child(even){background-color:rgba(214,238,252,.82)}
