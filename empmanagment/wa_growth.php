@@ -1933,6 +1933,54 @@ function wag_fb_resolve(PDO $pdo): array
     try { setting_set($pdo, 'wag_fb_last', json_encode(['at' => date('Y-m-d H:i:s')] + $o)); } catch (Throwable $e) { }   // what the last round did (read by the check workflow)
     return $o;
 }
+/** 📋 owner 4 Dec 2026 ("the customer tapped 'Show perfume list' - why don't you send him the perfume list?"; live: of ~1,200 taps in 2 days the bot answered ~600 with a question
+ *  "50 ml ya 100 ml? kitni bottles?" while the salespeople sent the list in one tap). true when the customer's message only asks for our perfume list: the "Show perfume list" button
+ *  under every offer / reminder, "Select Fragrances", or a short typed "perfume list bhejo" / "send me the list". A price / size / combo list ("price list", "50 ml list") is not this. */
+function wag_list_tap(string $b): bool
+{
+    $t = mb_strtolower(trim((string)preg_replace('/[^\p{L}\p{N}]+/u', ' ', $b))); if ($t === '' || mb_strlen($t) > 60) return false;
+    if (in_array($t, ['select fragrances', 'select fragrance', 'select perfumes', 'select perfume', 'choose fragrances', 'choose perfumes'], true)) return true;
+    $ok = ['pls', 'plz', 'please', 'sir', 'ji', 'bhai', 'hi', 'hello', 'mam', 'madam', 'show', 'send', 'share', 'give', 'me', 'us', 'your', 'the', 'all', 'full', 'complete', 'of', 'apni', 'apna', 'aapki', 'aapka', 'sab', 'sabhi',
+           'perfume', 'perfumes', 'fragrance', 'fragrances', 'product', 'products', 'item', 'items', 'ki', 'ka', 'ke', 'list', 'lists', 'bhejo', 'bhej', 'do', 'bhejiye', 'dijiye', 'karo', 'kro', 'kar', 'dikhao', 'dikhaiye', 'dikha',
+           'chahiye', 'can', 'you', 'i', 'want', 'need', 'see', 'a', 'my', 'now', 'abhi', 'jaldi', 'it'];
+    $w = explode(' ', $t); $hasList = false;
+    foreach ($w as $x) { if ($x === 'list' || $x === 'lists') $hasList = true; if (!in_array($x, $ok, true)) return false; }
+    return $hasList;
+}
+/** The ready list (📋 Lists, wa_lists.php) the bot sends on a list tap: setting wag_tap_list = a list id (0 = off: the bot answers as before), else the list our salespeople sent most in the last
+ *  7 days (what they send on this very button), else the first best-seller list. null = none. */
+function wag_list_pick(PDO $pdo): ?array
+{
+    $sv = trim((string)setting_get($pdo, 'wag_tap_list', '')); if ($sv === '0') return null;
+    if (!function_exists('wl_get') && is_file(__DIR__ . '/wa_lists.php')) { try { require_once __DIR__ . '/wa_lists.php'; } catch (Throwable $e) { } }
+    if (!function_exists('wl_get') || !function_exists('wl_text') || !function_exists('wl_tables') || !wl_tables($pdo)) return null;
+    if ($sv !== '' && ctype_digit($sv)) { $l = wl_get($pdo, (int)$sv); if ($l && $l['items']) return $l; }
+    static $memo = [0, 0]; if ($memo[0] > time() - 600) { $l = $memo[1] > 0 ? wl_get($pdo, $memo[1]) : null; return $l && $l['items'] ? $l : null; }
+    $id = 0;
+    try { $q = $pdo->prepare("SELECT g.list_id FROM wa_list_log g JOIN wa_lists l ON l.id = g.list_id WHERE g.emp_id > 0 AND g.at >= ? AND l.items IS NOT NULL AND l.items NOT IN ('', '[]') GROUP BY g.list_id ORDER BY COUNT(*) DESC LIMIT 1"); $q->execute([date('Y-m-d H:i:s', time() - 7 * 86400)]); $id = (int)$q->fetchColumn(); } catch (Throwable $e) { }
+    if ($id <= 0) { try { $id = (int)$pdo->query("SELECT id FROM wa_lists WHERE LOWER(CONCAT(grp, ' ', name)) LIKE '%best%' AND items IS NOT NULL AND items NOT IN ('', '[]') ORDER BY (LOWER(name) LIKE '%top 10%') DESC, sort, id LIMIT 1")->fetchColumn(); } catch (Throwable $e) { } }
+    $memo = [time(), $id]; if ($id <= 0) return null; $l = wl_get($pdo, $id); return $l && $l['items'] ? $l : null;
+}
+/** The bot's answer to a list tap: the same ready list our salespeople send (its text, then its perfumes as pictures of 6), no AI question. 1 = sent, 2 = someone else already answers this
+ *  message, 0 = not a list tap / no list / the same list went to him in the last 3 hours (the AI answers as before, it sees the list in the chat). */
+function wag_list_tap_send(PDO $pdo, array $c, string $key, array $m): int
+{
+    if (!in_array((string)($m['mtype'] ?? ''), ['text', 'button', 'interactive'], true) || !wag_list_tap((string)($m['body'] ?? ''))) return 0;
+    $l = wag_list_pick($pdo); if (!$l) return 0;
+    try { $q = $pdo->prepare("SELECT 1 FROM wa_list_log WHERE phone = ? AND list_id = ? AND at >= ? LIMIT 1"); $q->execute([$key, $l['id'], date('Y-m-d H:i:s', time() - 3 * 3600)]); if ($q->fetchColumn()) return 0; } catch (Throwable $e) { }
+    $text = wl_text($pdo, $l, (string)($c['name'] ?? '')); if (trim($text) === '') return 0;
+    if (function_exists('wq_guard') && !wq_guard($pdo, $key, (int)$m['id'], 'reply', 'bot')) return 2;   // one answer per customer message
+    wag_bot_typing($pdo, $c, (string)($m['wamid'] ?? ''));
+    [$ok, $res] = wa_send_text($pdo, $c, mb_substr($text, 0, 4000), 'bot', 0);
+    if (!$ok) { wag_log($pdo, 'bot', false, $key . ' · list: ' . (is_string($res) ? $res : json_encode($res))); if (function_exists('wq_guard_release')) wq_guard_release($pdo, $key, (int)$m['id'], 'reply'); return 0; }
+    $ph = 0;
+    if (function_exists('wa_collage_send') && (string)setting_get($pdo, 'wa_list_photos', '1') !== '0' && (!function_exists('wa_photo_gate') || wa_photo_gate($pdo))) {
+        try { usleep(400000); $ph = wa_collage_send($pdo, $c, array_column(array_slice(wl_items_view($pdo, $l['items'], wl_opts($l['opts'] ?? [])), 0, 12), 'id'), 'bot', 0, ['list']); } catch (Throwable $e) { error_log('bot list collage: ' . $e->getMessage()); } }
+    try { $pdo->prepare("INSERT INTO wa_list_log (list_id, phone, emp_id, at) VALUES (?, ?, 0, ?)")->execute([$l['id'], $key, date('Y-m-d H:i:s')]); } catch (Throwable $e) { }
+    try { $pdo->prepare("INSERT IGNORE INTO wa_ctags (phone, tag, src, at) VALUES (?, ?, 'list', ?)")->execute([$key, 'list_' . $l['slug'], date('Y-m-d H:i:s')]); $pdo->prepare("INSERT IGNORE INTO wa_tagidx (phone, tag) VALUES (?, ?)")->execute([$key, 'list_' . $l['slug']]); } catch (Throwable $e) { }
+    wa_event($pdo, $key, '📋 The bot sent the perfume list “' . $l['name'] . '”' . ($ph > 0 ? ' with ' . $ph . ' perfume photos' : '') . ' — the customer asked for the list (“' . mb_substr(trim((string)$m['body']), 0, 40) . '”)');
+    return 1;
+}
 /** The 24/7 bot: answers a waiting customer by itself — only from the taught guidebook, only text chats inside the 24-hour window, never a HOT chat. */
 function wag_bot_scan(PDO $pdo, int $max = 4): array
 {
@@ -2029,6 +2077,7 @@ function wag_bot_scan(PDO $pdo, int $max = 4): array
             if ($__rq->fetchColumn()) continue;
             if (time() - (int)strtotime($__mts) < 10) { $__ru = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1"); $__ru->execute([$key, date('Y-m-d H:i:s', time() - 86400)]); if ($__ru->fetchColumn()) continue; } } catch (Throwable $e) { } }
         if (wag_addon_handle($pdo, $c, $key, $m)) { $o['sent']++; continue; }   // the answer to the add-on offer is handled by code, not by the AI
+        { $__lt = wag_list_tap_send($pdo, $c, $key, $m); if ($__lt === 1) { $o['sent']++; continue; } if ($__lt === 2) continue; }   // 📋 owner 4 Dec 2026: “Show perfume list” → the list our salespeople send (text + pictures), not an AI question
         if (!$__cover && function_exists('wsimp_try')) { $__sp = wsimp_try($pdo, $c, $key, $m, (bool)$__order); if ($__sp === 1) { $o['sent']++; continue; } if ($__sp === 2) { $o['handoff']++; continue; } }   // 🤖 Simple orders pilot (wa_simple.php, owner 29 Nov): a simple chat gets the cart at the chart price and, on ✅, the checkout link from the bot
         $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE phone = ? AND dir = 'out' AND who = 'bot' AND ts >= ?"); $q->execute([$key, date('Y-m-d 00:00:00')]); if ((int)$q->fetchColumn() >= $cfg['bot_max_day']) continue;
         if ($__stuck && true) wag_meta_put($pdo, 'stuck:' . $key, (string)$c['last_in_at']);   // one extra try per customer message
