@@ -912,21 +912,53 @@ function wr7_msg_view(PDO $pdo, int $c, string $pl = '', string $ty = ''): array
     return ['name' => (string)$t['name'], 'cat' => strtoupper((string)$t['category']), 'head' => $hf, 'head_text' => (string)($t['header_text'] ?? ''), 'lib' => in_array($hf, ['IMAGE', 'VIDEO', 'DOCUMENT'], true) ? $lib : 0,
         'body' => $body, 'footer' => (string)($t['footer'] ?? ''), 'buttons' => $btn, 'vars' => $vars, 'camp' => $camp];
 }
+/** ₹ per delivered message: Meta's own price of today's sales day when the Live page counted it lately (its kept answer), else the HRMS rates. ['m', 'u', 'meta' => bool] */
+function wr7_rates(PDO $pdo): array
+{
+    static $v = null; if ($v !== null) return $v;
+    try { $day = wr7_bizdate($pdo, time()); $f = rtrim(sys_get_temp_dir(), '/') . '/hrms_memo_' . substr(md5(__DIR__), 0, 6) . '_' . md5('wab_live4_' . $day) . '.json'; $j = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
+        $r = is_array($j) ? ($j['v']['rate'] ?? null) : null; if (is_array($r) && (float)($r['m'] ?? 0) > 0 && (float)($r['u'] ?? 0) > 0) return $v = ['m' => (float)$r['m'], 'u' => (float)$r['u'], 'meta' => !empty($r['meta'])]; } catch (Throwable $e) { }
+    $t = json_decode((string)setting_get($pdo, 'wa_team', ''), true); return $v = ['m' => (float)($t['rate_marketing'] ?? 1.09), 'u' => (float)($t['rate_utility'] ?? 0.15), 'meta' => false];
+}
+/** ⏱ owner 4 Dec 2026: "hour by hour: how many of our campaign messages went in every hour" - the 7-Day page's campaigns (🔄) in this sales day, per clock hour: sent, delivered
+ *  (marketing / utility), on the way, failed, rescued by the utility re-send, and ₹ (as wr7_report). Kept for 2 minutes. [['h' => 'HH', 'sent', 'md', 'ud', 'w', 'f', 'rs', 'rd', 'rs_m', 'rs_u', 'rs_t'] ...] */
+function wr7_hours(PDO $pdo, string $biz): array
+{
+    $fn = function () use ($pdo, $biz) {
+        $hm = '10:00'; if (function_exists('day_start_for')) { try { $x = (string)day_start_for($pdo, $biz); if (preg_match('/^\d{2}:\d{2}$/', $x)) $hm = $x; } catch (Throwable $e) { } }   // the sales day starts at its day-start time (10 AM)
+        $t0 = (int)strtotime($biz . ' ' . $hm . ':00'); $d0 = date('Y-m-d H:i:s', $t0); $ids = wr7_camp_ids($pdo, date('Y-m-d H:i:s', $t0 - 4 * 86400)); if (!$ids) return [];
+        $in = implode(',', array_map('intval', $ids)); $H = []; $mk = function ($h) use (&$H) { if (!isset($H[$h])) $H[$h] = ['h' => $h, 'sent' => 0, 'md' => 0, 'ud' => 0, 'w' => 0, 'f' => 0, 'rs' => 0, 'rd' => 0]; };
+        foreach ($pdo->query("SELECT DATE_FORMAT(sent_at, '%Y-%m-%d %H') AS h, status, COALESCE(last_status, '') AS ls, (variant = 'U') AS u, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) AND sent_at >= '$d0' GROUP BY h, status, ls, u")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $h = (string)$r['h']; $n = (int)$r['n']; $s = (string)$r['status']; $ls = (string)$r['ls']; $u = (int)$r['u'] === 1; if ($s !== 'sent' && $s !== 'failed') continue; $mk($h); $H[$h]['sent'] += $n;
+            if ($s === 'failed' || $ls === 'failed') $H[$h]['f'] += $n; elseif ($ls === 'delivered' || $ls === 'read') $H[$h][$u ? 'ud' : 'md'] += $n; else $H[$h]['w'] += $n; }
+        $wm = []; foreach ($pdo->query("SELECT DATE_FORMAT(x.at, '%Y-%m-%d %H') AS h, x.wamid FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1 AND x.at >= '$d0'")->fetchAll(PDO::FETCH_NUM) as $r) { $mk((string)$r[0]); $H[(string)$r[0]]['rs']++; if ((string)$r[1] !== '') $wm[(string)$r[1]] = (string)$r[0]; }
+        foreach (array_chunk(array_keys($wm), 500) as $ch) { $q = $pdo->prepare("SELECT wamid FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ") AND status IN ('delivered', 'read')"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $w) if (isset($wm[(string)$w])) $H[$wm[(string)$w]]['rd']++; }
+        $rt = wr7_rates($pdo); ksort($H); $o = [];
+        foreach ($H as $x) { $x['rs_m'] = round($x['md'] * $rt['m'], 2); $x['rs_u'] = round(($x['ud'] + $x['rd']) * $rt['u'], 2); $x['rs_t'] = round($x['rs_m'] + $x['rs_u'], 2); $o[] = $x; }
+        return $o;
+    };
+    try { return function_exists('hrms_memo') ? (array)hrms_memo('wr7_hours_' . $biz, 120, $fn) : $fn(); } catch (Throwable $e) { return []; }
+}
 function wr7_report(PDO $pdo, array $log): array
 {
     $ids = array_values(array_unique(array_filter(array_map(function ($x) { return (int)($x['cid'] ?? 0); }, $log)))); $st = []; $cs = [];
     if ($ids) {
         $in = implode(',', $ids);
         try { foreach ($pdo->query("SELECT id, status, name FROM wa_campaigns WHERE id IN ($in)")->fetchAll(PDO::FETCH_ASSOC) as $r) $cs[(int)$r['id']] = $r; } catch (Throwable $e) { }
-        try { foreach ($pdo->query("SELECT camp_id, status, COALESCE(last_status, '') AS ls, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) GROUP BY camp_id, status, ls")->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $c = (int)$r['camp_id']; $n = (int)$r['n']; if (!isset($st[$c])) $st[$c] = ['queued' => 0, 'sent' => 0, 'util' => 0, 'delivered' => 0, 'read' => 0, 'failed' => 0, 'skipped' => 0, 'rescued' => 0];
-            $s = (string)$r['status']; $ls = (string)$r['ls'];
-            if ($s === 'queued') $st[$c]['queued'] += $n;
-            elseif ($s === 'sent') { if ($ls === 'failed') $st[$c]['failed'] += $n; else { $st[$c]['sent'] += $n; if ($ls === 'delivered' || $ls === 'read') $st[$c]['delivered'] += $n; if ($ls === 'read') $st[$c]['read'] += $n; } }
+        // 📊 owner 4 Dec 2026: one coloured bar per campaign (marketing delivered / utility delivered / on its way / failed / rescued) and what it cost: md / ud = delivered marketing / utility, mw / uw = sent, not confirmed yet
+        try { foreach ($pdo->query("SELECT camp_id, status, COALESCE(last_status, '') AS ls, (variant = 'U') AS u, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) GROUP BY camp_id, status, ls, u")->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $c = (int)$r['camp_id']; $n = (int)$r['n']; if (!isset($st[$c])) $st[$c] = ['queued' => 0, 'sent' => 0, 'util' => 0, 'delivered' => 0, 'read' => 0, 'failed' => 0, 'skipped' => 0, 'rescued' => 0, 'md' => 0, 'ud' => 0, 'mw' => 0, 'uw' => 0, 'rd' => 0];
+            $s = (string)$r['status']; $ls = (string)$r['ls']; $u = (int)$r['u'] === 1;
+            if ($s === 'queued' || $s === 'retry' || $s === 'sending') $st[$c]['queued'] += $n;
+            elseif ($s === 'sent') { if ($ls === 'failed') $st[$c]['failed'] += $n; else { $st[$c]['sent'] += $n; if ($ls === 'delivered' || $ls === 'read') { $st[$c]['delivered'] += $n; $st[$c][$u ? 'ud' : 'md'] += $n; } else $st[$c][$u ? 'uw' : 'mw'] += $n; if ($ls === 'read') $st[$c]['read'] += $n; } }
             elseif ($s === 'failed') $st[$c]['failed'] += $n; else $st[$c]['skipped'] += $n;
         } } catch (Throwable $e) { }
         try { foreach ($pdo->query("SELECT camp_id, COUNT(*) AS n FROM wa_camp_items WHERE camp_id IN ($in) AND variant = 'U' AND status = 'sent' GROUP BY camp_id")->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($st[(int)$r['camp_id']])) $st[(int)$r['camp_id']]['util'] = (int)$r['n']; } catch (Throwable $e) { }   // the campaign's own utility share (variant U)
-        try { foreach ($pdo->query("SELECT i.camp_id, COUNT(*) AS n FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1 GROUP BY i.camp_id")->fetchAll(PDO::FETCH_ASSOC) as $r) if (isset($st[(int)$r['camp_id']])) $st[(int)$r['camp_id']]['rescued'] += (int)$r['n']; } catch (Throwable $e) { }
+        try { $wm = []; foreach ($pdo->query("SELECT i.camp_id, x.wamid FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id WHERE i.camp_id IN ($in) AND x.ok = 1")->fetchAll(PDO::FETCH_NUM) as $r) { if (!isset($st[(int)$r[0]])) continue; $st[(int)$r[0]]['rescued']++; if ((string)$r[1] !== '') $wm[(string)$r[1]] = (int)$r[0]; }
+            foreach (array_chunk(array_keys($wm), 500) as $ch) { $q = $pdo->prepare("SELECT wamid FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ") AND status IN ('delivered', 'read')"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $w) if (isset($wm[(string)$w])) $st[$wm[(string)$w]]['rd']++; }   // the rescue messages that were delivered (paid, utility)
+        } catch (Throwable $e) { }
+        // 💸 what it cost: delivered marketing x the marketing price + (delivered utility + delivered rescue) x the utility price (Meta's own price of today when the Live page has it, else the HRMS rates)
+        $rt = wr7_rates($pdo); foreach ($st as $c => $x) { $st[$c]['rs_m'] = round($x['md'] * $rt['m'], 2); $st[$c]['rs_u'] = round(($x['ud'] + $x['rd']) * $rt['u'], 2); $st[$c]['rs'] = round($st[$c]['rs_m'] + $st[$c]['rs_u'], 2); }
     }
     $S = wr7_segs(); $out = []; $tn = [];
     $tids = array_values(array_unique(array_filter(array_map(function ($x) { return -(int)($x['from'] ?? 0); }, $log), function ($v) { return $v > 0; })));
@@ -957,7 +989,7 @@ function wr7_overview(PDO $pdo): array
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'imp_from' => (string)($cn['imp_from'] ?? ''), 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? '')]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
-        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'roff' => (int)setting_get($pdo, 'wa_r7_roff', '0'), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
+        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'roff' => (int)setting_get($pdo, 'wa_r7_roff', '0'), 'rates' => wr7_rates($pdo), 'hours' => wr7_hours($pdo, $biz), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
 /** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
  *  chose - not the general price offer. null = not such a customer (the usual offer goes). Only campaigns started from the Round, in the last 4 days. */
