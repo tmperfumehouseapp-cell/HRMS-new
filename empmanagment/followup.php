@@ -1616,7 +1616,11 @@ function fup_overview(PDO $pdo, array $secs, array $w, string $today): array
         $topics = array_values(array_filter(fup_topics($pdo, $sec, $w), function ($t) { return (string)$t['status'] !== 'done'; })); if (!$topics) continue;
         fup_autofetch($pdo, $topics, $today);
         $ups = fup_updates($pdo, array_column($topics, 'id'), $from, $today); $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $title = []; $empOf = []; foreach ($topics as $t) { $title[(int)$t['id']] = (string)$t['title']; $empOf[(int)$t['id']] = (int)$t['assignee_emp'] > 0 ? (int)$t['assignee_emp'] : (int)$sec['owner_emp']; }
-        foreach (fup_checks($topics, $ups, $names, $today) as $c) {
+        // owner 4 Dec: "not filled" counts only what was due till LAST NIGHT (today's update is not late yet); deadlines are judged as of today
+        $yday = date('Y-m-d', strtotime($today . ' -1 day')); $chk = [];
+        foreach (fup_checks($topics, $ups, $names, $today) as $c) if ($c[3] === 'late') $chk[] = $c;
+        foreach (fup_checks($topics, $ups, $names, $yday) as $c) if ($c[3] === 'empty' || $c[3] === 'nobody') $chk[] = $c;
+        foreach ($chk as $c) {
             $k = $c[3] === 'late' ? 'late' : (($c[3] === 'empty' || $c[3] === 'nobody') ? 'empty' : ''); if ($k === '') continue;
             $out[$k][] = ['section_id' => (int)$sid, 'section' => (string)$sec['name'], 'topic_id' => (int)$c[1], 'topic' => $title[(int)$c[1]] ?? '', 'who' => $c[3] === 'nobody' ? '' : (string)$c[4], 'days' => (int)$c[5], 'emp' => $empOf[(int)$c[1]] ?? 0];
             $out['by_section'][(int)$sid] = ($out['by_section'][(int)$sid] ?? 0) + 1;

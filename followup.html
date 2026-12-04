@@ -18,7 +18,8 @@
   .fu-pill{flex:none;white-space:nowrap;font:inherit;font-size:13px;font-weight:800;padding:9px 17px;border-radius:999px;background:#fff;border:1px solid var(--line);color:#4a4f5c;cursor:pointer;}
   .fu-pill.on{background:#111827;color:#fff;border-color:#111827;}
   .fu-pill em.fu-n{font-style:normal;background:#d9423b;color:#fff;border-radius:9px;font-size:11px;padding:1px 6px;margin-left:6px;}
-  .fu-att{padding:14px 16px;} .fu-att.ok{background:#f1faf5;border-color:#cdebd9;font-size:13.5px;color:#0f5a3a;}
+  .fu-wcs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;} .fu-wc{display:inline-flex;align-items:center;gap:6px;border:1px solid #eceef1;border-radius:999px;padding:3px 4px 3px 10px;font-size:12.5px;background:#fff;} .fu-wc .n{font-weight:800;} .fu-wc b{background:#fef3c7;color:#b45309;border-radius:999px;padding:0 7px;font-size:11.5px;} .fu-wc b.r{background:#fdecea;color:#d9423b;} .fu-wc .fu-callg{display:inline-flex;gap:4px;} .fu-wc .fu-call{padding:2px 7px!important;font-size:11px!important;min-height:0!important;} .fu-wc .fu-call.off{display:none;}
+  .fu-att{padding:10px 14px;} .fu-att.ok{background:#f1faf5;border-color:#cdebd9;font-size:13.5px;color:#0f5a3a;}
   .fu-agrid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
   .fu-ah{font-size:13px;font-weight:700;color:#4a505c;margin-bottom:6px;} .fu-ah b{font-size:22px;margin-right:4px;}
   .fu-acol.red .fu-ah b{color:#d9423b;} .fu-acol.amb .fu-ah b{color:#b45309;}
@@ -450,14 +451,13 @@ guardPage(); renderSidebar('followup');
     // by person: who has how much open, with the buttons to call (a topic given to nobody counts for the boss of its section)
     const by = {}; [['late', OV.late], ['empty', OV.empty]].forEach(([k, rows]) => rows.forEach((r) => { const e = r.emp || 0; if (!by[e]) by[e] = { emp: e, late: 0, empty: 0, secs: {} }; by[e][k]++; by[e].secs[r.section] = 1; }));
     const ppl = Object.values(by).sort((a, b) => (b.late * 100 + b.empty) - (a.late * 100 + a.empty));
-    const who = ppl.length ? '<div class="fu-lb" style="margin:14px 0 2px">Who to call</div>' + ppl.map((x) => { const p = person(x.emp); return '<div class="fu-who"><span class="n">' + (p ? esc(p.name) : 'Nobody — no person and no section boss') + '</span>' + (p && p.title ? '<span class="c">' + esc(p.title) + '</span>' : '') + ((bo) => (bo.length ? '<span class="fu-tag" style="margin:0">Boss of ' + esc(bo.join(', ')) + '</span>' : ''))(D.sections.filter((z) => z.owner_emp && z.owner_emp === x.emp).map((z) => z.name))
-      + '<span class="c">' + (x.late ? '<b style="color:#d9423b">' + x.late + ' deadline' + (x.late === 1 ? '' : 's') + ' missed</b>' + (x.empty ? ' · ' : '') : '') + (x.empty ? '<b style="color:#b45309">' + x.empty + ' not filled</b>' : '') + ' · ' + esc(Object.keys(x.secs).join(', ')) + '</span><span class="sp"></span>' + (p ? callBtns(x.emp) : '') + '</div>'; }).join('') : '';
+    const who = ppl.length ? '<div class="fu-wcs">' + ppl.map((x) => { const p = person(x.emp), n = x.late + x.empty; return '<span class="fu-wc" title="' + esc(Object.keys(x.secs).join(', ')) + '"><span class="n">' + (p ? esc(p.name) : 'Nobody') + '</span><b class="' + (x.late ? 'r' : '') + '">' + n + '</b>' + (p ? callBtns(x.emp) : '') + '</span>'; }).join('') + '</div>' : '';
     const grid = '<div class="fu-agrid">'
       + col('red', 'deadline' + (OV.late.length === 1 ? '' : 's') + ' missed', OV.late, (r) => r.days + ' day' + (r.days === 1 ? '' : 's') + ' late', 'No deadline is missed.')
-      + col('amb', 'not filled today', OV.empty, (r) => (r.days >= 2 ? 'nothing for ' + r.days + ' days' : 'today'), 'Every topic has today’s update.') + '</div>';
+      + col('amb', 'not filled (due till last night)', OV.empty, (r) => (r.days >= 2 ? 'nothing for ' + r.days + ' days' : 'yesterday'), 'Nothing is pending from yesterday.') + '</div>';
     // "All sections" keeps the top short: the counts and who to call; the long lists open on a tap (each section below shows its own state anyway)
-    if (ALL) return '<div class="fu-card fu-att"><details><summary style="cursor:pointer;font-size:14px;font-weight:700"><b style="color:#d9423b;font-size:18px">' + OV.late.length + '</b> deadline' + (OV.late.length === 1 ? '' : 's') + ' missed · <b style="color:#b45309;font-size:18px">' + OV.empty.length + '</b> not filled today <span class="fu-sub" style="font-weight:600">— tap to see the list</span></summary><div style="margin-top:10px">' + grid + '</div></details>' + who + '</div>';
-    return '<div class="fu-card fu-att">' + grid + who + '</div>';
+    if (ALL) return '<div class="fu-card fu-att"><details><summary style="cursor:pointer;font-size:14px;font-weight:700"><b style="color:#d9423b;font-size:18px">' + OV.late.length + '</b> deadline' + (OV.late.length === 1 ? '' : 's') + ' missed · <b style="color:#b45309;font-size:18px">' + OV.empty.length + '</b> not filled till last night <span class="fu-sub" style="font-weight:600">— tap to see the list</span></summary><div style="margin-top:10px">' + grid + '</div></details>' + who + '</div>';
+    return '<div class="fu-card fu-att"><details><summary style="cursor:pointer;font-size:14px;font-weight:700"><b style="color:#d9423b;font-size:18px">' + OV.late.length + '</b> deadline' + (OV.late.length === 1 ? '' : 's') + ' missed · <b style="color:#b45309;font-size:18px">' + OV.empty.length + '</b> not filled till last night <span class="fu-sub" style="font-weight:600">— tap to see the list</span></summary><div style="margin-top:10px">' + grid + '</div></details>' + who + '</div>';
   }
 
   /* ---------------- "All sections": every section one under the other — its name, its boss (with Call / WhatsApp), and its sheet. Nothing has to be opened. ---------------- */
