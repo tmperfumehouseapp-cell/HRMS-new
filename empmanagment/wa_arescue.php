@@ -45,10 +45,11 @@ if (!function_exists('wa_arescue_tick')) {
         if ($hl) { $mx = []; for ($k = 0, $kn = max(count($rows), count($hl)); $k < $kn; $k++) { if (isset($rows[$k])) $mx[] = $rows[$k]; if (isset($hl[$k])) $mx[] = $hl[$k]; } $rows = $mx; }   // one failure, one handed-over person, in turn: a big campaign's failures never starve the Lineup people (they have 12 hours from the making)
         $clm = $pdo->prepare("INSERT IGNORE INTO wa_arsc (item_id, phone, at, ok, tpl_id, code, wamid, why) VALUES (?, ?, ?, 0, 0, ?, '', 'claimed')"); $fin = $pdo->prepare("UPDATE wa_arsc SET ok = ?, tpl_id = ?, wamid = ?, why = ?, at = ? WHERE item_id = ?"); $seen = [];   /* several rescuers at the same time: a row is claimed with one INSERT before anything is sent */
         $day = date('Y-m-d H:i:s', $now - 86400); $dq = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1"); $rq = $pdo->prepare("SELECT 1 FROM wa_ru_log WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1");
+        $__tm = ['prep' => round(microtime(true) - $t0, 2), 'claim' => 0.0, 'chk' => 0.0, 'twins' => 0.0, 'send' => 0.0, 'tries' => 0];   /* 4 Dec 2026: where the 40 seconds go (setting wa_arsc_tm; read-only information) */
         foreach ($rows as $r) {
             if (microtime(true) - $t0 > $budget || $n >= $capMax) break; if (empty($r['held']) && $nF >= $cap) continue;   /* the failures stop at their level; the handed-over people go on at their own pace */ $ph = (string)$r['phone']; $iid = (int)$r['id']; $code = (int)$r['err_code'];
             if (!empty($r['held']) && $hn >= $hRoom) continue;   // the Lineup people's medium pace is used for now: they wait for the next minute (unclaimed)
-            $clm->execute([$iid, $ph, date('Y-m-d H:i:s'), $code]); if ($clm->rowCount() !== 1) continue;   // another rescuer has it
+            $__a = microtime(true); $clm->execute([$iid, $ph, date('Y-m-d H:i:s'), $code]); $__tm['claim'] += microtime(true) - $__a; if ($clm->rowCount() !== 1) continue; $__a = microtime(true);   // another rescuer has it
             $f = function ($ok, $tid, $wamid, $why) use ($fin, $iid) { $fin->execute([$ok, $tid, $wamid, $why, date('Y-m-d H:i:s'), $iid]); };
             if (isset($seen[$ph])) { $f(0, 0, '', 'same customer in this round'); continue; } $seen[$ph] = 1;
             $dq->execute([$ph, $day]); if ($dq->fetchColumn()) { $f(0, 0, '', 'already rescued today'); continue; }
@@ -56,10 +57,11 @@ if (!function_exists('wa_arescue_tick')) {
             $c = function_exists('wa_contact') ? wa_contact($pdo, $ph) : null; if (!$c) { $f(0, 0, '', 'no contact'); continue; }
             if (!empty($c['optout']) || !empty($c['camp_optout'])) { $f(0, 0, '', 'opted out'); continue; }
             if (!empty($c['last_in_at']) && (int)strtotime((string)$c['last_in_at']) > (int)strtotime((string)$r['sent_at'])) { $f(0, 0, '', 'he wrote since'); continue; }
-            $tw = wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']); if (!$tw) { $f(0, 0, '', 'no utility message left'); continue; }
-            $done = false; foreach ($tw as [$tid, $key]) { $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
-            if (!$done) $f(0, 0, '', 'no utility message could go');
+            $__tm['chk'] += microtime(true) - $__a; $__a = microtime(true); $tw = wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']); $__tm['twins'] += microtime(true) - $__a; if (!$tw) { $f(0, 0, '', 'no utility message left'); continue; }
+            $done = false; $__a = microtime(true); foreach ($tw as [$tid, $key]) { $__tm['tries']++; $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
+            $__tm['send'] += microtime(true) - $__a; if (!$done) $f(0, 0, '', 'no utility message could go');
         }
+        try { foreach (['claim', 'chk', 'twins', 'send'] as $__k) $__tm[$__k] = round($__tm[$__k], 2); setting_set($pdo, 'wa_arsc_tm', json_encode(['at' => date('H:i:s'), 'n' => $n, 'total' => round(microtime(true) - $t0, 2)] + $__tm)); } catch (Throwable $e) { }
         setting_set($pdo, 'wa_arsc_note', date('H:i') . ' rescued ' . $n . ' · level ' . $lvl . ' · used this hour ' . ($used + $n) . ($hl ? ' · Lineup people ' . $hn . ' now, ' . ($hUsed + $hn) . ' this hour (medium ' . $hHr . '/h)' : ''));
         return $n;
     }
