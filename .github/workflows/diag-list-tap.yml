@@ -1,0 +1,72 @@
+# READ-ONLY: what happens after a customer taps "Show perfume list" (owner, 4 Dec 2026: "the customer tapped Show perfume list - why don't you send the perfume list?").
+# For the last 2 sales days: how many taps, what the NEXT message of ours was (who sent it: bot / salesperson / offer / nothing), and the full chat around the newest taps
+# (12 minutes before to 15 minutes after, with the system notes), numbers hidden. Changes nothing. Run it by hand: Actions -> "List tap (read-only)" -> Run workflow.
+name: List tap (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: List taps
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/rp_ltap.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 120000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $sg = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); };
+          $hide = function ($s) { return preg_replace('/\d{10,}/', '#', (string)$s); };
+          $one = function ($s, $n = 300) use ($hide) { return mb_substr(str_replace(["\r", "\n"], ['', ' / '], $hide($s)), 0, $n); };
+          $from = date('Y-m-d H:i:s', time() - 2 * 86400);
+          echo "NOW " . date('Y-m-d H:i') . " · from $from\n";
+          $max = (int)$pdo->query("SELECT MAX(id) FROM wa_messages")->fetchColumn(); $lo = max(1, $max - 1500000);
+          $q = $pdo->prepare("SELECT id, phone, mtype, body, ts FROM wa_messages WHERE id >= ? AND dir = 'in' AND ts >= ? AND (LOWER(TRIM(body)) IN ('show perfume list', 'show me your perfume list', 'perfume list', 'send the list', 'dusra size dikhao') ) ORDER BY id");
+          $q->execute([$lo, $from]); $taps = $q->fetchAll();
+          echo "taps: " . count($taps) . "\n";
+          $by = []; $who = []; $alias = []; $n = 0;
+          $nx = $pdo->prepare("SELECT dir, who, mtype, body, ts FROM wa_messages WHERE phone = ? AND id > ? AND dir IN ('out','sys') ORDER BY id LIMIT 6");
+          $pv = $pdo->prepare("SELECT who, mtype, body, ts FROM wa_messages WHERE phone = ? AND id < ? AND dir = 'out' ORDER BY id DESC LIMIT 1");
+          foreach ($taps as $t) { $nx->execute([$t['phone'], $t['id']]); $first = null; foreach ($nx->fetchAll() as $r) if ($r['dir'] === 'out') { $first = $r; break; }
+            $pv->execute([$t['phone'], $t['id']]); $p = $pv->fetch() ?: ['who' => '-', 'mtype' => '-', 'body' => '', 'ts' => ''];
+            $k = 'before: ' . $p['who'] . '/' . $p['mtype'] . ' -> next: ' . ($first ? $first['who'] . '/' . $first['mtype'] . ' after ' . max(0, strtotime($first['ts']) - strtotime($t['ts'])) . 's' : 'NOTHING');
+            $k2 = 'before ' . $p['who'] . '/' . $p['mtype'] . ' -> next ' . ($first ? $first['who'] : 'NOTHING'); $who[$k2] = ($who[$k2] ?? 0) + 1; }
+          arsort($who); echo "\n=== what came before the tap -> who answered next ===\n"; foreach ($who as $k => $c) echo "$c  $k\n";
+          echo "\n=== the newest 10 taps, the chat around each (12 min before .. 15 min after) ===\n";
+          $ch = $pdo->prepare("SELECT dir, who, mtype, status, body, ts FROM wa_messages WHERE phone = ? AND ts >= ? AND ts <= ? ORDER BY id");
+          $ct = $pdo->prepare("SELECT assigned_emp, state, status, tag FROM wa_contacts WHERE phone = ?");
+          $wo = $pdo->prepare("SELECT kind, why, ok, at FROM wa_offer WHERE phone IN (?, ?) AND at >= ? AND at <= ? ORDER BY id");
+          $seen = []; foreach (array_reverse($taps) as $t) { if (isset($seen[$t['phone']])) continue; $seen[$t['phone']] = 1; if (count($seen) > 10) break;
+            $c = 'C' . count($seen); $ts = strtotime($t['ts']);
+            $ct->execute([$t['phone']]); $cr = $ct->fetch() ?: [];
+            echo "\n----- $c · tap '" . $t['body'] . "' at " . $t['ts'] . " · chat: emp " . ($cr['assigned_emp'] ?? '?') . " state " . ($cr['state'] ?? '?') . " status " . ($cr['status'] ?? '?') . " tag " . ($cr['tag'] ?? '') . "\n";
+            $p10 = substr(preg_replace('/\D+/', '', $t['phone']), -10);
+            $wo->execute([$p10, '91' . $p10, date('Y-m-d H:i:s', $ts - 6 * 3600), date('Y-m-d H:i:s', $ts + 3600)]); foreach ($wo->fetchAll() as $o) echo "   wa_offer " . $o['at'] . " kind " . $o['kind'] . " ok " . $o['ok'] . " · " . $one($o['why'], 100) . "\n";
+            $ch->execute([$t['phone'], date('Y-m-d H:i:s', $ts - 720), date('Y-m-d H:i:s', $ts + 900)]);
+            foreach ($ch->fetchAll() as $r) echo "   " . substr($r['ts'], 11) . " " . str_pad($r['dir'], 3) . " " . str_pad($r['who'], 10) . " " . str_pad($r['mtype'], 9) . " " . $one($r['body'], 360) . "\n";
+          }
+          echo "\n=== taught lessons / quick replies that talk about a perfume LIST ===\n";
+          try { foreach ($pdo->query("SELECT id, status, LEFT(REPLACE(CONCAT(COALESCE(customer, ''), ' => ', COALESCE(better, ''), ' | ', COALESCE(remark, '')), '\n', ' / '), 300) r FROM lib_teach WHERE LOWER(CONCAT(COALESCE(customer, ''), COALESCE(better, ''), COALESCE(remark, ''))) LIKE '%list%' ORDER BY id DESC LIMIT 15")->fetchAll() as $r) echo "TEACH #" . $r['id'] . " " . $r['status'] . " :: " . $r['r'] . "\n"; } catch (Throwable $e) { echo "lib_teach: " . $e->getMessage() . "\n"; }
+          try { foreach ($pdo->query("SELECT id, title, LEFT(REPLACE(body, '\n', ' / '), 200) b FROM wa_quick WHERE LOWER(title) LIKE '%list%' OR LOWER(body) LIKE '%perfume list%' LIMIT 10")->fetchAll() as $r) echo "QUICK #" . $r['id'] . " " . $r['title'] . " :: " . $r['b'] . "\n"; } catch (Throwable $e) { echo "wa_quick: " . $e->getMessage() . "\n"; }
+          try { foreach ($pdo->query("SELECT id, name, grp FROM wa_lists ORDER BY grp, name LIMIT 40")->fetchAll() as $r) echo "LIST #" . $r['id'] . " [" . $r['grp'] . "] " . $r['name'] . "\n"; } catch (Throwable $e) { echo "wa_lists: " . $e->getMessage() . "\n"; }
+          PHP
+          php /tmp/rp_ltap.php "$P" 2>&1 | head -400; rm -f /tmp/rp_ltap.php
+          REMOTE
