@@ -39,38 +39,43 @@ jobs:
           F=$(printf '%s' "$FROM" | tr -cd '0-9-'); T=$(printf '%s' "$TO" | tr -cd '0-9-')
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$F" "$T" <<'REMOTE' || true
           P="$1"; F="$2"; T="$3"
-          cat > /tmp/cmi.php <<'PHP'
+          cat > /tmp/cmc.php <<'PHP'
           <?php
-          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set("Asia/Kolkata");
-          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-          $GLOBALS["pdo"] = $pdo; $GLOBALS["cm_funcs_only"] = 1;
-          function setting_get($pdo, $k, $d = "") { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? $d : $v; }
-          function setting_set($pdo, $k, $v) { }
-          function json_response($a = null, $c = 200) { echo json_encode($a) . "\n"; exit; }
-          require $argv[1] . "empmanagment/budget_cm.php";
-          $from = $argv[2]; $to = $argv[3]; $a = $from . " 10:00:00"; $b = date("Y-m-d 09:59:59", strtotime($to . " +1 day"));
-          $ch = cm_chart($pdo); $offers = cm_offers($pdo); $W = (float)($ch["window"] ?? 110); $pre = (float)($ch["prepaid"] ?? 0);
-          $nm = []; foreach ($pdo->query("SELECT employee_id, full_name FROM employees") as $r) $nm[(int)$r["employee_id"]] = $r["full_name"];
-          $canc = []; try { foreach ($pdo->query("SELECT source, order_id FROM order_cancels") as $r) $canc[$r["source"] . "|" . $r["order_id"]] = 1; } catch (Throwable $e) { }
-          $rows = [];
-          $q = $pdo->prepare("SELECT manual_order_id id, order_date at, total, payment_status ps, ml, employee_id e, channel FROM manual_orders WHERE order_date BETWEEN ? AND ? AND total > 0 AND employee_id > 0"); $q->execute([$a, $b]);
-          foreach ($q->fetchAll() as $r) { if (isset($canc["manual|" . $r["id"]]) || in_array((string)$r["channel"], ["Myntra", "Amazon", "Flipkart"], true)) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], 0, (int)$r["e"]]; }
-          $q = $pdo->prepare("SELECT o.created_at at, o.total, o.financial_status ps, o.ml_total ml, o.ml10, a.employee_id e, o.store_key, o.shopify_id FROM shop_orders o JOIN order_allocations a ON a.source = o.store_key AND a.order_id COLLATE utf8mb4_unicode_ci = CAST(o.shopify_id AS CHAR) COLLATE utf8mb4_unicode_ci WHERE o.created_at BETWEEN ? AND ? AND o.total > 0 AND a.employee_id > 0"); try { $q->execute([$a, $b]); foreach ($q->fetchAll() as $r) { if (isset($canc[$r["store_key"] . "|" . $r["shopify_id"]])) continue; $rows[] = [$r["at"], (float)$r["total"], (string)$r["ps"], (int)$r["ml"], (int)$r["ml10"], (int)$r["e"]]; } } catch (Throwable $e) { echo "shop n/a\n"; }
-          $D = []; $E = []; $T = ["n" => 0, "old" => 0, "new" => 0, "gain" => 0, "lose" => 0, "gn" => 0, "ln" => 0, "in_offer_old" => 0, "in_offer_new" => 0];
-          foreach ($rows as [$at, $amt, $ps, $ml, $ml10, $e]) {
-            if ($ml <= 0) continue; $ts = strtotime($at); $day = date("G", $ts) >= 10 ? date("Y-m-d", $ts) : date("Y-m-d", $ts - 86400); $isPre = (bool)preg_match("/^(paid|partially_paid|partially paid)/i", $ps);
-            $go = ($isPre && $pre > 0) ? $amt / (1 - $pre / 100) : $amt; $of = cm_offer_match($offers, $ml, $go, $day, $W); if (!$of && $ml10 > 0 && $ml - 10 * $ml10 > 0) $of = cm_offer_match($offers, $ml - 10 * $ml10, $go, $day, $W);
-            $po = $of ? (float)$of["pct"] : cm_pct($ch, $ml, $go); if ($po === null) continue; $co = $go * $po / 100;
-            $gn = $amt; $of2 = cm_offer_match_min($offers, $ml, $gn, $day); if (!$of2 && $ml10 > 0 && $ml - 10 * $ml10 > 0) $of2 = cm_offer_match_min($offers, $ml - 10 * $ml10, $gn, $day);
-            $pcC = cm_pct($ch, $ml, $gn); $pn = $of2 ? max((float)$of2["pct"], (float)($pcC ?? 0)) : $pcC; if ($pn === null) continue; $cn = $gn * $pn / 100;
-            $d = $cn - $co; $T["n"]++; $T["old"] += $co; $T["new"] += $cn; if ($of) $T["in_offer_old"]++; if ($of2) $T["in_offer_new"]++; if ($d > 0.5) { $T["gain"] += $d; $T["gn"]++; } elseif ($d < -0.5) { $T["lose"] += $d; $T["ln"]++; }
-            $D[$day]["old"] = ($D[$day]["old"] ?? 0) + $co; $D[$day]["new"] = ($D[$day]["new"] ?? 0) + $cn; $D[$day]["n"] = ($D[$day]["n"] ?? 0) + 1;
-            $E[$e]["old"] = ($E[$e]["old"] ?? 0) + $co; $E[$e]["new"] = ($E[$e]["new"] ?? 0) + $cn; $E[$e]["n"] = ($E[$e]["n"] ?? 0) + 1; if ($d > 0.5) $E[$e]["up"] = ($E[$e]["up"] ?? 0) + 1; if ($d < -0.5) $E[$e]["down"] = ($E[$e]["down"] ?? 0) + 1;
-          }
-          printf("TOTAL %s..%s: orders %d · commission OLD Rs %d · NEW Rs %d · change Rs %+d (gain on %d orders Rs %d, loss on %d orders Rs %d) · in an offer: old %d, new %d\n", $from, $to, $T["n"], round($T["old"]), round($T["new"]), round($T["new"] - $T["old"]), $T["gn"], round($T["gain"]), $T["ln"], round($T["lose"]), $T["in_offer_old"], $T["in_offer_new"]);
-          ksort($D); echo "\nDAY|ORDERS|OLD|NEW|CHANGE\n"; foreach ($D as $k => $x) printf("%s|%d|%d|%d|%+d\n", $k, $x["n"], round($x["old"]), round($x["new"]), round($x["new"] - $x["old"]));
-          uasort($E, function ($a, $b) { return abs($b["new"] - $b["old"]) <=> abs($a["new"] - $a["old"]); });
-          echo "\nPERSON|ORDERS|OLD|NEW|CHANGE|UP|DOWN\n"; foreach ($E as $k => $x) printf("%s|%d|%d|%d|%+d|%d|%d\n", $nm[$k] ?? "#$k", $x["n"], round($x["old"]), round($x["new"]), round($x["new"] - $x["old"]), $x["up"] ?? 0, $x["down"] ?? 0);
+          require $argv[1] . "empmanagment/config.php";
+          if (!defined("API_KEY") || API_KEY === "") { echo "no API key set\n"; exit; }
+          $_SERVER["REQUEST_METHOD"] = "GET"; $_SERVER["HTTP_X_API_KEY"] = API_KEY; $_SERVER["REMOTE_ADDR"] = "127.0.0.1";
+          $_GET = ["action" => "budget.cm_view", "day" => $argv[2]]; $_REQUEST = $_GET; chdir($argv[1] . "empmanagment");
+          ob_start(function ($b) use ($argv) {
+            global $pdo; $day = $argv[2];
+            $j = json_decode($b, true); if (!is_array($j) || empty($j["result"]["rows"])) return "no data " . substr($b, 0, 200) . "\n";
+            try {
+              if (!function_exists("dw_real_counts") && is_file(__DIR__ . "/down_watch.php")) { $GLOBALS["dw_funcs_only"] = true; require_once __DIR__ . "/down_watch.php"; unset($GLOBALS["dw_funcs_only"]); }
+              [$a, $z] = dw_day_window($pdo, $day);
+              $snap = ct_snapshot($pdo, $day); $emps = (array)($snap["emps_all"] ?? $snap["emps"] ?? []);
+              $real = null; try { $c0 = function_exists("qa_cut") ? (string)qa_cut($pdo) : ""; if ($c0 !== "" && $day >= $c0) $real = dw_real_counts($pdo, $a, $z); } catch (Throwable $e) { $real = null; }
+              $S = [];
+              foreach ($emps as $e) { if (!empty($e["role_kind"]) && $e["role_kind"] !== "executive") continue; if (isset($e["working"]) && $e["working"] === false) continue;
+                $id = (int)$e["id"]; $q = (float)($e["queries"] ?? 0) + (is_array($real) ? (float)($real[$id][1] ?? 0) : (float)($e["cq"] ?? 0)); $n = (float)($e["orders"] ?? 0); if ($q <= 0 && $n <= 0) continue; $S[$id] = [$q, $n]; }
+              $tq = 0; $tn = 0; foreach ($S as $v) { $tq += $v[0]; $tn += $v[1]; } $rate = $tq > 0 ? $tn / $tq : 0.0;
+              $hq = []; $st = $pdo->prepare("SELECT q.emp_id e, DATE(q.opened_at) d, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wq_real r ON r.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 AND (COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') OR r.query_id IS NULL OR (r.hand & 1) = 1 OR COALESCE(s.orders, 0) > 0 OR (r.cls = 'buy' AND (r.hand & 2) = 0)) GROUP BY q.emp_id, DATE(q.opened_at)");
+              $st->execute([$a, $z]); foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) { $hq[(int)$r["e"]][$r["d"] === $day ? 0 : 1] = (int)$r["n"]; }
+              $ho = []; $sale = coach_sales_load($pdo, cm_emps($pdo, $day), $day, $day);
+              foreach ($sale as $k => $list) { [$kd, $kid] = explode("|", $k); if ($kd !== $day) continue; foreach ((array)$list as $x) { $ho[(int)$kid][date("Y-m-d", (int)$x["ts"]) === $day ? 0 : 1] = ($ho[(int)$kid][date("Y-m-d", (int)$x["ts"]) === $day ? 0 : 1] ?? 0) + 1; } }
+              $nf = (float)($j["chart"]["nocode"] ?? 50) / 100; $cfg = tc_default(); $rows = [];
+              foreach ($j["result"]["rows"] as $x) { $id = (int)$x["id"]; if ((int)$x["orders"] <= 0 && !isset($S[$id])) continue;
+                $cut = 0.0; foreach ((array)$x["lines"] as $l) { $rl = (string)$l["rule"]; if ($rl === "birthday" || strpos($rl, "offer marketplace") === 0 || !empty($l["code"]) || !empty($l["fixed"])) continue;
+                  $full = (float)$l["price"] * (float)$l["pct"] / 100; $com = (float)$l["com"]; if ($full > 0 && $nf < 1 && $com < $full * (1 + $nf) / 2 - 0.01) $cut += $full - $com; }
+                [$q, $n] = $S[$id] ?? [0.0, (float)$x["orders"]]; $o = [];
+                foreach (["real" => 1.0, "buf" => 1.25] as $kk => $mul) { $need = $q * $rate * $mul; $beh = max(0.0, $need - $n); $cnt = 0; $pc = 0.0;
+                  if ($q >= $cfg["minq"] && $rate > 0) { $cnt = tc_count($beh, (float)$cfg["round"]); $pc = tc_step($cfg["steps"], (float)$cnt); } $o[$kk] = [round($need, 2), round($beh, 2), $cnt, $pc]; }
+                $rows[] = ["id" => $id, "name" => $x["name"], "dq" => $hq[$id][0] ?? 0, "nq" => $hq[$id][1] ?? 0, "do" => $ho[$id][0] ?? 0, "no" => $ho[$id][1] ?? 0, "q" => round($q, 1), "n" => (int)$n, "orders" => (int)$x["orders"], "sales" => round((float)$x["sales"]),
+                  "codes" => (int)$x["codes"], "code_ok" => $x["code_ok"] ? 1 : 0, "chart" => round($x["chart_com"]), "offer" => round($x["offer_com"]), "xcom" => round($x["x_com"]), "code_cut" => round($cut), "tk_ticket" => round((float)($x["tk_ticket"] ?? 0)), "tk_pct" => (float)($x["tk_pct"] ?? 0), "tk_extra" => round((float)($x["tk_extra"] ?? 0)),
+                  "target" => round((float)$x["extra"]), "fix" => round((float)($x["fix_com"] ?? 0)), "total" => round((float)$x["total"]), "real" => $o["real"], "buf" => $o["buf"]]; }
+              return "CARDJSON " . json_encode(["day" => $day, "rate" => round($rate * 100, 2), "tq" => round($tq, 1), "tn" => $tn, "people" => count($S), "rows" => $rows], JSON_UNESCAPED_UNICODE) . "\n";
+            } catch (Throwable $e) { return "card error " . $e->getMessage() . " @" . $e->getLine() . "\n"; }
+          });
+          require $argv[1] . "empmanagment/api.php";
           PHP
-          php /tmp/cmi.php "$P" "$F" "$T"; rm -f /tmp/cmi.php
+          D="$F"; while [ "$D" \< "$T" ] || [ "$D" = "$T" ]; do echo "== $D"; php /tmp/cmc.php "$P" "$D"; D=$(date -d "$D +1 day" +%Y-%m-%d); done
+          rm -f /tmp/cmc.php
           REMOTE
