@@ -197,7 +197,7 @@ guardPage(); renderSidebar('followup');
   let JV = false, JD = null, OPEN_EDIT = 0;   // the Jaimin section (Admin / HR): every section's decision of a day + the final one
   let TABS = {}, D = null, PPL = null, SID = 0, DAYS = 7, busy = false, SIDE = true, PERS = '', GRP = '', LASTSEC = -1, CK = '';
   try { CK = localStorage.getItem('fup_ck') || ''; } catch (e) { CK = ''; }
-  let PREF = null; try { PREF = localStorage.getItem('fup_side'); } catch (e) { PREF = null; }   // nothing chosen yet: a section with many topics (like a Dispatch sheet) opens as topics down, days across
+  let PREF = null; try { PREF = localStorage.getItem('fup_side2'); } catch (e) { PREF = null; }   // nothing chosen yet: a section with many topics (like a Dispatch sheet) opens as topics down, days across
   SIDE = PREF === null ? true : PREF !== '0';
   try { SID = Number(new URLSearchParams(location.search).get('s')) || Number(localStorage.getItem('fup_sec')) || 0; } catch (e) { SID = 0; }
 
@@ -678,7 +678,7 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
     document.querySelectorAll('[data-futopen]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); FUT = true; render(); setTimeout(() => { const x = $('futTog'); if (x) x.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50); }; });
     document.querySelectorAll('[data-optog]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const id = Number(b.dataset.optog); OPEN[id] = !OPEN[id]; render(); }; });
     if ($('futTog')) $('futTog').onclick = () => { FUT = !FUT; render(); };
-    if ($('flip')) $('flip').onclick = () => { SIDE = !SIDE; PREF = SIDE ? '1' : '0'; try { localStorage.setItem('fup_side', PREF); } catch (e) { /* private mode */ } render(); };
+    if ($('flip')) $('flip').onclick = () => { SIDE = !SIDE; PREF = SIDE ? '1' : '0'; try { localStorage.setItem('fup_side2', PREF); } catch (e) { /* private mode */ } render(); };
   }
   // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
   let busyAt = 0;
