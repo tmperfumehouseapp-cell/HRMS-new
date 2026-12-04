@@ -365,10 +365,13 @@
     return h + '</table></div></div>';
   }
   // ⏱ owner 4 Dec 2026: hour by hour, how many messages of the 7-Day page's campaigns went in this sales day, what happened to them and what they cost
+  // owner 4 Dec 2026: on a day of the Lineup (Yesterday, 2 days ago …) the tiles show only THAT day's Lineup campaigns (server hours_ln); "All N days" shows every 7-Day campaign
   function hourTiles() {
-    const H = D.hours || []; if (!H.length) return '';
+    const one = tab === 'ln' && lnDay >= 0, dn = lnDay === 0 ? 'Today' : lnDay === 1 ? 'Yesterday' : lnDay + ' days ago';
+    const H = (one ? (D.hours_ln || {})[lnDay] : D.hours) || [];
+    if (!H.length) return one ? `<div class="r7-ht"><div class="r7-htt">⏱ <b>Today hour by hour</b> · Lineup · <b>${dn}</b> · nothing was sent to this day's customers in this sales day yet.</div></div>` : '';
     const T = H.reduce((a, x) => { a.s += x.sent; a.r += +x.rs_t || 0; a.rs += x.rs; a.d += x.md + x.ud; a.f += x.f; return a; }, { s: 0, r: 0, rs: 0, d: 0, f: 0 }), mx = Math.max(1, ...H.map((x) => x.sent)), pc = (a, b) => (b > 0 ? Math.round(a * 100 / b) : 0), dc = (v) => (v >= 60 ? '#15803d' : v >= 40 ? '#a16207' : '#b42318');
-    return `<div class="r7-ht"><div class="r7-htt">⏱ <b>Today hour by hour</b> · 7-Day campaigns · <b>${fmt(T.s)}</b> sent · <b style="color:${dc(pc(T.d, T.s))}">✅ ${pc(T.d, T.s)}% delivered</b> (${fmt(T.d)}) · ❌ ${pc(T.f, T.s)}% failed · 🛟 ${fmt(T.rs)} rescued · 💸 <b>${rs(T.r)}</b> (+GST ${rs(T.r * 1.18)})</div><div class="r7-hg">` + H.map((x) => {
+    return `<div class="r7-ht"><div class="r7-htt">⏱ <b>Today hour by hour</b> · ${one ? 'Lineup · <b>' + dn + '</b>' : '7-Day campaigns'} · <b>${fmt(T.s)}</b> sent · <b style="color:${dc(pc(T.d, T.s))}">✅ ${pc(T.d, T.s)}% delivered</b> (${fmt(T.d)}) · ❌ ${pc(T.f, T.s)}% failed · 🛟 ${fmt(T.rs)} rescued · 💸 <b>${rs(T.r)}</b> (+GST ${rs(T.r * 1.18)})</div><div class="r7-hg">` + H.map((x) => {
       const n = { md: x.md, ud: x.ud, mw: x.w, failed: x.f, rescued: x.rs, sent: x.sent - x.f }, hh = +x.h.slice(11);
       return `<div class="r7-hb" title="${esc(x.h.slice(11))}:00–${String((hh + 1) % 24).padStart(2, '0')}:00 · sent ${fmt(x.sent)} · delivered 📢 ${fmt(x.md)} + 🔧 ${fmt(x.ud)} · on the way ${fmt(x.w)} · failed ${fmt(x.f)} · rescued ${fmt(x.rs)} · ${rs(x.rs_t)} (📢 ${rs(x.rs_m)} + 🔧 ${rs(x.rs_u)})"><span>${String(hh).padStart(2, '0')}:00</span><b>${fmt(x.sent)}</b><em style="color:${dc(pc(x.md + x.ud, x.sent))}">✅ ${pc(x.md + x.ud, x.sent)}%</em><i class="r7-hbar"><u style="height:${Math.max(3, x.sent * 100 / mx).toFixed(0)}%"></u></i>${barHtml(n)}<small class="r7-nf">❌ ${fmt(x.f)}</small><small class="r7-no">🛟 ${fmt(x.rs)}</small><small class="r7-rs">${rs(x.rs_t)}</small></div>`; }).join('') + '</div></div>';
   }
