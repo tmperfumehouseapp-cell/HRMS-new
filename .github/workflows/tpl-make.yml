@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -52,11 +52,12 @@ jobs:
           if ($mode === "undo") {
             $b = $get($BAK); if ($b === null) { echo "no backup: nothing to undo\n"; exit; } $put($KEY, $b); echo "off-list back to: " . $b . "\n"; exit;
           }
-          // 1) the off-list
+          // 1) the off-list (not touched in templates mode)
+          if ($mode !== "templates") {
           $old = $get($KEY); if ($get($BAK) === null) { $put($BAK, (string)$old); echo "backup saved: " . $old . "\n"; }
           $list = json_decode((string)$old, true); if (!is_array($list)) $list = [];
           $new = array_values(array_filter(array_map("strval", $list), function ($x) use ($ACTIVE) { return !in_array(preg_replace("/\D/", "", $x), $ACTIVE, true); }));
-          $put($KEY, json_encode($new)); echo "off-list now: " . json_encode($new) . " (was " . json_encode($list) . ")\n";
+          $put($KEY, json_encode($new)); echo "off-list now: " . json_encode($new) . " (was " . json_encode($list) . ")\n"; }
           // 2) the messages
           $qr = function ($a) { return array_map(function ($t) { return ["type" => "QUICK_REPLY", "text" => $t]; }, $a); };
           $pack = [
@@ -67,6 +68,14 @@ jobs:
             5 => ["body" => "Hi {{1}} ji 😊\n\nOrder shuru karne ke liye hum taiyaar hain 📦\n\nBas ek tap kijiye, size aur order ki details yahin bhej dete hain 👇", "buttons" => $qr(["Size ki details", "Order karna hai"])],
             6 => ["body" => "Namaste {{1}} ji 🙏\n\nOrder karne se pehle koi sawaal ho to bata dijiye ✨\n\n*Size, perfume ya delivery* - jo bhi poochna ho, ek tap me bataiye 👇", "buttons" => $qr(["Size ki details", "Delivery ki jaankari", "Order karna hai"])],
           ];
+          if ($mode === "templates") {
+            $G = ["Namaste {{1}} ji 🙏", "Hi {{1}} 😊", "Hello {{1}} ji 🌸", "Namaste {{1}} 🙏", "Hi {{1}} ji ✨", "Hello {{1}} 😊"];
+            $M = ["Perfume order karna ho to sirf ek tap kijiye 📦", "Apna perfume order karne ke liye abhi order ki details yahin dekhiye ✨", "Order dena bahut aasan hai, sirf naam aur size bataiye 😊", "Aapka order shuru karne ke liye hum taiyaar hain 📦", "Kaunsa perfume chahiye? Abhi order ke liye bas bata dijiye 🌸", "Order se pehle size aur perfume ki jaankari dekhiye ✨"];
+            $E = ["Neeche tap karke order ki details payein 👇", "Ek tap me agla step yahin bhej dete hain 👇", "Bas ek tap kijiye, baaki hum sambhal lenge 👇", "Tap kijiye, order ki jaankari abhi bhejte hain 👇"];
+            $B = [["Order karna hai"], ["Order karna hai", "Size ki details"], ["Order ki details"], ["Order karna hai", "Pehle details dekhni hain"], ["Size ki details", "Order karna hai"], ["Order karna hai", "Delivery ki jaankari"]];
+            for ($n = 7; $n <= 30; $n++) { $i = $n - 7;
+              $pack[$n] = ["body" => $G[$i % 6] . "\n\n" . $M[intdiv($i, 4) % 6] . "\n\n" . $E[$i % 4], "buttons" => $qr($B[($i * 5 + intdiv($i, 6)) % 6])]; }
+          }
           $chk = $d->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'en'");
           $ins = $d->prepare("INSERT INTO wa_templates (name, language, category, header_format, header_text, header_lib_id, body, footer, buttons, lto, examples, extra, folder, purpose, understood, source, created_by, created_at, family_id, version) VALUES (?, 'en', 'UTILITY', '', '', 0, ?, 'TM Perfume House', ?, NULL, ?, ?, 'utility', ?, ?, 'hrms', 0, ?, 0, 1)");
           foreach ($pack as $n => $m) {
