@@ -140,11 +140,19 @@ if (!function_exists('rto_table')) {
         foreach ((array)$list as $x) if (strcasecmp(trim((string)$x), $nm) === 0) return (string)$x;
         return '';
     }
+    /** the website's refusal in plain words (a custom line it does not accept yet) */
+    function rto_site_err(string $e): string
+    {
+        if (stripos($e, 'catalogue') !== false || stripos($e, 'catalog') !== false) return 'The website does not accept an old product that is not in its catalogue yet. Remove the amber line (or search the same perfume in the box) and try again. Nothing was created.';
+        return $e;
+    }
     /** what the page sent → the website's order body. [body, error] */
     function rto_body(PDO $pdo, array $in): array
     {
         [$kind, $no] = rto_kind((string)($in['order'] ?? '')); if ($kind !== 'wm' && $kind !== 'tm' && $kind !== 'sh') return [null, 'The returned order number is missing.']; if ($kind === 'sh') $no = '#' . $no;
-        $items = []; foreach (array_slice((array)($in['items'] ?? []), 0, 50) as $l) { $v = (int)($l['variant_id'] ?? 0); $q = (int)($l['qty'] ?? 0); if ($v < 1) return [null, 'One perfume is not chosen from the website list yet: pick it again or remove it.']; if ($q < 1 || $q > 99) return [null, 'A quantity must be 1 to 99.']; $items[] = ['variant_id' => $v, 'quantity' => $q]; }
+        $items = []; foreach (array_slice((array)($in['items'] ?? []), 0, 50) as $l) { $v = (int)($l['variant_id'] ?? 0); $q = (int)($l['qty'] ?? 0); if ($q < 1 || $q > 99) return [null, 'A quantity must be 1 to 99.'];
+            if ($v < 1) { $t = mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($l['title'] ?? ''))), 0, 300); if ($t === '') return [null, 'A line has no name: remove it.']; $items[] = ['title' => $t, 'variant_title' => mb_substr(trim((string)($l['size'] ?? '')), 0, 100), 'quantity' => $q, 'price' => max(0, round((float)($l['price'] ?? 0), 2))]; continue; }      // an OLD product the catalogue does not have: it goes by its NAME and its old price (the website must accept custom lines with "rto")
+            $items[] = ['variant_id' => $v, 'quantity' => $q]; }
         if (!$items) return [null, 'Add at least one perfume.'];
         $a = (array)($in['addr'] ?? []); $c = fn($k, $n) => mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($a[$k] ?? ''))), 0, $n);
         $name = $c('name', 80); $a1 = $c('address1', 200); $a2 = $c('address2', 200); $city = $c('city', 60); $state = $c('state', 60); $pin = preg_replace('/\D+/', '', (string)($a['pincode'] ?? '')); $phone = substr(preg_replace('/\D+/', '', (string)($in['phone'] ?? '')), -10);
@@ -232,7 +240,7 @@ if ($__rto === 'rto.preview' || $__rto === 'rto.reship') {
     $no = (string)$body['rto']['order'];
     $done = rto_done($pdo, $no, false); if ($done) json_response(['error' => $no . ' was already re-shipped as ' . implode(', ', $done) . '.'], 409);
     // the website checks everything first and gives the total; nothing is created by a preview
-    [$pv, $e] = wso_post($pdo, '/orders/preview', $body); if ($e !== '') json_response(['error' => $e], 422);
+    [$pv, $e] = wso_post($pdo, '/orders/preview', $body); if ($e !== '') json_response(['error' => rto_site_err($e)], 422);
     $probs = array_values(array_filter(array_map('strval', (array)($pv['problems'] ?? []))));
     $view = ['can' => !empty($pv['can_create']) && !$probs, 'problems' => $probs, 'items' => array_map(fn($i) => ['title' => (string)($i['title'] ?? ''), 'size' => (string)($i['variant_title'] ?? ''), 'qty' => (int)($i['quantity'] ?? 0), 'price' => (float)($i['price'] ?? 0), 'line' => (float)($i['line_total'] ?? 0)], (array)($pv['items'] ?? [])),
         'subtotal' => (float)($pv['subtotal'] ?? 0), 'discount' => (float)($pv['discount'] ?? 0), 'shipping' => (float)($pv['shipping'] ?? 0), 'cod_fee' => (float)($pv['cod_fee'] ?? 0), 'total' => (float)($pv['total'] ?? 0), 'collect' => (float)($pv['balance'] ?? ($pv['total'] ?? 0))];
@@ -244,7 +252,7 @@ if ($__rto === 'rto.preview' || $__rto === 'rto.reship') {
     try { $pdo->prepare("INSERT INTO rto_reship (old_order, ref, cod, customer, phone, body_json, by_emp, by_name, created_at) VALUES (?,?,?,?,?,?,?,?,NOW())")->execute([$no, $ref, (float)$body['rto']['cod_amount'], (string)$body['customer']['name'], (string)$body['customer']['phone'], json_encode($body, JSON_UNESCAPED_UNICODE), $me, mb_substr($by, 0, 80)]); }
     catch (Throwable $ex) { /* the row is there from an earlier press that did not finish: the same reference is sent again, the website creates nothing twice */ }
     [$d, $e] = wso_post($pdo, '/orders', $body);
-    if ($e !== '') { try { $pdo->prepare("DELETE FROM rto_reship WHERE ref = ? AND new_number = ''")->execute([$ref]); } catch (Throwable $ex) { } json_response(['error' => $e], 422); }
+    if ($e !== '') { $e = rto_site_err($e); try { $pdo->prepare("DELETE FROM rto_reship WHERE ref = ? AND new_number = ''")->execute([$ref]); } catch (Throwable $ex) { } json_response(['error' => $e], 422); }
     $new = (string)($d['order']['number'] ?? '');
     if ($new === '') json_response(['error' => 'The website answered without an order number. Check Admin > Orders > RTO re-ship on the website before pressing again.'], 502);
     try { $pdo->prepare("UPDATE rto_reship SET new_number = ? WHERE ref = ?")->execute([$new, $ref]); } catch (Throwable $ex) { error_log('rto save: ' . $ex->getMessage()); }

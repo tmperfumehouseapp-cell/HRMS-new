@@ -102,7 +102,7 @@
     S.items = (o.items || []).map((i) => ({ title: i.web_title || i.title, size: i.web_size || i.size, variant_id: i.variant_id || 0, qty: i.qty || 1, price: i.price || 0, old: i.title + (i.size ? ' · ' + i.size : '') }));
     drawEd(); drawList();
   }
-  const total = () => S.items.reduce((s, i) => s + (i.variant_id ? i.price * i.qty : 0), 0);
+  const total = () => S.items.reduce((s, i) => s + i.price * i.qty, 0);
   const stateKey = () => JSON.stringify([S.items.map((i) => [i.variant_id, i.qty]), ['aN', 'aP', 'a1', 'a2', 'aC', 'aS', 'aZ', 'rtCod', 'rtPb', 'rtSp'].map((k) => ($(k) || {}).value)]);
 
   function drawEd() {
@@ -131,7 +131,7 @@
   }
   function stale() { if (S.pv && S.pvKey !== stateKey()) { S.pv = null; $('rtPv').innerHTML = ''; $('rtShip').disabled = true; } const t = $('rtTot'); if (t) t.textContent = 'Total of the perfumes ' + inr(total()) + ' · the courier collects exactly the amount typed'; }
   function drawItems() {
-    $('rtItems').innerHTML = S.items.length ? S.items.map((i, n) => '<tr><td>' + (i.variant_id ? '<b>' + esc(shortT(i.title)) + '</b>' : '<b style="color:#b91c1c">' + esc(shortT(i.old)) + '</b><br><span class="rt-mut">This old product is not on the website. Search the same perfume in the box below, or press Remove.</span>') + '</td><td>' + esc(i.size) + '</td><td><input class="rt-in" data-q="' + n + '" value="' + i.qty + '" inputmode="numeric" style="width:54px"></td><td>' + (i.variant_id ? inr(i.price) : '—') + '</td><td><button type="button" class="rt-b r" data-x="' + n + '">Remove</button></td></tr>').join('') : '<tr><td colspan="5" class="rt-mut" style="text-align:center">No perfume. Add one below.</td></tr>';
+    $('rtItems').innerHTML = S.items.length ? S.items.map((i, n) => '<tr><td>' + (i.variant_id ? '<b>' + esc(shortT(i.title)) + '</b>' : '<b style="color:#b45309">' + esc(shortT(i.old)) + '</b><br><span class="rt-mut">Old product: goes by its name and its old price. Or search the same perfume below, or press Remove.</span>') + '</td><td>' + esc(i.size) + '</td><td><input class="rt-in" data-q="' + n + '" value="' + i.qty + '" inputmode="numeric" style="width:54px"></td><td>' + (inr(i.price) + (i.variant_id ? '' : '<br><span class="rt-mut">old price</span>')) + '</td><td><button type="button" class="rt-b r" data-x="' + n + '">Remove</button></td></tr>').join('') : '<tr><td colspan="5" class="rt-mut" style="text-align:center">No perfume. Add one below.</td></tr>';
     $('rtItems').querySelectorAll('[data-x]').forEach((b) => { b.onclick = () => { S.items.splice(+b.dataset.x, 1); drawItems(); }; });
     $('rtItems').querySelectorAll('[data-q]').forEach((b) => { b.oninput = () => { S.items[+b.dataset.q].qty = Math.max(1, Math.min(99, parseInt(b.value, 10) || 1)); stale(); }; });
     stale();
@@ -145,7 +145,7 @@
       d.querySelectorAll('[data-n]').forEach((el) => { el.onclick = () => { const v = out[+el.dataset.n], ex = S.items.find((i) => i.variant_id === v.variant_id); if (ex) ex.qty = Math.min(99, ex.qty + 1); else S.items.push({ title: v.title, size: v.size, variant_id: v.variant_id, qty: 1, price: v.price, old: '' }); d.hidden = true; $('rtP').value = ''; drawItems(); }; });
     } catch (e) { d.innerHTML = '<div style="color:#b91c1c">' + esc(e.message) + '</div>'; d.hidden = false; }
   }
-  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, sp: $('rtSp').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => ({ variant_id: i.variant_id, qty: i.qty })),
+  const body = () => ({ order: S.cur.number, emp: S.cur.emp || 0, phone: $('aP').value, sp: $('rtSp').value, cod: $('rtCod').value, paid_before: $('rtPb').value, items: S.items.map((i) => i.variant_id ? { variant_id: i.variant_id, qty: i.qty } : { variant_id: 0, qty: i.qty, title: i.old.split(' · ')[0], size: (i.old.split(' · ')[1] || ''), price: i.price }),
     addr: { name: $('aN').value, address1: $('a1').value, address2: $('a2').value, city: $('aC').value, state: $('aS').value, pincode: $('aZ').value } });
   async function check() {
     if (S.busy) return; S.busy = true; $('rtChk').disabled = true; $('rtPv').innerHTML = '<div class="rt-mut" style="margin-top:8px">Asking the website…</div>'; const key = stateKey();
