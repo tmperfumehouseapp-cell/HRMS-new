@@ -3564,7 +3564,11 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     const hs = document.getElementById('moHouse'); hs.innerHTML = PLATFORMS.map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
     const pick = [...storeSel].map((x) => STORE_HOUSE_MAP[x] || x).find((x) => PLATFORMS.some((p) => p[0] === x)); if (pick) hs.value = pick;
     qeDraw(); orderModal.classList.add('open');
-    const es = document.getElementById('moEmp'); if (es && es.options.length < 2) api.get('manual_orders.sales_people').then((d) => { (d.people || []).forEach((x) => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name + (x.code ? ' (' + x.code + ')' : ''); es.appendChild(o); }); }).catch(() => { });
+    const es = document.getElementById('moEmp');
+    // the list is loaded the first time; when the server did not answer, it is tried again (3 times) and the box says so instead of staying silently empty
+    const spLoad = (left) => api.get('manual_orders.sales_people').then((d) => { [...es.options].slice(1).forEach((o) => o.remove()); es.options[0].textContent = '— Not assigned (allocate later) —'; (d.people || []).forEach((x) => { const o = document.createElement('option'); o.value = x.id; o.textContent = x.name + (x.code ? ' (' + x.code + ')' : ''); es.appendChild(o); }); })
+      .catch(() => { if (left > 0) setTimeout(() => spLoad(left - 1), 3000); else es.options[0].textContent = '— Not assigned · ⚠ the list did not load, close and open again —'; });
+    if (es && es.options.length < 2) { es.options[0].textContent = '— Not assigned (loading the list…) —'; spLoad(3); }
   });
   document.getElementById('moType').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (!b) return; qe.type = b.dataset.v; document.querySelectorAll('#moType button').forEach((x) => x.classList.toggle('on', x === b)); qeDraw(); });
   document.getElementById('moChan').addEventListener('click', (e) => { const b = e.target.closest('button[data-v]'); if (!b) return; qe.chan = b.dataset.v; document.querySelectorAll('#moChan button').forEach((x) => x.classList.toggle('on', x === b)); qeDraw(); });
