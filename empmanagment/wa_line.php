@@ -543,7 +543,10 @@ function wln_send(PDO $pdo, array $c, array $step): array
     if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
     if (!$nid && $why === 'ignored every number') { $el = $ctx['nums']; uasort($el, function ($a, $b) { return ($a['used'] / max(1, $a['cap'])) <=> ($b['used'] / max(1, $b['cap'])); }); $nid = (int)(reset($el)['id'] ?? 0); }   // about THIS customer, not about the numbers: the freest number takes him
     if (!$nid || !isset($ctx['nums'][$nid])) return [false, 'No number can send this message now (' . $why . ').'];
-    [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $nv ? array_slice([function_exists('wd_name') ? wd_name($c) : 'ji', $v2], 0, $nv) : [], 'followup');
+    $__nm = function_exists('wd_name') ? wd_name($c) : 'ji';
+    /* report 4 Dec 2026 20:13: no name on record gave "Hi ji ji 😊" / "Namaste ji ji 🙏" (the message itself says "{{1}} ji") - then {{1}} is "Sir/Ma'am" ("Namaste Sir/Ma'am ji") */
+    if ($__nm === 'ji' && preg_match('/\{\{1\}\}\s*ji\b/iu', (string)($t['body'] ?? ''))) $__nm = "Sir/Ma'am";
+    [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $nv ? array_slice([$__nm, $v2], 0, $nv) : [], 'followup');
     return $ok ? [true, '', $nid, (string)$res] : [false, (string)$res, $nid];
 }
 /** One time, after the 10:00-20:00 window was removed: the steps still waiting for their first message go back to their natural time (his first message + N x 24 h). Only customers who have not been sent anything yet; harmless to repeat. */
