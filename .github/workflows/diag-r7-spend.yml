@@ -39,6 +39,7 @@ jobs:
           $biz = wr7_bizdate($pdo, time()); echo "BIZ $biz now " . date('H:i') . " tmp " . sys_get_temp_dir() . "\n";
           echo "RATES " . json_encode(wr7_rates($pdo)) . "\n";
           echo "TODAY " . json_encode(wr7_today($pdo, $biz)) . "\n";
+          try { $t1 = microtime(true); echo "UTIL " . json_encode(wr7_util_state($pdo, $biz)) . " took " . round(microtime(true) - $t1, 1) . "s\n"; } catch (Throwable $e) { echo "UTILERR " . $e->getMessage() . "\n"; }
           $H = wr7_hours($pdo, $biz); $T = [];
           foreach ($H as $x) { foreach ($x as $k => $v) if ($k !== 'h') $T[$k] = ($T[$k] ?? 0) + $v; echo "HOUR " . json_encode($x) . "\n"; }
           echo "HTOTAL " . json_encode($T) . "\n";
