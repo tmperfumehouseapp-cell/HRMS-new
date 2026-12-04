@@ -278,7 +278,6 @@ guardPage(); renderSidebar('followup');
 
   function tags(t) {
     let h = '';
-    if (t.grp) h += '<span class="fu-tag">🛒 ' + esc(t.grp) + '</span>';
     if (t.status === 'done') h += '<span class="fu-tag grn">Finished</span>';
     else if (t.kind === 'deadline') { const dl = t.days_left; h += '<span class="fu-tag ' + (dl < 0 ? 'red' : dl <= 2 ? 'amb' : '') + '">Deadline ' + esc(new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</span>'; }
     else h += '<span class="fu-tag">' + (t.lag ? 'Every day · filled next day' : 'Every day') + '</span>';
@@ -376,9 +375,10 @@ guardPage(); renderSidebar('followup');
     return '<div class="fu-pills" style="margin:10px 0 2px"><button class="fu-pill' + (PERS === '' ? ' on' : '') + '" data-pers="">Everyone <small style="opacity:.7">' + all.length + '</small></button>' + keys.map((k) => '<button class="fu-pill' + (PERS === k ? ' on' : '') + '" data-pers="' + k + '">👤 ' + esc(g[k].n) + ' <small style="opacity:.7">' + g[k].c + '</small></button>').join('') + '</div>';
   }
   // owner 4 Dec: one merged section (Amazon · Myntra · Flipkart): one chip a marketplace, only its topics
-  const grpOf = (t) => t.grp || 'Other';
+  const grpOf = (t) => { const m = /amazon|myntra|flipkart/i.exec(t.title || ''); return m ? m[0][0].toUpperCase() + m[0].slice(1).toLowerCase() : 'Other'; };
+  const grpSec = () => { const s = sec(); return !!(s && /amazon/i.test(s.name) && /myntra/i.test(s.name) && /flipkart/i.test(s.name)); };
   function grpChips() {
-    const all = D.allTopics || D.topics; if (!all.some((t) => t.grp)) return '';
+    const all = D.allTopics || D.topics; if (!grpSec()) return '';
     const g = {}; all.forEach((t) => { const k = grpOf(t); g[k] = (g[k] || 0) + 1; });
     const keys = Object.keys(g).sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
     return '<div class="fu-pills" style="margin:10px 0 2px"><button class="fu-pill' + (GRP === '' ? ' on' : '') + '" data-grp="">All <small style="opacity:.7">' + all.length + '</small></button>' + keys.map((k) => '<button class="fu-pill' + (GRP === k ? ' on' : '') + '" data-grp="' + esc(k) + '">🛒 ' + esc(k) + ' <small style="opacity:.7">' + g[k] + '</small></button>').join('') + '</div>';
