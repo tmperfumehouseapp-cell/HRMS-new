@@ -1216,7 +1216,7 @@
     let moLd = null;
     function moReady(cb) {
       if (window.WaManual) return cb(); if (moLd) { moLd.push(cb); return; } moLd = [cb];
-      const sc = document.createElement('script'); sc.src = 'assets/js/wmo_ui.js?v=16';
+      const sc = document.createElement('script'); sc.src = 'assets/js/wmo_ui.js?v=17';
       sc.onload = () => { const q = moLd || []; moLd = null; q.forEach((f) => f()); }; sc.onerror = () => { const q = moLd || []; moLd = null; q.forEach((f) => f()); }; document.head.appendChild(sc);
     }
     // ---------- 🛒 website order (wso.php, wso_ui.js): the website's Create order + payment link, sent in the chat
