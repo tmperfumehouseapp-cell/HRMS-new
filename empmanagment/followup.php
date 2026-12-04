@@ -628,6 +628,24 @@ function fup_hide_parrots(PDO $pdo): void
         setting_set($pdo, 'fup_hide_parrots_v1', '1');
     } catch (Throwable $e) { error_log('fup_hide_parrots: ' . $e->getMessage()); }
 }
+/** Once (owner 4 Dec): the "4 Pirates Ventures LLP" Google group is wanted (only 4 Parrots was to go): it comes back (it was hidden by the 4 Parrots clean-up) and is named "Google · 4 Pirates Ventures LLP". */
+function fup_restore_pirates(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_pirates_v1', '') === '1') return;
+        $h = 'Google · 4 Pirates Ventures LLP';
+        $n = $pdo->prepare("UPDATE fu_topics SET active = 1, hdr = ?, note = REPLACE(REPLACE(COALESCE(note, ''), '4 Paris Ventures LLP', '4 Pirates Ventures LLP'), '4 Parrots Ventures LLP', '4 Pirates Ventures LLP') WHERE LOWER(hdr) LIKE '%fourpirates%'");
+        $n->execute([$h]);
+        if ($n->rowCount() === 0) {
+            $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+            $k = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig)->fetchColumn(); $today = fup_today($pdo);
+            $fields = json_encode(fup_fields_clean([['label' => '5-star reviews got today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews came today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews removed today', 'type' => 'num', 'req' => 1], ['label' => 'Total rating', 'type' => 'num', 'req' => 1]]), JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, 'Google rating (daily)', 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 0, 'open', ?, 1, 0, ?, ?)")->execute([$ig, 'Every day, for 4 Pirates Ventures LLP: how many 5-star reviews were got today, how many 1-star reviews came today, how many 1-star reviews were removed today, and the total rating now.', $fields, ++$k, fup_now(), $h]);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days, hdr) VALUES (?, 'Google photos update', 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, 7, ?)")->execute([$ig, date('Y-m-d', strtotime($today . ' +7 day')), 'New photos on the Google profile of 4 Pirates Ventures LLP every 7 days. Press “Done — next in 7 days” when they are updated.', ++$k, fup_now(), $h]);
+        }
+        setting_set($pdo, 'fup_pirates_v1', '1');
+    } catch (Throwable $e) { error_log('fup_restore_pirates: ' . $e->getMessage()); }
+}
 /** Once (owner 4 Dec): a new section "Third Party Website Banner" with the banners that change on the third party's website, Third Party Story and Third Party Community.
  *  The three topics are ALSO shown in the existing "3rd Party" section (the same topics, same data). */
 function fup_seed_third_party(PDO $pdo): void
@@ -2101,6 +2119,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_google_rating($pdo);
     fup_fix_parrots($pdo);
     fup_hide_parrots($pdo);
+    fup_restore_pirates($pdo);
     fup_seed_third_party($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
