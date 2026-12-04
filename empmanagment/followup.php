@@ -422,6 +422,27 @@ function fup_seed_hemil_topics(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_hemil_topics: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): a ready example of the Excel-type checklist sheet: the section "Amazon / Myntra" with a topic for each marketplace (Listing done, Pricing right, Grouping right).
+ *  Nobody is assigned (the owner gives them); the product names are pasted inside the sheet. A section / topic with the same name is not made twice. */
+function fup_seed_market_sheets(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_market_sheets_v1', '') === '1') return;
+        $q = $pdo->query("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'amazon / myntra' AND active = 1 ORDER BY id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES ('Amazon / Myntra', 0, 0, ?, 1, ?)")->execute([$sn, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
+        if ($sid <= 0) return;
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $t0) $have[mb_strtolower((string)$t0)] = 1;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+        $cols = json_encode(fup_gcols_clean(['Listing done', 'Pricing right', 'Grouping right']), JSON_UNESCAPED_UNICODE);
+        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, status, sort_no, active, created_by, created_at) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, '', ?, 'open', ?, 1, 0, ?)");
+        foreach (['Amazon listing' => 'Amazon', 'Myntra listing' => 'Myntra'] as $title => $mp) {
+            if (isset($have[mb_strtolower($title)])) continue;
+            $ins->execute([$sid, $title, 'Press “Open sheet”. Paste the product / variant names from Excel (one on each line), then mark every check point Yes or No for each ' . $mp . ' listing.', $cols, ++$n, fup_now()]);
+        }
+        setting_set($pdo, 'fup_market_sheets_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_market_sheets: ' . $e->getMessage()); }
+}
+
 /** Once: the 14 daily tasks of Dhvanil in the owner's "Dispatch" section (the section is made by the owner; this waits for it). One topic a task, the task name only; a number box only where a number is needed. Nobody is assigned (the owner gives them). A task with the same name is not made twice. */
 function fup_seed_dhvanil_topics(PDO $pdo): void
 {
@@ -1716,6 +1737,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_mehul_topics($pdo);
     fup_seed_hemil_topics($pdo);
     fup_seed_dhvanil_topics($pdo);
+    fup_seed_market_sheets($pdo);
     fup_seed_dharmik_topics($pdo);
     fup_seed_nitin_topics($pdo);
     fup_nitin_merge($pdo);
