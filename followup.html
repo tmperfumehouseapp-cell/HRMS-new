@@ -438,6 +438,7 @@ guardPage(); renderSidebar('followup');
       }).join('') + '</div>';
       if (!DT.length) h = hMid;
     }
+    if (D.manager && D.topics.length) h += '<div style="margin:12px 0"><button class="bd-btn pri" id="topAdd2">＋ Add new topic</button></div>';
     $('root').innerHTML = h; bind();
   }
 
@@ -620,6 +621,7 @@ guardPage(); renderSidebar('followup');
     if ($('secEdit')) $('secEdit').onclick = () => sectionForm(sec());
     if ($('secBoss')) $('secBoss').onclick = () => sectionForm(sec());
     if ($('topAdd')) $('topAdd').onclick = () => topicForm(null);
+    if ($('topAdd2')) $('topAdd2').onclick = () => topicForm(null);
     if ($('daysSel')) $('daysSel').onchange = () => { DAYS = Number($('daysSel').value) || 7; load(); };
     if ($('askAi')) $('askAi').onclick = askClaude;
     if ($('addAny')) $('addAny').onclick = () => writeUp(0, '');
