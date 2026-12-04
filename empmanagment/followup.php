@@ -638,6 +638,23 @@ function fup_seed_third_party(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_third_party: ' . $e->getMessage()); }
 }
 
+/** Once (owner 4 Dec): the Third Party topics (banners, story, community) sit INSIDE Instagram Planning, as a group "Third Party" next to Website / Google.
+ *  They are moved (same ids, same links into the "3rd Party" section) and the separate "Third Party Website Banner" section is hidden when nothing else is left in it. */
+function fup_third_party_into_instagram(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_tp_ig_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'third party website banner' ORDER BY id LIMIT 1"); $q->execute(); $ts = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($ts > 0) {
+            $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig)->fetchColumn(); $mv = $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Third Party', sort_no = ? WHERE id = ?");
+            foreach ($pdo->query("SELECT id FROM fu_topics WHERE section_id = " . $ts . " AND title IN ('Third Party website banners', 'Third Party Story', 'Third Party Community') ORDER BY sort_no, id")->fetchAll(PDO::FETCH_COLUMN) as $tid) { $mv->execute([$ig, ++$n, (int)$tid]); try { $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ? AND section_id = ?")->execute([(int)$tid, $ig]); } catch (Throwable $e) { } }
+            if ((int)$pdo->query("SELECT COUNT(*) FROM fu_topics WHERE section_id = " . $ts . " AND active = 1")->fetchColumn() === 0) $pdo->prepare("UPDATE fu_sections SET active = 0 WHERE id = ?")->execute([$ts]);
+        }
+        setting_set($pdo, 'fup_tp_ig_v1', '1');
+    } catch (Throwable $e) { error_log('fup_third_party_into_instagram: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the website work sits in Instagram Planning too, as a third group "Website" next to TM Perfume House / TM for You / Store:
  *  banners every 7 days, website UI every 10 days (a deadline that comes back after every Done). The two topics of the separate "Website" section (if made) are MOVED here (same ids). */
 function fup_seed_website_in_instagram(PDO $pdo): void
@@ -2072,6 +2089,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_google_rating($pdo);
     fup_fix_parrots($pdo);
     fup_seed_third_party($pdo);
+    fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
     fup_seed_dharmik_topics($pdo);
