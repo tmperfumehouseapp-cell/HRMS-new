@@ -1120,6 +1120,7 @@
         "wa_camp_requery",
         "wa_camp_sent_ts",
         "wa_camp_unmark",
+        "wa_cx_tag_expire",
         "wa_got_campaign",
         "wa_ignored_map",
         "wa_imp_phone",
@@ -1169,6 +1170,11 @@
         "wof_chart",
         "wof_follow",
         "wof_level",
+        "wof_list",
+        "wof_list_info",
+        "wof_list_pick",
+        "wof_list_prefs",
+        "wof_list_tpl",
         "wof_make",
         "wof_photo",
         "wof_run",
@@ -1410,7 +1416,9 @@
         "wr7_today",
         "wr7_tpl_bases",
         "wr7_tpl_proto",
-        "wr7_tpls"
+        "wr7_tpls",
+        "wr7_util_reply_body",
+        "wr7_util_state"
     ],
     "wa_rs_hand.php": [
         "wa_rs_hand"

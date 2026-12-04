@@ -689,7 +689,7 @@ function wr7_camp_ids(PDO $pdo, string $since): array
 function wr7_offer_info(PDO $pdo, string $biz, int $now): array
 {
     $c = json_decode((string)setting_get($pdo, 'wa_r7_offer_c', ''), true);
-    if (is_array($c) && (int)($c['at'] ?? 0) > $now - 600 && (string)($c['biz'] ?? '') === $biz) return $c;
+    if (is_array($c) && (int)($c['at'] ?? 0) > $now - 600 && (string)($c['biz'] ?? '') === $biz && isset($c['list'])) return $c;
     $from = date('Y-m-d H:i:s', wr7_day0($biz) + 10 * 3600); $o = ['at' => $now, 'biz' => $biz, 'from' => substr($from, 0, 16), 'inst' => null, 'last2h' => null, 'rem' => null, 'no' => [], 'day1' => []];
     $w = "SUM(CASE WHEN TIMESTAMPDIFF(SECOND, reply_at, at) <= 300 THEN 1 ELSE 0 END), SUM(CASE WHEN TIMESTAMPDIFF(SECOND, reply_at, at) > 300 AND TIMESTAMPDIFF(SECOND, reply_at, at) <= 600 THEN 1 ELSE 0 END), SUM(CASE WHEN TIMESTAMPDIFF(SECOND, reply_at, at) > 600 THEN 1 ELSE 0 END), COUNT(*)";
     try { $q = $pdo->prepare("SELECT $w FROM wa_offer WHERE ok = 1 AND kind <> 'follow' AND at >= ?"); $q->execute([$from]); $o['inst'] = array_map('intval', (array)$q->fetch(PDO::FETCH_NUM));
@@ -705,6 +705,8 @@ function wr7_offer_info(PDO $pdo, string $biz, int $now): array
         $q->execute([date('Y-m-d H:i:s', wr7_day0($biz) - 10 * 86400), $from]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $d1[(string)$x[0]] = (int)$x[1];
         $o['day1'] = $d1;
     } catch (Throwable $e) { $o['day1_err'] = mb_substr($e->getMessage(), 0, 100); }
+    // 🎁 the reply-offer list (wa_offer.php): its offers, who each one fits, and how many got each one in this sales day
+    try { if (!function_exists('wof_list_info') && is_file(__DIR__ . '/wa_offer.php')) require_once __DIR__ . '/wa_offer.php'; $o['list'] = function_exists('wof_list_info') ? wof_list_info($pdo, $from) : ['on' => false, 'items' => []]; } catch (Throwable $e) { $o['list'] = ['on' => false, 'items' => [], 'err' => mb_substr($e->getMessage(), 0, 100)]; }
     try { setting_set($pdo, 'wa_r7_offer_c', json_encode($o, JSON_UNESCAPED_UNICODE)); } catch (Throwable $e) { }
     return $o;
 }
@@ -1063,7 +1065,7 @@ function wr7_overview(PDO $pdo): array
 function wr7_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
 {
     if ((string)setting_get($pdo, 'wa_r7_reply', '1') === '0') return null;
-    $q = $pdo->prepare("SELECT i.id, i.camp_id, i.name, i.status, COALESCE(i.last_status, '') AS ls, COALESCE(i.err, '') AS err, c.tpl_id, c.vars, c.media_lib_id, c.audience FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? AND c.name LIKE ? ORDER BY i.id DESC LIMIT 1");
+    $q = $pdo->prepare("SELECT i.id, i.camp_id, i.name, i.status, COALESCE(i.last_status, '') AS ls, COALESCE(i.err, '') AS err, c.tpl_id, c.vars, c.media_lib_id, c.audience, c.name AS cname, (SELECT UPPER(t.category) FROM wa_templates t WHERE t.id = c.tpl_id) AS tcat FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? AND c.name LIKE ? ORDER BY i.id DESC LIMIT 1");
     $q->execute([$phone, date('Y-m-d H:i:s', $now - 4 * 86400), '🔄 %']); $r = $q->fetch(PDO::FETCH_ASSOC); if (!$r) return null;
     // owner 4 Dec 2026: the marketing message did not reach him = failed, put back for a later try ('retry'), or never sent because Meta holds marketing to him and a utility message went instead ('skipped', "To utility: …")
     $failed = (string)$r['status'] === 'failed' || (string)$r['ls'] === 'failed' || ((string)$r['status'] === 'skipped' && strpos((string)$r['err'], 'To utility:') === 0);
@@ -1074,6 +1076,10 @@ function wr7_reply_body(PDO $pdo, string $phone, array $c, int $now): ?array
         if ($src) { $rb = wr7_reply_render($pdo, (int)$src['tpl_id'], (string)$src['vars'], (int)$src['media_lib_id'], $c, (string)$r['name'], (int)$r['id'], $ro < 0); if ($rb) return $rb + ['cid' => (int)$r['camp_id'], 'item' => (int)$r['id'], 'roff' => $ro]; }
     }
     if (!$failed) return null;   // he has the campaign message, or it is still on its way
+    /* owner 4 Dec 2026 ("every customer gets the same offer - each one must get a different one, by what he wants"): with the reply-offer list on (wa_offer.php wof_list), a failed
+     *  ROUND campaign (one message for thousands of people) and a failed UTILITY message (a question, no offer) are answered by the list instead; a Lineup campaign's own
+     *  marketing message - chosen by the owner for that type of customer - still goes */
+    if ((string)setting_get($pdo, 'wo_list_on', '1') !== '0' && (strpos((string)($r['cname'] ?? ''), '🔄 Lineup') !== 0 || (string)($r['tcat'] ?? '') === 'UTILITY')) return null;
     $rb = wr7_reply_render($pdo, (int)$r['tpl_id'], (string)$r['vars'], (int)$r['media_lib_id'], $c, (string)$r['name'], (int)$r['id']);
     return $rb ? $rb + ['cid' => (int)$r['camp_id'], 'item' => (int)$r['id']] : null;
 }
