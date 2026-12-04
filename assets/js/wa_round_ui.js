@@ -104,8 +104,9 @@
     return `<span class="r7-ng">✅ ${fmt(n.md)} 📢</span> + <span class="r7-nb">${fmt(n.ud)} 🔧</span> delivered · <span class="r7-ny">${fmt((n.mw || 0) + (n.uw || 0))} on the way</span> · <span class="r7-nf">❌ ${fmt(f)} failed</span> · <span class="r7-no">🛟 ${fmt(r)} rescued${f ? ' (' + Math.round(r * 100 / f) + '%)' : ''}</span>${n.queued ? ' · ⏳ ' + fmt(n.queued) + ' to go' : ''}`; };
   const moneyText = (n) => (n && n.rs != null ? `<b class="r7-rs">💸 ${rs(n.rs)}</b> <span class="r7-n">= 📢 ${rs(n.rs_m)} + 🔧 ${rs(n.rs_u)} · with GST ${rs(n.rs * 1.18)}</span>` : '');
   const numLine = (cid) => { const r = (D.report || []).find((x) => x.cid === cid && x.nums); if (!r) return ''; const n = r.nums;
-    return `<div class="r7-nl">${barHtml(n)}<div>📤 <b>${fmt((n.sent || 0) + (n.failed || 0))}</b> sent · ${numsText(n)}</div><div>${moneyText(n)}</div></div>`; };
-  const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>${numLine(x.cid)}`; };
+    return `<div class="r7-full">${barHtml(n)}<div class="r7-fl">#${cid} · 📤 <b>${fmt((n.sent || 0) + (n.failed || 0))}</b> sent · ${numsText(n)} · ${moneyText(n)}</div></div>`; };
+  const sentCid = (s) => { const l = sentOf(s); if (!l.length) return 0; const t = l.filter((x) => x.d === D.bizdate); return (t.length ? t : l)[0].cid; };
+  const sentText = (s) => { const l = sentOf(s); if (!l.length) return '<span style="color:#94a3b8">not sent this week</span>'; const t = l.filter((x) => x.d === D.bizdate); const x = (t.length ? t : l)[0]; return `<span class="wp-pill ${t.length ? 'ok' : ''}">${t.length ? 'sent today' : 'sent ' + esc(x.d.slice(5))} · ${fmt(x.n)} · #${x.cid}</span>`; };
 
   // a link to another WhatsApp screen: inside WhatsApp (this page sits in its frame) it switches the screen there, on its own it opens that page
   const waLinks = (el) => { el.querySelectorAll('a[data-wa]').forEach((a) => { a.onclick = (e) => { try { if (window.parent && window.parent !== window && window.parent.location.pathname.indexOf('whatsapp') >= 0) { e.preventDefault(); window.parent.location.hash = '#' + a.dataset.wa; } } catch (er) { /* another origin: the plain link works */ } }; }); };
@@ -238,7 +239,7 @@
     const L = D.ln || {}, N = L.days || 7, TY = (D.lnt || {}).types || {}, mx = lnMatrix(), M = mx.M, so = (D.lnt || {}).sort || null; let tot = 0; Object.keys(mx.days).forEach((k) => { tot += mx.days[k]; });
     const dname = (k) => (k === 0 ? 'Today' : k === 1 ? 'Yesterday' : k + ' days ago');
     let h = `<div class="r7-how">Whoever writes to us is here for ${N} days, counted from his LAST message: when he writes again he starts at "today" again, and after ${N} quiet days he is in the 7-Day Round again. Every night at 3 everybody is sorted again into the types below from what he wrote. Choose a day: <b>its plan is already filled in</b> (a message beside each type) — change what you want, then press <b>▶ Start</b> for that day or <b>▶ Start every day</b>. People who ordered are not here (🛍 rest). <b>🪜 Steps:</b> once a type got a message from here, its people are shown under it by what they already got (step 1, step 2 …) — give every step its own next message and start it with its own ▶ Start; the type's own Start sends to all its steps.${so && so.at ? ' <span class="r7-n">Last sorting: ' + esc(so.at) + ' · ' + fmt(so.n || 0) + ' people' + (so.left ? ' · ' + fmt(so.left) + ' still to sort' : '') + '.</span>' : ''}${so && so.err ? ' <b style="color:#b42318">Sorting error: ' + esc(so.err) + '</b>' : ''}</div>`;
-    h += '<div class="r7-days r7-ldays" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>';
+    h += '<div class="r7-days r7-ldays" style="grid-template-columns:repeat(' + (N + 1) + ',1fr)">' + [-1].concat(Array.from({ length: N }, (x, k) => k)).map((k) => `<button type="button" class="r7-day r7-lday${k === lnDay ? ' sel' : ''}" data-k="${k}"><b>${k < 0 ? 'All ' + N + ' days' : dname(k)}</b><span>${fmt(k < 0 ? tot : (mx.days[k] || 0))}</span></button>`).join('') + '</div>' + hourTiles();
     h += `<div class="r7-g"><div class="r7-gh"><div class="r7-gt"><b>🧵 Types — ${lnDay < 0 ? 'all ' + N + ' days' : dname(lnDay).toLowerCase()}</b><span class="r7-n"><b>${fmt(lnDay < 0 ? tot : (mx.days[lnDay] || 0))}</b> people</span></div></div>`;
     if (!tot) h += `<div class="r7-n" style="padding:10px 12px">${D.count_wait ? 'Being counted and sorted now — a minute or two.' : 'Not counted yet. Press Count again.'}</div>`;
     const PL = LP();
@@ -249,13 +250,13 @@
       const n = lnN(M, t); let all = 0; Object.keys(M[t] || {}).forEach((k) => { all += M[t][k]; }); if (!all && t === 'fresh') return;
       const week = Array.from({ length: N }, (x, k) => dname(k) + ' ' + fmt((M[t] || {})[k] || 0)).join(' · ');
       const x = cellOf(t), bad = cellBad(x), sent = lnDay >= 0 ? lnSentOf(t, lnDay) : 0, df = lnDay >= 0 ? defOf(t, lnDay) : null, on = !!x && n > 0 && !bad && !sent; let note = '';
-      if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>${numLine(sent)}`;
+      if (sent) note += `<div class="r7-lw ok">✓ sent in this sales day · campaign #${sent}</div>`;
       else if (bad) note += `<div class="r7-lw bad">⚠ ${esc(bad)}</div>`;
       const mo = !!x && !!msgOpen[t + '|' + lnDay];
       if (x) note += `<a href="#" class="r7-eye" data-t="${t}">👁 ${mo ? 'Hide the message' : 'See the message'}</a>` + (mo ? msgHtml(x.c, x.p || '', t) : '');
       if (lnDay >= 0) { if (df && x && df.c === x.c && (df.p || '') === (x.p || '')) note += `<div class="r7-lw">💡 ${esc(df.w || '')}</div>`; else if (df || x) note += `<div class="r7-lw">✎ your change${df ? ' · suggested: ' + esc(campName(df.c)) : ' · nothing was suggested here'}</div>`; }
       h += `<div class="r7-row${on ? ' on' : ''}"><div class="r7-l"><b>${esc(TY[t])}</b></div><div class="r7-a" title="${esc(week)}"><b>${fmt(n)}</b> <span class="r7-n">${lnDay < 0 ? 'people' : dname(lnDay).toLowerCase()}</span></div><div class="r7-s r7-n">all ${N} days ${fmt(all)}</div>
-        <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div></div>`;
+        <div class="r7-pick r7-lpk"><div class="r7-pl1">${pickBtn('r7-lsel', `data-t="${t}"`, x ? x.c : 0, 'No campaign', lnDay < 0 && !(n > 0))}${x && n > 0 && !sent ? `<select class="r7-lat" data-t="${t}" title="When this type starts">${timeOpts(okAt(lnAt[t]))}</select>` : ''}</div>${needLine(x) ? lineHtml(t, x) : ''}${note}</div>${sent ? numLine(sent) : ''}</div>`;
       h += ladHtml(t);
     });
     h += '</div>';
@@ -305,7 +306,7 @@
   function roundHtml() {
     const segs = D.segs || [], G = D.groups || {}, byG = {}; segs.forEach((s) => { (byG[s.group] = byG[s.group] || []).push(s); });
     let h = '';
-    h += '<div class="r7-days">' + [1, 2, 3, 4, 5, 6, 7].map((d) => { const done = segs.some((s) => s.sent && s.sent[d] && s.sent[d].length); return `<button type="button" class="r7-day${d === day ? ' sel' : ''}${d === D.part ? ' today' : ''}" data-d="${d}"><b>${DAYS[d]}</b>${d === D.part ? ' <i>today</i>' : ''}<span>${D.days ? fmt(D.days[d] || 0) : '—'}</span>${done ? '<em>✓ sent</em>' : ''}</button>`; }).join('') + '</div>';
+    h += '<div class="r7-days">' + [1, 2, 3, 4, 5, 6, 7].map((d) => { const done = segs.some((s) => s.sent && s.sent[d] && s.sent[d].length); return `<button type="button" class="r7-day${d === day ? ' sel' : ''}${d === D.part ? ' today' : ''}" data-d="${d}"><b>${DAYS[d]}</b>${d === D.part ? ' <i>today</i>' : ''}<span>${D.days ? fmt(D.days[d] || 0) : '—'}</span>${done ? '<em>✓ sent</em>' : ''}</button>`; }).join('') + '</div>' + hourTiles();
     if (day !== D.part) h += `<div class="r7-warn amber">You are looking at <b>${DAYS[day]}</b>, not today's slice (<b>${DAYS[D.part]}</b>). You can still start it, but then those customers get their turn early.</div>`;
     h += `<label class="r7-chk"><input type="checkbox" id="r7Skip"${D.skip_lineup ? ' checked' : ''}> Leave out people who are in the lineup (follow-up) right now — they get their messages there</label>`;
     h += `<div class="r7-how"><b>How it works:</b> every customer is in ONE part and has ONE fixed day of the week, so 7 days = everybody once. <b>1.</b> Make your campaigns on the Campaigns page (a draft is enough; 📷 = with a photo). <b>2.</b> Here, choose a campaign beside each part you want to send to (or one for a whole group, in the group's line). <b>3.</b> Press <b>Start all</b> at the bottom: a copy of each campaign (same message, photo, speed, utility share, rules) goes to its parts of that day. Beside a chosen campaign you can set a <b>start time</b> (⏰): it then starts by itself at that time, for the people who are in the part at that moment, and shows under "Timed starts" until then. Without a time nothing starts by itself. Failed marketing messages go out again as utility; when such a customer answers, he gets your campaign message itself as the reply.</div>`;
@@ -319,7 +320,7 @@
           const week = s.count ? [1, 2, 3, 4, 5, 6, 7].map((d) => `${DAYS[d]} ${fmt(s.count.parts[d] || 0)}`).join(' · ') : '';
           h += `<div class="r7-row${campOf[s.key] ? ' on' : ''}"><div class="r7-l"><b>${esc(s.label)}</b></div>
             <div class="r7-a" title="${esc(week)}"><b>${s.count ? fmt(nOf(s)) : '—'}</b> <span class="r7-n">${DAYS[day]} · all days ${s.count ? fmt(s.count.ok) : '—'}</span></div><div class="r7-s">${sentText(s)}</div>
-            <div class="r7-pick">${pickBtn('r7-sel', `data-k="${s.key}"`, campOf[s.key] || 0, 'No campaign', !(nOf(s) > 0))}${campOf[s.key] && nOf(s) > 0 ? `<select class="r7-at" data-k="${s.key}" title="When this part starts">${timeOpts(okAt(atOf[s.key]))}</select>` : ''}</div></div>`;
+            <div class="r7-pick">${pickBtn('r7-sel', `data-k="${s.key}"`, campOf[s.key] || 0, 'No campaign', !(nOf(s) > 0))}${campOf[s.key] && nOf(s) > 0 ? `<select class="r7-at" data-k="${s.key}" title="When this part starts">${timeOpts(okAt(atOf[s.key]))}</select>` : ''}</div>${numLine(sentCid(s))}</div>`;
         });
         if (hid > 0) h += `<div class="r7-n" style="padding:6px 12px">${hid} part${hid > 1 ? 's' : ''} with nobody on ${DAYS[day]} ${hid > 1 ? 'are' : 'is'} hidden.</div>`;
       }
@@ -352,6 +353,13 @@
     return h + '</table></div></div>';
   }
   // ⏱ owner 4 Dec 2026: hour by hour, how many messages of the 7-Day page's campaigns went in this sales day, what happened to them and what they cost
+  function hourTiles() {
+    const H = D.hours || []; if (!H.length) return '';
+    const T = H.reduce((a, x) => { a.s += x.sent; a.r += +x.rs_t || 0; a.rs += x.rs; return a; }, { s: 0, r: 0, rs: 0 }), mx = Math.max(1, ...H.map((x) => x.sent));
+    return `<div class="r7-ht"><div class="r7-htt">⏱ <b>Today hour by hour</b> · 7-Day campaigns · <b>${fmt(T.s)}</b> sent · 🛟 ${fmt(T.rs)} rescued · 💸 <b>${rs(T.r)}</b> (+GST ${rs(T.r * 1.18)})</div><div class="r7-hg">` + H.map((x) => {
+      const n = { md: x.md, ud: x.ud, mw: x.w, failed: x.f, rescued: x.rs, sent: x.sent - x.f }, hh = +x.h.slice(11);
+      return `<div class="r7-hb" title="${esc(x.h.slice(11))}:00–${String((hh + 1) % 24).padStart(2, '0')}:00 · sent ${fmt(x.sent)} · delivered 📢 ${fmt(x.md)} + 🔧 ${fmt(x.ud)} · on the way ${fmt(x.w)} · failed ${fmt(x.f)} · rescued ${fmt(x.rs)} · ${rs(x.rs_t)} (📢 ${rs(x.rs_m)} + 🔧 ${rs(x.rs_u)})"><span>${String(hh).padStart(2, '0')}:00</span><b>${fmt(x.sent)}</b><i class="r7-hbar"><u style="height:${Math.max(3, x.sent * 100 / mx).toFixed(0)}%"></u></i>${barHtml(n)}<small class="r7-nf">❌ ${fmt(x.f)}</small><small class="r7-no">🛟 ${fmt(x.rs)}</small><small class="r7-rs">${rs(x.rs_t)}</small></div>`; }).join('') + '</div></div>';
+  }
   function hoursHtml() {
     const H = D.hours || []; if (!H.length) return '';
     const T = H.reduce((a, x) => { ['sent', 'md', 'ud', 'w', 'f', 'rs', 'rd', 'rs_m', 'rs_u', 'rs_t'].forEach((k) => { a[k] = (a[k] || 0) + (+x[k] || 0); }); return a; }, {}), mx = Math.max(1, ...H.map((x) => x.sent + x.rs));
