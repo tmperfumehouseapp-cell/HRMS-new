@@ -91,6 +91,13 @@ function po_rows(PDO $pdo, string $month, string $kind): array
         foreach ((array)($j['expenses'] ?? []) as $x) { $nm = trim((string)($x['name'] ?? '')); if ($nm === '') continue;
             $rows[] = ['pkey' => 'x:' . substr(md5(mb_strtolower($nm)), 0, 16), 'name' => $nm, 'group' => 'Fixed expense', 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => '']; }
     }
+    // owner 4 Dec: these people sit in their own group on Payout (shown apart in the top summary): Third party and TM Store
+    $own = ['Third party' => ['Rudra Modi', 'Anish Patel'], 'TM Store' => ['Neel Bhatiya', 'Anil Sunar', 'Krish Champeneria']];
+    foreach ($rows as &$r) {
+        $k = preg_replace('/[^a-z]/', '', mb_strtolower((string)($r['name'] ?? '')));
+        foreach ($own as $g => $ns) foreach ($ns as $n) if ($k === preg_replace('/[^a-z]/', '', mb_strtolower($n))) $r['group'] = $g;
+    }
+    unset($r);
     return $rows;
 }
 /** 🔢 the order of the list: top of the company first (CEO, director, GM, managers, heads, leaders …), then by department and name. Lower = higher up. */
