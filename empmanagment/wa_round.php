@@ -983,11 +983,11 @@ function wr7_util_state(PDO $pdo, string $biz): array
 {
     $t0 = (int)strtotime($biz . ' 10:00:00'); $sa = date('Y-m-d H:i:s', $t0); $ids = wr7_camp_ids($pdo, date('Y-m-d H:i:s', $t0 - 4 * 86400)); if (!$ids) return [];
     $in = implode(',', array_map('intval', $ids)); $o = ['hw' => 0, 'ho' => 0, 'ff' => 0, 'fr' => 0, 'fw' => 0, 'fx' => 0];
-    $q = $pdo->query("SELECT (a.item_id IS NOT NULL AND a.ok = 1) AS ok, (a.item_id IS NULL) AS wt, COUNT(*) AS n FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.status = 'skipped' AND i.err LIKE 'To utility:%' GROUP BY ok, wt");
-    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if ((int)$r['ok']) $o['ho'] += (int)$r['n']; elseif ((int)$r['wt']) $o['hw'] += (int)$r['n']; }
+    $x = $pdo->query("SELECT SUM(a.item_id IS NOT NULL AND a.ok = 1), SUM(a.item_id IS NULL) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.status = 'skipped' AND i.err LIKE 'To utility:%'")->fetch(PDO::FETCH_NUM) ?: [0, 0];
+    $o['ho'] = (int)$x[0]; $o['hw'] = (int)$x[1];
     $mo = function_exists('wln_mkt_codes') ? implode(',', wln_mkt_codes()) : '131049,131050,130472';
-    $q = $pdo->query("SELECT (a.item_id IS NOT NULL AND a.ok = 1) AS ok, (a.item_id IS NULL AND i.err_code IN ($mo)) AS wt, COUNT(*) AS n FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.sent_at >= '$sa' AND (i.status = 'failed' OR i.last_status = 'failed') GROUP BY ok, wt");
-    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $n = (int)$r['n']; $o['ff'] += $n; if ((int)$r['ok']) $o['fr'] += $n; elseif ((int)$r['wt']) $o['fw'] += $n; else $o['fx'] += $n; }
+    $x = $pdo->query("SELECT COUNT(*), SUM(a.item_id IS NOT NULL AND a.ok = 1), SUM(a.item_id IS NULL AND i.err_code IN ($mo)) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.camp_id IN ($in) AND i.sent_at >= '$sa' AND (i.status = 'failed' OR i.last_status = 'failed')")->fetch(PDO::FETCH_NUM) ?: [0, 0, 0];
+    $o['ff'] = (int)$x[0]; $o['fr'] = (int)$x[1]; $o['fw'] = (int)$x[2]; $o['fx'] = max(0, $o['ff'] - $o['fr'] - $o['fw']);
     // the chain: every utility re-send of these campaigns since the start of the day
     $rows = $pdo->query("SELECT a.phone, a.at, a.wamid FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 1 AND a.at >= '$sa' AND i.camp_id IN ($in)")->fetchAll(PDO::FETCH_ASSOC);
     $c = ['us' => count($rows), 'ud' => 0, 'ua' => 0, 'ur' => 0, 'uo' => 0, 'un' => 0, 'uw' => 0, 'ord' => 0]; if (!$rows) return $o + ['ch' => $c];
