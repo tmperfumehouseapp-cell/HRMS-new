@@ -47,6 +47,12 @@ jobs:
             'D' => $cnt("SELECT COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'scheduled', 'sending') AND name LIKE '🔄%'") > 0, 'lock' => $lk];
           $r['ok'] = true; $r['day'] = $day; $r['took'] = round(microtime(true) - $t0, 1);
           echo "JSON " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n";
+          // the 7-Day page's campaigns (🔄) of the last 4 days: what went in this sales day and what still waits to go
+          $q = $pdo->prepare("SELECT c.id, c.name, c.status, SUM(i.sent_at >= ? AND i.status IN ('sent', 'failed')) AS sent, SUM(i.sent_at >= ? AND i.status = 'sent' AND i.last_status IN ('delivered', 'read')) AS del, SUM(i.sent_at >= ? AND (i.status = 'failed' OR i.last_status = 'failed')) AS fail, SUM(i.status IN ('queued', 'retry', 'sending')) AS wait FROM wa_campaigns c JOIN wa_camp_items i ON i.camp_id = c.id WHERE c.name LIKE '🔄%' AND c.created_at >= ? GROUP BY c.id, c.name, c.status HAVING sent > 0 OR wait > 0 ORDER BY c.id");
+          $q->execute([$sa, $sa, $sa, date('Y-m-d H:i:s', strtotime($sa) - 4 * 86400)]); $T = ['sent' => 0, 'del' => 0, 'fail' => 0, 'wait' => 0];
+          foreach ($q->fetchAll() as $x) { foreach ($T as $k => $v) $T[$k] += (int)$x[$k]; echo "CAMP #" . $x['id'] . " " . $x['status'] . " · sent " . (int)$x['sent'] . " · delivered " . (int)$x['del'] . " · failed " . (int)$x['fail'] . " · waiting " . (int)$x['wait'] . " · " . mb_substr((string)$x['name'], 0, 70) . "\n"; }
+          $rs = (int)$pdo->query("SELECT COUNT(*) FROM wa_arsc x JOIN wa_camp_items i ON i.id = x.item_id JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.name LIKE '🔄%' AND x.ok = 1 AND x.at >= " . $pdo->quote($sa))->fetchColumn();
+          echo "R7TOTAL " . json_encode($T + ['rescued' => $rs, 'at' => date('H:i')]) . "\n";
           PHP
           php /tmp/live_spend.php "$P"; rm -f /tmp/live_spend.php
           REMOTE
