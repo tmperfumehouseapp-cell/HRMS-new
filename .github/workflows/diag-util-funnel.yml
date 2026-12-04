@@ -1,0 +1,73 @@
+# READ-ONLY: the utility re-send (rescue) of this sales day, step by step - sent, delivered, he answered, what he got after his answer
+# (the campaign's own message / the price offer / nothing and why), he ordered - and per utility message (last 3 days): sent, delivered, answered, ordered.
+# No phone numbers. Changes nothing.
+name: Utility funnel (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/util_funnel.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @ini_set('memory_limit', '1024M'); @set_time_limit(600);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 240000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $sa = "$biz 10:00:00"; $s3 = date('Y-m-d H:i:s', strtotime($sa) - 3 * 86400);
+          echo "BIZ $biz now " . date('H:i') . "\n";
+          $k10 = function ($p) { return substr(preg_replace('/\D+/', '', (string)$p), -10); };
+          $rows = $pdo->query("SELECT a.item_id, a.phone, a.at, a.tpl_id, a.wamid, (i.status = 'skipped' AND i.err LIKE 'To utility:%') AS held, (c.name LIKE '🔄%') AS r7 FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id JOIN wa_campaigns c ON c.id = i.camp_id WHERE a.ok = 1 AND a.at >= '$s3'")->fetchAll();
+          echo "ROWS " . count($rows) . "\n";
+          // delivered
+          $wm = []; foreach ($rows as $r) if ((string)$r['wamid'] !== '') $wm[(string)$r['wamid']] = '';
+          foreach (array_chunk(array_keys($wm), 800) as $ch) { $q = $pdo->prepare("SELECT wamid, status FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $wm[(string)$x[0]] = (string)$x[1]; }
+          // his messages after it
+          $phs = []; foreach ($rows as $r) $phs[(string)$r['phone']] = 1; $in = [];
+          foreach (array_chunk(array_keys($phs), 800) as $ch) { $q = $pdo->prepare("SELECT phone, ts FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute(array_merge([$s3], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $in[(string)$x[0]][] = (string)$x[1]; }
+          // what the offer run did after his answer
+          $of = []; foreach (array_chunk(array_keys($phs), 800) as $ch) { $q = $pdo->prepare("SELECT phone, at, ok, why FROM wa_offer WHERE at >= ? AND mode = 'live' AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute(array_merge([$s3], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $of[(string)$x[0]][] = $x; }
+          // orders
+          $ord = []; try { foreach ($pdo->query("SELECT phone, order_date FROM manual_orders WHERE order_date >= '$s3' AND phone IS NOT NULL AND phone <> ''")->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { echo "ERR manual_orders " . $e->getMessage() . "\n"; }
+          try { foreach ($pdo->query("SELECT phone, created_at FROM shop_orders WHERE created_at >= '$s3' AND phone IS NOT NULL AND phone <> ''")->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { echo "ERR shop_orders " . $e->getMessage() . "\n"; }
+          $after = function ($list, $t, $t2 = null) { foreach ((array)$list as $x) if ($x > $t && ($t2 === null || $x <= $t2)) return $x; return null; };
+          $F = []; $T = []; $tn = [];
+          foreach ($rows as $r) {
+            $ph = (string)$r['phone']; $at = (string)$r['at']; $st = $wm[(string)$r['wamid']] ?? ''; $del = in_array($st, ['delivered', 'read'], true); $t48 = date('Y-m-d H:i:s', strtotime($at) + 48 * 3600);
+            $rep = $after($in[$ph] ?? [], $at, date('Y-m-d H:i:s', strtotime($at) + 24 * 3600)); $ordd = $after($ord[$k10($ph)] ?? [], $at, $t48) !== null;
+            if ($at >= $sa) {
+              $g = $r['r7'] ? ((int)$r['held'] ? '7-Day · Meta-held (no marketing try)' : '7-Day · marketing failed') : 'other modules (A, Lineup old …)';
+              foreach ([$g, 'ALL'] as $gg) { $x = &$F[$gg]; $x['utility sent'] = ($x['utility sent'] ?? 0) + 1; if ($del) $x['delivered'] = ($x['delivered'] ?? 0) + 1; if ($st === 'failed') $x['utility failed'] = ($x['utility failed'] ?? 0) + 1;
+                if ($rep) { $x['answered (24h)'] = ($x['answered (24h)'] ?? 0) + 1; $what = 'answered · no step by the offer run yet';
+                  foreach ((array)($of[$ph] ?? []) as $o) if ((string)$o[1] >= $rep) { $what = (int)$o[2] === 1 ? (strpos((string)$o[3], 'sent round') === 0 ? 'answered · GOT the campaign message / chosen offer' : 'answered · got the price offer') : 'answered · nothing sent: ' . mb_substr((string)$o[3], 0, 45); if ((int)$o[2] === 1) break; }
+                  $x[$what] = ($x[$what] ?? 0) + 1; }
+                if ($ordd) $x['ordered (48h)'] = ($x['ordered (48h)'] ?? 0) + 1; unset($x); }
+            }
+            $tid = (int)$r['tpl_id']; $y = &$T[$tid]; $y['sent'] = ($y['sent'] ?? 0) + 1; if ($del) $y['del'] = ($y['del'] ?? 0) + 1; if ($rep) $y['ans'] = ($y['ans'] ?? 0) + 1; if ($ordd) $y['ord'] = ($y['ord'] ?? 0) + 1; unset($y);
+          }
+          foreach ($F as $g => $x) { arsort($x); echo "FUNNEL $g " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n"; }
+          if ($T) { foreach ($pdo->query("SELECT id, name, LEFT(REPLACE(body, '\n', ' '), 70) AS b FROM wa_templates WHERE id IN (" . implode(',', array_keys($T)) . ")")->fetchAll() as $t) $tn[(int)$t['id']] = $t['name'] . ' · ' . $t['b']; }
+          uasort($T, function ($a, $b) { return ($b['sent'] ?? 0) <=> ($a['sent'] ?? 0); });
+          foreach (array_slice($T, 0, 40, true) as $tid => $y) { $d = max(1, $y['del'] ?? 0); echo "TPL #$tid sent " . $y['sent'] . " · del " . ($y['del'] ?? 0) . " · ans " . ($y['ans'] ?? 0) . " (" . round(($y['ans'] ?? 0) * 100 / $d, 2) . "%) · ord " . ($y['ord'] ?? 0) . " (" . round(($y['ord'] ?? 0) * 100 / $d, 2) . "%) · " . preg_replace('/\d{10,}/', '#', $tn[$tid] ?? '?') . "\n"; }
+          PHP
+          timeout 900 php /tmp/util_funnel.php "$P" 2>&1 | head -90; rm -f /tmp/util_funnel.php
+          REMOTE
