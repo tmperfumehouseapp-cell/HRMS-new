@@ -68,6 +68,8 @@ jobs:
           if ($T) { foreach ($pdo->query("SELECT id, name, LEFT(REPLACE(body, '\n', ' '), 70) AS b FROM wa_templates WHERE id IN (" . implode(',', array_keys($T)) . ")")->fetchAll() as $t) $tn[(int)$t['id']] = $t['name'] . ' · ' . $t['b']; }
           uasort($T, function ($a, $b) { return ($b['sent'] ?? 0) <=> ($a['sent'] ?? 0); });
           foreach (array_slice($T, 0, 40, true) as $tid => $y) { $d = max(1, $y['del'] ?? 0); echo "TPL #$tid sent " . $y['sent'] . " · del " . ($y['del'] ?? 0) . " · ans " . ($y['ans'] ?? 0) . " (" . round(($y['ans'] ?? 0) * 100 / $d, 2) . "%) · ord " . ($y['ord'] ?? 0) . " (" . round(($y['ord'] ?? 0) * 100 / $d, 2) . "%) · " . preg_replace('/\d{10,}/', '#', $tn[$tid] ?? '?') . "\n"; }
+          $us = json_decode((string)$pdo->query("SELECT setting_value FROM hrms_settings WHERE setting_key = 'wa_util_score'")->fetchColumn(), true);
+          if (is_array($us)) { echo "SCORE at " . date('H:i', (int)($us['at'] ?? 0)) . " from " . ($us['from'] ?? '') . "\n"; $s = (array)($us['s'] ?? []); arsort($s); foreach (array_slice($s, 0, 25, true) as $tid => $v) echo "SCORE #$tid $v " . json_encode($us['n'][$tid] ?? null) . " · " . preg_replace('/\d{10,}/', '#', mb_substr($tn[$tid] ?? '?', 0, 60)) . "\n"; } else echo "SCORE none yet\n";
           PHP
           timeout 900 php /tmp/util_funnel.php "$P" 2>&1 | head -90; rm -f /tmp/util_funnel.php
           REMOTE

@@ -705,9 +705,52 @@ function wln_twins(PDO $pdo, string $phone, string $topic, int $step, int $faile
         if (function_exists('wa_rs_dull')) { $bd = []; foreach ($pdo->query("SELECT id, name, body FROM wa_templates WHERE id IN (" . implode(',', array_map(function ($x) { return (int)$x[0]; }, $o)) . ")")->fetchAll(PDO::FETCH_NUM) as $r) $bd[(int)$r[0]] = [(string)$r[1], (string)$r[2]];
             $good = []; $first = []; foreach ($o as $x) { $b = $bd[(int)$x[0]] ?? null; if ($b && wa_rs_dull($b[1])) continue; if ($b && preg_match('/(_ex_|^tmph_hm_|^rs\d+_|_tw[0-9a-f]+$|^tmph_ord_)/', $b[0])) $first[] = $x; else $good[] = $x; } $o = array_merge($first, $good); } } } catch (Throwable $e) { }
     /* owner 27 Nov 2026: "5-6 utility messages in turn in every rescue". The first message of the list went to everybody, so one message carried the whole load and Meta paused it (132015); now the paused ones are left out and each customer starts at his own place in the list, so the load is shared by all the usable messages */
+    try { if ($o && (string)setting_get($pdo, 'wln_order_first', '1') !== '0') $o = wln_twins_order($pdo, $phone, $o); } catch (Throwable $e) { }   // 🛒 owner 4 Dec 2026: order-centric choice (below)
     try { if (count($o) > 1 && (string)setting_get($pdo, 'wln_rotate', '1') !== '0') { $pp = json_decode((string)setting_get($pdo, 'wa_ru_tpl_pause', ''), true); if (is_array($pp)) { $o2 = array_values(array_filter($o, function ($x) use ($pp) { return (int)($pp[(int)$x[0]] ?? 0) < time(); })); if ($o2) $o = $o2; }
-        $n = count($o); if ($n > 1) { $st = abs(crc32($phone . date('Ymd'))) % $n; $o = array_merge(array_slice($o, $st), array_slice($o, 0, $st)); } } } catch (Throwable $e) { }
+        $n = min(count($o), 5); if ($n > 1) { $st = abs(crc32($phone . date('Ymd'))) % $n; $top = array_slice($o, 0, $n); $o = array_merge(array_slice($top, $st), array_slice($top, 0, $st), array_slice($o, $n)); } } } catch (Throwable $e) { }   // the load is shared by the 5 best (not by all: the order-centric order stays)
     return $o;
+}
+/** 🛒 owner 4 Dec 2026 ("the utility choice must be ORDER-centric; no message that has nothing to do with an order"): the utility messages of a rescue, re-ordered -
+ *  a customer who never ordered gets no feedback / experience / star-rating message at all (only enquiry, size, price, order wordings); one who ordered gets the
+ *  reorder wordings first, then the rest, the feedback ones last; inside each group the best ORDERS + ANSWERS per delivered message of the last rescues come first (wln_util_scores). */
+function wln_twins_order(PDO $pdo, string $phone, array $o): array
+{
+    $ids = array_map(function ($x) { return (int)$x[0]; }, $o); if (!$ids) return $o; $tx = [];
+    foreach ($pdo->query("SELECT id, name, body FROM wa_templates WHERE id IN (" . implode(',', $ids) . ")")->fetchAll(PDO::FETCH_NUM) as $r) $tx[(int)$r[0]] = mb_strtolower((string)$r[1] . ' ' . (string)$r[2]);
+    $fb = '/(feedback|_fb_|_fb\b|experience|_exp|anubhav|review|\bstars?\b|rating|_rate\d|kitne st|shopping ka|kaisa raha|kaisi lagi)/u';
+    $re = '/(reorder|re-order|dobara|phir se|fir se|again|refill|khatam|_reord|_ro_)/u';
+    $buyer = function_exists('wa_cust_has_order') && wa_cust_has_order($pdo, $phone);
+    $sc = wln_util_scores($pdo); $mid = $sc ? array_sum($sc) / count($sc) : 0.0;
+    $g = []; foreach ($o as $x) { $t = $tx[(int)$x[0]] ?? ''; $isFb = (bool)preg_match($fb, $t);
+        if (!$buyer && ($isFb || preg_match($re, $t))) continue;   // never ordered: no "how was your experience" and no "order again" message
+        $tier = $buyer ? (preg_match($re, $t) ? 0 : ($isFb ? 2 : 1)) : 1; $g[] = [$tier, -(float)($sc[(int)$x[0]] ?? $mid), $x]; }
+    if (!$g) return $o;   // nothing order-related left: the old list (never no rescue at all)
+    usort($g, function ($a, $b) { return [$a[0], $a[1]] <=> [$b[0], $b[1]]; });
+    return array_map(function ($y) { return $y[2]; }, $g);
+}
+/** 🛒 Score of each utility message of the rescues: (answers in 24 h + 25 x orders in 48 h) per delivered message, from the last 30,000 rescue messages (wa_arsc).
+ *  Worked out by a command-line run at most once in 6 hours (lock), kept in the setting wa_util_score {at, s: {template id: score}}; messages with fewer than 200 delivered get no score (= the middle). */
+function wln_util_scores(PDO $pdo): array
+{
+    static $v = null; if ($v !== null) return $v;
+    $j = json_decode((string)setting_get($pdo, 'wa_util_score', ''), true); $v = is_array($j) && is_array($j['s'] ?? null) ? array_map('floatval', $j['s']) : [];
+    if (PHP_SAPI !== 'cli' || (is_array($j) && (int)($j['at'] ?? 0) > time() - 6 * 3600) || !function_exists('wa_lock') || !wa_lock($pdo, 'utscore', 1800)) return $v;
+    try {
+        $t0 = microtime(true); $k10 = function ($p) { return substr(preg_replace('/\D+/', '', (string)$p), -10); };
+        $rows = $pdo->query("SELECT phone, at, tpl_id, wamid FROM wa_arsc WHERE ok = 1 AND tpl_id > 0 ORDER BY at DESC LIMIT 30000")->fetchAll(PDO::FETCH_ASSOC); if (!$rows) return $v;
+        $from = (string)end($rows)['at']; $wm = []; $ph = [];
+        foreach ($rows as $r) { if ((string)$r['wamid'] !== '') $wm[(string)$r['wamid']] = ''; $ph[(string)$r['phone']] = 1; }
+        foreach (array_chunk(array_keys($wm), 800) as $ch) { $q = $pdo->prepare("SELECT wamid, status FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute($ch); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $wm[(string)$x[0]] = (string)$x[1]; if (microtime(true) - $t0 > 25) return $v; }
+        $in = []; foreach (array_chunk(array_keys($ph), 800) as $ch) { $q = $pdo->prepare("SELECT phone, ts FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ")"); $q->execute(array_merge([$from], $ch)); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $in[(string)$x[0]][] = (string)$x[1]; if (microtime(true) - $t0 > 40) return $v; }
+        $ord = []; try { $q = $pdo->prepare("SELECT phone, order_date FROM manual_orders WHERE order_date >= ? AND phone IS NOT NULL AND phone <> ''"); $q->execute([$from]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { }
+        try { $q = $pdo->prepare("SELECT phone, created_at FROM shop_orders WHERE created_at >= ? AND phone IS NOT NULL AND phone <> ''"); $q->execute([$from]); foreach ($q->fetchAll(PDO::FETCH_NUM) as $x) $ord[$k10($x[0])][] = (string)$x[1]; } catch (Throwable $e) { }
+        $hit = function ($list, $a, $b) { foreach ((array)$list as $x) if ($x > $a && $x <= $b) return true; return false; };
+        $T = []; foreach ($rows as $r) { $st = $wm[(string)$r['wamid']] ?? ''; if ($st !== 'delivered' && $st !== 'read') continue; $tid = (int)$r['tpl_id']; $a = (string)$r['at']; $ts = (int)strtotime($a);
+            $T[$tid]['d'] = ($T[$tid]['d'] ?? 0) + 1; if ($hit($in[(string)$r['phone']] ?? [], $a, date('Y-m-d H:i:s', $ts + 86400))) $T[$tid]['a'] = ($T[$tid]['a'] ?? 0) + 1; if ($hit($ord[$k10($r['phone'])] ?? [], $a, date('Y-m-d H:i:s', $ts + 172800))) $T[$tid]['o'] = ($T[$tid]['o'] ?? 0) + 1; }
+        $S = []; $N = []; foreach ($T as $tid => $x) if ($x['d'] >= 200) { $S[$tid] = round((($x['a'] ?? 0) + 25 * ($x['o'] ?? 0)) / $x['d'], 5); $N[$tid] = [$x['d'], $x['a'] ?? 0, $x['o'] ?? 0]; }
+        setting_set($pdo, 'wa_util_score', json_encode(['at' => time(), 'from' => $from, 's' => $S, 'n' => $N])); $v = $S;
+    } catch (Throwable $e) { }
+    return $v;
 }
 /** How much of what we sent a customer he actually OPENED: [messages sent, messages read]. A customer who never opened 3+ messages does not get the paid (marketing) price steps — the plain utility message goes instead (cheaper, and it protects the numbers' quality); one who read but did not answer gets the price step. */
 function wln_engagement(PDO $pdo, string $phone): array
