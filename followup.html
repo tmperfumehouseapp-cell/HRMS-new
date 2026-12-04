@@ -87,6 +87,7 @@
   .fu-t td .fu-vals{margin-top:2px;padding-top:2px;gap:0 8px;font-size:11px;}
   .fu-clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.3;}
   .fu-t.side th.tp{min-width:170px;max-width:210px;} .fu-t.side td.dy{min-width:90px;max-width:110px;font-size:11.5px;} .fu-t.side td.c{min-width:170px;max-width:210px;} .fu-t.side td.c .bd-btn,.fu-t.side td.c a{font-size:11px;}
+  .fu-t td:first-child .fu-tags{margin-top:2px;gap:2px;} .fu-t td:first-child .fu-tag{margin:0;} .fu-tmore[open]>summary{margin-bottom:2px;} .fu-tmore .fu-tags{flex-wrap:wrap;}
   .fu-tt{font-weight:800;font-size:13.5px;line-height:1.3;}
   .fu-tag{display:inline-block;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;margin:4px 4px 0 0;background:#eef2f6;color:#475467;white-space:nowrap;}
   .fu-tag.red{background:#fde8e6;color:#b42318;} .fu-tag.amb{background:#fff3d6;color:#8a5a00;} .fu-tag.grn{background:#e3f6ec;color:#0f7a4d;} .fu-tag.pur{background:#efeafe;color:#5b3fd1;}
@@ -293,9 +294,8 @@ guardPage(); renderSidebar('followup');
     if (t.gcols && t.gcols.length) { const sm = t.gsum || { total: 0, cols: {} }; h += '<button type="button" class="fu-tag" data-stop="1" data-grid="' + t.id + '" style="cursor:pointer;border:0;background:#111827;color:#fff;font-weight:800" title="' + (t.gmode === 'plan' ? 'Open the day-wise plan' : 'Open the checklist sheet') + '">' + (t.gmode === 'plan' ? '📅 Open plan · ' + sm.total + ' days' : '📊 Open sheet · ' + sm.total + ' rows') + '</button>'
       + '<div data-stop="1" style="margin-top:5px;font-size:11.5px;color:#4a505c">' + t.gcols.filter((c) => c.yn !== 0).map((c) => { const x = (sm.cols || {})[c.k] || { yes: 0, no: 0 }; return '<div>' + esc(c.label) + ': <b style="color:' + ((x.of !== undefined ? x.of : sm.total) && x.yes === (x.of !== undefined ? x.of : sm.total) ? '#16945a' : '#b45309') + '">' + x.yes + ' / ' + (x.of !== undefined ? x.of : sm.total) + '</b>' + (x.no ? ' <span style="color:#d9423b">· ' + x.no + ' No</span>' : '') + '</div>'; }).join('') + '</div>'; }
     if (t.ahead) h += '<span class="fu-tag" style="background:#e0ecff;color:#1d4ed8">📅 plan ' + t.ahead + ' day' + (t.ahead > 1 ? 's' : '') + ' ahead</span>';
-    h += '<span class="fu-tag ' + (t.assignee ? '' : 'amb') + '">' + (t.assignee ? '👤 ' + esc(t.assignee) : 'Not given to anyone') + '</span>' + (t.assignee_emp && OWN_NOW ? callBtns(t.assignee_emp) : '');
+    h += '<span class="fu-tag ' + (t.assignee ? '' : 'amb') + '">' + (t.assignee ? '👤 ' + esc(t.assignee) : 'Not given to anyone') + '</span>' + (compact ? '\u0001' : '') + (t.assignee_emp && OWN_NOW ? callBtns(t.assignee_emp) : '');
     const so = t.source && D.sources.find((x) => x.key === t.source);
-    if (compact) h += '\u0001';
     if (so && t.metrics.length > 1) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none">🔗 Auto · ' + t.metrics.length + ' numbers from the HRMS</a>' + (t.need_text ? '<span class="fu-tag">+ summary by the person</span>' : '');
     else if (so) h += '<a class="fu-tag pur" href="' + esc(so.page) + '" target="_top" style="text-decoration:none" title="Open ' + esc(so.group) + '">🔗 Auto · ' + esc(so.group) + ' · ' + esc(so.label) + '</a>';
     if (t.min_words) h += '<span class="fu-tag">✍ at least ' + t.min_words + ' words</span>';
