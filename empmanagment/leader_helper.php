@@ -37,6 +37,7 @@ function lh_tables(PDO $pdo): bool
         $pdo->exec("CREATE TABLE IF NOT EXISTS lh_tasks (id INT AUTO_INCREMENT PRIMARY KEY, employee_id INT NOT NULL, day DATE NOT NULL, title VARCHAR(160) NOT NULL, tpl_id INT NULL, done TINYINT NOT NULL DEFAULT 0, done_at DATETIME NULL, done_by INT NOT NULL DEFAULT 0, created_by INT NOT NULL DEFAULT 0,
             UNIQUE KEY u_tpl (employee_id, day, tpl_id), KEY k_day (day, employee_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         try { $pdo->exec("ALTER TABLE lh_people ADD COLUMN note VARCHAR(120) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }   // who the person helps (shown under the name)
+        try { $pdo->exec("ALTER TABLE lh_people ADD COLUMN flat TINYINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }   // owner 4 Dec: 1 = a fixed salary for the whole month (÷ 30 every day), punch or no punch
         return $ok = true;
     } catch (Throwable $e) { error_log('lh_tables: ' . $e->getMessage()); return $ok = false; }
 }
@@ -76,9 +77,9 @@ function lh_seed(PDO $pdo): array
 function lh_people(PDO $pdo, bool $onlyActive = true): array
 {
     $names = function_exists('employee_names_by_id') ? employee_names_by_id($pdo) : [];
-    $out = []; foreach ($pdo->query("SELECT employee_id, salary, active, note FROM lh_people ORDER BY added_at, employee_id")->fetchAll() as $r) {
+    $out = []; foreach ($pdo->query("SELECT employee_id, salary, active, note, flat FROM lh_people ORDER BY added_at, employee_id")->fetchAll() as $r) {
         if ($onlyActive && (int)$r['active'] !== 1) continue; $id = (int)$r['employee_id'];
-        $out[] = ['id' => $id, 'name' => (string)($names[$id] ?? ('#' . $id)), 'salary' => (float)$r['salary'], 'active' => (int)$r['active'] === 1, 'note' => (string)($r['note'] ?? '')];
+        $out[] = ['id' => $id, 'name' => (string)($names[$id] ?? ('#' . $id)), 'salary' => (float)$r['salary'], 'active' => (int)$r['active'] === 1, 'note' => (string)($r['note'] ?? ''), 'flat' => (int)($r['flat'] ?? 0) === 1];
     }
     return $out;
 }
@@ -123,6 +124,7 @@ function lh_month(PDO $pdo, string $month, array $only = []): array
         foreach ($people as $p) {
             $tl = $tasks[$p['id']][$d] ?? []; $n = count($tl); $dn = count(array_filter($tl, fn($t) => $t['done']));
             $pi = $punch[$p['id']][$d] ?? ''; [$amt, $full] = lh_day_pay($cfg, (float)$p['salary'], $dn, $n, $partial, $pi !== '');
+            if (!empty($p['flat'])) { $full = $cfg['days'] > 0 ? (float)$p['salary'] / $cfg['days'] : 0.0; $amt = (int)substr($d, 8, 2) <= $cfg['days'] ? round($full, 2) : 0.0; }   // fixed salary: every day of the month counts, like any salary (day 31 pays nothing)
             $per[$p['id']] = ['tasks' => $tl, 'done' => $dn, 'total' => $n, 'amount' => $amt, 'full' => round($full, 2), 'punched' => $pi !== '', 'punch_in' => $pi !== '' ? substr($pi, 11, 5) : ''];
             $t = &$tot[$p['id']]; $t['earned'] += $amt; $t['done'] += $dn; $t['tasks'] += $n; if (!$partial) $t['missed'] += max(0, $full - $amt); unset($t);
         }
@@ -177,6 +179,7 @@ if (strpos($__lh, 'lh.') === 0) {
             if ($sal !== null && $sal !== '') $pdo->prepare("UPDATE lh_people SET salary = ? WHERE employee_id = ?")->execute([(float)$sal, $id]);
             if (array_key_exists('note', $in)) $pdo->prepare("UPDATE lh_people SET note = ? WHERE employee_id = ?")->execute([trim(mb_substr((string)$in['note'], 0, 120)), $id]);
             if (isset($in['active'])) $pdo->prepare("UPDATE lh_people SET active = ? WHERE employee_id = ?")->execute([!empty($in['active']) ? 1 : 0, $id]);
+            if (isset($in['flat'])) $pdo->prepare("UPDATE lh_people SET flat = ? WHERE employee_id = ?")->execute([!empty($in['flat']) ? 1 : 0, $id]);
             json_response(['ok' => true]);
         }
         case 'lh.person_del': { $needEdit(); $pdo->prepare("UPDATE lh_people SET active = 0 WHERE employee_id = ?")->execute([(int)(json_input()['employee_id'] ?? 0)]); json_response(['ok' => true]); }
