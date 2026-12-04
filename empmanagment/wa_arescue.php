@@ -46,7 +46,7 @@ if (!function_exists('wa_arescue_tick')) {
         $clm = $pdo->prepare("INSERT IGNORE INTO wa_arsc (item_id, phone, at, ok, tpl_id, code, wamid, why) VALUES (?, ?, ?, 0, 0, ?, '', 'claimed')"); $fin = $pdo->prepare("UPDATE wa_arsc SET ok = ?, tpl_id = ?, wamid = ?, why = ?, at = ? WHERE item_id = ?"); $seen = [];   /* several rescuers at the same time: a row is claimed with one INSERT before anything is sent */
         $day = date('Y-m-d H:i:s', $now - 86400); $dq = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1"); $rq = $pdo->prepare("SELECT 1 FROM wa_ru_log WHERE phone = ? AND ok = 1 AND at >= ? LIMIT 1");
         foreach ($rows as $r) {
-            if (microtime(true) - $t0 > $budget || $n >= $capMax) break; if (empty($r['held']) && $nF >= $cap) continue;   // the failures stop at their level; the handed-over people go on at their own pace $ph = (string)$r['phone']; $iid = (int)$r['id']; $code = (int)$r['err_code'];
+            if (microtime(true) - $t0 > $budget || $n >= $capMax) break; if (empty($r['held']) && $nF >= $cap) continue;   /* the failures stop at their level; the handed-over people go on at their own pace */ $ph = (string)$r['phone']; $iid = (int)$r['id']; $code = (int)$r['err_code'];
             if (!empty($r['held']) && $hn >= $hRoom) continue;   // the Lineup people's medium pace is used for now: they wait for the next minute (unclaimed)
             $clm->execute([$iid, $ph, date('Y-m-d H:i:s'), $code]); if ($clm->rowCount() !== 1) continue;   // another rescuer has it
             $f = function ($ok, $tid, $wamid, $why) use ($fin, $iid) { $fin->execute([$ok, $tid, $wamid, $why, date('Y-m-d H:i:s'), $iid]); };
