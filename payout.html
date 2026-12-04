@@ -105,7 +105,7 @@
   const esc = (t) => String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const say = (m, type = 'success') => { $('alertBox').innerHTML = '<div class="alert ' + type + '">' + esc(m) + '</div>'; setTimeout(() => { $('alertBox').innerHTML = ''; }, 6000); };
   const ini = (n) => String(n || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  let K = 'salary', D = null, F = 'all', G = ''; const sel = new Set(), amt = {};
+  let K = 'salary', D = null, F = 'all', G = ''; const sel = new Set(), amt = {}; const openSec = new Set(); // 4 Dec: fixed expenses sections open/closed
   const n0 = new Date(), m0 = new Date(n0.getFullYear(), n0.getMonth() - (n0.getDate() <= 15 ? 1 : 0), 1);
   $('monthPick').value = m0.getFullYear() + '-' + String(m0.getMonth() + 1).padStart(2, '0');
 
@@ -191,7 +191,7 @@
     const lab = { all: 'Everyone', paid: '✅ Paid', left: '⏳ Left to pay', pending: 'Pending', in_bank: '⏳ In the bank file', cash: '💵 Got cash', nobank: '🏦 Bank details missing' }[F] || '';
     const head = '<div class="po-row" style="background:#111827;color:#fff;font-weight:700;font-size:13px"><span></span><span>' + lab + ' · ' + list.length + ' people · ' + inr(list.reduce((a, r) => a + r.pay_amount + (r.cash || 0), 0)) + (G ? ' · ' + esc(G) : '') + '</span><span></span><span></span><span>' + (F !== 'all' || G ? '<a href="#" data-f="all" style="color:#cbd5e1;font-size:12px">show everyone</a>' : '') + '</span></div>'
       + '<div class="po-row hd"><span></span><span>Name</span><span>Amount</span><span>Bank</span><span>Status</span></div>';
-    $('list').innerHTML = head + (list.map((r, ix) => {
+    const rowHtml = (r, ix) => {
       const st = r.status, can = D.admin && st === 'pending', tick = tickable(r), cashOnly = st === 'paid' && !r.bank_row;
       const cl = (D.cash_rows || []).filter((c) => c.pkey === r.pkey), cashNote = r.cash > 0 ? '<div style="font-size:11px;color:#0f7a41;margin-top:3px">💵 ' + inr(r.cash) + ' cash' + (cl[0] ? ' · ' + esc(cl[0].paid_on) + ' · by ' + esc(cl[0].given_by) : '') + '</div>' : '';
       const tb = r.zero ? null : r.tb, part = (v, l) => v ? l + ' ' + inr(v) : '';
@@ -205,7 +205,13 @@
         + '<div class="po-who"><span class="po-no">' + (ix + 1) + '</span><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + (r.desig ? '<span class="po-ds">' + esc(r.desig) + '</span>' : '') + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
         + '<div>' + (can ? '<input type="number" class="po-amt" data-amt="' + r.pkey + '" value="' + Math.round(val(r)) + '" min="0" step="1">' : '<b>' + inr(cashOnly ? r.cash : r.pay_amount) + '</b>') + '</div>'
         + '<div class="c4">' + bank + bankEd + '</div><div class="c5">' + stt + (D.admin && st !== 'pending' && r.bank_row ? ' <a href="#" data-undo="' + r.pkey + '" style="font-size:11px;color:var(--muted)">undo</a>' : '') + '</div></div>';
-    }).join('') || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
+    };
+    // 4 Dec: in Fixed expenses each section is a header; tap it to open or close its items (no filter, no search)
+    const secOn = K === 'expense' && !G && F === 'all' && !$('q').value.trim();
+    let body = '';
+    if (secOn) { [...new Set(list.map((r) => r.group || 'Other'))].forEach((g) => { const items = list.filter((r) => (r.group || 'Other') === g); const open = openSec.has(g); const amt = items.reduce((a, r) => a + r.pay_amount, 0); body += '<div class="po-row po-sec" data-sec="' + esc(g) + '" style="cursor:pointer;background:#f1f5f9;font-weight:700"><span></span><span>' + (open ? '▾ ' : '▸ ') + esc(g) + ' · ' + items.length + ' items</span><span></span><span></span><span>' + inr(amt) + '</span></div>'; if (open) body += items.map((r) => rowHtml(r, list.indexOf(r))).join(''); }); }
+    else body = list.map((r, ix) => rowHtml(r, ix)).join('');
+    $('list').innerHTML = head + (body || '<div class="po-row"><span></span><span style="color:var(--muted)">Nobody matches.</span></div>');
   }
   function selDraw() { if (!D || !D.admin) return; const t = selTotal(), left = Math.max(0, D.budget - D.budget_used); $('selTxt').innerHTML = sel.size ? sel.size + ' ticked · ' + inr(t) + (t > left ? ' <span style="color:#b42318">— more than today\'s budget left (' + inr(left) + ')</span>' : '') : '<span style="color:var(--muted);font-weight:500">Tick people below to pay them</span>'; }
   // 🏦 the bank's own sheet (IDFC FIRST Bank SalaryTemplate), filled by the server: downloaded instead of the CSV; the CSV only when the server could not make it
@@ -217,6 +223,7 @@
   document.addEventListener('click', async (e) => {
     const k = e.target.closest('[data-kind]'); if (k) { K = k.dataset.kind; load(); return; }
     const f = e.target.closest('[data-f]'); if (f) { if (f.tagName === 'A') { e.preventDefault(); G = ''; $('q').value = ''; } F = f.dataset.f; draw(); if (f.classList.contains('po-k')) $('list').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const sc = e.target.closest('[data-sec]'); if (sc) { const sg = sc.dataset.sec; if (openSec.has(sg)) openSec.delete(sg); else openSec.add(sg); rows(); return; }
     const g = e.target.closest('[data-g]'); if (g) { G = G === g.dataset.g ? '' : g.dataset.g; draw(); return; }
     const a = e.target.closest('[data-ask]'); if (a) { e.preventDefault(); const r = D.rows.find((x) => x.pkey === a.dataset.ask);
       try { const x = await api.post('po.link', { pkey: r.pkey, name: r.name }); const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'bank_details.html?t=' + x.token;
