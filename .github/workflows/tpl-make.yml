@@ -63,6 +63,9 @@ jobs:
             1 => ["body" => "Namaste {{1}} ji 🙏\n\nAgar aap perfume order karna chahte hain to bas ek detail chahiye ✨\n\n*Kaunsa perfume aur kaunsi size?* 🤔\n\nNaam bata dijiye, order ki details abhi bhej dete hain 👇", "buttons" => $qr(["Order karna hai"])],
             2 => ["body" => "Hi {{1}} 😊\n\nPerfume ka order dena bahut aasan hai 📦\n\nBas ek tap kijiye, order ke agle step ki jaankari hum yahin bhej dete hain 👇", "buttons" => $qr(["Order karna hai", "Pehle details chahiye"])],
             3 => ["body" => "Hi {{1}} 🌸\n\nTM Perfume House se ek chhota sa sawaal 😊\n\nAapko *order karna hai* ya pehle perfume ki details dekhni hain? 🤔\n\nEk tap me bataiye 👇", "buttons" => $qr(["Order karna hai", "Details dekhni hain"])],
+            4 => ["body" => "Namaste {{1}} ji 🙏\n\nAapki pichhli request par hum aapko order ki details bata sakte hain 😊\n\n*Kaunsa perfume order karna hai?* Naam bataiye ✨\n\nNeeche tap kijiye 👇", "buttons" => $qr(["Order ki details"])],
+            5 => ["body" => "Hi {{1}} ji 😊\n\nOrder shuru karne ke liye hum taiyaar hain 📦\n\nBas ek tap kijiye, size aur order ki details yahin bhej dete hain 👇", "buttons" => $qr(["Size ki details", "Order karna hai"])],
+            6 => ["body" => "Namaste {{1}} ji 🙏\n\nOrder karne se pehle koi sawaal ho to bata dijiye ✨\n\n*Size, perfume ya delivery* - jo bhi poochna ho, ek tap me bataiye 👇", "buttons" => $qr(["Size ki details", "Delivery ki jaankari", "Order karna hai"])],
           ];
           $chk = $d->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'en'");
           $ins = $d->prepare("INSERT INTO wa_templates (name, language, category, header_format, header_text, header_lib_id, body, footer, buttons, lto, examples, extra, folder, purpose, understood, source, created_by, created_at, family_id, version) VALUES (?, 'en', 'UTILITY', '', '', 0, ?, 'TM Perfume House', ?, NULL, ?, ?, 'utility', ?, ?, 'hrms', 0, ?, 0, 1)");
@@ -73,7 +76,7 @@ jobs:
             $ins->execute([$name, $m["body"], json_encode($m["buttons"], JSON_UNESCAPED_UNICODE), json_encode(["body" => ["Rahul"], "header" => "", "labels" => ["Name"]], JSON_UNESCAPED_UNICODE), json_encode($x), "Order-centric utility message (owner, 5 Dec 2026): short, one tap, the way of the messages that brought orders; no deal words.", "Order utility message", date("Y-m-d H:i:s")]);
             $id = (int)$d->lastInsertId(); $d->prepare("UPDATE wa_templates SET family_id = ? WHERE id = ?")->execute([$id, $id]); echo "  saved: #" . $id . " " . $name . "\n";
           }
-          echo "waiting 170 s for the app's auto-submit (runs every minute) ...\n"; sleep(170);
+          echo "waiting 120 s for the app's auto-submit (runs every minute) ...\n"; sleep(120);
           // 3) where they stand
           foreach ($pack as $n => $m) { $name = "tmph_ord_new_0512_" . $n; $chk->execute([$name]); $id = (int)$chk->fetchColumn(); if (!$id) { echo $name . ": not found\n"; continue; }
             $q = $d->prepare("SELECT waba_id, status, LEFT(COALESCE(reason, ''), 90) r FROM wa_tpl_waba WHERE tpl_id = ?"); $q->execute([$id]); $rows = $q->fetchAll(PDO::FETCH_ASSOC);
