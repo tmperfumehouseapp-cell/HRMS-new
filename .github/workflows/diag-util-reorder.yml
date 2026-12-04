@@ -46,7 +46,13 @@ jobs:
           echo "PHONES " . count($ph) . " " . json_encode($c) . "\n"; foreach ($ex as $x) echo "EX $x\n";
           $k10 = 0; foreach ($ph as $p) { $k = substr(preg_replace('/\D+/', '', (string)$p), -10); foreach (["SELECT COUNT(*) FROM wmo_order WHERE phone LIKE ?", "SELECT COUNT(*) FROM manual_orders WHERE phone LIKE ?"] as $i => $sq) { $q = $pdo->prepare($sq); $q->execute(['%' . $k]); if ($q->fetchColumn()) $c2[$i] = ($c2[$i] ?? 0) + 1; } }
           echo "ANY_ORDER wmo=" . ($c2[0] ?? 0) . " manual=" . ($c2[1] ?? 0) . "\n";
-          $r = $pdo->query("SELECT remarks FROM manual_orders WHERE remarks <> '' ORDER BY id DESC LIMIT 3")->fetchAll(PDO::FETCH_COLUMN); foreach ($r as $x) echo "REM " . preg_replace('/\d{10,}/', '#', mb_substr((string)$x, 0, 120)) . "\n";
+          $b = ['wa_cust' => 0, 'wa_cust_20d' => 0, 'shop' => 0, 'shop_20d' => 0, 'asked_perfume' => 0]; $q1 = $pdo->prepare("SELECT n, last_order FROM wa_cust WHERE phone = ?"); $q2 = $pdo->prepare("SELECT MAX(created_at) FROM shop_orders WHERE phone LIKE ?");
+          if (!function_exists('wa_prod_last_asked') && is_file($argv[1] . 'empmanagment/wa_prod.php')) { try { ob_start(); require_once $argv[1] . 'empmanagment/wa_prod.php'; ob_end_clean(); } catch (Throwable $e) { } }
+          foreach ($ph as $p) { $k = substr(preg_replace('/\D+/', '', (string)$p), -10); $q1->execute([$k]); $x = $q1->fetch(PDO::FETCH_NUM); if ($x && (int)$x[0] > 0) { $b['wa_cust']++; if ((string)$x[1] !== '' && strtotime((string)$x[1]) < time() - 20 * 86400) $b['wa_cust_20d']++; }
+            try { $q2->execute(['%' . $k]); $m = (string)$q2->fetchColumn(); if ($m !== '') { $b['shop']++; if (strtotime($m) < time() - 20 * 86400) $b['shop_20d']++; } } catch (Throwable $e) { }
+            if (function_exists('wa_prod_last_asked')) { try { if ((string)wa_prod_last_asked($pdo, (string)$p) !== '') $b['asked_perfume']++; } catch (Throwable $e) { } } }
+          echo "BUYERS " . json_encode($b) . " prodfn=" . (function_exists('wa_prod_last_asked') ? 1 : 0) . "\n";
+          $x = $pdo->query("SELECT COUNT(*), SUM(n > 0), SUM(n > 0 AND last_order < NOW() - INTERVAL 20 DAY) FROM wa_cust")->fetch(PDO::FETCH_NUM); echo "WA_CUST all " . json_encode($x) . "\n";
           PHP
           timeout 280 php /tmp/util_reo.php "$P" 2>&1 | head -60; rm -f /tmp/util_reo.php
           REMOTE
