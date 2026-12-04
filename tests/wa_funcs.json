@@ -2272,6 +2272,7 @@
         "waa_give_one",
         "waa_give_pick",
         "waa_is_vip",
+        "waa_kick_after",
         "waa_median",
         "waa_pick_block",
         "waa_present",
