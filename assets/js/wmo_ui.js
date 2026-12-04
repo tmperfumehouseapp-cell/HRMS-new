@@ -206,14 +206,16 @@
       const v = S.proof; if (!v) return '<div style="color:#667781">Upload the customer\'s paid screen as well, then the two are compared.</div>';
       if (v.error) return '<div class="mo-note bad" style="margin:0">' + esc(v.error) + '</div>';
       return v.ok ? '<div><b>✅ Verified</b> · ' + rs(Math.round((v.amount || 0) * 100)) + ' · UTR ' + esc(v.utr || '') + '</div><div style="color:#667781;font-size:12.5px">Gateway: ' + esc(v.gateway || '') + ' · the payment is verified</div>' + (v.note ? '<div class="mo-note" style="margin:6px 0 0">' + esc(v.note) + '</div>' : '')
-        : '<div class="mo-note bad" style="margin:0"><b>❌ The order cannot be made.</b><br>' + esc(v.reason || '') + '</div>';
+        : '<div class="mo-note bad" style="margin:0"><b>❌ The order cannot be made.</b><br>' + esc(v.reason || '') + '</div><button type="button" class="mo-lk" id="moRecheck" style="margin-top:6px;padding:4px 10px;font-size:12px">↻ Check again</button>';
     }
     // 💸 payment 2, 3 …: the customer paid in parts — each payment has its own paid screen + receiver screen, checked like the first
     function moreHtml() {
       const tile = (i, side, sh, t) => '<label style="cursor:pointer;flex:none;text-align:center"><input type="file" data-mf="' + i + '" data-side="' + side + '" accept="image/*" hidden>' + (sh ? '<img alt="" src="' + esc(sh.url) + '">' : '<div class="mo-btn" style="display:flex;align-items:center;font-size:12px">📷 ' + t + '</div>') + '</label>';
-      const st = (m) => (m.proofing ? '<b>🤖 Claude is comparing the two screenshots…</b>' : !m.shot || !m.shot2 ? '<div style="color:#667781">Upload the customer\'s paid screen of this payment and the receiver\'s screen where it arrived.</div>' : !m.proof ? '' : m.proof.ok ? '<div><b>✅ Verified</b> · ' + rs(amtP(m.proof)) + (m.proof.utr ? ' · UTR ' + esc(m.proof.utr) : '') + '</div>' : '<div class="mo-note bad" style="margin:0"><b>❌ Not verified.</b><br>' + esc(m.proof.reason || '') + '</div>');
-      let h = S.more.map((m, i) => '<div class="mo-h">Payment ' + (i + 2) + ' <em>the customer paid in parts</em> <button type="button" class="mo-lk" data-mrm="' + i + '" style="padding:3px 10px;font-size:12px">✕ Remove</button></div><div class="mo-shot">' + tile(i, 1, m.shot, 'Paid screen') + tile(i, 2, m.shot2, 'Receiver') + '<div class="t">' + st(m) + '</div></div>').join('');
-      if (S.more.length) { const parts = [S.proof].concat(S.more.map((m) => m.proof)); h += '<div class="mo-note" style="margin-top:8px">💸 ' + (S.more.length + 1) + ' payments: ' + parts.map((v) => (v && v.ok ? rs(amtP(v)) : '…')).join(' + ') + ' = <b>' + rs(vsum()) + '</b></div>'; }
+      // owner 4 Dec 2026: often ONE receiving screen shows every part ("Payment to Neel ₹2,000" and "₹5,600"): payment 1's receiver screen can be used again
+      const same = (i, m) => (!m.shot2 && S.shot2 ? '<button type="button" class="mo-lk" data-msame="' + i + '" style="margin-top:6px;padding:4px 10px;font-size:12px">↺ Use payment 1\'s receiver screen</button>' : '');
+      const st = (m, i) => (m.proofing ? '<b>🤖 Claude is comparing the two screenshots…</b>' : !m.shot || !m.shot2 ? '<div style="color:#667781">Upload the customer\'s paid screen of this payment and the receiver\'s screen where it arrived (one screen that shows all the parts is fine).</div>' + same(i, m) : !m.proof ? '' : m.proof.ok ? '<div><b>✅ Verified</b> · ' + rs(amtP(m.proof)) + (m.proof.utr ? ' · UTR ' + esc(m.proof.utr) : '') + '</div>' : '<div class="mo-note bad" style="margin:0"><b>❌ Not verified.</b><br>' + esc(m.proof.reason || '') + '</div><button type="button" class="mo-lk" data-mre="' + i + '" style="margin-top:6px;padding:4px 10px;font-size:12px">↻ Check again</button>');
+      let h = S.more.map((m, i) => '<div class="mo-h">Payment ' + (i + 2) + ' <em>the customer paid in parts</em> <button type="button" class="mo-lk" data-mrm="' + i + '" style="padding:3px 10px;font-size:12px">✕ Remove</button></div><div class="mo-shot">' + tile(i, 1, m.shot, 'Paid screen') + tile(i, 2, m.shot2, 'Receiver') + '<div class="t">' + st(m, i) + '</div></div>').join('');
+      if (S.more.length) { const parts = [S.proof].concat(S.more.map((m) => m.proof)); const all = parts.every((v) => v && v.ok); h += '<div class="mo-note" style="margin-top:8px">💸 ' + (S.more.length + 1) + ' payments: ' + parts.map((v) => (v && v.ok ? rs(amtP(v)) : '…')).join(' + ') + ' = <b>' + (all ? rs(vsum()) : '… (every payment must be verified)') + '</b></div>'; }
       if (S.more.length < 4) h += '<div style="margin-top:8px"><button type="button" class="mo-lk" id="moMore">➕ Add another payment</button> <span style="color:#667781;font-size:12px">the customer paid in 2 or more parts</span></div>';
       return h;
     }
@@ -257,6 +259,9 @@
         try { S.shot2 = await shrink(file); } catch (e) { fm(esc(errMsg(e)), 'bad'); drawAll(); return; }
         drawAll(); if (S.shot) runProof(); };
       const mo = bd.querySelector('#moMore'); if (mo) mo.onclick = () => { if (S.more.length < 4) S.more.push({ shot: null, shot2: null, proof: null, proofing: false }); fm(''); drawAll(); };
+      const rc = bd.querySelector('#moRecheck'); if (rc) rc.onclick = () => runProof();
+      bd.querySelectorAll('[data-mre]').forEach((b) => { b.onclick = () => { const m = S.more[+b.dataset.mre]; if (m) runMore(m); }; });
+      bd.querySelectorAll('[data-msame]').forEach((b) => { b.onclick = () => { const m = S.more[+b.dataset.msame]; if (!m || !S.shot2) return; m.shot2 = S.shot2; m.proof = null; drawAll(); if (m.shot) runMore(m); }; });
       bd.querySelectorAll('[data-mrm]').forEach((b) => { b.onclick = () => { S.more.splice(+b.dataset.mrm, 1); setPaid(); fm(''); drawAll(); }; });
       bd.querySelectorAll('[data-mf]').forEach((inp) => { inp.onchange = async () => { const file = inp.files && inp.files[0], m = S.more[+inp.dataset.mf]; if (!file || !m) return; m.proof = null;
         try { const sh = await shrink(file); if (inp.dataset.side === '1') m.shot = sh; else m.shot2 = sh; } catch (e) { fm(esc(errMsg(e)), 'bad'); drawAll(); return; }
