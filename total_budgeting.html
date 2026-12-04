@@ -331,7 +331,7 @@ body.emb .tabs{display:none;}
       r.hist = (og.hist || []).slice().sort((a, b) => String(a.from).localeCompare(String(b.from))); });
     // Leaders Helper people: paid by the work done (their own payout), not by a salary on the card: a line of their own
     const helperMap = {}; ((ok(11) || {}).helpers || []).forEach(h => { helperMap[Number(h.employee_id)] = h; });
-    all.forEach(r => { const h = helperMap[r.empId]; if (h) { r.helper = true; r.leader = true; r.hpay = h.perday || {}; r.grp = 'helper'; r.inTeam = false; r.comm = {}; r.scomm = {}; r.perDay = 0; } });
+    all.forEach(r => { const h = helperMap[r.empId]; if (h) { r.helper = true; r.leader = true; r.hpay = h.perday || {}; r.hsal = Number(h.salary) || 0; r.hflat = !!h.flat; r.grp = 'helper'; r.inTeam = false; r.comm = {}; r.scomm = {}; r.perDay = 0; } });
     /* the pay rule of a person ON A DAY: the latest dated setup that started on or before it (the first one counts from the start); with no dated setup the current rule is used for every day */
     const ruleAt = (r, d) => {
       let e = null; for (const x of (r.hist || [])) if (String(x.from) <= d) e = x;
@@ -881,7 +881,7 @@ body.emb .tabs{display:none;}
   /* how a person is paid, from what is defined: fixed salary, commission based, fixed + commission, or not assigned (counts as nothing until defined) */
   const payInfo = (r) => {
     if (!r) return { t: 'Not assigned', c: 'no' };
-    if (r.helper) return { t: 'Helper payout', c: 'ok' };
+    if (r.helper) return r.hflat ? { t: 'Fixed salary', c: 'ok', sub: rs(r.hsal) } : { t: 'Helper payout', c: 'ok', sub: r.hsal ? rs(r.hsal) : '' };
     if (r.leader) return { t: 'Leader commission', c: 'ok' };
     if (r.np) return { t: 'No pay', c: 'ok' };
     const gp = Number(S.edit.retail.pct) || 0, sal = r.monthly > 0;
@@ -1048,7 +1048,7 @@ body.emb .tabs{display:none;}
     const sugPt = (() => { if (r.np) return 'none'; if (pi.t !== 'Not assigned') return null; const hasSal = r.monthly > 0, comm = r.grp === 'sales' || r.grp === 'store' || r.grp === 'retail'; return hasSal ? (comm ? 'both' : 'fixed') : (comm ? 'comm' : 'none'); })();   // a suggestion for people with no rule yet, from what the card already says
     const firstSetup = !(r.hist && r.hist.length);
     const st = { from: opts.review || firstSetup ? 'start' : 'today', fd: S.M.today, d: p.deptId || 0, g: r.grp, pt: sugPt || (r.np ? 'none' : pi.t === 'Safety pin' ? 'pin' : pi.t === 'Fixed salary' ? 'fixed' : pi.t === 'Fixed + commission' ? 'both' : 'comm'), sal: r.monthly || '', rp: r.rpct != null ? r.rpct : '', rt: r.rtarget != null ? r.rtarget : '', du: M.duty.has(empId) || r.grp === 'store', ok: opts.review ? true : !!r.ok,
-      tm: T0 ? T0.mode : '', s: T0 && T0.own ? T0.start : '', e: T0 ? (T0.end || '') : '', l: T0 ? T0.late : 15, h: T0 && T0.hours ? T0.hours : 8, hf: T0 ? T0.hours_full : 0, wa: T0 ? (T0.win_from || '') : '', wb: T0 ? (T0.win_to || '') : '' };
+      hs: r.hsal || '', tm: T0 ? T0.mode : '', s: T0 && T0.own ? T0.start : '', e: T0 ? (T0.end || '') : '', l: T0 ? T0.late : 15, h: T0 && T0.hours ? T0.hours : 8, hf: T0 ? T0.hours_full : 0, wa: T0 ? (T0.win_from || '') : '', wb: T0 ? (T0.win_to || '') : '' };
     const ov = document.createElement('div'); ov.className = 'pk-ov'; document.body.appendChild(ov);
     let logHtml = '';
     const close = () => ov.remove(), q = (i) => ov.querySelector(i);
@@ -1061,9 +1061,10 @@ body.emb .tabs{display:none;}
         + '<div class="ub"><span><b>Timing:</b> ' + esc(tt) + '</span>' + (T0 ? '<button type="button" data-use="timing">Use this timing</button>' : '') + '</div>'
         + '<div class="ub"><span><b>Group:</b> ' + esc(GL[r.grp] || '') + ' · <b>department:</b> ' + esc(dn) + '</span><button type="button" data-use="all">Keep it all as before</button></div></div>';
     };
-    const sync = () => { const g = (i, k, num) => { const e = q(i); if (e) st[k] = e.type === 'checkbox' ? e.checked : e.value; }; g('#suG', 'g'); g('#suDept', 'd'); g('#suFrom', 'from'); g('#suFD', 'fd'); g('#suSal', 'sal'); g('#suR', 'rp'); g('#suRT', 'rt'); g('#suD', 'du'); g('#suOk', 'ok'); g('#tS', 's'); g('#tE', 'e'); g('#tL', 'l'); g('#tH', 'h'); g('#tHF', 'hf'); g('#tWA', 'wa'); g('#tWB', 'wb'); };
+    const sync = () => { const g = (i, k, num) => { const e = q(i); if (e) st[k] = e.type === 'checkbox' ? e.checked : e.value; }; g('#suG', 'g'); g('#suDept', 'd'); g('#suFrom', 'from'); g('#suFD', 'fd'); g('#suSal', 'sal'); g('#suR', 'rp'); g('#suRT', 'rt'); g('#suD', 'du'); g('#suOk', 'ok'); g('#tS', 's'); g('#tE', 'e'); g('#tL', 'l'); g('#tH', 'h'); g('#tHF', 'hf'); g('#tWA', 'wa'); g('#tWB', 'wb'); g('#suHSal', 'hs'); };
     const draw = () => {
-      const leadNote = '<div class="note"><b>' + (r.helper ? 'Leaders Helper' : 'Leader') + ':</b> ' + (r.helper ? 'paid by the Leaders Helper payout (the work done each day).' : 'paid by the leader commission set on the Leaders tab.') + ' A fixed salary on the card is not counted. You can set the <b>department</b> and the <b>punch timing</b> here.</div>';
+      const leadNote = r.helper ? '<label>Fixed monthly salary (₹)</label><input type="text" id="suHSal" inputmode="decimal" value="' + esc(st.hs) + '" placeholder="e.g. 18000"><div class="note"><b>Leaders Helper:</b> this salary counts for the whole month (÷ 30 a day), punch or no punch. Advance, PF, PT and penalties come off it on the Salary page and in Payout.</div>'
+        : '<div class="note"><b>Leader:</b> paid by the leader commission set on the Leaders tab. A fixed salary on the card is not counted. You can set the <b>department</b> and the <b>punch timing</b> here.</div>';
       const g = st.g, pt = st.pt, paid = pt !== 'none', hasFix = pt === 'fixed' || pt === 'both' || pt === 'pin', hasCom = pt === 'comm' || pt === 'both' || pt === 'pin';
       const opt = (v, t) => '<label class="' + (pt === v ? 'on' : '') + '"><input type="radio" name="pt" value="' + v + '"' + (pt === v ? ' checked' : '') + '>' + t + '</label>';
       const tmo = (v, t, sub) => '<label class="' + (st.tm === v ? 'on' : '') + '"><input type="radio" name="tm" value="' + v + '"' + (st.tm === v ? ' checked' : '') + '><span>' + t + '<small style="display:block;font-weight:400;color:#6b7280;font-size:11px">' + sub + '</small></span></label>';
@@ -1108,7 +1109,8 @@ body.emb .tabs{display:none;}
       if (st.from === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(st.fd || '')) return q('#suE').innerHTML = '<div class="err">Pick the date it starts from.</div>';
       const E = q('#suE'), btn = e.target, err = (m) => { E.innerHTML = '<div class="err">' + m + '</div>'; };
       const g = st.g, pt = st.pt, num = (v) => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0, hasFix = pt === 'fixed' || pt === 'both' || pt === 'pin', hasCom = pt === 'comm' || pt === 'both' || pt === 'pin';
-      const sal = hasFix ? num(st.sal) : 0;
+      const sal = hasFix ? num(st.sal) : 0, hsal = r.helper ? num(st.hs) : 0;
+      if (r.helper && !(hsal > 0)) return err('Type the fixed monthly salary.');
       if (hasFix && !(sal > 0)) return err('Type the fixed monthly salary, or choose “Commission based” or “No pay”.');
       if (pt === 'pin' && g !== 'sales') return err('The safety pin compares the salary with the ONLINE sales commission, so the pay group must be Sales.');
       if (hasCom && g === 'other') return err('“Other” has no commission rule. Choose Sales, Retail wholesale or Store, or pick “Fixed salary”.');
@@ -1126,6 +1128,7 @@ body.emb .tabs{display:none;}
       try {
         if (Number(st.d) !== (p.deptId || 0)) await api.post('employees.set_department', { employee_id: empId, department_id: Number(st.d) || 0 });
         if (!lead && pt !== 'none' && sal !== r.monthly) await api.post('employees.set_salary', { employee_id: empId, monthly_salary: sal });
+        if (r.helper) await api.post('lh.person_save', { employee_id: empId, salary: hsal, flat: 1 });      // 👥 the helper's salary: the whole month, punch or no punch
         await api.post('budget.person_save', body);
         const tb = { ids: [empId], mode: st.tm }, chg = !T0 || T0.mode !== st.tm || (st.tm === 'fixed' && (T0.start !== st.s || (T0.end || '') !== st.e || Number(T0.late) !== num(st.l))) || (st.tm === 'hours' && (Number(T0.hours) !== num(st.h) || Number(T0.hours_full || 0) !== num(st.hf) || (T0.win_from || '') !== st.wa || (T0.win_to || '') !== st.wb));
         if (st.tm && chg) { if (st.tm === 'fixed') { tb.shift_start = st.s; tb.shift_end = st.e; tb.late_after = num(st.l) || 15; } if (st.tm === 'hours') { tb.hours_target = num(st.h) || 8; tb.hours_full = num(st.hf); tb.win_from = st.wa; tb.win_to = st.wb; } await api.post('bd.b2_punch_set', tb); }
