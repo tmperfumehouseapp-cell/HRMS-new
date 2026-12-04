@@ -99,7 +99,7 @@ function po_rows(PDO $pdo, string $month, string $kind): array
 /** owner 4 Dec: these people sit in their own group on Payout (shown apart in the top summary): Third party and TM Store */
 function po_section_groups(array $rows): array
 {
-    $own = ['Third party' => ['Rudra Modi', 'Anish Patel'], 'TM Store' => ['Neel Bhatiya', 'Anil Sunar', 'Krish Champeneria']];
+    $own = ['Third party' => ['Rudra Modi', 'Anish Patel'], 'TM Store' => ['Neel Bhatiya', 'Anil Sunar', 'Krish Champeneria'], 'Surat Wholesale' => ['Krish Patel']];
     foreach ($rows as &$r) {
         $k = preg_replace('/[^a-z]/', '', mb_strtolower((string)($r['name'] ?? '')));
         foreach ($own as $g => $ns) foreach ($ns as $n) if ($k === preg_replace('/[^a-z]/', '', mb_strtolower($n))) $r['group'] = $g;
