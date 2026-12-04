@@ -123,7 +123,7 @@
     restore(); G = ''; draw(); autoCount();
   }
   // ☑ the ticks and typed amounts are kept on the server: a refresh (or another device) shows them again. Only people who can still be ticked come back.
-  const tickable = (r) => D.admin && r.status !== 'out' && (r.status === 'in_bank' || (r.status === 'pending' && (!r.zero || (amt[r.pkey] || 0) > 0)));   // a ₹0 person can be ticked once an amount is typed by hand
+  const tickable = (r) => D.admin && r.status !== 'out' && (r.status === 'in_bank' || r.status === 'pending');   // a ₹0 person is ticked too: the amount is typed in the box first (checked at payment)
   let selT = 0, selLast = '';
   const selKey = () => JSON.stringify([[...sel].sort(), Object.keys(amt).sort().map((k) => [k, amt[k]])]);
   function restore() {
@@ -281,6 +281,7 @@
     if (noBk.length) { say(noBk.length + ' ticked ' + (noBk.length === 1 ? 'person has' : 'people have') + ' no bank details (' + noBk.slice(0, 3).map((r) => r.name).join(', ') + (noBk.length > 3 ? '…' : '') + '). Untick them, send the link, or pay them in cash.', 'error'); return; }
     const items = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending').map((r) => ({ pkey: r.pkey, amount: val(r) }));
     if (!items.length) { say('Tick the people (Pending, with bank details) to pay.', 'error'); return; }
+    const noAmt = items.filter((x) => !(x.amount > 0)); if (noAmt.length) { const nm = (n) => (D.rows.find((r) => r.pkey === n.pkey) || {}).name || ''; say('Type the amount for ' + noAmt.slice(0, 3).map(nm).join(', ') + (noAmt.length > 3 ? '…' : '') + ' first (or untick them).', 'error'); return; }
     if (!confirm('Make the bank file for ' + items.length + ' people · ' + inr(items.reduce((a, b) => a + b.amount, 0)) + '?')) return;
     try { const r = await api.post('po.batch_make', { month: D.month, kind: K, items }); dlBank(r); say(r.message); load(); } catch (x) { say(x.message, 'error'); }
   };
