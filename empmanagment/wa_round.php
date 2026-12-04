@@ -469,8 +469,9 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
         ->execute([mb_substr($name, 0, 80), (int)$p['tpl_id'], json_encode($aud, JSON_UNESCAPED_UNICODE), (string)$p['vars'], (int)$p['rate'], (int)$p['freq_days'], (int)$p['switch_after'], (int)$p['media_lib_id'], (string)$p['media_folder'], (string)$p['push'], (int)$p['retry'], (int)$p['own_hour'], (int)$p['def_hour'], (string)$p['extra'], (int)$p['created_by'], $nowS]);
     $cid = (int)$pdo->lastInsertId();
     try {
-        $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid; $a2['held_list'] = !empty($meta['ln']) && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0';
+        $a2 = $aud; $a2['got_tpl'] = (int)$p['tpl_id']; $a2['got_cid'] = $cid; $a2['held_list'] = (string)setting_get($pdo, 'wr7_held_util', '1') !== '0';   // 🛟 owner 4 Dec 2026: the Round too - who Meta holds for marketing gets a utility message instead (61,556 of Friday's 1,26,801 got nothing)
         [$send, $st] = wa_camp_audience($pdo, $a2, (int)$p['freq_days']); $held = (array)($st['held_list'] ?? []); unset($st['held_list']);   // 🛟 who Meta holds for marketing: a utility message instead (below)
+        if (empty($meta['ln']) && $held) $held = wr7_held_keep($held, wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now), null, '');   // a Round part: not who already got a campaign message in this sales day
         if (!empty($meta['ln']) && ($send || $held)) { $g0 = wr7_got_today($pdo, (string)($f['r7date'] ?? ''), $now); if ($g0) { $k0 = []; foreach ($send as $r0) { if (isset($g0[(string)$r0['phone']])) { $st['today'] = ($st['today'] ?? 0) + 1; continue; } $k0[] = $r0; } $send = $k0; $held = wr7_held_keep($held, $g0, null, ''); } }
         // 🪜 a step of the ladder: only who is on exactly that step now (what this page's Lineup campaigns of his type sent him in his stay) and got nothing in this sales day
         if (!empty($meta['ln']) && isset($meta['lstep']) && ($send || $held)) { $lm = wr7_lad_map($pdo, (string)($f['r7date'] ?? ''), $now, (array)($meta['types'] ?? []))['ph']; $k0 = [];
@@ -493,7 +494,7 @@ function wr7_make_f(PDO $pdo, array $f, array $meta, string $name, int $from, ar
             catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
         }
         $pdo->prepare("UPDATE wa_campaigns SET status = 'running', started_at = ?, note = '' WHERE id = ?")->execute([$nowS, $cid]);
-        $nh = 0; if (!empty($meta['ln'])) { try { $nh = $held ? wr7_held_put($pdo, $cid, $held) : 0; wr7_held_mark($pdo, $cid); } catch (Throwable $e) { } }   // 🛟 the Meta-held ones: a utility message instead (the rescue sends it)
+        $nh = 0; try { $nh = $held ? wr7_held_put($pdo, $cid, $held) : 0; wr7_held_mark($pdo, $cid); } catch (Throwable $e) { }   // 🛟 the Meta-held ones: a utility message instead (the rescue sends it)
         if (!empty($meta['ln'])) { try { setting_set($pdo, 'wa_r7_lad_c', ''); } catch (Throwable $e) { } }   // 🪜 the ladder shows the new step at once
     } catch (Throwable $e) {   // half made: stopped, nothing of it is sent
         try { $pdo->prepare("DELETE FROM wa_camp_items WHERE camp_id = ? AND status = 'queued'")->execute([$cid]); $pdo->prepare("UPDATE wa_campaigns SET status = 'cancelled', finished_at = ?, note = ? WHERE id = ? AND status = 'draft'")->execute([$nowS, '7-Day Round: could not be made', $cid]); } catch (Throwable $e2) { }
@@ -539,12 +540,12 @@ function wr7_held_fill(PDO $pdo, int $now, int $maxSec = 15): array
         if (function_exists('wa_lock') && !wa_lock($pdo, 'r7heldfill', 300)) return $o;
         setting_set($pdo, 'wr7_held_fill_at', (string)$now);
         $done = json_decode((string)setting_get($pdo, 'wr7_held_done', ''), true); $dn = is_array($done) ? array_flip(array_map('intval', $done)) : [];
-        $q = $pdo->prepare("SELECT id, tpl_id, audience FROM wa_campaigns WHERE name LIKE ? AND created_at >= ? AND status IN ('running', 'done', 'paused') ORDER BY id"); $q->execute(['🔄 Lineup%', date('Y-m-d H:i:s', $now - 12 * 3600)]);
+        $q = $pdo->prepare("SELECT id, tpl_id, audience FROM wa_campaigns WHERE name LIKE ? AND created_at >= ? AND status IN ('running', 'done', 'paused') ORDER BY id"); $q->execute(['🔄 %', date('Y-m-d H:i:s', $now - 12 * 3600)]);   // the Lineup's and the Round's campaigns (owner 4 Dec 2026: the Round's Meta-held people get a utility message too)
         $t0 = microtime(true); $gotBy = []; $ladBy = [];
         foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $c) {
             $cid = (int)$c['id']; if (isset($dn[$cid])) continue; if (microtime(true) - $t0 > $maxSec) break;
             $aud = json_decode((string)$c['audience'], true); $m = is_array($aud) && is_array($aud['r7'] ?? null) ? $aud['r7'] : [];
-            if (empty($m['ln']) || empty($aud['f'])) { wr7_held_mark($pdo, $cid); $dn[$cid] = 1; continue; }
+            if (!$m || empty($aud['f'])) { wr7_held_mark($pdo, $cid); $dn[$cid] = 1; continue; }
             $a2 = $aud; $a2['got_tpl'] = (int)$c['tpl_id']; $a2['got_cid'] = $cid; $a2['held_list'] = true;
             [, $st] = wa_camp_audience($pdo, $a2, 0); $held = (array)($st['held_list'] ?? []);
             $biz = (string)($aud['f']['r7date'] ?? '');
