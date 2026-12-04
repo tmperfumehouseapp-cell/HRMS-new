@@ -797,10 +797,11 @@ function wl_tick(PDO $pdo, array $opt = []): array
     if ($cfg['mode'] === 'off') {
         /* 🔒 owner 4 Dec 2026: with everything locked off (wa_owner_off) only the 7-Day Round / Lineup page campaigns run - and for them these two keep working:
          *  the offers to everybody who replies (within 10 minutes … inside his 24 hours) and the utility re-send of a campaign message that failed (Module A rescue). The Lineup's own steps, Cold and After-Order stay off. */
-        if (!$force && function_exists('wa_owner_locked') && wa_owner_locked($pdo) && !(function_exists('wa_quiet_hours') && wa_quiet_hours())) {
-            try { if (is_file(__DIR__ . '/wa_offer.php') && function_exists('wa_lock') && wa_lock($pdo, 'woflk', 25)) { require_once __DIR__ . '/wa_offer.php'; setting_set($pdo, 'wo_hook', date('Y-m-d H:i:s') . ($sendonly ? ' cli' : ' web') . ' lock'); $__wo = wof_run($pdo, 60); $o['offers'] = (int)$__wo[2]; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'offers (lock): ' . $e->getMessage()); }
+        /* owner 4 Dec 2026: "do not stop 3 to 9 at night - keep it running": the utility re-send / hand-over goes through the night too; the offers keep the quiet hours */
+        if (!$force && function_exists('wa_owner_locked') && wa_owner_locked($pdo)) { $__qh = function_exists('wa_quiet_hours') && wa_quiet_hours();
+            if (!$__qh) try { if (is_file(__DIR__ . '/wa_offer.php') && function_exists('wa_lock') && wa_lock($pdo, 'woflk', 25)) { require_once __DIR__ . '/wa_offer.php'; setting_set($pdo, 'wo_hook', date('Y-m-d H:i:s') . ($sendonly ? ' cli' : ' web') . ' lock'); $__wo = wof_run($pdo, 60); $o['offers'] = (int)$__wo[2]; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'offers (lock): ' . $e->getMessage()); }
             if ($sendonly && function_exists('wa_lock')) { try { if (!function_exists('wa_arescue_tick') && is_file(__DIR__ . '/wa_arescue.php')) require_once __DIR__ . '/wa_arescue.php';
-                if (function_exists('wa_arescue_tick')) foreach ([0, 1, 2, 3] as $__rk) if (wa_lock($pdo, 'wlresc' . $__rk, 55)) { $o['arsc'] = (int)wa_arescue_tick($pdo, time(), 150, 40); break; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'rescue (lock): ' . $e->getMessage()); } }
+                if (function_exists('wa_arescue_tick')) foreach ([0, 1, 2, 3] as $__rk) if (wa_lock($pdo, 'wlresc' . $__rk, 55)) { $GLOBALS['wa_ru_noquiet'] = true; try { $o['arsc'] = (int)wa_arescue_tick($pdo, time(), 150, 40); } finally { $GLOBALS['wa_ru_noquiet'] = false; } break; } } catch (Throwable $e) { wa_log($pdo, 'engine', false, 'rescue (lock): ' . $e->getMessage()); } }
         }
         return $o;
     }

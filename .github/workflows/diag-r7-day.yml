@@ -36,14 +36,18 @@ jobs:
           $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); echo "BIZ $biz now " . date('H:i') . "\n";
           $cn = json_decode($sg('wa_r7_counts'), true); echo "COUNTS for " . ($cn['for'] ?? '') . " total " . ($cn['total'] ?? '') . " ok " . ($cn['ok'] ?? '') . " days " . json_encode($cn['days'] ?? null) . "\n";
           foreach ((array)($cn['segs'] ?? []) as $k => $v) echo "SEG $k " . json_encode($v) . "\n";
-          $log = json_decode($sg('wa_r7_log'), true); foreach ((array)$log as $x) if ((string)($x['d'] ?? '') === $biz) { unset($x['ph']); echo "LOG " . mb_substr(json_encode($x, JSON_UNESCAPED_UNICODE), 0, 600) . "\n"; }
+          $log = json_decode($sg('wa_r7_log'), true); foreach ((array)$log as $x) if ((string)($x['d'] ?? '') === $biz && (int)($x['part'] ?? 0) > 0) { unset($x['ph']); echo "LOG " . mb_substr(json_encode($x, JSON_UNESCAPED_UNICODE), 0, 600) . "\n"; }
           echo "CFG " . mb_substr($sg('wa_r7_cfg'), 0, 400) . "\n";
-          foreach ($pdo->query("SELECT c.id, c.status, c.name, c.created_at, LEFT(c.audience, 700) AS au FROM wa_campaigns c WHERE c.name LIKE '🔄%' AND c.created_at >= '$biz 10:00:00' ORDER BY c.id")->fetchAll() as $c) {
+          foreach ($pdo->query("SELECT c.id, c.status, c.name, c.created_at, LEFT(c.audience, 700) AS au FROM wa_campaigns c WHERE c.name LIKE '🔄%' AND c.name NOT LIKE '🔄 Lineup%' AND c.created_at >= '$biz 10:00:00' ORDER BY c.id")->fetchAll() as $c) {
             $st = []; foreach ($pdo->query("SELECT status, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = " . (int)$c['id'] . " GROUP BY status")->fetchAll() as $r) $st[$r['status']] = (int)$r['n'];
             echo "CAMP #" . $c['id'] . " " . $c['status'] . " made " . substr($c['created_at'], 11, 5) . " items " . array_sum($st) . " " . json_encode($st) . " · " . mb_substr($c['name'], 0, 90) . "\n";
             echo "  AU " . preg_replace('/\d{10,}/', '#', (string)$c['au']) . "\n";
             foreach ($pdo->query("SELECT LEFT(err, 70) AS e, COUNT(*) AS n FROM wa_camp_items WHERE camp_id = " . (int)$c['id'] . " AND status = 'skipped' GROUP BY e ORDER BY n DESC LIMIT 4")->fetchAll() as $r) echo "  SKIP " . (int)$r['n'] . " · " . preg_replace('/\d{10,}/', '#', (string)$r['e']) . "\n";
           }
+          echo "ARSC " . json_encode(['note' => $sg('wa_arsc_note'), 'level' => $sg('wa_arsc_level'), 'hook' => $sg('wo_hook'), 'last' => $pdo->query("SELECT MAX(at) FROM wa_arsc WHERE ok = 1")->fetchColumn(), 'held_ok_10min' => (int)$pdo->query("SELECT COUNT(*) FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 10 MINUTE AND i.status = 'skipped' AND i.err LIKE 'To utility:%'")->fetchColumn()], JSON_UNESCAPED_UNICODE) . "\n";
+          foreach ($pdo->query("SELECT a.why, COUNT(*) AS n FROM wa_arsc a WHERE a.at >= NOW() - INTERVAL 30 MINUTE GROUP BY a.why ORDER BY n DESC LIMIT 8")->fetchAll() as $r) echo "WHY " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n";
+          echo "HANDOVER " . json_encode(['fill_at' => date('H:i', (int)$sg('wr7_held_fill_at')), 'done' => count((array)json_decode($sg('wr7_held_done'), true)), 'pace_hr' => $sg('wa_arsc_held_hr') ?: '1500 (default)']) . "\n";
+          foreach ($pdo->query("SELECT SUM(a.ok = 1) AS sent_ok, SUM(a.ok = 0) AS not_ok, SUM(a.ok = 1 AND a.at >= NOW() - INTERVAL 1 HOUR) AS last_hour FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.name LIKE '🔄%' AND c.name NOT LIKE '🔄 Lineup%' AND c.created_at >= '$biz 10:00:00' AND i.status = 'skipped' AND i.err LIKE 'To utility:%'")->fetchAll() as $r) echo "ROUND_UTIL " . json_encode($r) . "\n";
           PHP
           php /tmp/r7_day.php "$P" 2>&1 | head -150; rm -f /tmp/r7_day.php
           REMOTE
