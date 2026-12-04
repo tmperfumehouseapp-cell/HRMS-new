@@ -672,14 +672,15 @@ function wa_req_peek(PDO $pdo, array $c): string
     $out = strtotime((string)($c['last_out_at'] ?? '')) ?: 0; $min = function_exists('wq_late_min') ? wq_late_min($pdo) : (function_exists('wag_cfg') ? max(1, (int)(wag_cfg($pdo)['unans_min'] ?? 4)) : 4);
     return ($out < $in && $in <= time() - $min * 60) ? 'grab' : '';
 }
-/** 🔒 owner (4 Dec 2026): "the salesperson may not see the chat until he takes it over". A Requests chat ('req' = nobody has it · 'grab' = its person did not answer) stays CLOSED
- *  for a salesperson (Sales Executive / Helper / Retailer) until ✋ Take over: no messages, no photos. Not locked: Admin, Sales Head, the chat's own person, a Rescue chat of the
- *  Rescue team, and everybody outside sales (Feedback, Complaints…). Switch: wq_req_hide = 0 opens it again. */
+/** 🔒 owner (4 Dec 2026): "the salesperson may not see the chat until he takes it over". A NEW Requests chat ('req' = given to nobody yet) stays CLOSED for a salesperson
+ *  (Sales Executive / Helper / Retailer) until ✋ Take over: no messages, no photos. Not locked: Admin, Sales Head, the chat's own person, a Rescue chat of the Rescue team,
+ *  and everybody outside sales (Feedback, Complaints…). Switch: wq_req_hide = 0 opens it again.
+ *  owner (4 Dec 2026, later): a chat that already has a person ('grab' = that person did not answer) is NOT locked — the Team list opens it, read it, ✋ Take over as before. */
 function wa_req_locked(PDO $pdo, array $auth, array $c): bool
 {
     $e = (int)($auth['employee_id'] ?? 0); if ($e <= 0 || (int)($c['assigned_emp'] ?? 0) === $e) return false;
     try { if ((string)setting_get($pdo, 'wq_req_hide', '1') !== '1') return false; } catch (Throwable $x) { }
-    if (wa_req_peek($pdo, $c) === '') return false;
+    if (wa_req_peek($pdo, $c) !== 'req') return false;   // only a chat given to nobody; a colleague's chat (Team list, 'grab') opens as before
     static $kind = [];
     if (!isset($kind[$e])) { $kind[$e] = ''; try { if (function_exists('sales_role_kind')) { $q = $pdo->prepare("SELECT d.department_name, e.designation FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE e.employee_id = ?"); $q->execute([$e]); $r = $q->fetch(); $kind[$e] = $r ? sales_role_kind((string)$r['department_name'], (string)$r['designation']) : ''; } } catch (Throwable $x) { $kind[$e] = ''; } }
     if ($kind[$e] === '' || $kind[$e] === 'head' || wa_is_admin($pdo, $auth)) return false;

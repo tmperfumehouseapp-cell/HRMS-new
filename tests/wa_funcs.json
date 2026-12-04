@@ -948,6 +948,7 @@
         "wa_lim_used"
     ],
     "wa_line.php": [
+        "wa_owner_locked",
         "wl_banned",
         "wl_block",
         "wl_calendar",
@@ -1354,6 +1355,7 @@
         "wr7_held_keep",
         "wr7_held_mark",
         "wr7_held_put",
+        "wr7_hours",
         "wr7_job_make",
         "wr7_lad_info",
         "wr7_lad_label",
@@ -1387,7 +1389,9 @@
         "wr7_plan_drop",
         "wr7_plan_run",
         "wr7_plan_save",
+        "wr7_rates",
         "wr7_reply_body",
+        "wr7_reply_render",
         "wr7_reply_send",
         "wr7_report",
         "wr7_rest_days",
@@ -1398,6 +1402,7 @@
         "wr7_short_info",
         "wr7_src_name",
         "wr7_tick",
+        "wr7_today",
         "wr7_tpl_bases",
         "wr7_tpl_proto",
         "wr7_tpls"
