@@ -1,0 +1,81 @@
+# READ-ONLY: the topic utility messages of the rescue (owner, 4 Dec 2026: "the utility message after a failed marketing message must have the name, season, stock clearance,
+# emojis, excitement, a price down and good buttons; when he answers it, the marketing message must go at once"). Prints, numbers hidden:
+#  - the ten ln_hot_* templates: id, category now (Meta may make a promotional one MARKETING), status per WhatsApp account, Meta's reason when rejected;
+#  - the utility rescues of the last 12 hours by template (topic ones vs the others) and how many got an answer;
+#  - every rescued customer who answered: did the campaign's marketing message (wa_offer kind round) go, how many seconds after his answer, and when not, why;
+#  - the "Share me perfume list" taps on a rescue: did the list follow.
+# Changes nothing. Run it by hand: Actions -> "Topic utility rescue (read-only)" -> Run workflow.
+name: Topic utility rescue (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Topic utility rescue
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/rp_hot.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 120000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $hide = function ($s) { return preg_replace('/\d{10,}/', '#', (string)$s); };
+          $one = function ($s, $n = 300) use ($hide) { return mb_substr(str_replace(["\r", "\n"], ['', ' / '], $hide($s)), 0, $n); };
+          $set = function ($k) use ($pdo) { try { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); return (string)$q->fetchColumn(); } catch (Throwable $e) { return '?'; } };
+          echo "now " . date('Y-m-d H:i:s') . "\n";
+          echo "wa_arsc_made: " . $set('wa_arsc_made') . "\n";
+
+          echo "\n=== the ten topic templates (ln_hot_*) ===\n";
+          $ids = json_decode($set('wl_tpls'), true); $ids = is_array($ids) ? $ids : []; $hot = [];
+          foreach ($ids as $k => $id) if (strpos((string)$k, 'ln_hot_') === 0) $hot[(int)$id] = (string)$k;
+          if (!$hot) echo "none made yet\n";
+          foreach ($hot as $id => $k) {
+            $t = $pdo->query("SELECT name, category, buttons FROM wa_templates WHERE id = " . (int)$id)->fetch(); $bt = []; foreach ((array)json_decode((string)($t['buttons'] ?? ''), true) as $b) $bt[] = $b['text'] ?? '';
+            $w = []; foreach ($pdo->query("SELECT status, reason, category FROM wa_tpl_waba WHERE tpl_id = " . (int)$id)->fetchAll() as $x) $w[] = $x['status'] . ($x['category'] ? '/' . $x['category'] : '') . ($x['reason'] !== '' && $x['reason'] !== 'NONE' ? ' (' . $x['reason'] . ')' : '');
+            echo "#$id $k · category now " . ($t['category'] ?? '?') . " · accounts: " . ($w ? implode(', ', $w) : 'not sent to Meta yet') . " · buttons " . implode(' | ', $bt) . "\n"; }
+
+          $from = date('Y-m-d H:i:s', time() - 12 * 3600);
+          echo "\n=== utility rescues since $from, by template ===\n";
+          $R = $pdo->prepare("SELECT phone, at, tpl_id, wamid FROM wa_arsc WHERE ok = 1 AND at >= ? ORDER BY at"); $R->execute([$from]); $R = $R->fetchAll();
+          $by = []; foreach ($R as $r) { $k = isset($hot[(int)$r['tpl_id']]) ? $hot[(int)$r['tpl_id']] : 'other #' . (int)$r['tpl_id']; $by[$k] = ($by[$k] ?? 0) + 1; } arsort($by);
+          echo "total " . count($R) . "\n"; $i = 0; foreach ($by as $k => $n) { if ($i++ >= 25) break; echo "  $n  $k\n"; }
+
+          echo "\n=== rescued customers who answered: did the marketing message go at once? ===\n";
+          $last = []; foreach ($R as $r) $last[(string)$r['phone']] = $r;
+          $ans = 0; $got = 0; $gaps = []; $why = []; $taps = []; $hotAns = 0; $hotGot = 0; $ex = []; $lt = 0; $ltList = 0;
+          foreach (array_chunk(array_keys($last), 300) as $ch) {
+            $q = $pdo->prepare("SELECT id, phone, ts, body, mtype, COALESCE(reply_to, '') rt FROM wa_messages WHERE dir = 'in' AND ts >= ? AND phone IN (" . implode(',', array_fill(0, count($ch), '?')) . ") ORDER BY id"); $q->execute(array_merge([$from], $ch));
+            $first = []; foreach ($q->fetchAll() as $m) { $p = (string)$m['phone']; if (isset($first[$p]) || (string)$m['ts'] <= (string)$last[$p]['at']) continue; $first[$p] = $m; }
+            foreach ($first as $p => $m) { $ans++; $isHot = isset($hot[(int)$last[$p]['tpl_id']]); if ($isHot) $hotAns++; $b = mb_strtolower(trim((string)$m['body'])); if ((string)$m['mtype'] !== 'text') $taps[$b] = ($taps[$b] ?? 0) + 1;
+              $o = $pdo->prepare("SELECT kind, ok, why, at FROM wa_offer WHERE phone = ? AND mode = 'live' AND at >= ? ORDER BY id LIMIT 1"); $o->execute([$p, (string)$m['ts']]); $o = $o->fetch();
+              if ($o && (int)$o['ok'] === 1 && $o['kind'] === 'round') { $got++; if ($isHot) $hotGot++; $gaps[] = strtotime((string)$o['at']) - strtotime((string)$m['ts']); }
+              else { $k = $o ? ($o['kind'] . ' ok=' . $o['ok'] . ' · ' . mb_substr(preg_replace('/#\d+/', '#N', (string)$o['why']), 0, 70)) : 'no offer-run row'; $why[$k] = ($why[$k] ?? 0) + 1; if (count($ex) < 8) $ex[] = substr((string)$m['ts'], 11, 5) . ' "' . $one($m['body'], 40) . '" -> ' . $k; }
+              if (preg_match('/^share me perfume list$/u', $b)) { $lt++; $l = $pdo->prepare("SELECT 1 FROM wa_list_log WHERE phone = ? AND at >= ? LIMIT 1"); $l->execute([$p, (string)$m['ts']]); if ($l->fetchColumn()) $ltList++; } } }
+          sort($gaps); $med = $gaps ? $gaps[(int)floor(count($gaps) / 2)] : 0;
+          echo "answered: $ans · the marketing message went: $got (median " . $med . " s after the answer; within 60 s: " . count(array_filter($gaps, function ($g) { return $g <= 60; })) . ")\n";
+          echo "on a topic template: answered $hotAns · marketing message went $hotGot\n";
+          echo "\nwhen it did not go (first offer-run row after his answer):\n"; arsort($why); foreach (array_slice($why, 0, 15, true) as $k => $n) echo "  $n  $k\n";
+          echo "examples:\n"; foreach ($ex as $e) echo "  $e\n";
+          echo "\nbutton taps on the rescue (top 15):\n"; arsort($taps); foreach (array_slice($taps, 0, 15, true) as $k => $n) echo "  $n  " . $one($k, 40) . "\n";
+          echo "\n'Share me perfume list' taps: $lt · list sent after: $ltList\n";
+          PHP
+          php /tmp/rp_hot.php "$P" 2>&1 | head -200; rm -f /tmp/rp_hot.php
+          REMOTE

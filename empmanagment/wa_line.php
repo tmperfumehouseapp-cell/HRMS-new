@@ -135,6 +135,21 @@ function wl_pack(): array
         ["Namaste {{1}} ji 🙏 Aapki enquiry ke hisaab se hum aapko perfume suggest kar sakte hain. Kaisi khushboo pasand hai?", 'Khushboo batata hoon'],
         ["{{1}} ji, aapki perfume ki request abhi open hai. Jaankari ya order ke liye yahin reply kar dijiye.", 'Order dena hai']];
     foreach ($RSC as $__i => $r) { $k = 'ln_rescue_' . ($__i + 1); $add($k, 'all', 5, $r[0], $r[1], "Zaroor 🙏 Aap perfume ka naam ya size bata dein, hum turant details bhej dete hain."); $P[$k]['rescue'] = 1; }
+    // 🔥 owner 4 Dec 2026 ("when a campaign's marketing message fails, the UTILITY message that goes instead must have: his NAME, the season, stock clearance, emojis, excitement, a price down, and GOOD buttons - 'I want to order', 'Share me perfume list', 'Give me exclusive discount', '20 / 50 / 100 ml offer'; never 'Theek / Achha hai'"):
+    // ten utility wordings, each on its own topic, the customer's name ({{1}}) in every one, three of those buttons each. They speak of his own enquiry (so Meta may keep them UTILITY); only the ones Meta keeps UTILITY are used (wln_twins), and they come FIRST in a rescue (wln_twins_order).
+    // A tap on any of the buttons (or any answer) gets the campaign's marketing message at once (the offer run, wof_tap -> wr7_util_reply_body); 'Share me perfume list' gets the perfume list right after it. No button card of their own (free = ''): the offer run answers.
+    $BO = 'I want to order'; $BL = 'Share me perfume list'; $BX = 'Share exclusive offer'; $BD = 'Give exclusive discount'; $B20 = '20 ml offer'; $B50 = '50 ml offer'; $B100 = '100 ml offer';
+    $HOT = [['season', "Namaste {{1}} ji 🙏❄️ Aapne hamse perfume ke baare mein poocha tha — uska update: sardi ka season aa gaya he aur winter ki garam khushbuyein (oud, amber, musk) ab ready hain 🔥\n\nIs season aapke liye rate bhi kam kar diya he 📉 Neeche se chuniye 👇", [$BL, $B50, $BO]],
+        ['stock clearance', "{{1}} ji, aapki perfume enquiry ka update 📦🔥\n\nHamara STOCK CLEARANCE offer chal raha he — kuch best-seller perfumes ka thoda hi stock bacha he aur unka price neeche kar diya he 📉\n\nStock jaane se pehle apna perfume chun lijiye 👇", [$BD, $BL, $BO]],
+        ['price down', "Namaste {{1}} ji 🙏 Aapne perfume ka rate poocha tha — naya rate aa gaya he 📉🎉\n\n20 ml, 50 ml aur 100 ml — teeno size ke price kam ho gaye hain. Apna size chuniye, naya rate turant bhej dete hain 👇", [$B20, $B50, $B100]],
+        ['excitement', "{{1}} ji 🤩 aapki perfume request ke liye badi khushkhabri he! 🎉\n\nAapke number par ek EXCLUSIVE offer unlock hua he — aisi deal roz nahi aati 🔥💥\n\nAbhi dekhiye, aapko kya mil raha he 👇", [$BX, $BO, $BL]],
+        ['emoji', "Namaste {{1}} ji 🙏✨ Aapki perfume enquiry ka update 👇\n\n🌸 Nayi khushbuyein aa gayi\n📉 Rate kam ho gaye\n🎁 Exclusive offer ready\n🚚 Cash on delivery available\n\nAapko kya bhejein? 👇", [$BL, $BX, $BO]],
+        ['wedding season', "{{1}} ji 💍✨ Shaadi aur party ka season chal raha he! Aapne perfume ke baare mein poocha tha — party ke liye hamari long-lasting khushbuyein ab kam rate par mil rahi hain 🎉📉\n\nKaunsa size chahiye? 👇", [$B20, $B50, $B100]],
+        ['gift season', "Namaste {{1}} ji 🎁 Aapne hamse perfume ke baare mein poocha tha. Gift dene ka season he — gift ke liye hamare perfume combo ab special price par ready hain 💝🔥\n\nDekhna chahenge? 👇", [$BX, $BL, $BO]],
+        ['new stock', "{{1}} ji 🆕 aapki perfume request ka update: NAYA STOCK aa gaya he 📦✨\n\nJo khushbuyein out of stock thi wo wapas aa gayi hain — aur pehle order karne walon ke liye rate kam rakha he 📉🎉\n\nList dekhiye 👇", [$BL, $BO, $BD]],
+        ['last days price down', "Namaste {{1}} ji ⏰ Aapki perfume enquiry ke liye yaad dila rahe hain — saal ke aakhri dino ka PRICE DOWN offer chal raha he 📉🔥\n\nYe rate sirf kuch hi din ke liye he. Abhi dekh lijiye 👇", [$BX, $B50, $BO]],
+        ['size savings', "{{1}} ji 😊 aapne perfume ka size poocha tha — aaj 20 ml, 50 ml aur 100 ml teeno par combo offer he 🎉\n\nJitna bada size, utni zyada bachat 💰📉 Kaunsa size dekhna he? 👇", [$B20, $B50, $B100]]];
+    foreach ($HOT as $__i => $r) { $k = 'ln_hot_' . ($__i + 1); $add($k, 'all', 5, $r[1], $r[2][0], ''); $P[$k]['buttons'] = $r[2]; $P[$k]['rescue'] = 1; $P[$k]['hot'] = $r[0]; }
     // the same last three steps for every topic
     $add('ln_all_5', 'all', 5, "{{1}} ji, aapke sawal ka jawab aapko mil gaya? Aur jaankari chahiye to yahin likh dijiye.", 'Aur jaankari chahiye', "Zaroor 🙏 Aap yahin likh dein ki aur kya jaanna hai, hum turant batate hain.");
     $add('ln_all_6', 'all', 6, "{{1}} ji, aapki request ke baare mein final details taiyaar hain. Dekhna chahenge?", 'Final details dekhein', "__OFFER__");
@@ -701,6 +716,9 @@ function wln_twins(PDO $pdo, string $phone, string $topic, int $step, int $faile
     foreach (wl_pack() as $__rk => $__rm) if (!empty($__rm['rescue']) && !empty($own[$__rk])) $cand[(int)$own[$__rk]] = $__rk;   // the eight own rescue wordings (utility, refer to his request)
     unset($cand[$failedTid]); if (!$cand) return [];
     $util = []; try { foreach ($pdo->query("SELECT id, category FROM wa_templates WHERE id IN (" . implode(',', array_map('intval', array_keys($cand))) . ")")->fetchAll() as $r) if (strtoupper((string)$r['category']) === 'UTILITY') $util[(int)$r['id']] = 1; } catch (Throwable $e) { return []; }
+    /* 🔥 the topic wordings (ln_hot_*) only once Meta approved them somewhere: the rescue does not try ten waiting messages before a usable one */
+    $__hid = []; foreach ($cand as $__id => $__k) if (strpos((string)$__k, 'ln_hot_') === 0) $__hid[] = (int)$__id;
+    if ($__hid) { try { $__ap = []; foreach ($pdo->query("SELECT DISTINCT tpl_id FROM wa_tpl_waba WHERE status = 'APPROVED' AND tpl_id IN (" . implode(',', $__hid) . ")")->fetchAll(PDO::FETCH_COLUMN) as $__x) $__ap[(int)$__x] = 1; foreach ($__hid as $__x) if (!isset($__ap[$__x])) unset($util[$__x]); } catch (Throwable $e) { foreach ($__hid as $__x) unset($util[$__x]); } }
     $got = []; try { $q = $pdo->prepare("SELECT tpl_id FROM wa_line_plan WHERE phone = ? AND status = 'sent'"); $q->execute([$phone]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $t) $got[(int)$t] = 1; } catch (Throwable $e) { }
     $o = []; foreach ($cand as $id => $k) if (isset($util[$id]) && !isset($got[$id])) $o[] = [(int)$id, (string)$k];
     /* owner 25 Nov 2026: a rescue is never a basic customer-care message (the After-Order rescue sent #3055 1,541 times), and the exciting ones come first */
@@ -768,13 +786,16 @@ function wln_twins_order(PDO $pdo, string $phone, array $o): array
     $re = '/(reorder|re-order|dobara|phir se|fir se|again|refill|khatam|_reord|_ro_)/u';
     $buyer = function_exists('wa_cust_has_order') && wa_cust_has_order($pdo, $phone);
     $sc = wln_util_scores($pdo); $mid = $sc ? array_sum($sc) / count($sc) : 0.0;
-    $g = []; foreach ($o as $x) { $t = $tx[(int)$x[0]] ?? ''; $isFb = (bool)preg_match($fb, $t);
-        if (!$buyer && ($isFb || preg_match($re, $t))) continue;   // never ordered: no "how was your experience" and no "order again" message
-        $tier = $buyer ? (preg_match($re, $t) ? 0 : ($isFb ? 2 : 1)) : 1; $g[] = [$tier, -(float)($sc[(int)$x[0]] ?? $mid), $x]; }
+    /* 🔥 owner 4 Dec 2026: the topic utility wordings (ln_hot_*: name, season, stock clearance, price down, emojis, order / list / offer buttons) come FIRST - right after the reorder ones for a buyer;
+       among them each customer gets his own order (so all ten are used, not the same one for everybody). Setting wln_hot_first = 0: they are ranked like the others */
+    $hf = (string)setting_get($pdo, 'wln_hot_first', '1') !== '0'; $ds = date('Ymd');
+    $g = []; foreach ($o as $x) { $t = $tx[(int)$x[0]] ?? ''; $isFb = (bool)preg_match($fb, $t); $hot = $hf && strpos((string)$x[1], 'ln_hot_') === 0;
+        if (!$hot && !$buyer && ($isFb || preg_match($re, $t))) continue;   // never ordered: no "how was your experience" and no "order again" message
+        $tier = $buyer ? ($hot ? 1 : (preg_match($re, $t) ? 0 : ($isFb ? 3 : 2))) : ($hot ? 0 : 1); $g[] = [$tier, -(float)($sc[(int)$x[0]] ?? $mid), $x, $hot ? abs(crc32($phone . $ds . $x[0])) : 0]; }
     if (!$g) return $o;   // nothing order-related left: the old list (never no rescue at all)
     /* owner 4 Dec 2026: "a customer who NEVER replied gets our standard best message - the one that brings the most orders". Rank by orders per message delivered first (then the old reply + order score) */
     if (wln_never_replied($pdo, $phone)) { $nn = wln_util_counts($pdo); foreach ($g as &$__y) { $__c = $nn[(int)$__y[2][0]] ?? null; $__y[1] = [$__c ? -((float)$__c[2] / max(1, (int)$__c[0])) : 0.0, $__y[1]]; } unset($__y); }
-    usort($g, function ($a, $b) { return [$a[0], $a[1]] <=> [$b[0], $b[1]]; });
+    usort($g, function ($a, $b) { return [$a[0], $a[1], $a[3]] <=> [$b[0], $b[1], $b[3]]; });
     return array_map(function ($y) { return $y[2]; }, $g);
 }
 /** 🛒 Score of each utility message of the rescues: (answers in 24 h + 25 x orders in 48 h) per delivered message, from the last 30,000 rescue messages (wa_arsc).
@@ -1025,23 +1046,24 @@ function wl_install_kw(PDO $pdo): int
 {
     if (!function_exists('wkw_cfg') || !function_exists('wkw_clean')) return 0;
     $cfg = wkw_cfg($pdo); $keep = []; foreach ($cfg['rules'] as $r) if (strpos((string)($r['id'] ?? ''), 'ln_') !== 0) $keep[] = $r;
-    foreach (wl_pack() as $k => $m) { $free = $m['free'] === '__OFFER__' ? wl_offer_text($pdo) : $m['free']; $keep[] = ['id' => $k, 'name' => 'Lineup · ' . $k, 'on' => true, 'words' => [$m['button']], 'text' => $free, 'lib_id' => 0, 'tpl_id' => 0, 'fu' => []]; }
+    foreach (wl_pack() as $k => $m) { if ((string)($m['free'] ?? '') === '') continue; /* 🔥 the topic utility wordings (ln_hot_*) have no button card: the offer run answers their taps */ $free = $m['free'] === '__OFFER__' ? wl_offer_text($pdo) : $m['free']; $keep[] = ['id' => $k, 'name' => 'Lineup · ' . $k, 'on' => true, 'words' => [$m['button']], 'text' => $free, 'lib_id' => 0, 'tpl_id' => 0, 'fu' => []]; }
     $clean = wkw_clean(['auto' => $cfg['auto'], 'rules' => $keep]); setting_set($pdo, 'wkw_cfg', json_encode($clean, JSON_UNESCAPED_UNICODE)); return count(wl_pack());
 }
 /** Make every lineup template and send it to Meta (Utility, one name blank, one quick-reply button). Safe to repeat: a template that exists is not made again.
  *  Uses the same Meta budget as everything else (wa_tpl_try_create); what does not fit now waits in the queue and the existing auto-submit sends it in the next minutes. Returns [made, already, failed[]]. */
-function wl_make_templates(PDO $pdo, int $by = 0): array
+function wl_make_templates(PDO $pdo, int $by = 0, string $only = ''): array
 {
     $res = ['made' => 0, 'already' => 0, 'sent' => 0, 'failed' => []];
     foreach (['wa_tpl_clean', 'wa_tpl_insert', 'wa_tpl_row'] as $f) if (!function_exists($f)) { $res['failed'][] = 'The WhatsApp template module is not available.'; return $res; }
     $ids = wl_tpl_ids($pdo); $wabas = function_exists('wa_wabas') ? wa_wabas($pdo) : []; $budget = ['left' => 12, 'made' => 0];
     foreach (wl_pack() as $k => $m) {
+        if ($only !== '' && strpos($k, $only) !== 0) continue;   // only the wordings whose key starts so (the rescue makes its own ln_hot_* ones)
         if (!empty($ids[$k])) { $res['already']++; continue; }
         $two = (int)($m['vars'] ?? 1) > 1;
-        [$t, $err] = wa_tpl_clean(['name' => $k . ((string)($m['cat'] ?? '') === 'MARKETING' && !empty($m['newtopic']) ? '_mk' : ''), 'language' => 'en', 'category' => $m['cat'] ?? 'UTILITY', 'body' => $m['body'], 'footer' => 'TM Perfume House', 'buttons' => array_merge([['type' => 'QUICK_REPLY', 'text' => $m['button']]], !empty($m['button2']) ? [['type' => 'QUICK_REPLY', 'text' => $m['button2']]] : [])] + (!empty($m['photo']) ? ['header_format' => 'IMAGE', 'header_lib_id' => (int)$m['photo']] : []) + [
+        [$t, $err] = wa_tpl_clean(['name' => $k . ((string)($m['cat'] ?? '') === 'MARKETING' && !empty($m['newtopic']) ? '_mk' : ''), 'language' => 'en', 'category' => $m['cat'] ?? 'UTILITY', 'body' => $m['body'], 'footer' => 'TM Perfume House', 'buttons' => !empty($m['buttons']) ? array_map(function ($b) { return ['type' => 'QUICK_REPLY', 'text' => (string)$b]; }, array_slice((array)$m['buttons'], 0, 3)) : array_merge([['type' => 'QUICK_REPLY', 'text' => $m['button']]], !empty($m['button2']) ? [['type' => 'QUICK_REPLY', 'text' => $m['button2']]] : [])] + (!empty($m['photo']) ? ['header_format' => 'IMAGE', 'header_lib_id' => (int)$m['photo']] : []) + [
             'examples' => ['body' => $two ? ['Rahul', '4 x 50 ml (200 ml) combo sirf Rs 2280'] : ['Rahul'], 'labels' => $two ? ['Name', 'Rate'] : ['Name']], 'folder' => 'Lineup']);
         if ($err !== '') { $res['failed'][] = $k . ': ' . $err; continue; }
-        $id = wa_tpl_insert($pdo, $t, $by, 'Lineup follow-up (' . $m['topic'] . ' step ' . $m['step'] . '): answers what the customer asked; the offer goes free after the button.', 'Utility follow-up to a customer who asked.');
+        $id = wa_tpl_insert($pdo, $t, $by, !empty($m['hot']) ? 'Utility rescue (' . $m['hot'] . '): goes when a campaign\'s marketing message failed; any answer gets the campaign\'s marketing message at once.' : 'Lineup follow-up (' . $m['topic'] . ' step ' . $m['step'] . '): answers what the customer asked; the offer goes free after the button.', !empty($m['hot']) ? 'Update on the perfume enquiry of a customer who asked.' : 'Utility follow-up to a customer who asked.');
         $r = wa_tpl_row($pdo, $id); if (!$r) { $res['failed'][] = $k . ': could not save'; continue; }
         $ids[$k] = (int)$id; setting_set($pdo, 'wl_tpls', json_encode($ids)); $res['made']++;
         foreach ($wabas as $w) {
@@ -1091,7 +1113,7 @@ function wl_heal(PDO $pdo): array
     $fix = []; $bad = []; $cfg = wl_cfg($pdo); if ($cfg['started'] === '') return ['fixed' => $fix, 'issues' => [['level' => 'info', 'text' => 'The Lineup has not started yet (it starts by itself on the next engine round).']]];
     $dj = json_decode((string)setting_get($pdo, 'wd_cfg', ''), true); if (is_array($dj) && (string)($dj['mode'] ?? '') !== 'off') { wl_drip_off($pdo); $fix[] = 'The old 7-Day Drip was switched on again: switched off.'; }
     if (count(wl_tpl_ids($pdo)) < count(wl_pack())) { $r = wl_make_templates($pdo); if ($r['made']) $fix[] = $r['made'] . ' missing messages made and sent to Meta.'; }
-    if (function_exists('wkw_cfg')) { $have = []; foreach (wkw_cfg($pdo)['rules'] as $x) $have[(string)($x['id'] ?? '')] = !empty($x['on']); $miss = 0; foreach (wl_pack() as $k => $m) if (empty($have[$k])) $miss++; if ($miss) { wl_install_kw($pdo); $fix[] = $miss . ' button answers were missing or off: put back.'; } }
+    if (function_exists('wkw_cfg')) { $have = []; foreach (wkw_cfg($pdo)['rules'] as $x) $have[(string)($x['id'] ?? '')] = !empty($x['on']); $miss = 0; foreach (wl_pack() as $k => $m) if ((string)($m['free'] ?? '') !== '' && empty($have[$k])) $miss++; if ($miss) { wl_install_kw($pdo); $fix[] = $miss . ' button answers were missing or off: put back.'; } }
     $PK = wl_pack(); foreach (wl_tpl_status($pdo) as $k => $st) if ($st === 'rejected') { $extra = !empty($PK[$k]['of']);
         $bad[] = ['level' => 'warn', 'text' => $k . ' was REJECTED by Meta — change its words in Pre-made messages' . ($extra ? ' (only an extra wording: nothing is blocked)' : ' — until then no message is sent')]; }
     $rel = (int)wl_status($pdo, false)['messages']['relabelled']; if ($rel) $bad[] = ['level' => 'info', 'text' => $rel . ' of the shop\'s approved messages the Lineup uses are counted as MARKETING by Meta (₹1.09 instead of ₹0.15 each). An approved message\'s words cannot be changed; a utility one can replace it as soon as Meta lets new utility messages be made.'];
