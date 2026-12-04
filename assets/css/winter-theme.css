@@ -1,9 +1,9 @@
 /* Winter ice theme (turn off: remove the two lines in a page head). Colours, frosted cards and a snow layer only. No layout change. */
 html{--ice-deep:#1d4f72;--ice-ink:#0b2a40;--ice-glass:rgba(240,249,255,.93);--ice-line:rgba(79,179,232,.45)}
-body{background:linear-gradient(180deg,#0b2a40 0%,#1d4f72 42%,#7fc3ea 80%,#e9f6ff 100%) fixed !important;min-height:100vh}
+body{background:linear-gradient(180deg,#f4fbff 0%,#ffffff 60%,#f7fcff 100%) fixed !important;min-height:100vh}
 body::before{content:"";position:fixed;left:0;right:0;top:0;height:26px;z-index:1;pointer-events:none;background:linear-gradient(180deg,#fff 0%,#bfe6ff 60%,#4fb3e8 100%);clip-path:polygon(0 0,100% 0,100% 60%,95% 100%,90% 60%,85% 100%,80% 60%,75% 100%,70% 60%,65% 100%,60% 60%,55% 100%,50% 60%,45% 100%,40% 60%,35% 100%,30% 60%,25% 100%,20% 60%,15% 100%,10% 60%,5% 100%,0 60%)}
 /* headings on the dark part of the page: white, so they read */
-h1,h2,.page-title,.page-head h1,.pg-title,.hero-title{color:#fff !important;text-shadow:0 2px 10px rgba(0,0,0,.35)}
+h1,h2,.page-title,.page-head h1,.pg-title,.hero-title{color:#1d4f72 !important;text-shadow:none}
 /* white boxes become frosted ice cards */
 .card,.panel,.box,.tile,.stat,[class*="card"],[class*="panel"],[class*="tile"]{background:var(--ice-glass) !important;border:1px solid var(--ice-line) !important;box-shadow:0 8px 22px rgba(11,42,64,.28) !important;backdrop-filter:blur(6px);border-radius:14px}
 /* sidebar: icy glass with dark text */
