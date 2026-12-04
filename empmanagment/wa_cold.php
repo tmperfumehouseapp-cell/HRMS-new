@@ -24,7 +24,7 @@ if (!function_exists('wcd_tick')) {
         } catch (Throwable $e) { return $ok = false; }
     }
     function wcd_k10($p): string { return substr(preg_replace('/\D+/', '', (string)$p), -10); }
-    function wcd_set(PDO $pdo, string $k, string $d = ''): string { $v = setting_get($pdo, $k, $d); return $v === '' ? $d : (string)$v; }
+    function wcd_set(PDO $pdo, string $k, string $d = ''): string { if ($k === 'wcd_mode' && (function_exists('wa_owner_locked') && wa_owner_locked($pdo))) return 'off';   /* 🔒 the owner's lock */ $v = setting_get($pdo, $k, $d); return $v === '' ? $d : (string)$v; }
     /** Days to wait after the n-th message (n = messages sent so far by this funnel), by segment. */
     function wcd_gap(int $n, string $seg): int
     {

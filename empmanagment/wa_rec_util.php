@@ -46,7 +46,7 @@ function wa_ru_tables(PDO $pdo): bool
 function wa_ru_cfg(PDO $pdo): array
 {
     $g = function (string $k, string $d) use ($pdo) { try { $v = setting_get($pdo, $k, $d); return ($v === null || $v === '') ? $d : (string)$v; } catch (Throwable $e) { return $d; } };
-    return ['on' => $g('wa_ru_on', '1') !== '0', 'hourly' => max(10, min(1000000, (int)$g('wa_ru_hourly', '1000000'))), 'wait_min' => max(5, min(1440, (int)$g('wa_ru_wait_min', '10'))),
+    return ['on' => $g('wa_ru_on', '1') !== '0' && !(function_exists('wa_owner_locked') && wa_owner_locked($pdo)), 'hourly' => max(10, min(1000000, (int)$g('wa_ru_hourly', '1000000'))), 'wait_min' => max(5, min(1440, (int)$g('wa_ru_wait_min', '10'))),
             'ord_days' => in_array((int)$g('wa_ru_ord_days', '180'), [30, 60, 90, 120, 180], true) ? (int)$g('wa_ru_ord_days', '180') : 180, 'pause_until' => (int)$g('wa_ru_pause_until', '0'),
             'ask_days' => in_array((int)$g('wa_ru_ask_days', '90'), [30, 60, 90, 120, 180], true) ? (int)$g('wa_ru_ask_days', '90') : 90, 'make_on' => $g('wa_ru_make_on', '1') !== '0'];
 }

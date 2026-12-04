@@ -30,7 +30,7 @@ if (!function_exists('wa_rc_tick')) {
         try { if ((string)setting_get($pdo, 'wa_rc_from_0111', '') !== '1') { setting_set($pdo, 'wa_rc_from_0111', '1'); setting_set($pdo, 'wa_rc_from', '2026-11-01 00:00:00'); setting_set($pdo, 'wa_rc_cursor', '0'); setting_set($pdo, 'wa_rc_pending', ''); } } catch (Throwable $e) { }   // owner 24 Nov 2026: everybody pending since 1 Nov, not only since 14 Nov
         try { if ((string)setting_get($pdo, 'wa_style_v1', '') !== '1' || (string)setting_get($pdo, 'wa_style_v2', '') !== '1' || (string)setting_get($pdo, 'wa_style_v3', '') !== '1' || (string)setting_get($pdo, 'wa_style_v4', '') !== '1') { setting_set($pdo, 'wa_style_v4', '1'); setting_set($pdo, 'wa_style_v1', '1'); setting_set($pdo, 'wa_style_v2', '1'); setting_set($pdo, 'wa_style_v3', '1'); if (!function_exists('wa_style_make') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_style_make')) wa_style_make($pdo); } } catch (Throwable $e) { }   // the five style messages of the owner (once)
         try {
-            if ((string)setting_get($pdo, 'wa_rc_on', '1') === '0') { $res['note'] = 'off'; return $res; }
+            if ((string)setting_get($pdo, 'wa_rc_on', '1') === '0' || (function_exists('wa_owner_locked') && wa_owner_locked($pdo))) { $res['note'] = 'off'; return $res; }
             if (!function_exists('wa_ru_tables') || !wa_ru_tables($pdo)) { $res['note'] = 'no table'; return $res; }
             $nowTs = function_exists('wa_camp_now') ? wa_camp_now() : time(); $now = date('Y-m-d H:i:s', $nowTs);
             if ((int)setting_get($pdo, 'wa_rc_pause_until', '0') > $nowTs) { $res['note'] = 'paused'; return $res; }

@@ -2849,6 +2849,9 @@ function hrms_setting_volatile(string $key): bool
     return strpos($key, 'lock') !== false || substr($key, -3) === '_lk' || substr($key, -3) === '_at' || $key === 'wq_needs' || strpos($key, 'wa_lim_') === 0 || $key === 'wa_tag_cache' || strpos($key, 'wq_pace_') === 0
         || strpos($key, 'wag_bfu_') === 0 || in_array($key, ['wa_ru_hourly', 'wa_dq_stat', 'wa_dq_step_last', 'wa_dq_hourly', 'wa_ru_freeze_n', 'wa_dq_freeze_n', 'wa_dq_good_n', 'wa_ru_cursor', 'wa_ru_brake_since', 'wa_ru_ramp_max'], true) || substr($key, -4) === '_dbg' || $key === 'wa_cron_start';   // follow-up counters / debug notes and the engine start stamp are written many times a minute: each write made every web process reload the whole settings table (query 1)
 }
+/** 🔒 Owner, 4 Dec 2026: "switch Module A, B, C, the Lineup, After-Order and Cold off, and keep the switch off so it cannot come on again" - while the setting wa_owner_off
+ *  holds on = 1 (written by the workflow auto-off.yml, cleared only by its "undo") the automatic Lineup, After-Order, Cold, Module B and Module C stay OFF whatever their own switch says. */
+if (!function_exists('wa_owner_locked')) { function wa_owner_locked(PDO $pdo): bool { static $v = null, $at = 0; if ($v === null || time() - $at > 30) { $at = time(); try { $j = json_decode((string)setting_get($pdo, 'wa_owner_off', ''), true); $v = is_array($j) && !empty($j['on']); } catch (Throwable $e) { $v = false; } } return $v; } }
 function setting_get(PDO $pdo, string $key, $default = null)
 {
     $cache = &$GLOBALS['__hrms_setting_cache'];   // shared with setting_set(): a value saved in this request is read back as saved (it used to stay the old one until the next request)
