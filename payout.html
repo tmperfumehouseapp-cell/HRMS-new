@@ -52,7 +52,7 @@
     </div>
     <div class="content po-wrap">
       <div id="alertBox"></div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="po-pill on" data-kind="salary">👥 Salary</button><button class="po-pill" data-kind="expense">🏢 Fixed expenses</button></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="po-pill on" data-kind="salary">👥 Salary</button><button class="po-pill" data-kind="expense">🏢 Fixed expenses</button><span id="secPills" style="display:contents"></span></div>
       <div class="po-hero" id="cards"></div>
       <div class="po-prog"><div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;"><b id="progT"></b><span id="progP" style="font-weight:800;"></span></div>
         <div class="bar"><i id="bP" style="background:#16945a;width:0"></i><i id="bB" style="background:#f2b544;width:0"></i></div>
@@ -170,6 +170,8 @@
       + (D.admin ? '<div class="po-k"><div class="ic b">💼</div><div><small>Today\'s budget left</small><b>' + inr(left) + '</b><em>of ' + inr(D.budget) + ' set for today</em></div></div>' : '');
     const pp = D.total > 0 ? D.paid * 100 / D.total : 0, pb = D.total > 0 ? D.in_bank * 100 / D.total : 0;
     $('progT').innerHTML = esc(mName + ' ' + w) + (D.source && D.source.from === 'tb' ? ' <span style="font-size:12px;color:#0f7a41;font-weight:600">· ✓ from Total Budgeting' + (D.source.upto ? ' (up to ' + esc(D.source.upto) + ')' : '') + ' · ' + esc(String(D.source.at).slice(0, 16)) + '</span>' : (K === 'salary' ? ' <span style="font-size:12px;color:#b45309;font-weight:600">· only fixed salaries — open Total Budgeting for ' + esc(mName) + ' once (as Admin) to take everyone with commission</span>' : '')); $('progP').textContent = Math.round(pp) + '% paid'; $('bP').style.width = pp + '%'; $('bB').style.width = pb + '%';
+    // 4 Dec: the three sections sit beside Salary and Fixed expenses; the totals above stay the whole month
+    $('secPills').innerHTML = ['Third party', 'TM Store', 'Surat Wholesale'].filter((g) => D.groups && D.groups[g]).map((g) => '<button class="po-pill' + (G === g ? ' on' : '') + '" data-g="' + esc(g) + '">' + esc(g) + ' · ' + D.groups[g].n + '</button>').join('');
     $('deps').innerHTML = Object.entries(D.groups || {}).map(([g, x]) => '<button class="po-dep' + (G === g ? ' on' : '') + '" data-g="' + esc(g) + '"><b>' + esc(g) + '</b><small>' + x.n + ' · ' + inr(x.amount) + (x.paid ? ' · ✓ ' + inr(x.paid) : '') + '</small></button>').join('');
     $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
     document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
