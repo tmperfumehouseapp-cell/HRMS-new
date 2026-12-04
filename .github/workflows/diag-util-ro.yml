@@ -34,10 +34,10 @@ jobs:
           $re = '/(reorder|re-order|re_order|dobara|phir se|fir se|firse|again|refill|khatam|khatm|repeat|wapas|_reord|_ro_|restock|next order|agla order|order kar)/iu';
           $used = []; foreach ($pdo->query("SELECT tpl_id, COUNT(*) n FROM wa_arsc WHERE ok = 1 AND at >= NOW() - INTERVAL 3 DAY GROUP BY tpl_id")->fetchAll(PDO::FETCH_NUM) as $x) $used[(int)$x[0]] = (int)$x[1];
           $st = []; try { foreach ($pdo->query("SELECT * FROM wa_tpl_waba")->fetchAll() as $x) { $tid = (int)($x['tpl_id'] ?? 0); $s = strtoupper((string)($x['status'] ?? '')); $st[$tid][$s] = ($st[$tid][$s] ?? 0) + 1; if (isset($x['category'])) $st[$tid]['cat:' . strtoupper((string)$x['category'])] = 1; } } catch (Throwable $e) { echo "ERR waba " . $e->getMessage() . "\n"; }
-          $n = 0; foreach ($pdo->query("SELECT id, name, category, body, COALESCE(extra,'') extra FROM wa_templates WHERE category = 'UTILITY' ORDER BY id")->fetchAll() as $t) { $all = $t['name'] . ' ' . $t['body']; if (!preg_match($re, $all)) continue; $n++;
+          $n = 0; foreach ($pdo->query("SELECT id, name, category, body, COALESCE(extra,'') extra FROM wa_templates WHERE category = 'UTILITY' ORDER BY id")->fetchAll() as $t) { $all = $t['name'] . ' ' . $t['body']; if (!preg_match($re, $all)) continue; $n++; if (empty($st[(int)$t['id']]['APPROVED'])) { $na = ($na ?? 0) + 1; continue; }
             $x = json_decode((string)$t['extra'], true); $pool = is_array($x) ? (string)($x['util_pool'] ?? '') . (!empty($x['retired']) ? ' retired' : '') : '';
             echo "RO #" . $t['id'] . " " . $t['name'] . " vars=" . substr_count((string)$t['body'], '{{') . " meta=" . json_encode($st[(int)$t['id']] ?? []) . " pool=" . $pool . " rescued3d=" . ($used[(int)$t['id']] ?? 0) . " · " . preg_replace('/\s+/', ' ', mb_substr((string)$t['body'], 0, 110)) . "\n"; }
-          echo "RO_COUNT $n\n";
+          echo "RO_COUNT $n matching, not approved anywhere " . ($na ?? 0) . "\n";
           PHP
-          timeout 280 php /tmp/util_ro.php "$P" 2>&1 | head -200; rm -f /tmp/util_ro.php
+          timeout 280 php /tmp/util_ro.php "$P" 2>&1 | head -400; rm -f /tmp/util_ro.php
           REMOTE
