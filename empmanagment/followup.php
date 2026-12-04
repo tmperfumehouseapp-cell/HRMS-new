@@ -75,6 +75,10 @@ function fup_tables(PDO $pdo): bool
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN gmode VARCHAR(8) NOT NULL DEFAULT ''"); } catch (Throwable $e) { }
             $pdo->query("SELECT gmode FROM fu_topics LIMIT 1"); setting_set($pdo, 'fup_gmode', '1');
         }
+        if ((string)setting_get($pdo, 'fup_links', '') !== '1') {   // owner 4 Dec: one topic can be SHOWN in more than one section (the data stays in its own section)
+            $pdo->exec("CREATE TABLE IF NOT EXISTS fu_topic_links (topic_id INT NOT NULL, section_id INT NOT NULL, PRIMARY KEY (topic_id, section_id), KEY k_sec (section_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $pdo->query("SELECT topic_id FROM fu_topic_links LIMIT 1"); setting_set($pdo, 'fup_links', '1');
+        }
         return $ok = true;
     } catch (Throwable $e) { error_log('fup_tables: ' . $e->getMessage()); return $ok = false; }
 }
@@ -1276,11 +1280,20 @@ function fup_dept_names(PDO $pdo): array
     return $out;
 }
 /** The open topics of one section this person may see. */
-function fup_topics(PDO $pdo, array $sec, array $w): array
+function fup_topics(PDO $pdo, array $sec, array $w, bool $withLinks = false): array
 {
     $q = $pdo->prepare("SELECT * FROM fu_topics WHERE section_id = ? AND active = 1 ORDER BY (status = 'done'), sort_no, id"); $q->execute([(int)$sec['id']]); $rows = $q->fetchAll();
+    if ($withLinks) {   // 🔗 topics of other sections that are also SHOWN here
+        try { $q = $pdo->prepare("SELECT t.* FROM fu_topics t JOIN fu_topic_links l ON l.topic_id = t.id WHERE l.section_id = ? AND t.active = 1 AND t.section_id <> ? ORDER BY (t.status = 'done'), t.sort_no, t.id"); $q->execute([(int)$sec['id'], (int)$sec['id']]);
+            foreach ($q->fetchAll() as $t) { $t['linked'] = 1; $rows[] = $t; } } catch (Throwable $e) { }
+    }
     if (empty($sec['own'])) $rows = array_values(array_filter($rows, function ($t) use ($w) { return (int)$t['assignee_emp'] === $w['emp'] || fup_is_viewer($t, $w); }));
     return $rows;
+}
+/** The section ids a topic is also shown in. */
+function fup_topic_links(PDO $pdo, int $topicId): array
+{
+    try { $q = $pdo->prepare("SELECT section_id FROM fu_topic_links WHERE topic_id = ? ORDER BY section_id"); $q->execute([$topicId]); return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) { return []; }
 }
 function fup_days(string $today, int $n): array { $d = []; for ($i = 0; $i < $n; $i++) $d[] = date('Y-m-d', strtotime($today . ' -' . $i . ' day')); return $d; }
 
@@ -1890,19 +1903,21 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             // one section's sheet: its topics with the updates of the chosen days, and its checks (used for the open section and for the "All sections" view)
             $sheet = function (array $sec) use ($pdo, $w, $today, $out) {
                 $tOut = []; $cOut = [];
-                $topics = fup_topics($pdo, $sec, $w); fup_autofetch($pdo, $topics, $today);
+                $topics = fup_topics($pdo, $sec, $w, true); fup_autofetch($pdo, $topics, $today); $homeOwn = [];
                 $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, min(14, (int)($t0['ahead'] ?? 0)));
                 if ($maxA > 0) { $upsF = fup_updates($pdo, array_column($topics, 'id'), date('Y-m-d', strtotime($today . ' +1 day')), date('Y-m-d', strtotime($today . ' +' . $maxA . ' day'))); }   // 📅 the planned days after today (never counted in the checks)
                 $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
                 $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
                 foreach ($topics as $t) {
-                    $id = (int)$t['id']; $can = !empty($sec['own']) || (int)$t['assignee_emp'] === $w['emp'];
+                    $id = (int)$t['id']; $lk = !empty($t['linked']);
+                    if ($lk) { $hs = (int)$t['section_id']; if (!isset($homeOwn[$hs])) { $q0 = $pdo->prepare("SELECT * FROM fu_sections WHERE id = ?"); $q0->execute([$hs]); $r0 = $q0->fetch(); $homeOwn[$hs] = $r0 ? fup_owns($r0, $w) : false; } }
+                    $homeO = $lk ? $homeOwn[(int)$t['section_id']] : !empty($sec['own']); $can = $homeO || (int)$t['assignee_emp'] === $w['emp'];
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
                         'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
-                        'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']), 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
+                        'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']) && !$lk, 'can_check' => $homeO, 'linked' => $lk, 'links' => $w['manager'] ? fup_topic_links($pdo, $id) : [], 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'grp' => (string)($t['grp'] ?? ''), 'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
                 }
                 $ch = fup_checks($topics, $ups, $names, $today); foreach ($ch as $c) $cOut[] = ['level' => $c[0], 'topic_id' => $c[1], 'text' => $c[2]];
@@ -1952,6 +1967,10 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             }
             if (array_key_exists('min_words', $in)) { try { $pdo->prepare("UPDATE fu_topics SET min_words = ? WHERE id = ?")->execute([$minW, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('gcols', $in)) { try { $tg = $topicRow($id); $gm = (($in['gmode'] ?? '') === 'plan') ? 'plan' : 'check'; $gc = fup_gcols_clean($in['gcols'], fup_gcols($tg), $gm); $pdo->prepare("UPDATE fu_topics SET gcols = ?, gmode = ? WHERE id = ?")->execute([json_encode($gc, JSON_UNESCAPED_UNICODE), $gc ? $gm : '', $id]); } catch (Throwable $e) { error_log('gcols: ' . $e->getMessage()); } }
+            if (array_key_exists('links', $in) && is_array($in['links'])) { try {   // 🔗 also show this topic in these sections
+                $want = array_values(array_unique(array_filter(array_map('intval', $in['links']), function ($x) use ($sid) { return $x > 0 && $x !== $sid; }))); $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ?")->execute([$id]);
+                $ck = $pdo->prepare("SELECT 1 FROM fu_sections WHERE id = ? AND active = 1"); $li = $pdo->prepare("INSERT INTO fu_topic_links (topic_id, section_id) VALUES (?, ?)");
+                foreach ($want as $x) { $ck->execute([$x]); if ($ck->fetchColumn()) $li->execute([$id, $x]); } } catch (Throwable $e) { error_log('links: ' . $e->getMessage()); } }
             if (array_key_exists('ahead', $in)) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, $id]); } catch (Throwable $e) { } }
             if (array_key_exists('summary', $in)) { try { $sm = trim(mb_substr((string)$in['summary'], 0, 4000)); $q0 = $pdo->prepare("SELECT COALESCE(summary, '') FROM fu_topics WHERE id = ?"); $q0->execute([$id]);      // 📝 written in the topic form (new or changed)
                 if ((string)$q0->fetchColumn() !== $sm) $pdo->prepare("UPDATE fu_topics SET summary = ?, summary_by = ?, summary_at = ? WHERE id = ?")->execute([$sm !== '' ? $sm : null, $sm !== '' ? mb_substr($w['name'], 0, 120) : '', $sm !== '' ? fup_now() : null, $id]); } catch (Throwable $e) { } }
