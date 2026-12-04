@@ -191,7 +191,7 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
         catch (Throwable $e) { error_log('wab_live_spend ' . $L[0] . ': ' . $e->getMessage()); }
     }
     $byWho = ['campaign' => 'A', 'emp' => 'H', 'bulk' => 'H', 'recover' => 'R', 'followup' => 'U', 'order' => 'O', 'flow' => 'W'];
-    $mods = []; foreach (['A', 'D', 'H', 'B', 'C', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
+    $mods = []; foreach (['A', 'B', 'C', 'D', 'H', 'F', 'L', 'K', 'U', 'R', 'O', 'W', 'X'] as $k) $mods[$k] = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0];
     $sel = $hasCols ? 'bill_cat, billable' : "'' AS bill_cat, NULL AS billable";
     // one pass over the day's templates, read row by row (about 150,000 a day: never all held in memory)
     $buf = null; try { $buf = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY); $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false); } catch (Throwable $e) { $buf = null; }
@@ -206,9 +206,9 @@ function wab_live_spend(PDO $pdo, string $a, string $b): array
         $q->closeCursor();
     } catch (Throwable $e) { error_log('wab_live_spend pass: ' . $e->getMessage()); }
     if ($buf !== null) { try { $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buf); } catch (Throwable $e) { } }
-    $names = ['A' => 'A · Campaign', 'D' => '7-Day Round', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
+    $names = ['A' => 'A · Campaign', 'D' => '🔄 7-Day Lineup', 'H' => 'Chats (salesperson bulk)', 'B' => 'B · Re-send', 'C' => 'C', 'F' => 'After-Order', 'L' => '60-Day Follow-up', 'K' => 'Cold funnel', 'U' => 'Follow-ups', 'R' => 'Recover (other)', 'O' => 'Order updates', 'W' => 'Flows', 'X' => 'Other'];
     $out = []; $all = ['m' => 0, 'u' => 0, 'wait' => 0, 'fail' => 0, 'rs' => 0.0];
-    foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
+    foreach ($mods as $k => $x) { $x['rs'] = round($x['m'] * $rm + $x['u'] * $ru, 2); foreach ($all as $kk => $v) $all[$kk] += $x[$kk]; if ($x['m'] + $x['u'] + $x['wait'] + $x['fail'] === 0 && !in_array($k, ['A', 'B', 'C', 'D', 'F', 'L', 'K', 'H'], true)) continue; $out[] = ['k' => $k, 'name' => $names[$k]] + $x; }
     $all['rs'] = round($all['rs'], 2);
     return ['from' => $a, 'to' => $b, 'camp' => $mods['A'] + ['rs' => round($mods['A']['m'] * $rm + $mods['A']['u'] * $ru, 2)], 'mods' => $out, 'all' => $all,
         'rate' => ['m' => round($rm, 4), 'u' => round($ru, 4), 'meta' => $meta !== null], 'meta' => $meta, 'gst' => 18, 'at' => date('H:i')];
@@ -289,5 +289,11 @@ if ($__wab === 'wa.live_spend') {
     try { $__rr = (array)$r; $__t0 = microtime(true); $__fx = function () use ($pdo, $day, $today, $sa, $sb, $__rr) { return wab_live_extra($pdo, $day, $today, $sa, $sb, $__rr); };
         $__x = function_exists('hrms_memo') ? hrms_memo('wab_extra_' . $day, 120, $__fx) : $__fx(); if (!is_array($__x)) $__x = ['offers' => null, 'est' => null]; } catch (Throwable $e) { error_log('wab_live_extra: ' . $e->getMessage()); }   // owner 2 Dec 2026: the extras (offers, estimate) can never hold the cost back
     $offers = $__x['offers'] ?? null; $est = $__x['est'] ?? null;
-    json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est] + (array)$r);
+    /* owner 4 Dec 2026: "colour the box when A, B, C are switched off - everything is shut down, nothing runs now": what runs RIGHT NOW (read live, not kept), per module key; true = running */
+    $sw = null; try { $lk = function_exists('wa_owner_locked') && wa_owner_locked($pdo); $sg = function ($k, $d) use ($pdo) { $v = (string)setting_get($pdo, $k, $d); return $v === '' ? $d : $v; };
+        $lc = json_decode($sg('wl_cfg', ''), true); $cnt = function ($sql) use ($pdo) { try { return (int)$pdo->query($sql)->fetchColumn(); } catch (Throwable $e) { return 0; } };
+        $sw = ['A' => $cnt("SELECT COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'scheduled', 'sending') AND name NOT LIKE '🔄%'") > 0, 'B' => !$lk && $sg('wa_ru_on', '1') !== '0', 'C' => !$lk && $sg('wa_rc_on', '1') !== '0',
+            'F' => !$lk && $sg('wa_aft_on', '1') !== '0', 'L' => !$lk && (string)((is_array($lc) ? $lc['mode'] ?? 'auto' : 'auto')) !== 'off', 'K' => !$lk && $sg('wcd_mode', 'live') !== 'off',
+            'D' => $cnt("SELECT COUNT(*) FROM wa_campaigns WHERE status IN ('running', 'scheduled', 'sending') AND name LIKE '🔄%'") > 0, 'lock' => $lk]; } catch (Throwable $e) { $sw = null; }
+    json_response(['ok' => true, 'day' => $day, 'offers' => $offers, 'est' => $est, 'sw' => $sw] + (array)$r);
 }

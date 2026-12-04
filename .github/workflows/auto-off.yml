@@ -45,7 +45,7 @@ jobs:
           <?php
           $f = $argv[1] . "empmanagment/config.php"; if (!is_file($f)) { echo "config.php not found\n"; exit; } require $f; $what = in_array($argv[2], ["off", "undo"], true) ? $argv[2] : "list";
           try { $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_TIMEOUT => 20, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); } catch (Throwable $e) { echo "db: " . $e->getMessage() . "\n"; exit; }
-          $d->exec("SET SESSION innodb_lock_wait_timeout = 20"); $d->exec("SET time_zone = '+05:30'");
+          date_default_timezone_set("Asia/Kolkata"); $d->exec("SET SESSION innodb_lock_wait_timeout = 20"); $d->exec("SET time_zone = '+05:30'");
           $get = function ($k) use ($d) { $q = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? null : (string)$v; };
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           $one = function ($sql) use ($d) { try { return $d->query($sql)->fetchColumn(); } catch (Throwable $e) { return "?"; } };

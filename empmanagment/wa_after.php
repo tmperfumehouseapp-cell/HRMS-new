@@ -44,7 +44,7 @@ if (!function_exists('wa_aft_days')) {
             return $ok = true;
         } catch (Throwable $e) { return $ok = false; }
     }
-    function wa_aft_set(PDO $pdo, string $k, string $d = ''): string { $v = setting_get($pdo, $k, $d); return $v === '' ? $d : (string)$v; }
+    function wa_aft_set(PDO $pdo, string $k, string $d = ''): string { if (($k === 'wa_aft_on' || $k === 'wa_aft_cli') && (function_exists('wa_owner_locked') && wa_owner_locked($pdo))) return '0';   /* 🔒 the owner's lock */ $v = setting_get($pdo, $k, $d); return $v === '' ? $d : (string)$v; }
     /** The one short line ({{3}}) of a step. Offers carry ONLY the price chart's 5 x 50 ml price (7% column). */
     function wa_aft_line(PDO $pdo, string $key): string
     {
