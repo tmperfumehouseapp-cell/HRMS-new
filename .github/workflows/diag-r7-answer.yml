@@ -69,11 +69,11 @@ jobs:
           $lin = $pdo->prepare("SELECT id, mtype, body, COALESCE(reply_to, '') rt FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts <= ? ORDER BY id DESC LIMIT 1");
           $isA = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND wamid = ? LIMIT 1");
           $K = []; $S = [];
-          foreach ($R as $r) { $lin->execute([$r['phone'], $r['at']]); $m = $lin->fetch(); if (!$m) { $K['no message'] = ($K['no message'] ?? 0) + 1; continue; }
+          foreach (array_reverse($R) as $r) { $lin->execute([$r['phone'], $r['at']]); $m = $lin->fetch(); if (!$m) { $K['no message'] = ($K['no message'] ?? 0) + 1; continue; }
             $qm = $quoted($m['rt']); $k = $m['mtype'] . ' → ';
             if (!$qm) $k .= 'typed, no quote';
             else { $isA->execute([$r['phone'], $m['rt']]); $k .= $isA->fetchColumn() ? 'the UTILITY re-send' : ('our ' . $qm['who'] . '/' . $qm['mtype']); }
-            $K[$k] = ($K[$k] ?? 0) + 1; if (!isset($S[$k]) || count($S[$k]) < 3) $S[$k][] = $one($m['body'], 60) . ($qm ? '  ⟵ ' . $one($qm['body'], 70) : '') . '  ⇒ ' . $one($r['why'], 30); }
+            $K[$k] = ($K[$k] ?? 0) + 1; if (!isset($S[$k]) || count($S[$k]) < 3) $S[$k][] = substr($r['at'], 11, 5) . ' ' . $one($m['body'], 60) . ($qm ? '  ⟵ ' . $one($qm['body'], 70) : '') . '  ⇒ ' . $one($r['why'], 30); }
           arsort($K); echo "total " . count($R) . "\n"; foreach ($K as $k => $n) { echo "$n  $k\n"; foreach ($S[$k] as $s) echo "      e.g. $s\n"; }
 
           echo "\n=== offer-line answers (wa_offer kind quote: he picked a line of our offer, the same line went back) ===\n";
