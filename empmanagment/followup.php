@@ -598,13 +598,44 @@ function fup_seed_google_rating(PDO $pdo): void
         $fields = json_encode(fup_fields_clean([['label' => '5-star reviews got today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews came today', 'type' => 'num', 'req' => 1], ['label' => '1-star reviews removed today', 'type' => 'num', 'req' => 1], ['label' => 'Total rating', 'type' => 'num', 'req' => 1]]), JSON_UNESCAPED_UNICODE);
         $daily = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, 'Google rating (daily)', 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 0, 'open', ?, 1, 0, ?, ?)");
         $photo = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, repeat_days, hdr) VALUES (?, 'Google photos update', 'deadline', ?, 0, '', ?, '', 0, '', 0, '', '', 0, 'open', ?, 1, 0, ?, 7, ?)");
-        foreach (['TM Perfume House Store', 'TM Perfume House', '4 Paris Ventures LLP'] as $b) {
+        foreach (['TM Perfume House Store', 'TM Perfume House', '4 Parrots Ventures LLP'] as $b) {
             $h = 'Google · ' . $b;
             if (!isset($have[mb_strtolower($h . '|Google rating (daily)')])) $daily->execute([$ig, 'Every day, for ' . $b . ': how many 5-star reviews were got today, how many 1-star reviews came today, how many 1-star reviews were removed today, and the total rating now.', $fields, ++$n, fup_now(), $h]);
             if (!isset($have[mb_strtolower($h . '|Google photos update')])) $photo->execute([$ig, date('Y-m-d', strtotime($today . ' +7 day')), 'New photos on the Google profile of ' . $b . ' every 7 days. Press “Done — next in 7 days” when they are updated.', ++$n, fup_now(), $h]);
         }
         setting_set($pdo, 'fup_google_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_google_rating: ' . $e->getMessage()); }
+}
+
+/** Once (owner 4 Dec): the name is "4 Parrots Ventures LLP" (it was written "4 Paris" by mistake): the heading and the words of its topics are corrected. */
+function fup_fix_parrots(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_parrots_v1', '') === '1') return;
+        $pdo->exec("UPDATE fu_topics SET hdr = REPLACE(hdr, '4 Paris Ventures LLP', '4 Parrots Ventures LLP'), note = REPLACE(COALESCE(note, ''), '4 Paris Ventures LLP', '4 Parrots Ventures LLP') WHERE hdr LIKE '%4 Paris Ventures LLP%'");
+        setting_set($pdo, 'fup_parrots_v1', '1');
+    } catch (Throwable $e) { error_log('fup_fix_parrots: ' . $e->getMessage()); }
+}
+/** Once (owner 4 Dec): a new section "Third Party Website Banner" with the banners that change on the third party's website, Third Party Story and Third Party Community.
+ *  The three topics are ALSO shown in the existing "3rd Party" section (the same topics, same data). */
+function fup_seed_third_party(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_tp_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'third party website banner' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $sn = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) + 1 FROM fu_sections")->fetchColumn(); $pdo->prepare("INSERT INTO fu_sections (name, owner_emp, owner_dept, sort_no, active, created_at) VALUES (?, 0, 0, ?, 1, ?)")->execute(['Third Party Website Banner', $sn, fup_now()]); $sid = (int)$pdo->lastInsertId(); }
+        if ($sid <= 0) return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) IN ('3rd party', 'third party') AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $tp = (int)$q->fetchColumn(); $q->closeCursor();
+        $f = function ($l) { return json_encode(fup_fields_clean([['label' => $l, 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE); };
+        $have = []; foreach ($pdo->query("SELECT title FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchAll(PDO::FETCH_COLUMN) as $x) $have[mb_strtolower((string)$x)] = 1;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+        $ins = $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?)");
+        $lk = $pdo->prepare("INSERT INTO fu_topic_links (topic_id, section_id) VALUES (?, ?)");
+        foreach ([['Third Party website banners', 'One line for every banner to change on the third party’s website. The boss presses Yes when it is changed.', 'Banners'], ['Third Party Story', 'One line for every story planned for the third party. The boss presses Yes when it is posted.', 'Stories'], ['Third Party Community', 'One line for every community post planned for the third party. The boss presses Yes when it is posted.', 'Posts']] as $x) {
+            if (isset($have[mb_strtolower($x[0])])) continue; $ins->execute([$sid, $x[0], $x[1], $f($x[2]), ++$n, fup_now()]); $tid = (int)$pdo->lastInsertId();
+            if ($tp > 0 && $tp !== $sid) { try { $lk->execute([$tid, $tp]); } catch (Throwable $e) { } } }
+        setting_set($pdo, 'fup_tp_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_third_party: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): the website work sits in Instagram Planning too, as a third group "Website" next to TM Perfume House / TM for You / Store:
@@ -2036,6 +2067,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_listing_styles($pdo);
     fup_seed_website_in_instagram($pdo);
     fup_seed_google_rating($pdo);
+    fup_fix_parrots($pdo);
+    fup_seed_third_party($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
     fup_seed_dharmik_topics($pdo);
