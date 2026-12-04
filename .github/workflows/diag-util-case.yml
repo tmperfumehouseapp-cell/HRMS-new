@@ -1,0 +1,52 @@
+# READ-ONLY: what happened after the customers answered a utility rescue in the last N minutes (their 7-Day item, the offer run, the bot). Phones masked. Changes nothing.
+# No phone numbers. Changes nothing.
+name: Utility answer cases (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          for i in 1 2 3; do ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null && break; sleep 5; done
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/util_case.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata'); @set_time_limit(300);
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 200000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $g = function ($k) use ($pdo) { $q = $pdo->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $q->execute([$k]); $v = $q->fetchColumn(); return $v === false ? '(unset)' : (string)$v; };
+          echo "NOW " . date('H:i:s') . "\n"; foreach (['wa_r7_reply', 'wo_mode', 'wo_fast', 'wag_on', 'wa_bot_on', 'wo_last'] as $k) echo "SET $k = " . mb_substr($g($k), 0, 200) . "\n";
+          $since = date('Y-m-d H:i:s', time() - 40 * 60);
+          $rows = $pdo->query("SELECT DISTINCT m.phone FROM wa_messages m JOIN wa_arsc a ON (a.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND a.ok = 1 AND a.at >= CURDATE() AND a.at < m.ts WHERE m.dir = 'in' AND m.ts >= '$since' ORDER BY m.ts DESC LIMIT 25")->fetchAll(PDO::FETCH_COLUMN);
+          echo "CASES " . count($rows) . "\n"; $k = 0; $sum = [];
+          foreach ($rows as $ph) { $k++; $mask = '#' . $k . '..' . substr($ph, -3);
+            $q = $pdo->prepare("SELECT i.status, COALESCE(i.last_status,'') ls, LEFT(COALESCE(i.err,''),30) err, c.id cid, c.audience FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.name LIKE '🔄 %' AND c.created_at >= ? ORDER BY i.id DESC LIMIT 1"); $q->execute([$ph, date('Y-m-d H:i:s', time() - 4 * 86400)]); $it = $q->fetch();
+            $au = $it ? json_decode((string)$it['audience'], true) : null;
+            echo "CASE $mask item " . ($it ? $it['status'] . '/' . $it['ls'] . ' ' . $it['err'] . ' camp#' . $it['cid'] . ' roff=' . ($au['r7']['roff'] ?? 0) : 'NONE in 7-Day') . "\n";
+            $q = $pdo->prepare("SELECT ts, dir, who, mtype, LEFT(REPLACE(COALESCE(body,''), '\n', ' '), 70) b FROM wa_messages WHERE phone = ? AND ts >= ? ORDER BY id"); $q->execute([$ph, date('Y-m-d H:i:s', time() - 3 * 3600)]);
+            foreach ($q->fetchAll() as $m) echo "   MSG " . substr($m['ts'], 11) . " " . $m['dir'] . " " . $m['who'] . " " . $m['mtype'] . " " . preg_replace('/\d{10,}/', '#', $m['b']) . "\n";
+            $q = $pdo->prepare("SELECT at, ok, kind, LEFT(why, 90) why FROM wa_offer WHERE phone = ? AND at >= ? ORDER BY at"); $q->execute([$ph, date('Y-m-d H:i:s', time() - 6 * 3600)]);
+            foreach ($q->fetchAll() as $o) echo "   OFFER " . substr($o['at'], 11) . " ok=" . $o['ok'] . " " . $o['kind'] . " " . $o['why'] . "\n";
+            $q = $pdo->prepare("SELECT cx_id, tag, last_in_at FROM wa_contacts WHERE phone = ?"); $q->execute([$ph]); $cc = $q->fetch() ?: []; echo "   CONTACT cx=" . ($cc['cx_id'] ?? '') . " tag=" . ($cc['tag'] ?? '') . " last_in=" . substr((string)($cc['last_in_at'] ?? ''), 11) . "\n";
+          }
+          PHP
+          timeout 280 php /tmp/util_case.php "$P" 2>&1 | head -400; rm -f /tmp/util_case.php
+          REMOTE
