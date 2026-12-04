@@ -713,6 +713,36 @@ function wln_twins(PDO $pdo, string $phone, string $topic, int $step, int $faile
 /** 🛒 owner 4 Dec 2026 ("the utility choice must be ORDER-centric; no message that has nothing to do with an order"): the utility messages of a rescue, re-ordered -
  *  a customer who never ordered gets no feedback / experience / star-rating message at all (only enquiry, size, price, order wordings); one who ordered gets the
  *  reorder wordings first, then the rest, the feedback ones last; inside each group the best ORDERS + ANSWERS per delivered message of the last rescues come first (wln_util_scores). */
+/** 🛒 owner 4 Dec 2026 ("the ones who ordered must get the REORDER utility messages - we have them"): the shop's approved UTILITY refill / reorder messages ask about
+ *  "{{2}}" = the perfume he ordered ("Aapne {{2}} ka order kiya tha ... ek mahina ho gaya"). The rescue could fill only the name, so they were never used. This returns
+ *  [[template id, perfume]] for a customer whose last order is 20+ days old and whose perfume is known (WhatsApp order lines, website order notes); [] otherwise.
+ *  Only the refill wordings that speak of a PAST order are used. Setting wln_reorder = 0 turns it off. */
+function wln_last_perfume(PDO $pdo, string $phone): array
+{
+    $k = substr(preg_replace('/\D+/', '', $phone), -10); if (strlen($k) < 10) return ['', ''];
+    $best = ['', '']; $put = function (string $p, string $at) use (&$best) { $p = trim(preg_replace('/\s+/u', ' ', $p)); if ($p !== '' && $at > $best[1]) $best = [mb_substr($p, 0, 50), $at]; };
+    try { $q = $pdo->prepare("SELECT lines_json, COALESCE(confirmed_at, created_at) FROM wmo_order WHERE phone LIKE ? AND status = 'confirmed' ORDER BY id DESC LIMIT 1"); $q->execute(['%' . $k]); $r = $q->fetch(PDO::FETCH_NUM);
+        if ($r) { $ls = json_decode((string)$r[0], true); if (is_array($ls) && !empty($ls[0])) { $x = $ls[0]; $nm = trim(preg_replace('/\s*\|.*$/u', '', (string)($x['short'] ?? $x['title'] ?? ''))); $nm = trim(preg_replace('/\s*-\s*(DG|LG|WH)\b.*$/u', '', $nm)); $put($nm . (!empty($x['label']) ? ' ' . $x['label'] : ''), (string)$r[1]); } } } catch (Throwable $e) { }
+    try { $q = $pdo->prepare("SELECT remarks, order_date FROM manual_orders WHERE phone LIKE ? AND remarks LIKE '%×%' ORDER BY order_date DESC LIMIT 1"); $q->execute(['%' . $k]); $r = $q->fetch(PDO::FETCH_NUM);
+        if ($r && preg_match('/\d+\s*×\s*([^,·]+?\d+\s*ml)/iu', (string)$r[0], $m)) $put($m[1], (string)$r[1]); } catch (Throwable $e) { }
+    return $best;
+}
+function wln_reorder_pick(PDO $pdo, string $phone): array
+{
+    if ((string)setting_get($pdo, 'wln_reorder', '1') === '0') return [];
+    [$pf, $at] = wln_last_perfume($pdo, $phone); if ($pf === '' || $at === '' || strtotime($at) > time() - 20 * 86400) return [];
+    static $ids = null, $at0 = 0; if ($ids === null || time() - $at0 > 300) { $ids = []; $at0 = time();
+        try { foreach ($pdo->query("SELECT t.id, t.body FROM wa_templates t WHERE t.category = 'UTILITY' AND t.name REGEXP 'refill|reorder' AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED')")->fetchAll(PDO::FETCH_NUM) as $r) {
+            $b = (string)$r[1]; preg_match_all('/\{\{(\d+)\}\}/', $b, $mm); $vs = array_unique($mm[1]); sort($vs);
+            if ($vs === ['1', '2'] && preg_match('/(mahina|kiya tha|liya tha|pehle ka|કર્યો હતો|लिया था|किया था)/u', $b)) $ids[] = (int)$r[0]; } } catch (Throwable $e) { } }
+    if (!$ids) return [];
+    $pp = json_decode((string)setting_get($pdo, 'wa_ru_tpl_pause', ''), true); $pp = is_array($pp) ? $pp : [];
+    $ok = array_values(array_filter($ids, function ($i) use ($pp) { return (int)($pp[$i] ?? 0) < time(); })); if (!$ok) return [];
+    $got = []; try { $q = $pdo->prepare("SELECT tpl_id FROM wa_arsc WHERE phone = ? AND ok = 1"); $q->execute([$phone]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $t) $got[(int)$t] = 1; } catch (Throwable $e) { }
+    $ok = array_values(array_filter($ok, function ($i) use ($got) { return !isset($got[$i]); })); if (!$ok) return [];
+    $st = abs(crc32($phone)) % count($ok); $ok = array_merge(array_slice($ok, $st), array_slice($ok, 0, $st));
+    return array_map(function ($i) use ($pf) { return [$i, $pf]; }, array_slice($ok, 0, 3));
+}
 function wln_twins_order(PDO $pdo, string $phone, array $o): array
 {
     $ids = array_map(function ($x) { return (int)$x[0]; }, $o); if (!$ids) return $o; $tx = [];
