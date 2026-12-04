@@ -1,0 +1,85 @@
+# READ-ONLY: why a 7-Day answer (the Lineup campaign's own message) went to a customer who tapped a button of ANOTHER offer (owner, 4 Dec 2026: "he wrote 'I want 300ml combo' on the
+# Mix & Match offer and you sent 10 x 20 ml Rs 1,600 - that is not even in the offer above, the offer says 300 ml Rs 2,500"). Prints, numbers hidden:
+#  - the newest customers whose message was "I want 300ml combo": the chat of the last 30 hours with the message each reply / button tap answered, their 🔄 campaign items, wa_offer rows;
+#  - today's 7-Day answers (wa_offer kind round): what the customer's message answered (the utility re-send / the same campaign / another marketing message / a free offer / nothing);
+#  - the Mix & Match templates (body + buttons).
+# Changes nothing. Run it by hand: Actions -> "7-Day answer (read-only)" -> Run workflow.
+name: 7-Day answer (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: 7-Day answers
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/rp_r7a.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php"; date_default_timezone_set('Asia/Kolkata');
+          $pdo = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          try { $pdo->exec("SET SESSION MAX_EXECUTION_TIME = 120000"); $pdo->exec("SET time_zone = '+05:30'"); } catch (Throwable $e) { }
+          $hide = function ($s) { return preg_replace('/\d{10,}/', '#', (string)$s); };
+          $one = function ($s, $n = 300) use ($hide) { return mb_substr(str_replace(["\r", "\n"], ['', ' / '], $hide($s)), 0, $n); };
+          $now = time(); $biz = date('H:i', $now) < '10:00' ? date('Y-m-d', $now - 86400) : date('Y-m-d', $now); $from = $biz . ' 10:00:00';
+          echo "NOW " . date('Y-m-d H:i') . " · sales day from $from\n";
+          $max = (int)$pdo->query("SELECT MAX(id) FROM wa_messages")->fetchColumn(); $lo = max(1, $max - 1200000);
+          $byW = $pdo->prepare("SELECT id, dir, who, mtype, body, ts FROM wa_messages WHERE wamid = ? LIMIT 1");
+          $quoted = function ($rt) use ($byW) { if ((string)$rt === '') return null; $byW->execute([(string)$rt]); return $byW->fetch() ?: null; };
+          $tpln = []; foreach ($pdo->query("SELECT id, name FROM wa_templates")->fetchAll() as $t) $tpln[(int)$t['id']] = (string)$t['name'];
+
+          echo "\n=== customers who wrote / tapped 'I want 300ml combo' (newest 3) ===\n";
+          $q = $pdo->prepare("SELECT id, phone, ts FROM wa_messages WHERE id >= ? AND dir = 'in' AND ts >= ? AND LOWER(body) LIKE '%300 ?ml combo%' ORDER BY id DESC"); $q->execute([$lo, date('Y-m-d H:i:s', $now - 86400)]);
+          $rows = $q->fetchAll(); $seen = [];
+          if (!$rows) { $q = $pdo->prepare("SELECT id, phone, ts FROM wa_messages WHERE id >= ? AND dir = 'in' AND ts >= ? AND LOWER(REPLACE(body, ' ', '')) LIKE '%300mlcombo%' ORDER BY id DESC"); $q->execute([$lo, date('Y-m-d H:i:s', $now - 86400)]); $rows = $q->fetchAll(); }
+          echo "found " . count($rows) . "\n";
+          $ch = $pdo->prepare("SELECT id, dir, who, mtype, status, body, ts, COALESCE(reply_to, '') rt, wamid FROM wa_messages WHERE phone = ? AND ts >= ? ORDER BY id");
+          $ci = $pdo->prepare("SELECT i.id, i.status, COALESCE(i.last_status, '') ls, COALESCE(i.err, '') err, i.sent_at, c.id cid, c.name, c.tpl_id, c.created_at FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND c.created_at >= ? ORDER BY i.id DESC LIMIT 8");
+          $wo = $pdo->prepare("SELECT kind, ok, why, at FROM wa_offer WHERE phone = ? AND at >= ? ORDER BY id");
+          $ar = $pdo->prepare("SELECT item_id, ok, wamid, at FROM wa_arsc WHERE phone = ? AND at >= ? ORDER BY at");
+          foreach ($rows as $r) { if (isset($seen[$r['phone']])) continue; $seen[$r['phone']] = 1; if (count($seen) > 3) break; $ph = $r['phone']; $ts = strtotime($r['ts']);
+            echo "\n----- C" . count($seen) . " · wrote at " . $r['ts'] . "\n";
+            $ci->execute([$ph, date('Y-m-d H:i:s', $now - 5 * 86400)]); foreach ($ci->fetchAll() as $i) echo "   ITEM #" . $i['id'] . " camp #" . $i['cid'] . " '" . $one($i['name'], 60) . "' tpl " . ($tpln[(int)$i['tpl_id']] ?? $i['tpl_id']) . " · status " . $i['status'] . "/" . $i['ls'] . " · sent " . $i['sent_at'] . " · err " . $one($i['err'], 80) . "\n";
+            $ar->execute([$ph, date('Y-m-d H:i:s', $now - 2 * 86400)]); foreach ($ar->fetchAll() as $a) echo "   ARSC item " . $a['item_id'] . " ok " . $a['ok'] . " at " . $a['at'] . "\n";
+            $wo->execute([$ph, date('Y-m-d H:i:s', $now - 2 * 86400)]); foreach ($wo->fetchAll() as $o) echo "   OFFER " . $o['at'] . " kind " . $o['kind'] . " ok " . $o['ok'] . " · " . $one($o['why'], 90) . "\n";
+            $ch->execute([$ph, date('Y-m-d H:i:s', $ts - 30 * 3600)]);
+            foreach ($ch->fetchAll() as $m) { $qm = $quoted($m['rt']);
+              echo "   " . substr($m['ts'], 5, 11) . " " . str_pad($m['dir'], 3) . " " . str_pad($m['who'], 9) . " " . str_pad($m['mtype'], 11) . " " . str_pad($m['status'], 9) . " " . $one($m['body'], 300) . ($qm ? "\n        ↳ answers our " . $qm['who'] . "/" . $qm['mtype'] . " of " . substr($qm['ts'], 5, 11) . ": " . $one($qm['body'], 120) : '') . "\n"; }
+          }
+
+          echo "\n=== today's 7-Day answers (wa_offer kind round, ok): what the customer's message answered ===\n";
+          $q = $pdo->prepare("SELECT phone, reply_at, why, at FROM wa_offer WHERE kind = 'round' AND ok >= 1 AND mode = 'live' AND at >= ? ORDER BY id"); $q->execute([$from]); $R = $q->fetchAll();
+          $lin = $pdo->prepare("SELECT id, mtype, body, COALESCE(reply_to, '') rt FROM wa_messages WHERE phone = ? AND dir = 'in' AND ts <= ? ORDER BY id DESC LIMIT 1");
+          $isA = $pdo->prepare("SELECT 1 FROM wa_arsc WHERE phone = ? AND wamid = ? LIMIT 1");
+          $K = []; $S = [];
+          foreach ($R as $r) { $lin->execute([$r['phone'], $r['at']]); $m = $lin->fetch(); if (!$m) { $K['no message'] = ($K['no message'] ?? 0) + 1; continue; }
+            $qm = $quoted($m['rt']); $k = $m['mtype'] . ' → ';
+            if (!$qm) $k .= 'typed, no quote';
+            else { $isA->execute([$r['phone'], $m['rt']]); $k .= $isA->fetchColumn() ? 'the UTILITY re-send' : ('our ' . $qm['who'] . '/' . $qm['mtype']); }
+            $K[$k] = ($K[$k] ?? 0) + 1; if (!isset($S[$k]) || count($S[$k]) < 3) $S[$k][] = $one($m['body'], 60) . ($qm ? '  ⟵ ' . $one($qm['body'], 70) : '') . '  ⇒ ' . $one($r['why'], 30); }
+          arsort($K); echo "total " . count($R) . "\n"; foreach ($K as $k => $n) { echo "$n  $k\n"; foreach ($S[$k] as $s) echo "      e.g. $s\n"; }
+
+          echo "\n=== Mix & Match templates ===\n";
+          foreach ($pdo->query("SELECT t.id, t.name, t.category, t.buttons, t.body, (SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ap FROM wa_templates t WHERE LOWER(t.name) LIKE '%mix%' OR LOWER(t.body) LIKE '%mix & match%' OR LOWER(t.body) LIKE '%mix and match%' ORDER BY t.id DESC LIMIT 6")->fetchAll() as $t) {
+            $bt = []; foreach ((array)json_decode((string)$t['buttons'], true) as $b) $bt[] = ($b['type'] ?? '') . ':' . ($b['text'] ?? '');
+            echo "TPL #" . $t['id'] . " " . $t['name'] . " · " . $t['category'] . " · approved " . $t['ap'] . " · buttons " . implode(' | ', $bt) . "\n   " . $one($t['body'], 900) . "\n"; }
+          PHP
+          php /tmp/rp_r7a.php "$P" 2>&1 | head -300; rm -f /tmp/rp_r7a.php
+          REMOTE
