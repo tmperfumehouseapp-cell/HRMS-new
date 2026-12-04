@@ -103,3 +103,28 @@ jobs:
           PHP
           php /tmp/aa_speed.php "$P" "$WF" "$WT"; rm -f /tmp/aa_speed.php
           REMOTE
+
+      - name: Server logs and locks around the window (read-only)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"; H=$(echo "$P" | cut -d/ -f1-3)
+          for f in "$H"/logs/php/error.log "$H"/logs/nginx/error.log; do echo "## $f · size $(stat -c %s "$f" 2>/dev/null)"
+            tail -n 40000 "$f" 2>/dev/null | grep -E "waa|auto assign|Maximum execution|Lock wait|Deadlock|gone away|Too many connections|upstream timed out|max_children" | sed -E 's/client: [0-9a-f.:]+/client: x/; s/9[0-9]{9}/N/g; s/[0-9]{10,13}/N/g' | cut -c1-260 | tail -n 45
+            echo "  counts in the last 40000 lines: timeouts $(tail -n 40000 "$f" 2>/dev/null | grep -c 'Maximum execution\|upstream timed out') · lock waits $(tail -n 40000 "$f" 2>/dev/null | grep -c 'Lock wait\|Deadlock') · waa lines $(tail -n 40000 "$f" 2>/dev/null | grep -c 'waa')"; done
+          for f in /var/log/php*-fpm.log; do echo "## $f"; grep -E "max_children|slow|terminat|timed out" "$f" 2>/dev/null | tail -n 15 | cut -c1-200; done
+          cat > /tmp/aa_lk.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          echo "DB_PERSISTENT = " . (defined("DB_PERSISTENT") ? var_export(DB_PERSISTENT, true) : "(not defined)") . "\n";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          foreach (["waa_run", "waa_pick", "hrms_wa_cron"] as $l) { $id = $d->query("SELECT IS_USED_LOCK('$l')")->fetchColumn(); echo "lock $l held by connection: " . ($id ?: "nobody") . "\n";
+            if ($id) { try { $r = $d->query("SELECT COMMAND, TIME, STATE, LEFT(COALESCE(INFO,''), 120) i FROM information_schema.PROCESSLIST WHERE ID = " . (int)$id)->fetch(PDO::FETCH_ASSOC); echo "   " . json_encode($r) . "\n"; } catch (Throwable $e) { echo "   n/a\n"; } } }
+          try { echo "connections now by command: "; foreach ($d->query("SELECT COMMAND, COUNT(*) n, MAX(TIME) mx FROM information_schema.PROCESSLIST GROUP BY COMMAND")->fetchAll(PDO::FETCH_ASSOC) as $r) echo $r["COMMAND"] . " " . $r["n"] . " (longest " . $r["mx"] . " s) · "; echo "\n";
+            foreach ($d->query("SELECT TIME, STATE, LEFT(REPLACE(COALESCE(INFO,''), '\n', ' '), 140) i FROM information_schema.PROCESSLIST WHERE COMMAND = 'Query' AND TIME >= 3 ORDER BY TIME DESC LIMIT 8")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  slow now: " . $r["TIME"] . " s " . $r["STATE"] . " · " . preg_replace('/[0-9]{10}/', 'N', $r["i"]) . "\n"; } catch (Throwable $e) { echo "n/a\n"; }
+          PHP
+          sed -i 's/^          //' /tmp/aa_lk.php; php /tmp/aa_lk.php "$P"; rm -f /tmp/aa_lk.php
+          REMOTE
