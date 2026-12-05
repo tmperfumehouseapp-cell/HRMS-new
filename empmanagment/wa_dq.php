@@ -47,7 +47,7 @@ function wa_dq_auto_hold(PDO $pdo): void
         if ((int)setting_get($pdo, 'wa_dq_auto_hold_at', '0') > time() - 60) return; setting_set($pdo, 'wa_dq_auto_hold_at', (string)time());
         $from = max(time() - 3600, (int)setting_get($pdo, 'wa_dq_hold_end', '0'));
         $q = $pdo->prepare("SELECT COUNT(*) FROM wa_camp_items WHERE err_code = 131048 AND sent_at >= ?"); $q->execute([date('Y-m-d H:i:s', $from)]); $n = (int)$q->fetchColumn();
-        if ($n >= $lim) { setting_set($pdo, 'wa_dq_hold_until', (string)(time() + 3 * 3600));   /* owner 24 Nov 2026: a spam flag (131048) holds everything for 3 hours (was 6) */   /* owner 20 Nov 2026 (06:45): too many 131048 flags stop everything for a plain 6 hours (was 3), no morning-hour rule, then it restarts at 5,000 */
+        if ($n >= $lim) { setting_set($pdo, 'wa_dq_hold_until', (string)(time() + 50 * 60));   /* owner 5 Dec 2026: 50 minutes at most */   /* owner 24 Nov 2026: a spam flag (131048) holds everything for 3 hours (was 6) */   /* owner 20 Nov 2026 (06:45): too many 131048 flags stop everything for a plain 6 hours (was 3), no morning-hour rule, then it restarts at 5,000 */
              setting_set($pdo, 'wa_dq_stat', ''); if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'Everything put on hold for 3 hours by itself (marketing, utility campaigns, Module B; marketing then restarts at 5,000 an hour): Meta flagged ' . $n . ' campaign messages as spam (131048) in the last hour'); }
     } catch (Throwable $e) { }
 }
