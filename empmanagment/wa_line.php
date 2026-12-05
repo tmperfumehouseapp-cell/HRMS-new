@@ -567,8 +567,17 @@ function wln_send(PDO $pdo, array $c, array $step): array
     $__nm = function_exists('wd_name') ? wd_name($c) : 'ji';
     /* report 4 Dec 2026 20:13: no name on record gave "Hi ji ji 😊" / "Namaste ji ji 🙏" (the message itself says "{{1}} ji") - then {{1}} is "Sir/Ma'am" ("Namaste Sir/Ma'am ji") */
     if ($__nm === 'ji' && preg_match('/\{\{1\}\}\s*ji\b/iu', (string)($t['body'] ?? ''))) $__nm = "Sir/Ma'am";
-    [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $nv ? array_slice([$__nm, $v2], 0, $nv) : [], 'followup');
-    return $ok ? [true, '', $nid, (string)$res] : [false, (string)$res, $nid];
+    /* owner 5 Dec 2026 (diagnosis 21:41): Meta pauses a message (132015) PER ACCOUNT - #18909 went from number 8 (735) but failed for the customers whose number belonged to the other accounts, and the rescue then moved on to the next message instead of the next NUMBER. Now: a number whose account has the message paused is remembered for 10 minutes (static) and the message is tried from the other numbers that can send it. */
+    static $__bad = []; $__args = $nv ? array_slice([$__nm, $v2], 0, $nv) : []; $__tried = [];
+    if (!empty($__bad[$tid . '|' . $nid]) && $__bad[$tid . '|' . $nid] > time()) { foreach ($ctx['nums'] as $__i => $__n) if ((int)$__i !== $nid && empty($__bad[$tid . '|' . $__i]) ) { $nid = (int)$__i; break; } }
+    for ($__k = 0; $__k < 3; $__k++) {
+        $__tried[$nid] = 1; [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $__args, 'followup');
+        if ($ok) return [true, '', $nid, (string)$res];
+        if (!preg_match('/\b132015\b|low quality|temporarily unavailable/i', (string)$res) || preg_match('/bot messages are paused/i', (string)$res)) break;
+        $__bad[$tid . '|' . $nid] = time() + 600; $nx = 0; foreach ($ctx['nums'] as $__i => $__n) if (empty($__tried[(int)$__i]) && (empty($__bad[$tid . '|' . $__i]) || $__bad[$tid . '|' . $__i] < time())) { $nx = (int)$__i; break; }
+        if (!$nx) break; $nid = $nx;
+    }
+    return [false, (string)$res, $nid];
 }
 /** One time, after the 10:00-20:00 window was removed: the steps still waiting for their first message go back to their natural time (his first message + N x 24 h). Only customers who have not been sent anything yet; harmless to repeat. */
 function wln_unwindow(PDO $pdo): int
