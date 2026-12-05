@@ -239,7 +239,7 @@
       document.getElementById('profCode').textContent = e.employee_code;
 
       if (e.photo) {
-        document.getElementById('profPhoto').innerHTML = `<img src="${API_BASE_URL.replace('/api.php', '')}/${e.photo}" style="width:100%;height:100%;object-fit:cover;">`;
+        document.getElementById('profPhoto').innerHTML = `<img src="${api.buildUrl('files.view', { path: e.photo, token: api.token() })}" onerror="this.remove()" style="width:100%;height:100%;object-fit:cover;">`;
       }
 
       const items = [
