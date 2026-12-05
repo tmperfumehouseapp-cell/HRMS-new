@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,12 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "requeue") {
+            $d->exec("CREATE TABLE IF NOT EXISTS wa_arsc_bak_requeue LIKE wa_arsc");
+            $sql = "FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 0 AND a.at >= '" . date("Y-m-d") . " 00:00:00' AND (a.why LIKE 'no utility message could go%' OR a.why LIKE 'no utility message left%') AND a.why NOT LIKE '%Bot messages are paused%' AND a.why NOT LIKE '%Order completed%' AND i.sent_at >= NOW() - INTERVAL 11 HOUR AND NOT EXISTS (SELECT 1 FROM wa_arsc b WHERE b.phone = a.phone AND b.ok = 1)";
+            $ids = $d->query("SELECT DISTINCT a.item_id $sql")->fetchAll(PDO::FETCH_COLUMN); echo "failed rows to re-queue: " . count($ids) . "\n"; $del = 0;
+            foreach (array_chunk($ids, 2000) as $ch) { $in = implode(",", array_map("intval", $ch)); $d->exec("INSERT IGNORE INTO wa_arsc_bak_requeue SELECT * FROM wa_arsc WHERE ok = 0 AND item_id IN ($in)"); $del += $d->exec("DELETE FROM wa_arsc WHERE ok = 0 AND item_id IN ($in)"); }
+            echo "re-queued (rows deleted from wa_arsc, backup in wa_arsc_bak_requeue): " . $del . "\n"; exit; }
           if ($mode === "num11off") { $r = $d->query("SELECT id, label, display, camp_ok, `hold` FROM wa_numbers WHERE id = 11")->fetch(PDO::FETCH_ASSOC); echo "number 11 before: " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n"; if ($r) { $d->exec("UPDATE wa_numbers SET camp_ok = 0 WHERE id = 11"); $put("wa_num11_off_0512", date("Y-m-d H:i:s")); echo "number 11: camp_ok -> 0 (Meta payment error 131042; undo: camp_ok = 1)\n"; }
             echo "waiting 150 s, then the sending numbers of the last 3 minutes ...\n"; sleep(150);
             foreach ($d->query("SELECT m.number_id, COUNT(*) n, SUM(m.err_code = 131042) f FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 MINUTE GROUP BY m.number_id")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "  last 3 min: number " . $x["number_id"] . " sent " . $x["n"] . " failed131042 " . $x["f"] . "\n"; echo "arsc note: " . $get("wa_arsc_note") . "\n";
