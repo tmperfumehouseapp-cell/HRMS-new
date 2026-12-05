@@ -244,6 +244,8 @@
 .fu-t.xl td.fu-rpc{background:#fff !important;border:1px solid #c9ced6;vertical-align:top;} .fu-t.xl td.fu-rpc.xcg{background:#d6f0de !important;} .fu-t.xl td.fu-rpc.xcr{background:#fbd5d2 !important;} .fu-t.xl td.fu-rpc .fu-rpb{align-items:stretch;} .fu-t.xl td.fu-rpc .fu-rpt{text-align:center;}
 .fu-dq{display:inline-block;margin:2px 0;border:1px solid #f0b4ad;background:#fff5f4;color:#b42318;border-radius:999px;font-size:11px;font-weight:800;padding:1px 8px;cursor:pointer;}
 .fu-t.xl th .fu-dq{display:inline-block !important;}
+.fu-t td.c{position:relative;} .ckb{position:absolute;right:2px;bottom:2px;display:none;gap:2px;z-index:2;} .fu-t td.c:hover .ckb,.ckb.on{display:flex;} .ckb button{border:1px solid #cfd6e0;background:#fff;border-radius:6px;font-size:11px;line-height:1;padding:2px 4px;cursor:pointer;} .ckb button.ck1.act{background:#d9ecff;border-color:#7db4f0;color:#1d4ed8;} .ckb button.ck2.act{background:#ffe9b8;border-color:#e0a82e;}
+.fu-t td.c.ckc,.fu-t.xl td.c.ckc{background-color:#eaf4ff !important;box-shadow:inset 0 0 0 9999px rgba(234,244,255,.0);} .fu-t td.c.ckd,.fu-t.xl td.c.ckd{background-color:#fff3d6 !important;}
 </style>
 <link rel="stylesheet" href="assets/css/winter-theme.css"><script src="assets/js/winter-theme.js" defer></script>
 </head>
@@ -355,6 +357,7 @@ guardPage(); renderSidebar('followup');
       if (!keep) $('root').style.opacity = D ? '.6' : '1';
       D = await api.get('fup.board', { section: SID || '', days: DAYS, all: ALL ? 1 : '' }); if (!D.all || D.sections.length < 2) ALL = false;
       SID = D.section || 0; try { if (SID) localStorage.setItem('fup_sec', String(SID)); } catch (e) { /* private mode */ }
+      await loadMarks();
       { const sx = D.sections.find((z) => z.id === D.section); if (sx && /shower gel/i.test(sx.name) && /3rd party/i.test(sx.name)) { try { XCOL = (await api.get('fup.cell_colors', { section: D.section })).colors || {}; } catch (e) { XCOL = {}; } } else XCOL = {}; }
       D.allTopics = D.topics; if (D.section !== LASTSEC) { PERS = ''; GRP = ''; LASTSEC = D.section; }
       if (D.jaimin_follow && !D.manager && !D.sections.length) JV = true;   // the follow-up person with no section of his own: the Jaimin section is his page
@@ -459,6 +462,8 @@ guardPage(); renderSidebar('followup');
     try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
   }, true);
   // ✍ type a line straight into a day (Enter or ＋): saved at once; the Yes button of the boss sits on the line itself
+  let CLR = {}, DOP = {};   // ✓ cells marked "clear" (checked, fine) and ❓ cells with an open doubt, of this section: { "topicId|day": 1 }
+  const loadMarks = async () => { CLR = {}; DOP = {}; if (!(D.manager || D.jaimin_follow)) return; try { const r = await api.get('fup.clear_list', { section: D.section }); CLR = r.clear || {}; DOP = r.doubts || {}; } catch (e) { /* older server: no marks */ } };
   let XLM = false, XCOL = {}, XSEL = '';   // 📊 Excel look (the Shower Gel · 3rd Party sheet): XLM on, painted cells, the selected cell
   const XPAL = ['#ffff00', '#92d050', '#00b050', '#006100', '#ffc000', '#ff7c80', '#9dc3e6', '#d9d9d9'];
   const iaPlus = (id, d, lab) => XLM ? '<input type="text" class="xl-in" data-xl="1" data-ia="' + id + '|' + d + '" maxlength="400" autocomplete="off" aria-label="Type here">' : '<button type="button" class="fu-iap" data-iaplus="' + id + '|' + d + '" title="Add a line (type, press Enter)">' + esc(lab || '＋') + '</button>';
@@ -619,7 +624,10 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
       const xlSlot = (t) => { if (!XLM || !(t.kind === 'deadline' && t.repeat > 0) || !t.due_date) return ''; const dl = t.days_left, rp = t.repeat, used = Math.max(0, Math.min(rp, rp - dl)), pct = Math.round(used * 100 / rp), dd = new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });   // ⏳ a slot of N days: change it once, any day inside it
         return '<div class="xl-slot' + (dl < 0 ? ' late' : dl <= 2 ? ' soon' : '') + '"><div class="xl-sl1">' + (dl > 0 && t.last_done ? '✓ Done this slot' : '⏳ ' + rp + '-day slot · plan it, press Yes once') + '</div><div class="xl-bar2"><i style="width:' + (dl < 0 ? 100 : pct) + '%"></i></div><div class="xl-sl2">' + (dl < 0 ? -dl + ' days late' : dl === 0 ? 'last day today' : dl + ' days left') + ' · by ' + esc(dd) + '</div>' + ((t.can_write || t.can_manage) ? (dl > 0 && t.last_done ? '<button type="button" class="xl-done" data-stop="1" data-rundo="' + t.id + '" style="color:#b42318">↩ Undo — not done</button>' : '<button type="button" class="xl-done" data-stop="1" data-rdone="' + t.id + '">✓ Changed today — next in ' + rp + ' days</button>') : '') + '</div>'; };
       const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + ((D.manager || D.jaimin_follow) ? '<button type="button" class="fu-dq" data-stop="1" data-dbtt="' + t.id + '" title="Raise a doubt on this point">❓ doubt</button>' : '') + xlSlot(t) + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
-      const tdFull = (t, d) => { const r = tdFull0(t, d); if (!XLM) return r; const k = t.id + '|' + d; return r.replace(/^<td class="c/, '<td data-xk="' + k + '"' + (XCOL[k] ? ' style="background:' + XCOL[k] + '"' : '') + ' class="c' + colCls(t) + (k === XSEL ? ' xsel' : '')); };
+      const tdFull = (t, d) => { let r = tdFull1(t, d); if (!(D.manager || D.jaimin_follow)) return r; const k = t.id + '|' + d, st = DOP[k] ? ' ckd' : CLR[k] ? ' ckc' : '';
+        return r.replace(/class="c/, 'class="c' + st).replace(/<\/td>$/, ckBtns(k) + '</td>'); };
+      const ckBtns = (k) => '<span class="ckb' + (DOP[k] || CLR[k] ? ' on' : '') + '" data-stop="1"><button type="button" class="ck1' + (CLR[k] ? ' act' : '') + '" data-ckset="' + k + '" title="' + (CLR[k] ? 'Clear mark: take it off' : 'Clear — checked, all fine') + '">✓</button><button type="button" class="ck2' + (DOP[k] ? ' act' : '') + '" data-ckdbt="' + k + '" title="Doubt on this cell">❓</button></span>';
+      const tdFull1 = (t, d) => { const r = tdFull0(t, d); if (!XLM) return r; const k = t.id + '|' + d; return r.replace(/^<td class="c/, '<td data-xk="' + k + '"' + (XCOL[k] ? ' style="background:' + XCOL[k] + '"' : '') + ' class="c' + colCls(t) + (k === XSEL ? ' xsel' : '')); };
       const tdFull0 = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (d <= D.today && !(t.gcols && t.gcols.length) && t.updates[d] && covered(t, d) ? ' okc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
       const td = (t, d) => { if (OPEN[t.id] || d === D.today || d === (D.days || [])[1] || (t.gcols && t.gcols.length) || (d > D.today && canDay(t, d))) return tdFull(t, d); const u = t.updates && t.updates[d], has = u && (u.f || u.text || u.val != null || u.vals);
         return tdFull(t, d).replace(/<td([^>]*)>[\s\S]*<\/td>$/, (m0, at) => '<td' + at + ' style="text-align:center;color:' + (has ? '#16945a' : '#c3c7ce') + ';font-weight:800">' + (has ? '✓' : '–') + '</td>'); };
@@ -630,10 +638,11 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
         else { if (d <= D.today || !futRows.length) return null; N = Math.min(t.repeat, futRows.length); st = futRows.length - N; i = futRows.indexOf(d); if (i < st) return null; if (i > st) return ''; }
         const dl = t.days_left, due = t.due_date ? new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
         const rng = XLM ? new Date(D.today + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' – ' + new Date(new Date(t.due_date + 'T12:00:00').getTime() - 864e5).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
-        return '<td class="c fu-rpc' + colCls(t) + '" rowspan="' + N + '"><div class="fu-rpb">' + (XLM ? '<div class="fu-rpt">' + esc(rng) + ' · one slot</div>' : '<div class="fu-rpt">🔁 every ' + t.repeat + ' days</div>') + (due && !XLM ? '<div class="fu-rpd' + (dl < 0 ? ' late' : '') + '">next ' + esc(due) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</div>' : '') + (t.last_done ? '<div class="fu-rpl">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</div>' : '')
+        const ck = XLM && (D.manager || D.jaimin_follow) ? t.id + '|' + D.today : '', cks = ck ? (DOP[ck] ? ' ckd' : CLR[ck] ? ' ckc' : '') : '';
+        return '<td class="c fu-rpc' + colCls(t) + cks + '" rowspan="' + N + '"><div class="fu-rpb">' + (XLM ? '<div class="fu-rpt">' + esc(rng) + ' · one slot</div>' : '<div class="fu-rpt">🔁 every ' + t.repeat + ' days</div>') + (due && !XLM ? '<div class="fu-rpd' + (dl < 0 ? ' late' : '') + '">next ' + esc(due) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</div>' : '') + (t.last_done ? '<div class="fu-rpl">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</div>' : '')
           + (tgOf(t) ? ((g, ls) => '<div class="fu-rpp fu-wk" data-stop="1">' + (ls.length ? linesHtml(t, t.due_date, g.f, t.updates[t.due_date].f[g.f.k]) : '') + (t.can_write && t.status !== 'done' && t.due_date > D.today ? Array.from({ length: Math.max(0, g.need - ls.length) }, (_, k) => '<div class="fu-ia fu-slot"><input data-ia="' + t.id + '|' + t.due_date + '" maxlength="400" placeholder="' + g.what + ' ' + (ls.length + k + 1) + ' — type, Enter"><button type="button" data-iaok="1" title="Save this line">✓</button></div>').join('') : '') + '</div>')(tgOf(t), weekLines(t))
           : t.due_date && t.due_date > D.today ? ((pw, pt) => '<div class="fu-rpp" data-stop="1">' + (pt && !(XLM && pw) ? '<div class="fu-rpx">' + esc(pt) + '</div>' : '') + (pw ? (XLM ? '<textarea data-rptx maxlength="2000" rows="4" placeholder="Plan for ' + esc(rng) + ': what will be done? (Enter saves)">' + esc(pt) + '</textarea><button type="button" class="fu-rpsv" data-rpok="' + t.id + '|' + t.due_date + '">✓ Save plan</button>' : '<button type="button" class="fu-iap" data-rpplan="' + t.id + '|' + t.due_date + '">' + (pt ? '✎ change plan' : '＋ plan') + '</button>') : '') + '</div>')(t.can_write && t.status !== 'done', (t.updates && t.updates[t.due_date] && t.updates[t.due_date].text) || '') : '')
-          + ((t.can_write || t.can_manage) && !XLM ? '<button type="button" class="fu-rpok" data-stop="1" data-rdone="' + t.id + '">✓ Done — next in ' + t.repeat + ' days</button>' : '') + '</div></td>'; };
+          + ((t.can_write || t.can_manage) && !XLM ? '<button type="button" class="fu-rpok" data-stop="1" data-rdone="' + t.id + '">✓ Done — next in ' + t.repeat + ' days</button>' : '') + '</div>' + (ck ? ckBtns(ck) : '') + '</td>'; };
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
       const JM = D.jaimin || null;   // Jaimin's layer of this section (null: this person does not see it)
       // 🏷 headings above groups of topics (owner 4 Dec): topics with the same heading sit together
@@ -742,26 +751,28 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
   }
   const dReload = async (msg) => { if (msg) toast(msg); await load(true); };
   document.addEventListener('click', async (e) => {
-    const t = e.target.closest && e.target.closest('[data-jtab],[data-dfil],[data-dans],[data-dopen],[data-ddel],[data-dbtt],#dbtBtn'); if (!t) return; e.preventDefault(); e.stopPropagation();
+    const t = e.target.closest && e.target.closest('[data-jtab],[data-dfil],[data-dans],[data-dopen],[data-ddel],[data-dbtt],[data-ckset],[data-ckdbt],#dbtBtn'); if (!t) return; e.preventDefault(); e.stopPropagation();
     try {
       if (t.dataset.jtab) { JT = t.dataset.jtab; render(); return; }
       if (t.dataset.dfil) { DFIL = t.dataset.dfil; render(); return; }
       if (t.dataset.dans) { const ta = document.querySelector('[data-dtx="' + t.dataset.dans + '"]'); const v = ta ? ta.value.trim() : ''; if (!v) { toast('Write the answer first.', true); return; } t.disabled = true; const r = await api.post('fup.doubt_answer', { id: Number(t.dataset.dans), answer: v }); await dReload(r.message); return; }
       if (t.dataset.dopen) { const r = await api.post('fup.doubt_answer', { id: Number(t.dataset.dopen), answer: '' }); await dReload(r.message); return; }
       if (t.dataset.ddel) { if (!confirm('Delete this doubt?')) return; const r = await api.post('fup.doubt_delete', { id: Number(t.dataset.ddel) }); await dReload(r.message); return; }
+      if (t.dataset.ckset) { const k = t.dataset.ckset, [tid, day] = k.split('|'); const on = !CLR[k]; await api.post('fup.clear_set', { section_id: D.section, topic_id: Number(tid), day, on: on ? 1 : 0 }); if (on) CLR[k] = 1; else delete CLR[k]; render(); toast(on ? 'Marked clear.' : 'Clear mark removed.'); return; }
+      if (t.dataset.ckdbt) { const [tid, day] = t.dataset.ckdbt.split('|'); doubtForm(tid, day); return; }
       if (t.dataset.dbtt) { doubtForm(t.dataset.dbtt); return; }
       if (t.id === 'dbtBtn') doubtForm();
     } catch (x) { if (t.disabled) t.disabled = false; toast((x && x.message) || 'Could not do that.', true); } }, true);
-  function doubtForm(pre) {
+  function doubtForm(pre, pday) {
     const tops = (D.allTopics || D.topics || []).filter((x) => x.status !== 'done');
     const m = BD.modal('<h3>❓ Raise a doubt · ' + esc((sec() || {}).name || '') + '</h3><div class="bd-sub" style="margin-bottom:8px">Write the doubt on one point. It goes to the Jaimin section → Doubts, where it is discussed and answered.</div>'
       + '<div class="bd-f"><label>Which point?</label><select class="bd-in" id="dbT"><option value="0">The whole section</option>' + tops.map((x) => '<option value="' + x.id + '"' + (String(pre) === String(x.id) ? ' selected' : '') + '>' + esc(x.title) + '</option>').join('') + '</select></div>'
-      + '<div class="bd-f"><label>Which day? (optional)</label><input class="bd-in" id="dbD" type="date" value="' + esc(D.today) + '"></div>'
+      + '<div class="bd-f"><label>Which day? (optional)</label><input class="bd-in" id="dbD" type="date" value="' + esc(pday || D.today) + '"></div>'
       + '<div class="bd-f"><label>The doubt</label><textarea class="bd-in" id="dbX" rows="4" maxlength="2000" placeholder="What is not clear or looks wrong?"></textarea></div><div id="dbE" class="hint" style="color:#b42318"></div>'
       + '<div class="acts"><button class="bd-btn" id="dbC">Cancel</button><button class="bd-btn go" id="dbOk">Save doubt</button></div>', { sticky: true });
     const q = (i) => m.querySelector(i); q('#dbX').focus(); q('#dbC').onclick = () => BD.close(m);
     q('#dbOk').onclick = async () => { const v = q('#dbX').value.trim(); if (!v) { q('#dbE').textContent = 'Write the doubt.'; return; } q('#dbOk').disabled = true;
-      try { const r = await api.post('fup.doubt_add', { section_id: D.section, topic_id: Number(q('#dbT').value), day: q('#dbD').value || '', text: v }); BD.close(m); toast(r.message || 'Saved.'); } catch (x) { q('#dbOk').disabled = false; q('#dbE').textContent = (x && x.message) || 'Could not save.'; } }; }
+      try { const r = await api.post('fup.doubt_add', { section_id: D.section, topic_id: Number(q('#dbT').value), day: q('#dbD').value || '', text: v }); BD.close(m); toast(r.message || 'Saved.'); await loadMarks(); render(); } catch (x) { q('#dbOk').disabled = false; q('#dbE').textContent = (x && x.message) || 'Could not save.'; } }; }
   function jaiminForm(sid, day, asRahul) {
     const name = sid === 0 ? 'My final decision' : (((JD && JD.sections) || []).concat(D.sections).find((x) => x.id === sid) || {}).name || 'Section';
     const cur = sid === 0 ? (JD && JD.jaimin['0'] || {})[day] : (JD && JV ? (JD.jaimin[String(sid)] || {})[day] : (sid === D.section && D.jaimin ? D.jaimin[day] : ((D.all || []).find((a) => a.id === sid) || {}).jaimin?.[day]));

@@ -2831,6 +2831,23 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             if (!$w['manager'] && !($w['emp'] > 0 && (int)$re === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the person who wrote it can delete it.'], 403);
             $pdo->prepare("DELETE FROM fu_doubts WHERE id = ?")->execute([$id]); json_response(['ok' => true, 'message' => 'Doubt deleted.']);
         }
+        case 'fup.clear_list': {   // ✓ cells marked clear + ❓ cells with an open doubt (Admin / HR and the follow-up person)
+            $FLc = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLc['id'] === $w['emp'])) json_response(['ok' => true, 'clear' => (object)[], 'doubts' => (object)[]]);
+            $sid = (int)($_GET['section'] ?? 0); $secRow($sid); $m = json_decode((string)setting_get($pdo, 'fup_clear_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            $q = $pdo->prepare("SELECT topic_id, day FROM fu_doubts WHERE section_id = ? AND status = 'open' AND topic_id > 0 AND day IS NOT NULL"); $q->execute([$sid]); $dd = [];
+            foreach ($q->fetchAll() as $r) $dd[(int)$r['topic_id'] . '|' . substr((string)$r['day'], 0, 10)] = 1;
+            json_response(['ok' => true, 'clear' => $m ? $m : (object)[], 'doubts' => $dd ? $dd : (object)[]]);
+        }
+        case 'fup.clear_set': {   // ✓ mark one cell clear (checked, all fine) or take the mark off
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $FLc = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLc['id'] === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the follow-up person can clear a cell.'], 403);
+            $in = json_input(); $sid = (int)($in['section_id'] ?? 0); $secRow($sid); $tid = (int)($in['topic_id'] ?? 0); $day = (string)($in['day'] ?? '');
+            if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $tt = $topicRow($tid); if ((int)$tt['section_id'] !== $sid) json_response(['error' => 'That topic is not in this section.'], 422);
+            $m = json_decode((string)setting_get($pdo, 'fup_clear_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            $k = $tid . '|' . $day; if (!empty($in['on'])) $m[$k] = 1; else unset($m[$k]);
+            setting_set($pdo, 'fup_clear_' . $sid, json_encode($m)); json_response(['ok' => true]);
+        }
         case 'fup.cell_colors': {   // 🎨 the colours painted on the cells of one section's sheet (Excel look): { "topicId|day": "#hex" }
             $sid = (int)($_GET['section'] ?? 0); $sec = $secRow($sid); $m = json_decode((string)setting_get($pdo, 'fup_xl_colors_' . $sid, ''), true);
             json_response(['ok' => true, 'colors' => is_array($m) ? $m : (object)[]]);
