@@ -241,6 +241,7 @@
     .bd-modal.gsm .gs td.n.t{border:0 !important;border-radius:0;background:transparent;} .bd-modal.gsm .gs td.n.t::before{display:none;}
     .bd-modal.gsm .gs td:last-child:not(.n):not(.k):not(.t){flex:0 0 auto;margin-left:auto;}
   }
+.fu-t.xl td.fu-rpc{background:#fff !important;border:1px solid #c9ced6;vertical-align:top;} .fu-t.xl td.fu-rpc.xcg{background:#d6f0de !important;} .fu-t.xl td.fu-rpc.xcr{background:#fbd5d2 !important;} .fu-t.xl td.fu-rpc .fu-rpb{align-items:stretch;} .fu-t.xl td.fu-rpc .fu-rpt{text-align:center;}
 </style>
 <link rel="stylesheet" href="assets/css/winter-theme.css"><script src="assets/js/winter-theme.js" defer></script>
 </head>
@@ -622,13 +623,15 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
         return tdFull(t, d).replace(/<td([^>]*)>[\s\S]*<\/td>$/, (m0, at) => '<td' + at + ' style="text-align:center;color:' + (has ? '#16945a' : '#c3c7ce') + ';font-weight:800">' + (has ? '✓' : '–') + '</td>'); };
       // 🔁 owner 5 Dec: a topic that repeats ("every 7 days", "every 10 days") is ONE tall cell over those days, counted from tomorrow, with its own Done: no row of empty boxes
       const futRows = ROWS().filter((x) => x > D.today);
-      const rpTd = (t, d) => { if (XLM || !(t.kind === 'deadline' && t.repeat > 0) || d <= D.today || !futRows.length) return null;
-        const N = Math.min(t.repeat, futRows.length), st = futRows.length - N, i = futRows.indexOf(d); if (i < st) return null; if (i > st) return '';
+      const rpTd = (t, d) => { if (!(t.kind === 'deadline' && t.repeat > 0)) return null;
+        let N, st, i; if (XLM) { const R = RWS().filter((x) => x !== '@@ADD@@' && x >= D.today); if (!R.length || !t.due_date) return null; N = Math.max(1, Math.min(t.days_left > 0 ? t.days_left : 1, R.length)); st = 0; i = R.indexOf(d); if (i < 0 || i >= N) return null; if (i > 0) return ''; }   // Excel sheet: the whole slot (today … the day before the due date) is ONE merged cell
+        else { if (d <= D.today || !futRows.length) return null; N = Math.min(t.repeat, futRows.length); st = futRows.length - N; i = futRows.indexOf(d); if (i < st) return null; if (i > st) return ''; }
         const dl = t.days_left, due = t.due_date ? new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
-        return '<td class="c fu-rpc" rowspan="' + N + '"><div class="fu-rpb"><div class="fu-rpt">🔁 every ' + t.repeat + ' days</div>' + (due ? '<div class="fu-rpd' + (dl < 0 ? ' late' : '') + '">next ' + esc(due) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</div>' : '') + (t.last_done ? '<div class="fu-rpl">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</div>' : '')
+        const rng = XLM ? new Date(D.today + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' – ' + new Date(new Date(t.due_date + 'T12:00:00').getTime() - 864e5).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
+        return '<td class="c fu-rpc' + colCls(t) + '" rowspan="' + N + '"><div class="fu-rpb">' + (XLM ? '<div class="fu-rpt">' + esc(rng) + ' · one slot</div>' : '<div class="fu-rpt">🔁 every ' + t.repeat + ' days</div>') + (due && !XLM ? '<div class="fu-rpd' + (dl < 0 ? ' late' : '') + '">next ' + esc(due) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</div>' : '') + (t.last_done ? '<div class="fu-rpl">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</div>' : '')
           + (tgOf(t) ? ((g, ls) => '<div class="fu-rpp fu-wk" data-stop="1">' + (ls.length ? linesHtml(t, t.due_date, g.f, t.updates[t.due_date].f[g.f.k]) : '') + (t.can_write && t.status !== 'done' && t.due_date > D.today ? Array.from({ length: Math.max(0, g.need - ls.length) }, (_, k) => '<div class="fu-ia fu-slot"><input data-ia="' + t.id + '|' + t.due_date + '" maxlength="400" placeholder="' + g.what + ' ' + (ls.length + k + 1) + ' — type, Enter"><button type="button" data-iaok="1" title="Save this line">✓</button></div>').join('') : '') + '</div>')(tgOf(t), weekLines(t))
           : t.due_date && t.due_date > D.today ? ((pw, pt) => '<div class="fu-rpp" data-stop="1">' + (pt ? '<div class="fu-rpx">' + esc(pt) + '</div>' : '') + (pw ? '<button type="button" class="fu-iap" data-rpplan="' + t.id + '|' + t.due_date + '">' + (pt ? '✎ change plan' : '＋ plan') + '</button>' : '') + '</div>')(t.can_write && t.status !== 'done', (t.updates && t.updates[t.due_date] && t.updates[t.due_date].text) || '') : '')
-          + ((t.can_write || t.can_manage) ? '<button type="button" class="fu-rpok" data-stop="1" data-rdone="' + t.id + '">✓ Done — next in ' + t.repeat + ' days</button>' : '') + '</div></td>'; };
+          + ((t.can_write || t.can_manage) && !XLM ? '<button type="button" class="fu-rpok" data-stop="1" data-rdone="' + t.id + '">✓ Done — next in ' + t.repeat + ' days</button>' : '') + '</div></td>'; };
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
       const JM = D.jaimin || null;   // Jaimin's layer of this section (null: this person does not see it)
       // 🏷 headings above groups of topics (owner 4 Dec): topics with the same heading sit together
