@@ -41,6 +41,7 @@ function fup_tables(PDO $pdo): bool
             status VARCHAR(8) NOT NULL DEFAULT 'open', done_at DATETIME NULL, sort_no INT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, created_by INT NOT NULL DEFAULT 0, created_at DATETIME NULL, KEY k_sec (section_id, active), KEY k_emp (assignee_emp, active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS fu_updates (id INT AUTO_INCREMENT PRIMARY KEY, topic_id INT NOT NULL, day DATE NOT NULL, txt TEXT NULL, val DECIMAL(14,2) NULL, pct SMALLINT NULL, auto TINYINT NOT NULL DEFAULT 0, emp_id INT NOT NULL DEFAULT 0, emp_name VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NULL,
             UNIQUE KEY u_td (topic_id, day), KEY k_day (day)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS fu_doubts (id INT AUTO_INCREMENT PRIMARY KEY, section_id INT NOT NULL DEFAULT 0, topic_id INT NOT NULL DEFAULT 0, day DATE NULL, txt TEXT NOT NULL, raised_by VARCHAR(120) NOT NULL DEFAULT '', raised_emp INT NOT NULL DEFAULT 0, raised_at DATETIME NULL, answer TEXT NULL, answered_by VARCHAR(120) NOT NULL DEFAULT '', answered_at DATETIME NULL, status VARCHAR(8) NOT NULL DEFAULT 'open', KEY k_st (status, id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS fu_digest (section_id INT NOT NULL, day DATE NOT NULL, txt MEDIUMTEXT NULL, made_at DATETIME NULL, PRIMARY KEY (section_id, day)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         if ((string)setting_get($pdo, 'fup_minw', '') !== '1') {   // the least number of words an update of a topic must have (0 = any)
             try { $pdo->exec("ALTER TABLE fu_topics ADD COLUMN min_words SMALLINT NOT NULL DEFAULT 0"); } catch (Throwable $e) { }
@@ -678,6 +679,21 @@ function fup_move_third_ig_plan(PDO $pdo): void
         foreach ($ids as $tid) { $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Third Party', sort_no = ? WHERE id = ?")->execute([$ig, ++$n, (int)$tid]); try { $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ? AND section_id = ?")->execute([(int)$tid, $ig]); } catch (Throwable $e) { } }
         setting_set($pdo, 'fup_third_ig_move_v1', '1');
     } catch (Throwable $e) { error_log('fup_move_third_ig_plan: ' . $e->getMessage()); }
+}
+
+/** Once (owner 5 Dec): "Change website banners" is changed ONCE inside a 10-day slot (like Change website UI): every 10 days instead of every 7. Its next date is at most 10 days from today. */
+function fup_banners_ten_days(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_banners_10d_v1', '') === '1') return;
+        $q = $pdo->query("SELECT id, due_date FROM fu_topics WHERE active = 1 AND kind = 'deadline' AND LOWER(title) LIKE 'change website banner%'"); $rows = $q->fetchAll(); $q->closeCursor();
+        $max = date('Y-m-d', strtotime(fup_today($pdo) . ' +10 day'));
+        foreach ($rows as $r) {
+            $due = (string)($r['due_date'] ?? ''); if ($due === '' || $due > $max) $due = $max;
+            $pdo->prepare("UPDATE fu_topics SET repeat_days = 10, due_date = ?, note = ? WHERE id = ?")->execute([$due, 'The website banners are changed once inside every 10 days: change them any day in the slot and press “Changed today — next in 10 days”. The days left are counted for you.', (int)$r['id']]);
+        }
+        setting_set($pdo, 'fup_banners_10d_v1', '1');
+    } catch (Throwable $e) { error_log('fup_banners_ten_days: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
@@ -2254,6 +2270,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_merge_sections($pdo, 'fup_rent_maintenance_merge_v1', ['rent', 'maintenance'], 'Rent · Maintenance', 'rent');
     fup_merge_sections($pdo, 'fup_wholesale_shower_3p_merge_v1', ['shop wholesale', 'shower gel', '3rd party'], 'Shop Wholesale · Shower Gel · 3rd Party', 'shop wholesale');
     fup_merge_sections($pdo, 'fup_parth_hardik_merge_v1', ['parth follow up', 'hardik website'], 'Parth follow up · Hardik Website', 'parth follow up');
+    // owner 5 Dec: Feedback also goes into the Parth / Hardik Website section (its topics keep the heading "Feedback"; Parth stays the boss, Sanjana keeps her topics)
+    fup_merge_sections($pdo, 'fup_parth_hw_feedback_v1', ['parth follow up · hardik website', 'feedback'], 'Parth follow up · Hardik Website · Feedback', 'parth follow up · hardik website');
     fup_seed($pdo);
     fup_seed_store_topics($pdo);
     fup_seed_store_topics2($pdo);
@@ -2296,6 +2314,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_store_ads($pdo);
     fup_seed_store_shout($pdo);
     fup_seed_store_meta_ads($pdo);
+    fup_banners_ten_days($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
@@ -2483,6 +2502,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . $rp . ' day'));
             $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
             json_response(['ok' => true, 'message' => 'Done. Next date: ' . date('j M', strtotime($nx)) . '.', 'due_date' => $nx]);
+        }
+        case 'fup.repeat_undo': {   // ↩ a slot marked done by mistake: it is not done again, the slot counts from today
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $rp = (int)($t['repeat_days'] ?? 0);
+            if (!(fup_owns($sec, $w) || ($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']))) json_response(['error' => 'This topic is not given to you.'], 403);
+            if ($rp <= 0 || (string)$t['kind'] !== 'deadline') json_response(['error' => 'This topic does not repeat.'], 422);
+            $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . $rp . ' day'));
+            $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = NULL, status = 'open' WHERE id = ?")->execute([$nx, (int)$t['id']]);
+            json_response(['ok' => true, 'message' => 'Not done again. Slot: today to ' . date('j M', strtotime($nx . ' -1 day')) . '.', 'due_date' => $nx]);
         }
         case 'fup.topic_done': {
             $needMgr(); $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $on = !empty($in['done']);
@@ -2772,6 +2800,70 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
             json_response(['ok' => true, 'lines' => $lines, 'message' => $lines[$i]['n'] !== '' ? 'Comment saved.' : 'Comment removed.']);
         }
+        case 'fup.doubts': {   // ❓ doubts raised on any point of any section, and the answers given in the discussion. Admin / HR and the Jaimin follow-up person.
+            $FLd = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLd['id'] === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the follow-up person can open the doubts.'], 403);
+            $rows = $pdo->query("SELECT d.*, s.name AS sec_name, t.title AS top_title FROM fu_doubts d LEFT JOIN fu_sections s ON s.id = d.section_id LEFT JOIN fu_topics t ON t.id = d.topic_id ORDER BY (d.status = 'open') DESC, d.id DESC LIMIT 400")->fetchAll();
+            $o = []; $open = 0; foreach ($rows as $r) { if ((string)$r['status'] === 'open') $open++; $o[] = ['id' => (int)$r['id'], 'section_id' => (int)$r['section_id'], 'section' => (string)($r['sec_name'] ?? ''), 'topic_id' => (int)$r['topic_id'], 'topic' => (string)($r['top_title'] ?? ''), 'day' => $r['day'], 'text' => (string)$r['txt'], 'by' => (string)$r['raised_by'], 'at' => (string)$r['raised_at'], 'answer' => (string)($r['answer'] ?? ''), 'answered_by' => (string)$r['answered_by'], 'answered_at' => (string)($r['answered_at'] ?? ''), 'status' => (string)$r['status']]; }
+            json_response(['ok' => true, 'doubts' => $o, 'open' => $open, 'can_answer' => (bool)$w['manager']]);
+        }
+        case 'fup.doubt_add': {   // ❓ a new doubt on one point (a topic and a day of a section, or the whole section)
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $FLd = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLd['id'] === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the follow-up person can raise a doubt.'], 403);
+            $in = json_input(); $sid = (int)($in['section_id'] ?? 0); $secRow($sid); $tid = (int)($in['topic_id'] ?? 0);
+            if ($tid > 0) { $tt = $topicRow($tid); if ((int)$tt['section_id'] !== $sid) json_response(['error' => 'That topic is not in this section.'], 422); }
+            $day = (string)($in['day'] ?? ''); if ($day !== '' && !fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $txt = trim(mb_substr((string)($in['text'] ?? ''), 0, 2000)); if ($txt === '') json_response(['error' => 'Write the doubt.'], 422);
+            $pdo->prepare("INSERT INTO fu_doubts (section_id, topic_id, day, txt, raised_by, raised_emp, raised_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')")->execute([$sid, $tid, $day !== '' ? $day : null, $txt, mb_substr((string)$w['name'], 0, 120), (int)$w['emp'], fup_now()]);
+            json_response(['ok' => true, 'message' => 'Doubt written. It is in the Jaimin section → Doubts.']);
+        }
+        case 'fup.doubt_answer': {   // ✅ the answer found in the discussion (Admin / HR); an empty answer opens the doubt again
+            $needMgr(); $in = json_input(); $id = (int)($in['id'] ?? 0);
+            $q = $pdo->prepare("SELECT id FROM fu_doubts WHERE id = ?"); $q->execute([$id]); if (!$q->fetchColumn()) json_response(['error' => 'This doubt is not there any more.'], 404);
+            $ans = trim(mb_substr((string)($in['answer'] ?? ''), 0, 4000));
+            if ($ans === '') $pdo->prepare("UPDATE fu_doubts SET answer = NULL, answered_by = '', answered_at = NULL, status = 'open' WHERE id = ?")->execute([$id]);
+            else $pdo->prepare("UPDATE fu_doubts SET answer = ?, answered_by = ?, answered_at = ?, status = 'cleared' WHERE id = ?")->execute([$ans, mb_substr((string)$w['name'], 0, 120), fup_now(), $id]);
+            json_response(['ok' => true, 'message' => $ans === '' ? 'Doubt opened again.' : 'Answer saved. Doubt cleared.']);
+        }
+        case 'fup.doubt_delete': {   // 🗑 remove a doubt (Admin / HR, or the person who wrote it)
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $id = (int)($in['id'] ?? 0); $q = $pdo->prepare("SELECT raised_emp FROM fu_doubts WHERE id = ?"); $q->execute([$id]); $re = $q->fetchColumn();
+            if ($re === false) json_response(['error' => 'This doubt is not there any more.'], 404);
+            if (!$w['manager'] && !($w['emp'] > 0 && (int)$re === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the person who wrote it can delete it.'], 403);
+            $pdo->prepare("DELETE FROM fu_doubts WHERE id = ?")->execute([$id]); json_response(['ok' => true, 'message' => 'Doubt deleted.']);
+        }
+        case 'fup.clear_list': {   // ✓ cells marked clear + ❓ cells with an open doubt (Admin / HR and the follow-up person)
+            $FLc = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLc['id'] === $w['emp'])) json_response(['ok' => true, 'clear' => (object)[], 'doubts' => (object)[]]);
+            $sid = (int)($_GET['section'] ?? 0); $secRow($sid); $m = json_decode((string)setting_get($pdo, 'fup_clear_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            $q = $pdo->prepare("SELECT topic_id, day FROM fu_doubts WHERE section_id = ? AND status = 'open' AND topic_id > 0 AND day IS NOT NULL"); $q->execute([$sid]); $dd = [];
+            foreach ($q->fetchAll() as $r) $dd[(int)$r['topic_id'] . '|' . substr((string)$r['day'], 0, 10)] = 1;
+            json_response(['ok' => true, 'clear' => $m ? $m : (object)[], 'doubts' => $dd ? $dd : (object)[]]);
+        }
+        case 'fup.clear_set': {   // ✓ mark one cell clear (checked, all fine) or take the mark off
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $FLc = fup_jaimin_follower($pdo); if (!$w['manager'] && !($w['emp'] > 0 && $FLc['id'] === $w['emp'])) json_response(['error' => 'Only the Admin, HR or the follow-up person can clear a cell.'], 403);
+            $in = json_input(); $sid = (int)($in['section_id'] ?? 0); $secRow($sid); $tid = (int)($in['topic_id'] ?? 0); $day = (string)($in['day'] ?? '');
+            if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $tt = $topicRow($tid); if ((int)$tt['section_id'] !== $sid) json_response(['error' => 'That topic is not in this section.'], 422);
+            $m = json_decode((string)setting_get($pdo, 'fup_clear_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            $k = $tid . '|' . $day; if (!empty($in['on'])) $m[$k] = 1; else unset($m[$k]);
+            setting_set($pdo, 'fup_clear_' . $sid, json_encode($m)); json_response(['ok' => true]);
+        }
+        case 'fup.cell_colors': {   // 🎨 the colours painted on the cells of one section's sheet (Excel look): { "topicId|day": "#hex" }
+            $sid = (int)($_GET['section'] ?? 0); $sec = $secRow($sid); $m = json_decode((string)setting_get($pdo, 'fup_xl_colors_' . $sid, ''), true);
+            json_response(['ok' => true, 'colors' => is_array($m) ? $m : (object)[]]);
+        }
+        case 'fup.cell_color': {   // 🎨 paint (or clear) one cell. The boss of the section, Admin / HR, or the person a topic is given to.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $sid = (int)($in['section_id'] ?? 0); $sec = $secRow($sid);
+            $key = (string)($in['key'] ?? ''); if (!preg_match('/^\d+\|\d{4}-\d{2}-\d{2}$/', $key)) json_response(['error' => 'Bad cell.'], 422);
+            $t = $topicRow((int)explode('|', $key)[0]); if ((int)$t['section_id'] !== $sid) json_response(['error' => 'That cell is not in this section.'], 422);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
+            $col = (string)($in['color'] ?? ''); if ($col !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $col)) json_response(['error' => 'Bad colour.'], 422);
+            $m = json_decode((string)setting_get($pdo, 'fup_xl_colors_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            if ($col === '') unset($m[$key]); else $m[$key] = $col;
+            setting_set($pdo, 'fup_xl_colors_' . $sid, json_encode($m, JSON_UNESCAPED_UNICODE));
+            json_response(['ok' => true]);
+        }
         case 'fup.line_edit': {   // ✎ / 🗑 change the text of one planned line, or remove it (delete = 1 or empty text). The boss of the section, Admin / HR, or the person the topic is given to.
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
@@ -2797,7 +2889,18 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             foreach ($lines as $j => $l) { if ($i >= 0 && $j !== $i) continue; $lines[$j]['ok'] = $ok; $lines[$j]['by'] = $ok ? mb_substr($w['name'], 0, 120) : ''; $lines[$j]['at'] = $ok ? fup_now() : ''; $n++; }
             if ($i >= 0 && !$n) json_response(['error' => 'That line is not there any more.'], 404);
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
-            json_response(['ok' => true, 'lines' => $lines, 'message' => $ok ? ($n > 1 ? 'Yes on ' . $n . ' lines.' : 'Yes.') : 'Yes taken back.']);
+            $slotMsg = '';
+            $slotOk = true;
+            if ($ok && preg_match('/(\d+)\s+(videos?|stories or posts|ads?|shouts?|meta ads?)\s+in\s+(\d+)\s+days/i', (string)$t['title'], $mm) && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['due_date'] !== '') {   // "5 videos in 7 days": the slot is done only when ALL the lines of the slot have Yes
+                $st = date('Y-m-d', strtotime((string)$t['due_date'] . ' -' . (int)$t['repeat_days'] . ' day')); $qq = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day >= ? AND day <= ?"); $qq->execute([(int)$t['id'], $st, (string)$t['due_date']]); $yes = 0;
+                foreach ($qq->fetchAll() as $rr) { $f2 = json_decode((string)$rr['fvals'], true); foreach (fup_lines(is_array($f2) ? ($f2[$key] ?? null) : null) as $l2) if (!empty($l2['ok'])) $yes++; }
+                $slotOk = $yes >= (int)$mm[1]; if (!$slotOk) $slotMsg = ' ' . $yes . ' of ' . (int)$mm[1] . ' Yes in this slot.';
+            }
+            if ($ok && $slotOk && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['kind'] === 'deadline') {   // a topic with a slot (every 7 / 10 days): ONE Yes inside the slot = the slot is done, the next slot starts (a "N things in 7 days" topic: all N Yes)
+                $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . (int)$t['repeat_days'] . ' day')); $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
+                $slotMsg = ' Done for this slot — next date ' . date('j M', strtotime($nx)) . '.';
+            }
+            json_response(['ok' => true, 'lines' => $lines, 'message' => ($ok ? ($n > 1 ? 'Yes on ' . $n . ' lines.' : 'Yes.') : 'Yes taken back.') . $slotMsg]);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)

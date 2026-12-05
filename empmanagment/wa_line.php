@@ -555,7 +555,9 @@ function wln_send(PDO $pdo, array $c, array $step): array
     $nid = 0;
     if (empty($ctx['nums'])) return [false, 'No number can send this message now (' . (function_exists('wd_why_none') ? wd_why_none($pdo, $t) : 'none available') . ')'];
     $pref = (int)($c['last_number_id'] ?? 0);   // owner 21 Nov: the message goes back from the number he wrote to (where his reply came in); another number only if that one cannot send this message
-    if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
+    if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else { [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
+        /* owner 5 Dec 2026: the rescue / Lineup sends must spread EQUALLY over all numbers (number 11 alone took half of the day's sends: the burst mode ignores the used / left counters, so the same 'freest' number won every time). Unless the owner set shares (ctx w): the number is taken from the good numbers by the customer's phone, evenly and always the same for him. */
+        if ($nid && empty($ctx['w']) && count($ctx['nums']) > 1) { $__el = array_filter($ctx['nums'], function ($n) { return in_array(($n['q'] ?? ''), ['GREEN', 'YELLOW'], true); }); if (count($__el) < 2) $__el = $ctx['nums']; $__ids = array_map('intval', array_keys($__el)); sort($__ids); $nid = (int)$__ids[abs(crc32((string)$c['phone'])) % count($__ids)]; } }
     if (!$nid && $why === 'ignored every number') { $el = $ctx['nums']; uasort($el, function ($a, $b) { return ($a['used'] / max(1, $a['cap'])) <=> ($b['used'] / max(1, $b['cap'])); }); $nid = (int)(reset($el)['id'] ?? 0); }   // about THIS customer, not about the numbers: the freest number takes him
     if (!$nid || !isset($ctx['nums'][$nid])) return [false, 'No number can send this message now (' . $why . ').'];
     $__nm = function_exists('wd_name') ? wd_name($c) : 'ji';
@@ -765,6 +767,25 @@ function wln_reorder_pick(PDO $pdo, string $phone): array
     $ok = array_values(array_filter($ok, function ($i) use ($got) { return !isset($got[$i]); })); if (!$ok) return [];
     $st = abs(crc32($phone)) % count($ok); $ok = array_merge(array_slice($ok, $st), array_slice($ok, 0, $st));
     return array_map(function ($i) use ($pf) { return [$i, $pf]; }, array_slice($ok, 0, 3));
+}
+/** 🛒 owner 5 Dec 2026 ("utility rescue must reach 7,000 an hour"): the shop has ~1,300 approved UTILITY enquiry follow-ups ("Aapne {{2}} ke bare me poocha tha") that no rescue used - they need the perfume he asked about. Returns [[template id, perfume]] (3 at most, each customer starts at his own place) for a customer whose enquiry perfume is known;
+ *  only messages with exactly the blanks (name, perfume), approved UTILITY, not paused, not sent to him before. Setting wln_enq_pick = 0 turns it off. */
+function wln_enquiry_pick(PDO $pdo, string $phone): array
+{
+    if ((string)setting_get($pdo, 'wln_enq_pick', '1') === '0') return [];
+    $pf = ''; try { if (function_exists('wa_camp_lazy') ? wa_camp_lazy('wa_prod_last_asked', 'wa_prod.php') : function_exists('wa_prod_last_asked')) $pf = trim((string)wa_prod_last_asked($pdo, $phone)); } catch (Throwable $e) { }
+    if ($pf === '') return [];
+    static $ids = null, $at0 = 0; if ($ids === null || time() - $at0 > 300) { $ids = []; $at0 = time();
+        try { foreach ($pdo->query("SELECT t.id, t.body, t.examples FROM wa_templates t WHERE t.category = 'UTILITY' AND t.name REGEXP '^util_(perfume_)?enquiry|^util_order_enquiry' AND EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status = 'APPROVED') ORDER BY t.id DESC LIMIT 400")->fetchAll(PDO::FETCH_NUM) as $r) {
+            $b = (string)$r[1]; preg_match_all('/\{\{(\d+)\}\}/', $b, $mm); $vs = array_unique($mm[1]); sort($vs); if ($vs !== ['1', '2']) continue;
+            $x = json_decode((string)$r[2], true); $lb = is_array($x) ? array_map('strtolower', array_map('strval', (array)($x['labels'] ?? []))) : []; if ($lb !== ['name', 'perfume']) continue; $ids[] = (int)$r[0]; } } catch (Throwable $e) { } }
+    if (!$ids) return [];
+    $pp = json_decode((string)setting_get($pdo, 'wa_ru_tpl_pause', ''), true); $pp = is_array($pp) ? $pp : [];
+    $ok = array_values(array_filter($ids, function ($i) use ($pp) { return (int)($pp[$i] ?? 0) < time(); })); if (!$ok) return [];
+    $st = abs(crc32($phone . date('Ymd'))) % count($ok); $ok = array_merge(array_slice($ok, $st), array_slice($ok, 0, $st)); $ok = array_slice($ok, 0, 6);
+    $got = []; try { $q = $pdo->prepare("SELECT tpl_id FROM wa_arsc WHERE phone = ? AND ok = 1"); $q->execute([$phone]); foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $t) $got[(int)$t] = 1; } catch (Throwable $e) { }
+    $ok = array_values(array_filter($ok, function ($i) use ($got) { return !isset($got[$i]); }));
+    return array_map(function ($i) use ($pf) { return [$i, mb_substr($pf, 0, 50)]; }, array_slice($ok, 0, 3));
 }
 /** true = this customer never wrote a single message to us (setting wln_never_best = 0: off). */
 function wln_never_replied(PDO $pdo, string $phone): bool
