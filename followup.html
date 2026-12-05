@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="assets/css/style.css?v=4">
 <link rel="stylesheet" href="assets/css/boss.css?v=3">
 <style>
-  .fu{max-width:1500px;margin:0 auto;padding-bottom:40px;}
+  .fu{max-width:none;margin:0 auto;padding-bottom:40px;}   /* owner 5 Dec: use the whole width when the sidebar is folded */
   .fu *{box-sizing:border-box;}
   .fu-ckbar{display:flex;align-items:center;margin-top:8px;} .fu-cklist{max-height:260px;overflow-y:auto;padding-right:4px;}
   .fu-pills{display:flex;flex-wrap:wrap;gap:7px;padding:2px 0 10px;}   /* every section is shown: the row wraps instead of hiding the rest behind a scroll with no bar */
@@ -65,7 +65,7 @@
   .fu-dot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:5px;background:#f59e0b;}
   .fu-dot.red{background:#d9423b;}
   .fu-dig{white-space:pre-wrap;font-size:13.5px;line-height:1.55;background:#f7f5ff;border:1px solid #e4defc;border-radius:14px;padding:12px 14px;margin-top:10px;}
-  .fu{min-width:0;} .fu-wrap{width:100%;max-width:calc(100vw - 48px);}
+  .fu{min-width:0;} .fu-wrap{width:100%;max-width:100%;}
   .fu-t.side th.tp{text-transform:none;letter-spacing:0;} .fu-t a.fu-tag{white-space:normal;}
   .fu-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:18px;background:#fff;}
   table.fu-t{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;}
@@ -82,6 +82,15 @@
   .fu-t.side th.tp{white-space:normal;min-width:230px;max-width:300px;vertical-align:top;font-weight:400;}
   .fu-t.side td.dy.td{background:#fffbea;}
   /* compact, Excel-like sheet (owner 4 Dec): small topic cell, tight day cells, the numbers from the system in a row */
+  /* 🔽 owner 5 Dec: the section card (name, people chips, counts, Claude's check) is small, so the sheet starts higher */
+  .fu-sc{padding:8px 14px;margin-bottom:8px;border-radius:14px;} .fu-sc .fu-head{gap:6px;} .fu-sc .fu-head h2{font-size:15px;}
+  .fu-sc .fu-head .bd-btn.sm,.fu-sc .fu-head .bd-btn{padding:4px 11px;font-size:12px;min-height:0;} .fu-sc .fu-head select{padding:4px 8px !important;font-size:12px !important;min-height:0;}
+  .fu-sc .fu-pills{padding:0;margin:6px 0 0 !important;gap:5px;} .fu-sc .fu-pill{padding:3px 11px;font-size:12px;}
+  .fu-sc .fu-stats{margin-top:6px;gap:6px;} .fu-sc .fu-stat{padding:2px 9px;font-size:11px;display:flex;gap:6px;align-items:baseline;border-radius:8px;} .fu-sc .fu-stat b{display:inline;font-size:13px;}
+  .fu-sc .fu-ckbar{margin-top:6px !important;padding-top:6px !important;}
+  /* ✍ type straight into a day of a "many lines" topic (no box to open) */
+  .fu-ia{display:flex;gap:4px;margin-top:4px;} .fu-ia input{flex:1;min-width:0;border:1px dashed #9db4e8;border-radius:8px;padding:5px 8px;font:inherit;font-size:12px;background:#f5f8ff;color:#14161a;} .fu-ia input:focus{outline:2px solid #1d4ed8;background:#fff;border-style:solid;}
+  .fu-ia button{border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:800;font-size:12px;padding:0 9px;cursor:pointer;} .fu-ia button:disabled,.fu-ia input:disabled{opacity:.5;}
   .fu-t th.tp,.fu-t td:first-child{padding:6px 8px;min-width:190px;max-width:230px;} .fu-t td:first-child .fu-tt{font-size:12.5px;} .fu-t td:first-child .fu-tags{margin-top:3px;gap:3px;} .fu-t td:first-child .fu-tag{font-size:10px;padding:1px 6px;}
   .fu-tmore{margin-top:3px;} .fu-tmore>summary{cursor:pointer;font-size:10.5px;font-weight:800;color:#1d4ed8;list-style:none;} .fu-tmore>summary::-webkit-details-marker{display:none;}
   .fu-t td{padding:5px 8px;font-size:12px;} .fu-t td.c{min-width:150px;} .fu-t td .fu-num{font-size:13px;} .fu-t td .fu-cum{font-size:11px !important;padding:3px 6px !important;margin-top:2px !important;} .fu-t td .fu-cum b{font-size:13px !important;}
@@ -380,6 +389,17 @@ guardPage(); renderSidebar('followup');
     const [emp, day] = a.dataset.lvdel.split('|'); if (!confirm('Remove the leave mark?')) return;
     try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
   }, true);
+  // ✍ type a line straight into a day (Enter or ＋): saved at once; the Yes button of the boss sits on the line itself
+  async function iaSave(inp) {
+    const v = inp.value.trim(); if (!v) return; const [id, day] = inp.dataset.ia.split('|'), t = D.topics.find((x) => String(x.id) === id), f = t && listField(t); if (!f) return;
+    const u = t.updates[day] || {}, old = ((u.f && u.f[f.k] && Array.isArray(u.f[f.k].lines)) ? u.f[f.k].lines : []).map((l) => l.t).filter((x) => String(x || '').trim()), fields = {}; fields[f.k] = old.concat([v]);
+    const box = inp.closest('.fu-ia'); box.querySelectorAll('input,button').forEach((x) => x.disabled = true);
+    try { await api.post('fup.update_save', { topic_id: t.id, day, text: u.text || '', fields }); toast('Saved.'); await load(true); }
+    catch (x) { box.querySelectorAll('input,button').forEach((y) => y.disabled = false); toast((x && x.message) || 'Could not save.', true); }
+  }
+  document.addEventListener('keydown', (e) => { const i = e.target.closest && e.target.closest('[data-ia]'); if (!i || e.key !== 'Enter') return; e.preventDefault(); iaSave(i); }, true);
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-iaok]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const i = b.parentNode.querySelector('[data-ia]'); if (i) iaSave(i); }, true);
+  const listField = (t) => (t.fields && t.fields.length === 1 && t.fields[0].type === 'list') ? t.fields[0] : null;   // a topic of one "many lines" box: lines can be typed right in the day
   function cell(t, d) {
     const u = t.updates[d], w = canDay(t, d);
     let h = numTxt(t, u, d) + fvals(t, d, u);
@@ -397,6 +417,9 @@ guardPage(); renderSidebar('followup');
     else if (!h) h = '<span class="fu-none">—</span>';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && h.indexOf('fu-miss') < 0 && !t.fields.some((f) => f.req) && false) h += '';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '+ Write the summary' : 'No summary yet') + '</div>';
+    const lf = w ? listField(t) : null;
+    if (lf) { h = h.replace('<div class="fu-by" style="color:#1d4ed8;font-weight:700">＋ plan this day</div>', '').replace('<div class="fu-by">+ add a note</div>', '');
+      h += '<div class="fu-ia" data-stop="1"><input data-ia="' + t.id + '|' + d + '" maxlength="400" placeholder="' + (d > D.today ? '＋ plan this day — type, press Enter' : '＋ add a line — type, press Enter') + '"><button type="button" data-iaok="1" title="Add this line">＋</button></div>'; }
     if (t.source === 'store_pantry_photos') h += '<div class="fu-ph" data-phday="' + d + '"></div>';
     if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h += '<div><a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" style="font-size:11.5px;color:#8a5300;font-weight:600">🌴 Mark leave</a></div>';
     return h;
@@ -426,7 +449,7 @@ guardPage(); renderSidebar('followup');
     if (ALL && s) { $('root').innerHTML = h + allView(); bind(); return; }
     if (!s) { $('root').innerHTML = h + '<div class="bd-empty"><b>Nothing here for you yet</b>' + (D.manager ? 'Make the first section with “＋ New section”.' : 'When a topic or a section is given to you, it shows here and on My Day.') + '</div>'; bind(); return; }
     const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day)).length, red = D.checks.filter((c) => c.level === 'red').length;
-    h += '<div class="fu-card"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
+    h += '<div class="fu-card fu-sc"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
       + (D.topics.some((t) => t.can_write && t.status !== 'done') ? '<button class="bd-btn sm" id="addAny">＋ Add update / number</button>' : '') + (D.manager ? '<button class="bd-btn sm" id="secEdit">Section settings</button><button class="bd-btn sm pri" id="topAdd">＋ Topic</button>' : '') + '</div>'
