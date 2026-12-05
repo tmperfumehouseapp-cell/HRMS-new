@@ -563,7 +563,10 @@ function fup_seed_amazon_aplus(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_amazon_aplus_v1', '') === '1') return;
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'shop wholesale · shower gel · 3rd party' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        // the section the owner looks at: the one that holds the 3rd party topics (found by them, so a different spelling of the name does not matter); the name is the fallback
+        $q = $pdo->query("SELECT t.section_id FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.active = 1 AND s.active = 1 AND LOWER(t.title) LIKE '3rd party orders%' ORDER BY t.id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $q = $pdo->prepare("SELECT id FROM fu_sections WHERE active = 1 AND LOWER(name) LIKE '%shower gel%' AND LOWER(name) LIKE '%3rd party%' ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); }
+        if ($sid <= 0) return;
         $title = '5 videos in 7 days'; $hdr = 'Amazon A+ Video';
         $q = $pdo->prepare("SELECT COUNT(*) FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ?"); $q->execute([$sid, $title, $hdr]); $have = (int)$q->fetchColumn(); $q->closeCursor();
         if (!$have) {
