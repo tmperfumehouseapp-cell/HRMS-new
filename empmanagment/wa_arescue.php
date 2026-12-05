@@ -82,8 +82,8 @@ if (!function_exists('wa_arescue_tick')) {
             if (!empty($c['optout']) || !empty($c['camp_optout'])) { $f(0, 0, '', 'opted out'); continue; }
             if (!empty($c['last_in_at']) && (int)strtotime((string)$c['last_in_at']) > (int)strtotime((string)$r['sent_at'])) { $f(0, 0, '', 'he wrote since'); continue; }
             $__tm['chk'] += microtime(true) - $__a; $__a = microtime(true);
-            $done = false; $__ro = []; if (function_exists('wln_reorder_pick')) { try { $__ro = wln_reorder_pick($pdo, $ph); } catch (Throwable $e) { $__ro = []; } }   /* 🛒 owner 4 Dec 2026: a buyer (last order 20+ days ago) gets a REORDER message with his own perfume first */
-            foreach ($__ro as [$tid, $pf]) { $__tm['tries']++; $res = wln_send_any($pdo, $c, $tid, (string)$pf); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued (reorder)'); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
+            $done = false; $__ro = []; if (function_exists('wln_reorder_pick')) { try { $__ro = wln_reorder_pick($pdo, $ph); if (!$__ro && function_exists('wln_enquiry_pick')) $__ro = wln_enquiry_pick($pdo, $ph); } catch (Throwable $e) { $__ro = []; } }   /* 🛒 owner 4 Dec 2026: a buyer (last order 20+ days ago) gets a REORDER message with his own perfume first */
+            foreach ($__ro as [$tid, $pf]) { $__tm['tries']++; $res = wln_send_any($pdo, $c, $tid, (string)$pf); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), (!empty($__ro) && function_exists('wln_enquiry_pick') ? 'rescued (reorder/enquiry)' : 'rescued (reorder)')); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
             if ($done) { $__tm['send'] += microtime(true) - $__a; continue; }
             $tw = wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']); $__tm['twins'] += microtime(true) - $__a; if (!$tw) { $f(0, 0, '', 'no utility message left'); continue; }
             $__a = microtime(true); foreach ($tw as [$tid, $key]) { $__tm['tries']++; $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
