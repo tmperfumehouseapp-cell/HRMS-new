@@ -603,6 +603,24 @@ function fup_seed_third_ig_plan(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_third_ig_plan: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): "Store Ads" in the Store group of Instagram Planning: ONE block of 7 days with room for 1 ad (like the Amazon A+ block: repeats every 7 days, Yes when posted, Done starts the next block). Waits for the section. */
+function fup_seed_store_ads(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_store_ads_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $title = '1 ad in 7 days'; $hdr = 'Store'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
+        $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($tid <= 0) {
+            $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid . " AND active = 1")->fetchColumn() + 1;
+            $f = json_encode(fup_fields_clean([['label' => 'Ads', 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr, repeat_days) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?, ?, 7)")
+                ->execute([$sid, $title, $due, 'Plan 1 store ad inside 7 days. The boss presses Yes when it is posted. Press Done to start the next 7 days.', $f, $n, fup_now(), $hdr]);
+        }
+        setting_set($pdo, 'fup_store_ads_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_store_ads: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
 function fup_seed_blank_rows(PDO $pdo): void
 {
@@ -2215,6 +2233,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_third_party($pdo);
     fup_seed_amazon_aplus($pdo);
     fup_seed_third_ig_plan($pdo);
+    fup_seed_store_ads($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
@@ -2544,7 +2563,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 foreach ($defs as $fd) {
                     $k = $fd['k']; if (fup_is_upload((string)$fd['type']) || !is_array($in['fields'] ?? null) || !array_key_exists($k, $in['fields'])) continue;   // a file comes through fup.file_put
                     if ((string)$fd['type'] === 'list') {   // many lines: only the words change here; the checker's Yes of an unchanged line stays
-                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); if (preg_match('/(\d+)\s+(?:videos?|stories or posts)\s+in\s+\d+\s+days/i', (string)$t['title'], $mx)) $nl = array_slice($nl, 0, max(1, (int)$mx[1]));   // "5 videos in 7 days": room for 5 lines only
+                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); if (preg_match('/(\d+)\s+(?:videos?|stories or posts|ads?)\s+in\s+\d+\s+days/i', (string)$t['title'], $mx)) $nl = array_slice($nl, 0, max(1, (int)$mx[1]));   // "5 videos in 7 days": room for 5 lines only
                         $same = json_encode(fup_lines($fvNow[$k] ?? null)) === json_encode($nl);
                         if (!$same) { if ($nl) $fvNow[$k] = ['lines' => $nl]; else unset($fvNow[$k]); $fvChanged = true; }
                         continue;
