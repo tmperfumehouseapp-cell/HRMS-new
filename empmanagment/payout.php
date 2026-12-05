@@ -286,8 +286,8 @@ function po_handle(PDO $pdo, string $action): void
         if (!in_array($t, ['NEFT', 'RTGS', 'IFT'], true)) json_response(['error' => 'Type NEFT, RTGS or IFT.'], 422);
         setting_set($pdo, 'po_bank_debit', $d); setting_set($pdo, 'po_bank_txn', $t); json_response(['ok' => true, 'message' => 'Bank file: from A/c ' . $d . ' · ' . $t . '.']);
     }
-    if ($action === 'po.ex_pool') {      // the people already marked Ex in HRMS (to pick from; nobody is added back to HRMS)
-        $o = []; try { foreach ($pdo->query("SELECT e.full_name, e.designation, e.mobile FROM employees e WHERE e.status = 'ex' ORDER BY e.full_name LIMIT 500")->fetchAll() as $e) $o[] = ['name' => (string)$e['full_name'], 'post' => (string)($e['designation'] ?? ''), 'phone' => (string)($e['mobile'] ?? '')]; } catch (Throwable $x) { }
+    if ($action === 'po.ex_pool') {      // every person known in HRMS (the Ex ones first), so typing a name fills the department and mobile by itself; nobody is added back to HRMS
+        $o = []; try { foreach ($pdo->query("SELECT e.full_name, e.designation, e.mobile, e.status, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id ORDER BY (e.status = 'ex') DESC, e.full_name LIMIT 1500")->fetchAll() as $e) $o[] = ['name' => trim((string)$e['full_name']), 'post' => trim((string)($e['department_name'] ?? '')) !== '' ? trim((string)$e['department_name']) : trim((string)($e['designation'] ?? '')), 'phone' => (string)($e['mobile'] ?? ''), 'ex' => (string)$e['status'] === 'ex' ? 1 : 0]; } catch (Throwable $x) { }
         json_response(['pool' => $o]);
     }
     if ($action === 'po.ex_save') {      // add / change / remove one Ex-employee of the month (Admin only)
@@ -299,6 +299,8 @@ function po_handle(PDO $pdo, string $action): void
         }
         $name = trim((string)($in['name'] ?? '')); $amt = round((float)($in['amount'] ?? 0), 2); $post = trim((string)($in['post'] ?? '')); $ph = preg_replace('/\D/', '', (string)($in['phone'] ?? ''));
         if ($name === '' || mb_strlen($name) > 120) json_response(['error' => 'Type the name.'], 422);
+        if ($post === '' || $ph === '') { try { $q = $pdo->prepare("SELECT e.designation, e.mobile, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE LOWER(TRIM(e.full_name)) = ? ORDER BY (e.status = 'ex') DESC LIMIT 1"); $q->execute([mb_strtolower($name)]); $f = $q->fetch();
+            if ($f) { if ($post === '') $post = trim((string)($f['department_name'] ?? '')) !== '' ? trim((string)$f['department_name']) : trim((string)($f['designation'] ?? '')); if ($ph === '') $ph = preg_replace('/\\D/', '', (string)($f['mobile'] ?? '')); } } catch (Throwable $x) { } }
         if ($amt < 0 || $amt > 10000000) json_response(['error' => 'Type the November salary in rupees.'], 422);
         if ($op === 'upd') { $f = false; foreach ($list as &$x) if ($x['id'] === $id) { $x['name'] = $name; $x['post'] = mb_substr($post, 0, 80); $x['amount'] = $amt; if ($ph !== '') $x['phone'] = substr($ph, -10); $f = true; } unset($x); if (!$f) json_response(['error' => 'Not found.'], 404); }
         else { if (count($list) >= 300) json_response(['error' => 'Too many.'], 422); $list[] = ['id' => substr(md5(uniqid((string)mt_rand(), true)), 0, 10), 'name' => $name, 'post' => mb_substr($post, 0, 80), 'amount' => $amt, 'phone' => substr($ph, -10)]; }

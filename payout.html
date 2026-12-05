@@ -171,19 +171,21 @@
     let h = '<b>👋 Ex-employees · ' + esc(mName) + '</b> <span style="font-size:12px;color:var(--muted)">— people who worked this month and have left. Only shown here in Payout; they are not added to HRMS or Total Budgeting, and next month they are not counted.</span>';
     if (D.admin) {
       h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center">'
-        + '<select id="exPick" style="' + inp + 'max-width:210px"><option value="">— pick from HRMS Ex list —</option>' + ((EXPOOL || []).map((p, i) => '<option value="' + i + '">' + esc(p.name) + '</option>').join('')) + '</select>'
-        + '<input id="exName" placeholder="Name" style="' + inp + '"><input id="exPost" placeholder="Post / department" style="' + inp + '"><input id="exAmt" type="number" min="0" step="1" placeholder="' + esc(mName.split(' ')[0]) + ' salary ₹" style="' + inp + 'width:150px"><input id="exPh" placeholder="Mobile (optional)" style="' + inp + 'width:140px">'
+        + '<input id="exName" list="exNames" placeholder="Name (type; department and mobile come by themselves)" autocomplete="off" style="' + inp + 'width:300px"><datalist id="exNames">' + ((EXPOOL || []).map((p) => '<option value="' + esc(p.name) + '">' + (p.ex ? 'Ex · ' : '') + esc(p.post) + '</option>').join('')) + '</datalist>'
+        + '<input id="exAmt" type="number" min="0" step="1" placeholder="' + esc(mName.split(' ')[0]) + ' salary ₹" style="' + inp + 'width:150px">'
+        + '<span id="exAuto" style="font-size:12px;color:var(--muted)"></span>'
         + '<button type="button" class="btn" id="exAdd">+ Add</button></div>';
     }
     h += items.length ? '<div style="font-size:13px">' + items.map((r) => '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid #f1f5f9"><b style="flex:1">' + esc(r.name) + ' <span style="font-weight:400;color:var(--muted)">' + esc(r.group) + '</span></b><span>' + inr(r.amount) + '</span>' + (D.admin ? '<a href="#" data-exedit="' + esc(r.ex_id) + '">✎ change</a> <a href="#" data-exdel="' + esc(r.ex_id) + '" style="color:#b42318">🗑 remove</a>' : '') + '</div>').join('') + '</div>' : '<div style="color:var(--muted);font-size:13px;margin-top:8px">Nobody added for this month yet.</div>';
     b.innerHTML = h;
     if (D.admin && EXPOOL === null) { EXPOOL = []; api.get('po.ex_pool', {}).then((x) => { EXPOOL = (x && x.pool) || []; exPanel(); }).catch(() => {}); }
   }
-  document.addEventListener('change', (e) => { if (e.target.id !== 'exPick') return; const p = (EXPOOL || [])[Number(e.target.value)]; if (!p) return; $('exName').value = p.name; $('exPost').value = p.post || ''; $('exPh').value = p.phone || ''; });
+  const exFind = (v) => (EXPOOL || []).find((p) => p.name.toLowerCase() === String(v || '').trim().toLowerCase());
+  document.addEventListener('input', (e) => { if (e.target.id !== 'exName') return; const p = exFind(e.target.value), a = $('exAuto'); if (a) a.textContent = p ? '✓ ' + (p.post || 'no department') + (p.phone ? ' · ' + p.phone : '') : ''; });
   document.addEventListener('click', async (e) => {
     const m = $('monthPick').value;
     if (e.target.id === 'exAdd') { const name = $('exName').value.trim(); if (!name) { say('Type the name.', 'error'); return; } if ($('exAmt').value === '') { say('Type the salary.', 'error'); return; }
-      try { await api.post('po.ex_save', { month: m, op: 'add', name, post: $('exPost').value.trim(), amount: Number($('exAmt').value), phone: $('exPh').value.trim() }); say('✓ ' + name + ' added.'); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
+      try { await api.post('po.ex_save', { month: m, op: 'add', name, post: (exFind(name) || {}).post || '', amount: Number($('exAmt').value), phone: (exFind(name) || {}).phone || '' }); say('✓ ' + name + ' added.'); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
     const ed = e.target.closest('[data-exedit]'), dl = e.target.closest('[data-exdel]');
     if (ed) { e.preventDefault(); const r = D.rows.find((q) => q.ex_id === ed.dataset.exedit); if (!r) return; const a = prompt('Salary for ' + r.name + ' (₹):', r.amount); if (a === null) return; const nm = prompt('Name:', r.name); if (nm === null) return;
       try { await api.post('po.ex_save', { month: m, op: 'upd', id: r.ex_id, name: nm, post: r.group === 'Ex-employee' ? '' : r.group, amount: Number(a) }); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
