@@ -443,6 +443,7 @@
   .rs-f{margin-top:5px; font-size:11px; color:var(--muted); line-height:1.3;}
   .rt-h{margin-top:12px; padding-top:9px; border-top:1px dashed var(--line); font-size:11px; font-weight:800; color:#1e40af; letter-spacing:.05em; text-transform:uppercase;}
   .rt-h span{float:right; color:var(--muted); text-transform:none; letter-spacing:0; font-weight:600;}
+  .rt-cm{margin-top:8px; padding-top:7px; border-top:1px dashed #cfd8e3; font-size:11.5px;} .rt-cm .r{display:flex; justify-content:space-between; gap:6px; align-items:baseline; margin-top:2px; color:#475569;} .rt-cm b{font-size:13px; color:#14213d;} .rt-cm b.gg{color:#15803d; font-size:14.5px;} .rt-cm .na{color:#94a3b8;}
   .rt-cols{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin-top:8px;}
   .rt-col{min-width:0; border:1px solid #eef0f4; border-radius:12px; padding:9px 9px 10px; background:#fafbfc;} .rt-col.hit{background:#f1faf5; border-color:#cdeedb;}
   .rt-top{display:flex; align-items:center; gap:6px;} .rt-top .n{width:18px; height:18px; border-radius:50%; background:#e8eefc; color:#1e40af; font-size:11px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex:none;} .rt-top .m{font-weight:800; color:#1d4ed8; font-size:14px;}
@@ -1843,8 +1844,19 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   let goalEdit = false;       // the three goals are being typed
   const roasGoals = () => (teamData && Array.isArray(teamData.roas_goals) && teamData.roas_goals.length === 3 && teamData.roas_goals.every(x => Number(x) >= 0.1)) ? teamData.roas_goals.map(Number) : ROAS_DEFAULT;
   const goalTxt = (m) => m.toFixed(Math.round(m * 100) % 10 ? 2 : 1);
+  // 💰 owner 5 Dec 2026: commission % by ROAS (sheet "roas par"): Mon-Sat 2.95 -> 0.28 % then +0.01 per 0.1 ROAS (3.0 -> 0.30, 5.0 -> 0.50); Sunday 2.95 -> 0.335 %, 3.0 -> 0.34, +0.01 per 0.1 (6.0 -> 0.64). Below 2.95 nothing. Between two steps the lower step counts.
+  function roasPct(m, sun) {
+    if (!(m >= 2.95 - 1e-9)) return null;
+    if (m < 3 - 1e-9) return sun ? 0.335 : 0.28;
+    const st = Math.floor((m - 3) * 10 + 1e-9);
+    return sun ? Math.min(0.64, 0.34 + st * 0.01) : Math.min(0.50, 0.30 + st * 0.01);
+  }
+  const pctTxt = (x) => String(Math.round(x * 1000) / 1000);
   function roasTargetsHtml(spend, coll) {
     const G = roasGoals();
+    const one = !!(teamData && teamData.single && teamData.from), sun = one && new Date(teamData.from + 'T12:00:00').getDay() === 0;
+    const rNow = spend > 0 ? coll / spend : 0, pNow = one ? roasPct(rNow, sun) : null;
+    const cmBox = (m, tgt, coll, pNow, sun) => { const pt = roasPct(m, sun); return `<div class="rt-cm"><div class="r"><span>💰 Now</span><b>${pNow == null ? '—' : ptInr(coll * pNow / 100)}</b></div>` + (pt == null ? '<div class="r na"><span>🎯 At target</span><span>— (below 2.95×)</span></div>' : `<div class="r"><span>🎯 At target · ${pctTxt(pt)}%</span><b class="gg">${ptInr(tgt * pt / 100)}</b></div>`) + '</div>'; };
     const cols = G.map((m, n) => {
       const tgt = Math.round(spend * m), pc = tgt > 0 ? Math.round(coll / tgt * 100) : 0, hit = coll >= tgt, mt = goalTxt(m);
       const r = 24, c = 2 * Math.PI * r;
@@ -1854,7 +1866,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
       return `<div class="rt-col${hit ? ' hit' : ''}">${top}` +
         `<div class="rt-tg"><small>Target</small><b>${ptInr(tgt)}</b></div>` +
         `<div class="pt-ring rt-ring"><div class="rg"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="${r}" fill="none" stroke="#fde9c7" stroke-width="7"/><circle cx="29" cy="29" r="${r}" fill="none" stroke="#1D9E75" stroke-width="7" stroke-linecap="round" stroke-dasharray="${c * Math.min(100, pc) / 100} ${c}"/></svg><span${pc > 100 ? ' class="o"' : ''}>${pc}%</span></div>` +
-        `<div class="tx"><div class="it a"><small>Achieved ${pc}%${hit ? ' 🎯' : ''}</small><b>${ptInr(coll)}</b></div><div class="it p"><small>Pending ${tgt > 0 ? Math.max(0, 100 - pc) : 0}%</small><b>${ptInr(Math.max(0, tgt - coll))}</b></div></div></div></div>`;
+        `<div class="tx"><div class="it a"><small>Achieved ${pc}%${hit ? ' 🎯' : ''}</small><b>${ptInr(coll)}</b></div><div class="it p"><small>Pending ${tgt > 0 ? Math.max(0, 100 - pc) : 0}%</small><b>${ptInr(Math.max(0, tgt - coll))}</b></div></div></div>${one ? cmBox(m, tgt, coll, pNow, sun) : ''}</div>`;
     }).join('');
     const isDef = G.every((x, i) => x === ROAS_DEFAULT[i]);
     const bar = goalEdit ? `<div class="rt-bar"><button type="button" class="ok" data-rs="gsave" title="Save the goals">✓ Save</button><button type="button" data-rs="gx" title="Cancel">✕</button>${isDef ? '' : '<button type="button" class="tgt-revert" data-rs="gdef">↺ Back to 2.95 / 3.0 / 3.1</button>'}</div>` : '';
