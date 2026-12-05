@@ -287,6 +287,33 @@ function po_handle(PDO $pdo, string $action): void
         if (!in_array($t, ['NEFT', 'RTGS', 'IFT'], true)) json_response(['error' => 'Type NEFT, RTGS or IFT.'], 422);
         setting_set($pdo, 'po_bank_debit', $d); setting_set($pdo, 'po_bank_txn', $t); json_response(['ok' => true, 'message' => 'Bank file: from A/c ' . $d . ' · ' . $t . '.']);
     }
+    if ($action === 'po.bank_preview') {      // owner 5 Dec: the bank's result file (Excel) -> who got paid (UTR), who failed. Matched by ACCOUNT NUMBER + AMOUNT; nothing is changed here.
+        if (!$admin) json_response(['error' => 'Only the Admin can read the bank file.'], 403);
+        $fr = (array)($in['rows'] ?? []); if (count($fr) > 3000) json_response(['error' => 'The file is too big (3000 lines at most).'], 422);
+        $by_acc = []; $q = $pdo->query("SELECT p.id, p.month, p.kind, p.pkey, p.name, p.amount, p.status, p.utr, b.account FROM po_pay p LEFT JOIN po_bank b ON b.pkey = p.pkey WHERE p.status IN ('in_bank', 'paid')");
+        foreach ($q->fetchAll() as $r) { $a = preg_replace('/\D/', '', (string)$r['account']); if ($a === '') continue; $by_acc[$a][] = $r; }
+        $used = []; $paid = []; $failed = []; $review = []; $already = 0; $wait = 0;
+        foreach ($fr as $f) {
+            $acc = preg_replace('/\D/', '', (string)($f['acc'] ?? '')); $amt = round((float)($f['amount'] ?? 0), 2); $st = (string)($f['st'] ?? ''); $utr = trim(mb_substr((string)($f['utr'] ?? ''), 0, 60)); $dt = (string)($f['date'] ?? ''); $nm = mb_substr((string)($f['name'] ?? ''), 0, 80);
+            $cand = $acc !== '' ? ($by_acc[$acc] ?? []) : []; $hit = null; $anyAmt = null;
+            foreach ($cand as $c) { if (isset($used[$c['id']])) continue; if (abs((float)$c['amount'] - $amt) < 0.51) { $hit = $c; break; } $anyAmt = $anyAmt ?? $c; }
+            $row = ['name' => $nm, 'acc4' => $acc !== '' ? substr($acc, -4) : '', 'amount' => $amt, 'utr' => $utr, 'date' => $dt, 'bank_status' => mb_substr((string)($f['status_text'] ?? ''), 0, 60)];
+            if (!$hit) { $row['why'] = $anyAmt ? 'amount differs: Payout has ₹' . number_format((float)$anyAmt['amount'], 2) . ' for ' . $anyAmt['name'] : ($acc === '' ? 'no account number in this line' : 'this account is not in a Payout bank file'); $row['payout_name'] = $anyAmt ? (string)$anyAmt['name'] : ''; $review[] = $row; continue; }
+            $used[$hit['id']] = 1; $row += ['id' => (int)$hit['id'], 'payout_name' => (string)$hit['name'], 'kind' => (string)$hit['kind'], 'month' => (string)$hit['month']];
+            if ((string)$hit['status'] === 'paid') { $already++; continue; }
+            if ($st === 'ok') $paid[] = $row; elseif ($st === 'fail') $failed[] = $row; else { $row['why'] = 'status not clear: ' . $row['bank_status']; $review[] = $row; $wait++; }
+        }
+        json_response(['paid' => $paid, 'failed' => $failed, 'review' => $review, 'already' => $already]);
+    }
+    if ($action === 'po.bank_apply') {      // after the preview: Admin confirms -> paid (UTR, date) or back to pending (the bank refused)
+        if (!$admin) json_response(['error' => 'Only the Admin can do this.'], 403);
+        $np = 0; $nb = 0;
+        $u = $pdo->prepare("UPDATE po_pay SET status = 'paid', utr = ?, paid_on = ?, by_name = ? WHERE id = ? AND status = 'in_bank'");
+        foreach ((array)($in['paid'] ?? []) as $x) { $on = (string)($x['date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $on)) $on = $today; $u->execute([trim(mb_substr((string)($x['utr'] ?? ''), 0, 60)), $on, $by, (int)($x['id'] ?? 0)]); $np += $u->rowCount(); }
+        $d = $pdo->prepare("DELETE FROM po_pay WHERE id = ? AND status = 'in_bank'");
+        foreach ((array)($in['back'] ?? []) as $id) { $d->execute([(int)$id]); $nb += $d->rowCount(); }
+        json_response(['ok' => true, 'message' => $np . ' marked paid' . ($nb ? ', ' . $nb . ' back to pending' : '') . '.']);
+    }
     if ($action === 'po.ex_pool') {      // every person known in HRMS (the Ex ones first), so typing a name fills the department and mobile by itself; nobody is added back to HRMS
         $o = []; try { foreach ($pdo->query("SELECT e.full_name, e.designation, e.mobile, e.status, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id ORDER BY (e.status = 'ex') DESC, e.full_name LIMIT 1500")->fetchAll() as $e) $o[] = ['name' => trim((string)$e['full_name']), 'post' => trim((string)($e['department_name'] ?? '')) !== '' ? trim((string)$e['department_name']) : trim((string)($e['designation'] ?? '')), 'phone' => (string)($e['mobile'] ?? ''), 'ex' => (string)$e['status'] === 'ex' ? 1 : 0]; } catch (Throwable $x) { }
         json_response(['pool' => $o]);
