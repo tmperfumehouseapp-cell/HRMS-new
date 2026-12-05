@@ -1,0 +1,61 @@
+name: Orders from the 7-Day Lineup and Round (read-only)
+
+on:
+  push:
+    branches: [claude/tpl-orders-1]
+
+concurrency:
+  group: tpl-orders
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tpl_orders.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; require $f;
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          date_default_timezone_set("Asia/Kolkata"); $d->exec("SET time_zone = '+05:30'"); try { $d->exec("SET SESSION MAX_EXECUTION_TIME=50000"); } catch (Throwable $e) {}
+          $DAYS = 7; $from = date("Y-m-d 00:00:00", time() - $DAYS * 86400); echo "orders since " . $from . "\n";
+          $k10 = function ($x) { return substr(preg_replace("/\D+/", "", (string)$x), -10); };
+          $ord = []; foreach ($d->query("SELECT phone, order_date od, total, 'panel' src FROM manual_orders WHERE order_date >= '$from'")->fetchAll(PDO::FETCH_ASSOC) as $r) $ord[] = $r;
+          foreach ($d->query("SELECT phone, created_at od, total, 'web' src FROM shop_orders WHERE created_at >= '$from'")->fetchAll(PDO::FETCH_ASSOC) as $r) $ord[] = $r;
+          echo "ORDERS total " . count($ord) . " (panel " . count(array_filter($ord, function ($o) { return $o["src"] === "panel"; })) . ", web " . count(array_filter($ord, function ($o) { return $o["src"] === "web"; })) . ")\n";
+          $cq = $d->prepare("SELECT c.name, i.sent_at FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE i.phone = ? AND i.status IN ('sent','delivered','read') AND i.sent_at >= ? AND i.sent_at <= ? AND c.name LIKE '🔄%' ORDER BY i.sent_at DESC LIMIT 1");
+          $rq = $d->prepare("SELECT MAX(at) FROM wa_arsc WHERE phone = ? AND ok = 1 AND at >= ? AND at <= ?");
+          $oq = $d->prepare("SELECT MAX(at) FROM wa_offer WHERE phone = ? AND ok = 1 AND at >= ? AND at <= ?");
+          $A = ["Lineup" => 0, "Round" => 0, "no 7-Day message in the 3 days before" => 0]; $by = []; $withUtil = 0; $withOffer = 0; $day = [];
+          foreach ($ord as $o) { $t = strtotime($o["od"]); $lo = date("Y-m-d H:i:s", $t - 3 * 86400); $hi = date("Y-m-d H:i:s", $t); $ph = $o["phone"];
+            $cq->execute([$ph, $lo, $hi]); $c = $cq->fetch(PDO::FETCH_ASSOC);
+            if (!$c) { $A["no 7-Day message in the 3 days before"]++; continue; }
+            $isL = mb_strpos($c["name"], "Lineup") !== false; $A[$isL ? "Lineup" : "Round"]++;
+            $nm = preg_replace("/\d+/", "#", mb_substr($c["name"], 0, 46)); $k = ($isL ? "Lineup" : "Round") . " | " . $nm; $by[$k] = ($by[$k] ?? 0) + 1;
+            $rq->execute([$ph, $lo, $hi]); if ($rq->fetchColumn()) $withUtil++; $oq->execute([$ph, $lo, $hi]); if ($oq->fetchColumn()) $withOffer++;
+            $dk = substr($o["od"], 0, 10) . " " . ($isL ? "Lineup" : "Round"); $day[$dk] = ($day[$dk] ?? 0) + 1; }
+          echo "ATTRIBUTION (last 7-Day message before the order, within 3 days) " . json_encode($A, JSON_UNESCAPED_UNICODE) . "\n";
+          echo "of those, the person also got a UTILITY rescue " . $withUtil . " · and a reply-OFFER " . $withOffer . "\n";
+          ksort($day); foreach ($day as $k => $n) echo "  DAY " . $k . " " . $n . "\n";
+          arsort($by); foreach (array_slice($by, 0, 30, true) as $k => $n) echo "  FROM " . $n . " - " . $k . "\n";
+          PHP
+          php /tmp/tpl_orders.php "$P"; rm -f /tmp/tpl_orders.php
+          REMOTE
