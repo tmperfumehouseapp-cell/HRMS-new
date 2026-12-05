@@ -20,19 +20,20 @@
     if (document.getElementById('cxoDr')) return;
     let f; try { f = await api.get('bd.cx_xo_form', { id: o.id }); } catch (e) { alert(e.message); return; }
     if (!document.getElementById('cxoCss')) { const s = document.createElement('style'); s.id = 'cxoCss'; s.textContent = CSS; document.head.appendChild(s); }
-    const S = { kind: o.kind || f.kind || 'exchange', why: f.why ? [f.why] : [], whyTxt: '', name: f.name || '', phone: f.phone || '', old: f.old_order || '', a: Object.assign({ addr1: '', landmark: '', pin: '', city: '', state: '' }, f.address || {}), cat: 'perfume', items: new Map(), msg: '', busy: false };
+    const S = { review: false, site: 'Myntra', rvNote: '', kind: o.kind || f.kind || 'exchange', why: f.why ? [f.why] : [], whyTxt: '', name: f.name || '', phone: f.phone || '', old: f.old_order || '', a: Object.assign({ addr1: '', landmark: '', pin: '', city: '', state: '' }, f.address || {}), cat: 'perfume', items: new Map(), msg: '', busy: false };
     const sc = document.createElement('div'); sc.className = 'cxo-sc'; const dr = document.createElement('aside'); dr.className = 'cxo'; dr.id = 'cxoDr';
     document.body.appendChild(sc); document.body.appendChild(dr); const close = () => { sc.remove(); dr.remove(); }; sc.onclick = close;
     const $ = (s) => dr.querySelector(s);
-    const keep = () => { [['cName', 'name'], ['cPhone', 'phone'], ['cOld', 'old'], ['cWT', 'whyTxt']].forEach(([i, k]) => { const x = $('#' + i); if (x) S[k] = x.value; }); [['cA1', 'addr1'], ['cLm', 'landmark'], ['cPin', 'pin'], ['cCity', 'city'], ['cSt', 'state']].forEach(([i, k]) => { const x = $('#' + i); if (x) S.a[k] = x.value; }); };
+    const keep = () => { { const rv = $('#cRv'); if (rv) S.rvNote = rv.value; } [['cName', 'name'], ['cPhone', 'phone'], ['cOld', 'old'], ['cWT', 'whyTxt']].forEach(([i, k]) => { const x = $('#' + i); if (x) S[k] = x.value; }); [['cA1', 'addr1'], ['cLm', 'landmark'], ['cPin', 'pin'], ['cCity', 'city'], ['cSt', 'state']].forEach(([i, k]) => { const x = $('#' + i); if (x) S.a[k] = x.value; }); };
     function draw() {
       const v = (x) => esc(x || '');
-      dr.innerHTML = '<header><b>' + (S.kind === 'rto' ? '↩ Make the RTO resend order' : '🔁 Make the exchange order') + '</b><button class="x" id="cX" type="button">✕</button></header><div class="bd">' + (S.msg || '')
+      dr.innerHTML = '<header><b>' + (S.kind === 'rto' ? '↩ Make the RTO resend order' : (S.review ? '⭐ Make the review order' : '🔁 Make the exchange order')) + '</b><button class="x" id="cX" type="button">✕</button></header><div class="bd">' + (S.msg || '')
         + '<div class="info"><b>From complaint ' + esc(f.code || '') + '</b> · the customer and the old order come by themselves. Only the reason, the address (if new) and the new perfume are needed.</div>'
-        + '<div class="seg" style="margin-top:12px"><button type="button" class="chip ' + (S.kind === 'exchange' ? 'on' : '') + '" data-k="exchange">🔁 Exchange</button><button type="button" class="chip ' + (S.kind === 'rto' ? 'on' : '') + '" data-k="rto">↩ RTO resend</button></div>'
+        + '<div class="seg" style="margin-top:12px"><button type="button" class="chip ' + (S.kind === 'exchange' ? 'on' : '') + '" data-k="exchange">🔁 Exchange</button><button type="button" class="chip ' + (S.kind === 'rto' ? 'on' : '') + '" data-k="rto">↩ RTO resend</button><button type="button" class="chip ' + (S.review ? 'on' : '') + '" data-rv="1">⭐ Review order</button></div>'
+        + (S.review ? '<div class="info" style="border:2px solid #f59e0b"><b>⭐ Review order</b> — it will show in Complaints → Review orders. Which site?<div class="chips" style="margin-top:7px">' + ['Myntra', 'Amazon', 'Flipkart', 'Other'].map((x) => '<button type="button" class="chip ' + (S.site === x ? 'on' : '') + '" data-site="' + x + '">' + x + '</button>').join('') + '</div><input id="cRv" style="margin-top:8px" maxlength="120" placeholder="Note (optional)" value="' + v(S.rvNote) + '"></div>' : '')
         + '<label class="l">Customer</label><div class="row" style="margin-top:0"><input id="cPhone" class="pre" inputmode="numeric" maxlength="14" value="' + v(S.phone) + '"><input id="cName" class="pre" value="' + v(S.name) + '"></div>'
-        + '<label class="l">Old order number <small>(the parcel that came back, or the order being exchanged)</small></label><input id="cOld" class="pre" maxlength="40" placeholder="e.g. #67567" value="' + v(S.old) + '">'
-        + '<label class="l">Why? <small>(tick one or more, or type)</small></label><div class="chips" id="cWhy">' + WHY[S.kind].map((x) => '<button type="button" class="chip ' + (S.why.indexOf(x) > -1 ? 'on' : '') + '" data-w="' + esc(x) + '">' + (S.why.indexOf(x) > -1 ? '✓ ' : '') + esc(x) + '</button>').join('') + '</div><input id="cWT" style="margin-top:8px" maxlength="120" placeholder="' + (S.why.indexOf('Other') > -1 ? 'Type the reason *' : 'Or type the reason') + '" value="' + v(S.whyTxt) + '">'
+        + (S.review ? '' : '<label class="l">Old order number <small>(the parcel that came back, or the order being exchanged)</small></label><input id="cOld" class="pre" maxlength="40" placeholder="e.g. #67567" value="' + v(S.old) + '">')
+        + (S.review ? '' : '<label class="l">Why? <small>(tick one or more, or type)</small></label><div class="chips" id="cWhy">' + WHY[S.kind].map((x) => '<button type="button" class="chip ' + (S.why.indexOf(x) > -1 ? 'on' : '') + '" data-w="' + esc(x) + '">' + (S.why.indexOf(x) > -1 ? '✓ ' : '') + esc(x) + '</button>').join('') + '</div><input id="cWT" style="margin-top:8px" maxlength="120" placeholder="' + (S.why.indexOf('Other') > -1 ? 'Type the reason *' : 'Or type the reason') + '" value="' + v(S.whyTxt) + '">')
         + '<label class="l">Address <small>(the last address of this customer, change if it is new)</small></label><input id="cA1" placeholder="House, street, area" value="' + v(S.a.addr1) + '"><div class="row"><input id="cLm" placeholder="Landmark (optional)" value="' + v(S.a.landmark) + '"><input id="cPin" inputmode="numeric" maxlength="6" placeholder="Pincode" value="' + v(S.a.pin) + '"></div><div class="row"><input id="cCity" placeholder="City" value="' + v(S.a.city) + '"><input id="cSt" placeholder="State" value="' + v(S.a.state) + '"></div>'
         + '<label class="l">New perfume to send *</label><div class="seg">' + [['perfume', 'Perfume'], ['chain', 'Chain'], ['other', 'Other product']].map(([k, l]) => '<button type="button" class="chip ' + (S.cat === k ? 'on' : '') + '" data-c="' + k + '">' + l + '</button>').join('') + '</div><input id="cQ" type="search" placeholder="Search the name…" autocomplete="off"><div class="res" id="cRes" style="display:none"></div><div id="cItems"></div>'
         + '<div class="free"><b>₹1</b><div><strong>Free order — the customer pays nothing</strong><small>Not counted as a sale, in the collection or in commission. It is your own work (My Day).</small></div></div></div><footer><button class="go" id="cGo" type="button">✅ Create the order ID</button></footer>';
@@ -42,7 +43,9 @@
       $('#cPin').oninput = async () => { const p = $('#cPin').value.replace(/\D+/g, ''); if (p.length !== 6) return; try { const g = await api.get('wmo.pin', { pin: p }); if ($('#cPin') && $('#cPin').value.replace(/\D+/g, '') === p) { if (g.city && !$('#cCity').value) $('#cCity').value = g.city; if (g.state && !$('#cSt').value) $('#cSt').value = g.state; } } catch (e) { /* typed by hand */ } };
     }
     dr.onclick = (e) => {
-      const k = e.target.closest('[data-k]'); if (k) { keep(); if (S.kind !== k.dataset.k) { S.kind = k.dataset.k; S.why = []; } draw(); return; }
+      const rv = e.target.closest('[data-rv]'); if (rv) { keep(); S.review = !S.review; S.kind = 'exchange'; draw(); return; }
+      const sx = e.target.closest('[data-site]'); if (sx) { keep(); S.site = sx.dataset.site; draw(); return; }
+      const k = e.target.closest('[data-k]'); if (k) { keep(); S.review = false; if (S.kind !== k.dataset.k) { S.kind = k.dataset.k; S.why = []; } draw(); return; }
       const w = e.target.closest('[data-w]'); if (w) { keep(); const i = S.why.indexOf(w.dataset.w); if (i > -1) S.why.splice(i, 1); else S.why.push(w.dataset.w); draw(); return; }
       const c = e.target.closest('[data-c]'); if (c) { keep(); S.cat = c.dataset.c; draw(); return; }
     };
@@ -60,8 +63,8 @@
       const phone = S.phone.replace(/\D+/g, '').slice(-10), pin = S.a.pin.replace(/\D+/g, ''), whyAll = S.why.filter((x) => x !== 'Other').concat(S.whyTxt.trim() ? [S.whyTxt.trim()] : []);
       if (!/^[6-9]\d{9}$/.test(phone)) return fail('The customer\'s 10-digit mobile number is needed.');
       if (S.name.trim().length < 2) return fail('Type the customer\'s full name.');
-      if (S.old.replace(/^#/, '').trim().length < 3) return fail('Type the old order number.');
-      if (!whyAll.length) return fail(S.why.indexOf('Other') > -1 ? 'Type the reason in the box.' : 'Choose or type why.');
+      if (!S.review && S.old.replace(/^#/, '').trim().length < 3) return fail('Type the old order number.');
+      if (!S.review && !whyAll.length) return fail(S.why.indexOf('Other') > -1 ? 'Type the reason in the box.' : 'Choose or type why.');
       if (S.a.addr1.trim().length < 5) return fail('Type the house / flat and street.');
       if (!/^[1-9]\d{5}$/.test(pin)) return fail('Type the 6-digit pincode.'); if (!S.a.city.trim() || !S.a.state.trim()) return fail('Type the city and the state.');
       if (!S.items.size) return fail('Add at least one perfume or product.');
@@ -70,9 +73,9 @@
       try {
         await api.post('wmo.start', { phone, name: S.name.trim(), rx: 1 });
         const cust = { name: S.name.trim(), phone, addr1: S.a.addr1.trim(), landmark: S.a.landmark.trim(), pin, city: S.a.city.trim(), state: S.a.state.trim() };
-        const c = await api.post('wmo.create', Object.assign({ phone, otype: S.kind, old_order: S.old.trim(), reason: whyAll.join(' · ').slice(0, 190), pay: 'prepaid', paid: 1, cod: 0, total: 1, lines: pk('perfume'), chains: pk('chain'), singles: pk('other'), cust }, f.me ? { handlers: [f.me] } : {}));
+        const c = await api.post('wmo.create', Object.assign({ phone, otype: S.kind, old_order: S.review ? (S.old.trim() || 'REVIEW') : S.old.trim(), reason: S.review ? ('Review order · ' + S.site + (S.rvNote.trim() ? ' · ' + S.rvNote.trim() : '')).slice(0, 190) : whyAll.join(' · ').slice(0, 190), pay: 'prepaid', paid: 1, cod: 0, total: 1, lines: pk('perfume'), chains: pk('chain'), singles: pk('other'), cust }, f.me ? { handlers: [f.me] } : {}));
         const done = await api.post('wmo.confirm', { id: c.order.id, cust }); const no = done.order_no || c.order.order_no;
-        try { await api.post('bd.cx_xo_link', { id: o.id, order_no: no }); } catch (e) { /* the order is made; the link can be written by hand */ }
+        try { await api.post('bd.cx_xo_link', { id: o.id, order_no: no, review: S.review ? 1 : 0, site: S.site, note: S.rvNote.trim() }); } catch (e) { /* the order is made; the link can be written by hand */ }
         close(); if (window.toast) window.toast(no + ' is made from this complaint.'); if (typeof o.onDone === 'function') o.onDone(no);
       } catch (e) { S.busy = false; fail(e.message); }
     }

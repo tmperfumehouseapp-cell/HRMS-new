@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#008069">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Review orders">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Review orders — HRMS</title>
+<link rel="stylesheet" href="assets/css/style.css?v=4">
+<style>
+  .rv{padding:18px 22px;max-width:1000px}.rv h2{margin:0 0 4px}.rv .sub{color:#667781;font-size:13px;margin-bottom:14px}
+  .rv .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.rv input[type=month]{padding:8px 10px;border:1.5px solid #d8dee2;border-radius:10px;font:inherit}
+  .rv .k{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}.rv .k div{background:#fff;border:1px solid #e2e8ec;border-radius:12px;padding:10px 16px;min-width:110px}.rv .k small{display:block;color:#667781;font-size:12px;font-weight:600}.rv .k b{font-size:22px}
+  .rv table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e2e8ec}.rv th{background:#f4f6f7;text-align:left;font-size:12px;padding:9px 12px;color:#4b5563}.rv td{padding:10px 12px;border-top:1px solid #eef1f3;font-size:14px}
+  .rv .site{display:inline-block;border-radius:99px;padding:3px 11px;font-weight:800;font-size:12px;background:#fef3c7;color:#92400e}
+  .rv a{color:#2563eb;font-weight:700;text-decoration:none}
+</style>
+<link rel="stylesheet" href="assets/css/winter-theme.css"><script src="assets/js/winter-theme.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <div id="sidebar"></div>
+  <main class="main">
+    <div class="topbar"><div><h1>Review orders</h1></div></div>
+    <div class="content"><div class="rv" id="rv"><div style="color:#667781">Loading…</div></div></div>
+  </main>
+</div>
+<script src="assets/js/config.js?v=4"></script>
+<script src="assets/js/api.js?v=14"></script>
+<script src="assets/js/layout.js?v=34"></script>
+<script>
+  guardPage();
+  renderSidebar('review_orders');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const host = document.getElementById('rv'); let month = new Date().toISOString().slice(0, 7), site = '';
+  async function load() {
+    let d; try { d = await api.get('bd.cx_reviews', { month }); } catch (e) { host.innerHTML = '<div style="color:#b42318">' + esc(e.message) + '</div>'; return; }
+    const bs = d.by_site || {}, rows = d.rows.filter((r) => !site || r.site === site);
+    host.innerHTML = '<h2>⭐ Review orders</h2><div class="sub">Orders made from a complaint with “⭐ Review order” selected (Myntra / Amazon / Flipkart …).</div>'
+      + '<div class="bar"><input type="month" id="rvM" value="' + month + '"><select id="rvS" style="padding:8px 10px;border:1.5px solid #d8dee2;border-radius:10px;font:inherit"><option value="">All sites</option>' + Object.keys(bs).map((x) => '<option' + (site === x ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></div>'
+      + '<div class="k"><div><small>Total</small><b>' + d.total + '</b></div>' + Object.keys(bs).map((x) => '<div><small>' + esc(x) + '</small><b>' + bs[x] + '</b></div>').join('') + '</div>'
+      + (rows.length ? '<table><tr><th>Order</th><th>Customer</th><th>Site</th><th>Complaint</th><th>Made by</th><th>Date</th></tr>' + rows.map((r) => '<tr><td><b>' + esc(r.order_no) + '</b>' + (r.note ? '<div style="font-size:12px;color:#667781">' + esc(r.note) + '</div>' : '') + '</td><td>' + esc(r.name) + '<div style="font-size:12px;color:#667781">' + esc(r.phone) + '</div></td><td><span class="site">' + esc(r.site) + '</span></td><td><a href="complaints.html?case=' + r.case_id + '">' + esc(r.code) + '</a></td><td>' + esc(r.by) + '</td><td>' + esc(String(r.at).slice(0, 16)) + '</td></tr>').join('') + '</table>' : '<div style="padding:20px;color:#667781;background:#fff;border-radius:12px;border:1px solid #e2e8ec">No review orders in this month yet.</div>');
+    document.getElementById('rvM').onchange = (e) => { month = e.target.value || month; load(); };
+    document.getElementById('rvS').onchange = (e) => { site = e.target.value; load(); };
+  }
+  load();
+</script>
+</body>
+</html>

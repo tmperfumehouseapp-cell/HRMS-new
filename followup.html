@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="assets/css/style.css?v=4">
 <link rel="stylesheet" href="assets/css/boss.css?v=3">
 <style>
-  .fu{max-width:1500px;margin:0 auto;padding-bottom:40px;}
+  .fu{max-width:none;margin:0 auto;padding-bottom:40px;}   /* owner 5 Dec: use the whole width when the sidebar is folded */
   .fu *{box-sizing:border-box;}
   .fu-ckbar{display:flex;align-items:center;margin-top:8px;} .fu-cklist{max-height:260px;overflow-y:auto;padding-right:4px;}
   .fu-pills{display:flex;flex-wrap:wrap;gap:7px;padding:2px 0 10px;}   /* every section is shown: the row wraps instead of hiding the rest behind a scroll with no bar */
@@ -65,7 +65,7 @@
   .fu-dot{flex:none;width:9px;height:9px;border-radius:50%;margin-top:5px;background:#f59e0b;}
   .fu-dot.red{background:#d9423b;}
   .fu-dig{white-space:pre-wrap;font-size:13.5px;line-height:1.55;background:#f7f5ff;border:1px solid #e4defc;border-radius:14px;padding:12px 14px;margin-top:10px;}
-  .fu{min-width:0;} .fu-wrap{width:100%;max-width:calc(100vw - 48px);}
+  .fu{min-width:0;} .fu-wrap{width:100%;max-width:100%;}
   .fu-t.side th.tp{text-transform:none;letter-spacing:0;} .fu-t a.fu-tag{white-space:normal;}
   .fu-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:18px;background:#fff;}
   table.fu-t{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;}
@@ -78,9 +78,31 @@
   .fu-t td.c.w{cursor:pointer;} .fu-t td.c.w:hover{background:#f3faf6;}
   .fu-t tr.done td,.fu-t .dn{opacity:.55;}
   .fu-t.side th:first-child,.fu-t.side td:first-child{min-width:130px;max-width:150px;white-space:nowrap;font-weight:800;font-size:12px;}
+  .fu-t th:first-child{white-space:normal;overflow:hidden;overflow-wrap:anywhere;line-height:1.25;}   /* a long section name wraps inside its own cell, it no longer runs over the next heading */
   .fu-t.side th.tp{white-space:normal;min-width:230px;max-width:300px;vertical-align:top;font-weight:400;}
   .fu-t.side td.dy.td{background:#fffbea;}
   /* compact, Excel-like sheet (owner 4 Dec): small topic cell, tight day cells, the numbers from the system in a row */
+  /* 🔽 owner 5 Dec: the section card (name, people chips, counts, Claude's check) is small, so the sheet starts higher */
+  .fu-sc{padding:8px 14px;margin-bottom:8px;border-radius:14px;} .fu-sc .fu-head{gap:6px;} .fu-sc .fu-head h2{font-size:15px;}
+  .fu-sc .fu-head .bd-btn.sm,.fu-sc .fu-head .bd-btn{padding:4px 11px;font-size:12px;min-height:0;} .fu-sc .fu-head select{padding:4px 8px !important;font-size:12px !important;min-height:0;}
+  .fu-sc .fu-pills{padding:0;margin:6px 0 0 !important;gap:5px;} .fu-sc .fu-pill{padding:3px 11px;font-size:12px;}
+  .fu-sc .fu-stats{margin-top:6px;gap:6px;} .fu-sc .fu-stat{padding:2px 9px;font-size:11px;display:flex;gap:6px;align-items:baseline;border-radius:8px;} .fu-sc .fu-stat b{display:inline;font-size:13px;}
+  .fu-sc .fu-ckbar{margin-top:6px !important;padding-top:6px !important;}
+  /* the card is three short rows: name + buttons, people chips, counts + Claude's check (the counts and the check sit side by side) */
+  .fu-sc{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;row-gap:0;} .fu-sc > .fu-head,.fu-sc > .fu-pills,.fu-sc > .fu-cklist,.fu-sc > details{flex:1 1 100%;min-width:0;}
+  .fu-sc > .fu-stats{flex:0 0 auto;margin-top:6px;} .fu-sc > .fu-ckbar{flex:1 1 320px;border-top:0 !important;margin-top:6px !important;padding-top:0 !important;}
+  /* 📐 owner 5 Dec: when the sidebar is folded the sheet fills the whole width: the columns stretch (they had a 210–300px ceiling, so the right side stayed empty) */
+  .fu-t.side th.tp,.fu-t.side td.c,.fu-t td.c{max-width:none !important;}
+  /* ✍ type straight into a day of a "many lines" topic (no box to open) */
+  .fu-ia{display:flex;gap:4px;margin-top:4px;} .fu-ia input{flex:1;min-width:0;border:1px dashed #9db4e8;border-radius:8px;padding:5px 8px;font:inherit;font-size:12px;background:#f5f8ff;color:#14161a;} .fu-ia input:focus{outline:2px solid #1d4ed8;background:#fff;border-style:solid;}
+  .fu-ia button{border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:800;font-size:12px;padding:0 9px;cursor:pointer;} .fu-ia button:disabled,.fu-ia input:disabled{opacity:.5;}
+  .fu-t td.fu-rpc{background:#eef4ff !important;border:1px dashed #9db4e8;text-align:center;vertical-align:middle;} .fu-rpb{display:flex;flex-direction:column;align-items:center;gap:3px;} .fu-rpt{font-weight:800;font-size:12px;color:#1d4ed8;} .fu-rpd{font-size:12px;font-weight:700;color:#14161a;} .fu-rpd.late{color:#b42318;} .fu-rpl{font-size:11px;color:#6b7280;}
+  .fu-rpok{border:0;border-radius:999px;background:#16945a;color:#fff;font-weight:800;font-size:12px;padding:4px 12px;cursor:pointer;} .fu-rpok:disabled{opacity:.5;}
+  /* 🪶 owner 5 Dec: very thin rows. Empty days are only a small ＋ on the side, the topic descriptions are gone, the headings are tight */
+  .fu-t td,.fu-t td.dy{padding:2px 6px !important;} .fu-t td.c{font-size:12px;} .fu-t td .fu-by,.fu-t td .fu-miss{margin:0;line-height:1.2;} .fu-t td .fu-ln{padding:1px 0 !important;} .fu-t td .fu-yes{padding:0 9px !important;font-size:11px !important;}
+  .fu-t th.tp{padding:3px 6px !important;min-width:150px !important;} .fu-t th.tp .fu-tt{font-size:13px;line-height:1.2;} .fu-t th.tp .fu-tags{gap:3px;margin-top:2px;} .fu-t th.tp .fu-tag{font-size:10px;padding:1px 6px;margin:0;line-height:1.3;} .fu-t th.tp .fu-tmore{margin-top:1px;}
+  .fu-t thead tr:first-child th{padding:3px 8px !important;} .fu-t thead tr:first-child th[colspan]{font-size:12px !important;}
+  .fu-ia{justify-content:flex-start;margin-top:1px;} .fu-iap{border:0;background:transparent;color:#1d4ed8;border-radius:6px;min-width:24px;height:18px;line-height:1;font-weight:800;font-size:12px;padding:0 6px;cursor:pointer;white-space:nowrap;} .fu-cm{flex:none;border:0;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;opacity:.7;} .fu-cm:hover{opacity:1;} .fu-ln-n{font-size:11px;color:#8a5300;background:#fff7e6;border-radius:6px;padding:1px 6px;margin:0 0 2px 18px;text-align:left;white-space:normal;} .fu-iap:hover{background:#dbe7ff;}
   .fu-t th.tp,.fu-t td:first-child{padding:6px 8px;min-width:190px;max-width:230px;} .fu-t td:first-child .fu-tt{font-size:12.5px;} .fu-t td:first-child .fu-tags{margin-top:3px;gap:3px;} .fu-t td:first-child .fu-tag{font-size:10px;padding:1px 6px;}
   .fu-tmore{margin-top:3px;} .fu-tmore>summary{cursor:pointer;font-size:10.5px;font-weight:800;color:#1d4ed8;list-style:none;} .fu-tmore>summary::-webkit-details-marker{display:none;}
   .fu-t td{padding:5px 8px;font-size:12px;} .fu-t td.c{min-width:150px;} .fu-t td .fu-num{font-size:13px;} .fu-t td .fu-cum{font-size:11px !important;padding:3px 6px !important;margin-top:2px !important;} .fu-t td .fu-cum b{font-size:13px !important;}
@@ -184,7 +206,7 @@
 </div>
 <script src="assets/js/config.js?v=4"></script>
 <script src="assets/js/api.js?v=14"></script>
-<script src="assets/js/layout.js?v=33"></script>
+<script src="assets/js/layout.js?v=34"></script>
 <script src="assets/js/boss_common.js?v=4"></script>
 <script>
 guardPage(); renderSidebar('followup');
@@ -226,9 +248,9 @@ guardPage(); renderSidebar('followup');
   // 📝 "Many lines (+)": every line of the box with its Yes / waiting mark; the checker presses Yes (one line, or all of them)
   const linesHtml = (t, d, f, v) => { const L = (v && Array.isArray(v.lines) ? v.lines : []).map((l, i) => Object.assign({ i }, l)).filter((l) => String(l.t || '').trim()); if (!L.length) return '<b style="color:#b45309">nothing yet</b>'; const ck = canCheck() && t.status !== 'done', n = L.filter((l) => l.ok).length;
     const row = (l) => '<div class="fu-ln' + (l.ok ? ' ok' : '') + '"' + (l.ok ? ' style="opacity:.6"' : '') + '><span class="st">' + (l.ok ? '✓' : '○') + '</span><span class="tx"' + (l.ok ? ' style="text-decoration:line-through"' : '') + '>' + esc(l.t) + (l.ok && l.by ? ' <small style="color:#6b7280;font-weight:500">· done · ' + esc(l.by) + '</small>' : '') + '</span>'
-        + (ck ? '<button type="button" class="fu-yes' + (l.ok ? ' on' : '') + '" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '|' + (l.ok ? 0 : 1) + '" title="' + (l.ok ? 'Take the Yes back' : 'Yes = done / uploaded') + '">' + (l.ok ? 'Done ✓' : 'Yes') + '</button>' : '') + '</div>';
+        + (ck ? '<button type="button" class="fu-yes' + (l.ok ? ' on' : '') + '" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '|' + (l.ok ? 0 : 1) + '" title="' + (l.ok ? 'Take the Yes back' : 'Yes = done / uploaded') + '">' + (l.ok ? 'Done ✓' : 'Yes') + '</button>' : '') + (ck && !l.ok ? '<button type="button" class="fu-cm" data-stop="1" data-lnote="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '" title="Not done? Write a comment">💬</button>' : '') + '</div>' + (l.n ? '<div class="fu-ln-n">💬 ' + esc(l.n) + '</div>' : '');
     // not done yet on top; every line that gets Yes (= done) sinks to the bottom
-    return '<span style="grid-column:1 / -1;white-space:normal;text-align:left">' + L.filter((l) => !l.ok).map(row).join('') + L.filter((l) => l.ok).map(row).join('') + '<div class="fu-by" style="text-align:left;color:' + (n === L.length ? '#16945a' : '#b45309') + '">' + (n === L.length ? '✓ All ' + L.length + ' done' : n + ' of ' + L.length + ' done') + (ck && n < L.length ? ' · <button type="button" class="fu-yesall" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|-1|1">Yes to all</button>' : '') + '</div></span>'; };
+    return '<span style="grid-column:1 / -1;white-space:normal;text-align:left">' + L.filter((l) => !l.ok).map(row).join('') + L.filter((l) => l.ok).map(row).join('') + (L.length > 1 ? '<div class="fu-by" style="text-align:left;color:' + (n === L.length ? '#16945a' : '#b45309') + '">' + (n === L.length ? '✓ All ' + L.length + ' done' : n + ' of ' + L.length + ' done') + (ck && n < L.length ? ' · <button type="button" class="fu-yesall" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|-1|1">Yes to all</button>' : '') + '</div>' : '') + '</span>'; };
   const isUp = (ty) => ty === 'file' || ty === 'photo' || ty === 'video';   // fields that take an upload
   const fset = (v) => (v && typeof v === 'object' ? (Array.isArray(v.lines) ? v.lines.some((l) => l && String(l.t || '').trim()) : !!v.f) : String(v == null ? '' : v).trim() !== '');
   const missing = (t, u) => t.fields.filter((f) => f.req && !fset(u && u.f ? u.f[f.k] : null));
@@ -379,6 +401,28 @@ guardPage(); renderSidebar('followup');
     const [emp, day] = a.dataset.lvdel.split('|'); if (!confirm('Remove the leave mark?')) return;
     try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
   }, true);
+  // ✍ type a line straight into a day (Enter or ＋): saved at once; the Yes button of the boss sits on the line itself
+  const iaPlus = (id, d, lab) => '<button type="button" class="fu-iap" data-iaplus="' + id + '|' + d + '" title="Add a line (type, press Enter)">' + esc(lab || '＋') + '</button>';
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-iaplus]'); if (!b) return; e.preventDefault(); e.stopPropagation();
+    const box = b.parentNode, key = b.dataset.iaplus, [id, day] = key.split('|'), lab = b.textContent;
+    box.innerHTML = '<input data-ia="' + key + '" maxlength="400" placeholder="type, press Enter"><button type="button" data-iaok="1">✓</button>';
+    const inp = box.querySelector('input'); inp.focus();
+    inp.addEventListener('blur', () => setTimeout(() => { if (!inp.value.trim() && !inp.disabled && inp.isConnected && !box.querySelector('button:hover')) box.innerHTML = iaPlus(id, day, lab); }, 180)); }, true);
+  // 💬 the boss writes why a line was not done
+  document.addEventListener('click', async (e) => { const b = e.target.closest && e.target.closest('[data-lnote]'); if (!b) return; e.preventDefault(); e.stopPropagation();
+    const [id, day, k, i] = b.dataset.lnote.split('|'), t = D.topics.find((x) => String(x.id) === id), v = t && t.updates[day] && t.updates[day].f && t.updates[day].f[k], old = (v && v.lines && v.lines[Number(i)] && v.lines[Number(i)].n) || '';
+    const note = prompt('💬 Why was this not done? Write a comment (leave empty to remove it):', old); if (note === null) return;
+    try { const r = await api.post('fup.line_note', { topic_id: Number(id), day, key: k, i: Number(i), note: note.trim() }); toast(r.message || 'Saved.'); await load(true); } catch (x) { toast((x && x.message) || 'Could not save the comment.', true); } }, true);
+  async function iaSave(inp) {
+    const v = inp.value.trim(); if (!v) return; const [id, day] = inp.dataset.ia.split('|'), t = D.topics.find((x) => String(x.id) === id), f = t && listField(t); if (!f) return;
+    const u = t.updates[day] || {}, old = ((u.f && u.f[f.k] && Array.isArray(u.f[f.k].lines)) ? u.f[f.k].lines : []).map((l) => l.t).filter((x) => String(x || '').trim()), fields = {}; fields[f.k] = old.concat([v]);
+    const box = inp.closest('.fu-ia'); box.querySelectorAll('input,button').forEach((x) => x.disabled = true);
+    try { await api.post('fup.update_save', { topic_id: t.id, day, text: u.text || '', fields }); toast('Saved.'); await load(true); }
+    catch (x) { box.querySelectorAll('input,button').forEach((y) => y.disabled = false); toast((x && x.message) || 'Could not save.', true); }
+  }
+  document.addEventListener('keydown', (e) => { const i = e.target.closest && e.target.closest('[data-ia]'); if (!i || e.key !== 'Enter') return; e.preventDefault(); iaSave(i); }, true);
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-iaok]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const i = b.parentNode.querySelector('[data-ia]'); if (i) iaSave(i); }, true);
+  const listField = (t) => (t.fields && t.fields.length === 1 && t.fields[0].type === 'list') ? t.fields[0] : null;   // a topic of one "many lines" box: lines can be typed right in the day
   function cell(t, d) {
     const u = t.updates[d], w = canDay(t, d);
     let h = numTxt(t, u, d) + fvals(t, d, u);
@@ -390,14 +434,18 @@ guardPage(); renderSidebar('followup');
     if (u && u.text) h += '<div class="fu-txt">' + esc(u.text) + '</div><div class="fu-by">' + esc(u.by || '') + '</div>' + aiLine(u);
     else if (lv) { /* on leave: nothing is missing */ }
     else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d) && (offDay(d) || offDay(D.today))) h += '<div class="fu-sub" style="color:#0f766e;font-weight:700">🌴 Sunday holiday · optional' + (w ? ' — write only if you want' : '') + '</div>';
-    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss">' + (w ? '+ Write ' + (d === D.today ? 'today' : (d === D.days[1] ? 'yesterday' : new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long' }))) + '’s update' : 'No update yet') + '</div>';
-    else if (w && d === t.due_day && t.status !== 'done') h += '<div class="fu-by">+ add a note</div>';
-    else if (d > D.today) h = h || (w ? '<div class="fu-by" style="color:#1d4ed8;font-weight:700">＋ plan this day</div>' : '<span class="fu-none">—</span>');
+    else if (d === t.due_day && d >= t.created && t.status !== 'done' && !covered(t, d)) h += '<div class="fu-miss" title="Write the update">' + (w ? '＋' : 'No update yet') + '</div>';
+    else if (w && d === t.due_day && t.status !== 'done') h += '<div class="fu-by" title="Add a note">＋</div>';
+    else if (d > D.today) h = h || (w ? '<div class="fu-by" style="color:#1d4ed8;font-weight:700" title="Plan this day">＋</div>' : '<span class="fu-none">—</span>');
     else if (!h) h = '<span class="fu-none">—</span>';
     if (d === t.due_day && d >= t.created && t.status !== 'done' && h.indexOf('fu-miss') < 0 && !t.fields.some((f) => f.req) && false) h += '';
-    if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '+ Write the summary' : 'No summary yet') + '</div>';
+    if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '＋ summary' : 'No summary yet') + '</div>';
+    const lf = w ? listField(t) : null;
+    if (lf) { h = h.replace('<div class="fu-by" style="color:#1d4ed8;font-weight:700" title="Plan this day">＋</div>', '').replace('<div class="fu-by" title="Add a note">＋</div>', '').replace(/<div class="fu-miss" title="Write the update">＋<\/div>/, '');
+      const nl = (u && u.f && u.f[lf.k] && Array.isArray(u.f[lf.k].lines)) ? u.f[lf.k].lines.length : 0;
+      h += '<div class="fu-ia" data-stop="1">' + iaPlus(t.id, d, nl ? '＋' : (d > D.today ? '＋ plan this day' : '＋ add')) + '</div>'; }
     if (t.source === 'store_pantry_photos') h += '<div class="fu-ph" data-phday="' + d + '"></div>';
-    if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h += '<div><a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" style="font-size:11.5px;color:#8a5300;font-weight:600">🌴 Mark leave</a></div>';
+    if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h = '<a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" title="Mark leave" style="float:right;font-size:11px;color:#8a5300;opacity:.5;text-decoration:none;margin-left:4px">🌴</a>' + h;
     return h;
   }
 
@@ -425,7 +473,7 @@ guardPage(); renderSidebar('followup');
     if (ALL && s) { $('root').innerHTML = h + allView(); bind(); return; }
     if (!s) { $('root').innerHTML = h + '<div class="bd-empty"><b>Nothing here for you yet</b>' + (D.manager ? 'Make the first section with “＋ New section”.' : 'When a topic or a section is given to you, it shows here and on My Day.') + '</div>'; bind(); return; }
     const open = D.topics.filter((t) => t.status !== 'done'), got = open.filter((t) => covered(t, t.due_day) || t.due_day < t.created || offDay(t.due_day) || offDay(D.today) || onLeave(t, t.due_day)).length, red = D.checks.filter((c) => c.level === 'red').length;
-    h += '<div class="fu-card"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
+    h += '<div class="fu-card fu-sc"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
       + (D.topics.some((t) => t.can_write && t.status !== 'done') ? '<button class="bd-btn sm" id="addAny">＋ Add update / number</button>' : '') + (D.manager ? '<button class="bd-btn sm" id="secEdit">Section settings</button><button class="bd-btn sm pri" id="topAdd">＋ Topic</button>' : '') + '</div>'
@@ -457,10 +505,17 @@ guardPage(); renderSidebar('followup');
 h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="fu-tt" style="margin-bottom:2px">' + (t.gmode === 'plan' ? '📅 ' : '📊 ') + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub">' + esc(t.note) + '</div>' : '') + tags(t).replace(/<button[^>]*data-grid[\s\S]*?<\/button>/, '').replace(/<div data-stop="1" style="margin-top:5px[\s\S]*?<\/div>(?=<\/div>$)/, '') + (D.manager && !t.linked ? '<div style="margin:4px 0"><button class="bd-btn sm" data-edit="' + t.id + '">Edit topic</button></div>' : '') + '<div class="gsx" data-ginline="' + t.id + '"></div></div>'; });
       hMid = h;
       // big screens: the Excel sheet. Default = topics side by side (one column a topic), one row a day; the switch turns it (topics down, days across).
-      const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub fu-clamp" title="' + esc(t.note) + '">' + esc(t.note) + '</div>' : '') + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
+      const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
       const tdFull = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (d <= D.today && !(t.gcols && t.gcols.length) && t.updates[d] && covered(t, d) ? ' okc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
-      const td = (t, d) => { if (OPEN[t.id] || d === D.today || d === (D.days || [])[1] || (t.gcols && t.gcols.length)) return tdFull(t, d); const u = t.updates && t.updates[d], has = u && (u.f || u.text || u.val != null || u.vals);
+      const td = (t, d) => { if (OPEN[t.id] || d === D.today || d === (D.days || [])[1] || (t.gcols && t.gcols.length) || (d > D.today && canDay(t, d))) return tdFull(t, d); const u = t.updates && t.updates[d], has = u && (u.f || u.text || u.val != null || u.vals);
         return tdFull(t, d).replace(/<td([^>]*)>[\s\S]*<\/td>$/, (m0, at) => '<td' + at + ' style="text-align:center;color:' + (has ? '#16945a' : '#c3c7ce') + ';font-weight:800">' + (has ? '✓' : '–') + '</td>'); };
+      // 🔁 owner 5 Dec: a topic that repeats ("every 7 days", "every 10 days") is ONE tall cell over those days, counted from tomorrow, with its own Done: no row of empty boxes
+      const futRows = ROWS().filter((x) => x > D.today);
+      const rpTd = (t, d) => { if (!(t.kind === 'deadline' && t.repeat > 0) || d <= D.today || !futRows.length) return null;
+        const N = Math.min(t.repeat, futRows.length), st = futRows.length - N, i = futRows.indexOf(d); if (i < st) return null; if (i > st) return '';
+        const dl = t.days_left, due = t.due_date ? new Date(t.due_date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '';
+        return '<td class="c fu-rpc" rowspan="' + N + '"><div class="fu-rpb"><div class="fu-rpt">🔁 every ' + t.repeat + ' days</div>' + (due ? '<div class="fu-rpd' + (dl < 0 ? ' late' : '') + '">next ' + esc(due) + ' · ' + (dl < 0 ? -dl + 'd late' : dl === 0 ? 'today' : dl + 'd left') + '</div>' : '') + (t.last_done ? '<div class="fu-rpl">last done ' + esc(new Date(String(t.last_done).replace(' ', 'T')).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) + '</div>' : '')
+          + ((t.can_write || t.can_manage) ? '<button type="button" class="fu-rpok" data-stop="1" data-rdone="' + t.id + '">✓ Done — next in ' + t.repeat + ' days</button>' : '') + '</div></td>'; };
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
       const JM = D.jaimin || null;   // Jaimin's layer of this section (null: this person does not see it)
       // 🏷 headings above groups of topics (owner 4 Dec): topics with the same heading sit together
@@ -469,7 +524,7 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
       const GG = HD.filter((x) => /^google/i.test(x)), OCOL = ['#111827', '#1e3a5f', '#4a1d4f', '#134e4a', '#5b3a12', '#3b2f63'], GCOL = ['#14532d', '#1b6b3a', '#0f5c4a', '#2d6a4f'], hdrCol = (x) => /^google/i.test(x) ? GCOL[Math.max(0, GG.indexOf(x)) % GCOL.length] : /^tm perfume house$/i.test(x) ? '#1f2328' : /^tm for you$/i.test(x) ? '#3a3f47' : /^store$/i.test(x) ? '#7c2d12' : /^website$/i.test(x) ? '#1e3a8a' : /^(third|3rd) party$/i.test(x) ? '#5b21b6' : OCOL[Math.max(0, HD.indexOf(x)) % OCOL.length];
       const hdrRow = () => { if (!HD.length) return ''; let r = '<tr><th style="background:#fff"></th>' + (JM ? '<th class="jm" style="background:#fff"></th>' : ''), i = 0; while (i < DT.length) { let j = i; while (j < DT.length && (DT[j].hdr || '') === (DT[i].hdr || '')) j++; r += '<th colspan="' + (j - i) + '" style="text-align:center;font-size:14px;font-weight:900;background:' + hdrCol(DT[i].hdr || '') + ';color:#fff;border-left:2px solid #fff">' + esc(/^third party$/i.test(DT[i].hdr || '') ? '3RD Party' : (DT[i].hdr || '')) + '</th>'; i = j; } return r + '</tr>'; };
       if (SIDE) h += '<div class="fu-wrap"><table class="fu-t side"><thead>' + hdrRow() + '<tr><th>' + esc(s.name) + '<div class="fu-sub" style="font-weight:600">Day</div></th>' + (JM ? '<th class="jm">' + JH + '</th>' : '') + DT.map((t) => '<th class="tp' + (rk(t) ? ' rk' : '') + (t.status === 'done' ? ' dn' : '') + '">' + th(t) + '</th>').join('') + '</tr></thead><tbody>' + (D.future && D.future.length ? '<tr><td colspan="' + (1 + (JM ? 1 : 0) + DT.length) + '" style="padding:4px 8px;background:#fff"><button type="button" class="bd-btn sm" id="futTog">📅 ' + (FUT ? 'Hide the empty days to plan' : 'Plan the next ' + D.future.length + ' days (' + futDays().filter(futPlanned).length + ' planned) — open') + '</button></td></tr>' : '')
-        + ROWS().map((d) => '<tr class="' + (d > D.today ? 'fut' : '') + '"><td class="dy' + (d === D.today ? ' td' : '') + '">' + esc(dayName(d, D.today)) + (d > D.today ? '<div class="fu-sub" style="font-weight:600">📅 plan</div>' : '') + '</td>' + (JM ? jtd(D.section, JM, d) : '') + DT.map((t) => td(t, d)).join('') + '</tr>').join('') + '</tbody></table></div>';
+        + ROWS().map((d) => '<tr class="' + (d > D.today ? 'fut' : '') + '"><td class="dy' + (d === D.today ? ' td' : '') + '">' + esc(dayName(d, D.today)) + '' + '</td>' + (JM ? jtd(D.section, JM, d) : '') + DT.map((t) => { const r = rpTd(t, d); return r === null ? td(t, d) : r; }).join('') + '</tr>').join('') + '</tbody></table></div>';
       else h += '<div class="fu-wrap"><table class="fu-t"><thead><tr><th>Topic</th>' + ROWS().map((d) => '<th class="' + (d === D.today ? 'td' : '') + '">' + esc(dayName(d, D.today)) + '</th>').join('') + '</tr></thead><tbody>'
         + (JM ? '<tr><td class="jm">' + JH + '</td>' + ROWS().map((d) => jtd(D.section, JM, d)).join('') + '</tr>' : '')
         + DT.map((t) => '<tr class="' + (t.status === 'done' ? 'done' : '') + (rk(t) ? ' rk' : '') + '"><td>' + th(t) + '</td>' + ROWS().map((d) => td(t, d)).join('') + '</tr>').join('') + '</tbody></table></div>';
@@ -1099,6 +1154,21 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
     const m = BD.modal('<h3>' + esc(T.title) + ' · ' + esc(f.label) + '</h3><div class="bd-sub" style="margin-bottom:8px">' + fl.length + ' files on ' + esc(d) + '</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-height:55vh;overflow:auto">' + fl.map((x, i) => '<a class="bd-btn sm" style="text-decoration:none" href="' + esc(fileUrl(T, d, k, i)) + '" target="_blank" rel="noopener">' + upIcon(f.type) + ' ' + (i + 1) + '</a>').join('') + '</div><div class="acts"><button class="bd-btn" id="afX">Close</button></div>');
     m.querySelector('#afX').onclick = () => BD.close(m);
   });
+  // 📌 Excel-style frozen header (owner 5 Dec): the section card scrolls away, but the black heading row (TM PERFUME HOUSE …) and the topic names stay at the top of the screen
+  (function () {
+    function stick() {
+      document.querySelectorAll('.fu-wrap').forEach(function (w) {
+        const th = w.querySelectorAll('table.fu-t > thead th'); if (!th.length) return;
+        const tb = w.querySelector('table.fu-t'), hd = w.querySelector('table.fu-t > thead'); if (!tb || !hd) return;
+        const off = Math.max(0, Math.min(-w.getBoundingClientRect().top, tb.offsetHeight - hd.offsetHeight - 40));
+        th.forEach(function (c) { c.style.transform = off ? 'translateY(' + off + 'px)' : ''; c.style.zIndex = off ? (c.matches(':first-child') ? 6 : 5) : ''; });
+      });
+    }
+    let q = 0; const go = function () { if (q) return; q = requestAnimationFrame(function () { q = 0; stick(); }); };
+    document.addEventListener('scroll', go, true); window.addEventListener('resize', go);
+    const r = document.getElementById('root'); if (r) new MutationObserver(go).observe(r, { childList: true });
+    go();
+  })();
 </script>
 </body>
 </html>

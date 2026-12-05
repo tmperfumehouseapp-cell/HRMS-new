@@ -623,6 +623,7 @@ function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $
         $ord = cx_orders($pdo, $r['phone']); $limit = (float)cx_cfg($pdo, 'refund_limit');
         $d = ['case' => $v, 'steps' => $pb, 'events' => $team || $role['mgr'] ? $evs : array_values(array_filter($evs, function ($e) { return in_array($e['kind'], ['raised', 'desk', 'resolve'], true); })), 'links' => $links, 'orders' => $ord, 'parcel' => cx_parcel($pdo, $r['order_name'], $r['awb']), 'can_work' => $team, 'mgr' => $role['mgr'], 'me' => $me,
             'is_owner' => $me && (int)$r['owner_emp'] === $me, 'refund_limit' => $limit, 'desks' => array_map(function ($k, $x) { return ['k' => $k, 'label' => $x[0], 'icon' => $x[1]]; }, array_keys(cx_desks()), cx_desks()), 'resolutions' => cx_resolutions(), 'raised_phone' => $r['phone']];
+        try { $rq = $pdo->prepare("SELECT order_no, site FROM cx_review WHERE case_id = ?"); $rq->execute([(int)$r['id']]); $d['reviews'] = $rq->fetchAll(PDO::FETCH_ASSOC); } catch (Throwable $e) { $d['reviews'] = []; }   // ⭐ review orders made from this ticket
         if ($team && $r['phone'] !== '') $d['wa_num'] = cx_case_numbers($pdo, (string)$r['phone']);   // 📱 which of our numbers this customer is on (to say on a call: "reply on this number")
         if (function_exists('cx2_case_extra')) $d = array_merge($d, cx2_case_extra($pdo, cx_row($pdo, (int)$r['id']), $role));
         if (function_exists('cx7_case')) $d['progress'] = cx7_case($pdo, cx_row($pdo, (int)$r['id']));   // 📨 progress messages of this ticket
@@ -726,6 +727,15 @@ function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $
         if (function_exists('cx7_auto')) cx7_auto($pdo);   // 📨 pickup booked / replacement shipped → the customer is told now
         json_response(['ok' => true, 'message' => $lab . ' saved.']);
     }
+    case 'bd.cx_reviews': {   // ⭐ the REVIEW orders made from complaints (Myntra / Amazon / ...): one month, newest first, with a count per site
+        if (!$role['team'] && !$role['mgr'] && (string)($auth['role'] ?? '') !== 'Admin') json_response(['error' => 'Only the complaints team can see this.'], 403);
+        $pdo->exec("CREATE TABLE IF NOT EXISTS cx_review (order_no VARCHAR(40) PRIMARY KEY, case_id INT NOT NULL, site VARCHAR(20) NOT NULL DEFAULT '', note VARCHAR(200) NOT NULL DEFAULT '', by_emp INT NOT NULL DEFAULT 0, created_at DATETIME NOT NULL, KEY k_case (case_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $m = (string)($_GET['month'] ?? date('Y-m')); if (!preg_match('/^\d{4}-\d{2}$/', $m)) $m = date('Y-m');
+        $st = $pdo->prepare("SELECT v.order_no, v.case_id, v.site, v.note, v.by_emp, v.created_at, c.cust_name, c.phone FROM cx_review v LEFT JOIN cx_cases c ON c.id = v.case_id WHERE v.created_at >= ? AND v.created_at < ? ORDER BY v.created_at DESC LIMIT 500");
+        $st->execute([$m . '-01 00:00:00', date('Y-m-01 00:00:00', strtotime($m . '-01 +1 month'))]); $rows = []; $by = [];
+        foreach ($st->fetchAll() as $x) { $by[$x['site']] = ($by[$x['site']] ?? 0) + 1; $rows[] = ['order_no' => (string)$x['order_no'], 'case_id' => (int)$x['case_id'], 'code' => 'C-' . (int)$x['case_id'], 'site' => (string)$x['site'], 'note' => (string)$x['note'], 'name' => (string)($x['cust_name'] ?? ''), 'phone' => (string)($x['phone'] ?? ''), 'by' => cx_name($pdo, (int)$x['by_emp']), 'at' => (string)$x['created_at']]; }
+        json_response(['ok' => true, 'month' => $m, 'rows' => $rows, 'total' => count($rows), 'by_site' => (object)$by]);
+    }
     case 'bd.cx_xo_form': {   // 🔁 "Make the exchange order" from a complaint: what the ticket already knows (name, mobile, old order, the last address of this customer, a reason guessed from the problem)
         $r = $load(true); $v = cx_views($pdo, [$r], true)[0]; $ad = []; $ph10 = substr(preg_replace('/\D+/', '', (string)$r['phone']), -10);
         if ($ph10 !== '') { try { $q = $pdo->prepare("SELECT addr_json FROM wmo_order WHERE phone = ? AND addr_json IS NOT NULL AND addr_json <> '' ORDER BY id DESC LIMIT 1"); $q->execute([$ph10]); $x = $q->fetchColumn(); if ($x) $ad = json_decode((string)$x, true) ?: []; } catch (Throwable $e) { } }
@@ -736,10 +746,13 @@ function cx_dispatch(PDO $pdo, $action, array $auth, array $w, $by, array $in, $
     case 'bd.cx_xo_link': {   // 🔗 the order that was just made from this complaint: written on the ticket (and the ticket on the order); the order is the maker's own work
         $post(); $r = $load(true); $on = trim((string)($in['order_no'] ?? '')); $q = $pdo->prepare("SELECT id, otype, order_no FROM wmo_order WHERE order_no = ? AND otype IN ('rto','exchange')"); $q->execute([$on]); $o = $q->fetch(); if (!$o) json_response(['error' => 'That order was not found.'], 404);
         $kind = $o['otype'] === 'rto' ? 'resend' : 'replacement'; $now = bd_now();
+        $isRv = !empty($in['review']); $site = $isRv ? mb_substr(trim((string)($in['site'] ?? '')), 0, 20) : ''; if ($isRv && !in_array($site, ['Myntra', 'Amazon', 'Flipkart', 'Other'], true)) $site = 'Other';
+        if ($isRv) { try { $pdo->exec("CREATE TABLE IF NOT EXISTS cx_review (order_no VARCHAR(40) PRIMARY KEY, case_id INT NOT NULL, site VARCHAR(20) NOT NULL DEFAULT '', note VARCHAR(200) NOT NULL DEFAULT '', by_emp INT NOT NULL DEFAULT 0, created_at DATETIME NOT NULL, KEY k_case (case_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $pdo->prepare("REPLACE INTO cx_review (order_no, case_id, site, note, by_emp, created_at) VALUES (?,?,?,?,?,?)")->execute([$o['order_no'], (int)$r['id'], $site, mb_substr(trim((string)($in['note'] ?? '')), 0, 200), $me, date('Y-m-d H:i:s')]); } catch (Throwable $e) { } }
         try { $pdo->prepare("UPDATE wmo_order SET cx_case = ? WHERE id = ?")->execute([(int)$r['id'], (int)$o['id']]); } catch (Throwable $e) { }
         try { $pdo->prepare("INSERT IGNORE INTO wmo_rx_hand (order_id, emp_id, given_at) VALUES (?,?,?)")->execute([(int)$o['id'], $me, date('Y-m-d H:i:s')]); } catch (Throwable $e) { }
-        $pdo->prepare("INSERT INTO cx_links (case_id, kind, awb, courier, note, plan_date, status, by_emp, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")->execute([(int)$r['id'], $kind, '', '', 'Order ' . $o['order_no'], null, 'planned', $me, $now, $now]);
-        cx_ev($pdo, (int)$r['id'], $me, 'link', ($kind === 'resend' ? 'RTO resend order ' : 'Exchange order ') . $o['order_no'] . ' made from this complaint');
+        $pdo->prepare("INSERT INTO cx_links (case_id, kind, awb, courier, note, plan_date, status, by_emp, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")->execute([(int)$r['id'], $kind, '', '', 'Order ' . $o['order_no'] . ($isRv ? ' · ⭐ Review order (' . $site . ')' : ''), null, 'planned', $me, $now, $now]);
+        cx_ev($pdo, (int)$r['id'], $me, 'link', ($isRv ? '⭐ Review order (' . $site . ') ' : ($kind === 'resend' ? 'RTO resend order ' : 'Exchange order ')) . $o['order_no'] . ' made from this complaint');
         if (function_exists('cx2_restage')) { cx2_restage($pdo, (int)$r['id'], $me); cx2_flag($pdo, (int)$r['id'], false, true); }
         json_response(['ok' => true, 'message' => $o['order_no'] . ' is written on this complaint.']);
     }
