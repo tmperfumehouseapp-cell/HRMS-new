@@ -48,4 +48,9 @@ jobs:
           $e = $d->query("SELECT err_code, LEFT(COALESCE(err_text, ''), 160) t FROM wa_messages WHERE err_code = 131042 ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC); echo "ERR131042 " . json_encode($e, JSON_UNESCAPED_UNICODE) . "\n";
           PHP
           php /tmp/tpl_deliv.php "$P"; rm -f /tmp/tpl_deliv.php
+          REMOTE          $n = $d->query("SELECT * FROM wa_numbers WHERE phone_id LIKE '%11'")->fetchAll(PDO::FETCH_ASSOC); foreach ($n as $x) { foreach (["token", "access_token", "wa_token"] as $t) unset($x[$t]); echo "NUMBER " . json_encode($x, JSON_UNESCAPED_UNICODE) . "\n"; }
+          $e = $d->query("SELECT err_code, LEFT(COALESCE(err, ''), 200) t FROM wa_messages WHERE err_code = 131042 ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC); echo "ERR131042 " . json_encode($e, JSON_UNESCAPED_UNICODE) . "\n";
+          $r = $d->query("SELECT m.number_id, COUNT(*) n, SUM(m.err_code = 131042) f FROM wa_messages m WHERE m.id > (SELECT MAX(id) - 120000 FROM wa_messages) AND m.dir = 'out' AND m.ts >= '" . date("Y-m-d") . " 12:00:00' GROUP BY m.number_id ORDER BY n DESC LIMIT 12")->fetchAll(PDO::FETCH_ASSOC); foreach ($r as $x) echo "  OUT " . substr((string)$x["number_id"], -6) . " total " . $x["n"] . " failed131042 " . $x["f"] . "\n";
+          PHP
+          php /tmp/tpl_deliv.php "$P"; rm -f /tmp/tpl_deliv.php
           REMOTE
