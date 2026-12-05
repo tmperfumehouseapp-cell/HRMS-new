@@ -82,6 +82,7 @@ jobs:
             foreach ($d->query("SELECT why, COUNT(*) n FROM wa_arsc WHERE ok = 0 AND at >= NOW() - INTERVAL 6 MINUTE AND why LIKE '%tried:%' GROUP BY why ORDER BY n DESC LIMIT 12")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "TRIED " . $x["n"] . " " . $x["why"] . "\n";
             foreach ((array)json_decode((string)$get("wa_arsc_dbg"), true) as $l) echo "DBG " . $l . "\n";
             foreach ((array)json_decode((string)$get("wa_ctx_dbg"), true) as $l) echo "CTX " . $l . "\n";
+            foreach (["wa_arescue.php", "wa_line.php"] as $__f) { $__p = $argv[1] . "empmanagment/" . $__f; echo "FILE " . $__f . " mtime " . date("Y-m-d H:i:s", filemtime($__p)) . " dbg=" . substr_count((string)file_get_contents($__p), "wa_arsc_dbg") . " ctxdbg=" . substr_count((string)file_get_contents($__p), "wa_ctx_dbg") . " crcpref=" . substr_count((string)file_get_contents($__p), "wln_pref_days") . " enq=" . substr_count((string)file_get_contents($__p), "wln_enquiry_pick") . "\n"; }
             echo "PAUSEMAP " . $get("wa_ru_tpl_pause") . " (now " . time() . ")\n";
             foreach ($d->query("SELECT setting_key k, setting_value v FROM hrms_settings WHERE setting_key LIKE 'wa_lock_wlresc%' OR setting_key LIKE 'wa_lock_woflk%'")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "LOCK " . $x["k"] . " " . $x["v"] . " (now " . time() . ")\n"; exit; }
           if ($mode === "slow") { foreach (["wa_arsc_held_hr" => "5000", "wa_arsc_level" => "4000"] as $k => $v) { $o = $get($k); $put($k, $v); echo "  " . $k . ": " . var_export($o, true) . " -> " . $v . "\n"; } exit; }
