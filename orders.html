@@ -2984,7 +2984,7 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     `;
     grid.style.display = 'grid';
     idealLoad(); queryIdealLoad(); setTimeout(idSync, 0);
-    if (window.Must3 && !EMP_VIEW) Must3.mount(document.getElementById('m3Host'), (typeof idDay === 'function' ? idDay() : '') || '');   // ✅ 2 must-send check, right under the day-by-day chart
+    if (window.Must3 && !EMP_VIEW) Must3.mount(document.getElementById('m3Host'), (typeof idDay === 'function' ? idDay() : '') || '');   // ✅ 3 must-send check, right under the day-by-day chart
     renderUnallocNote();
   }
   // One line saying how many orders are left out because they are not allocated yet.
