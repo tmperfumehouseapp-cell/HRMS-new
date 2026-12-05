@@ -66,3 +66,4 @@ TMPH can answer "today's total sell", "who is absent today", "find employee Amit
 - Stopping a reply still counts as one message.
 - Chat history is saved only in that person's browser (localStorage); "Clear chat" deletes it.
 - Not tested against the real Gemini service (no key/network in my test environment); tested with a fake Gemini server and a real browser.s
+<!-- push test: harmless comment -->
