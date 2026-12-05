@@ -88,6 +88,11 @@
   .fu-sc .fu-pills{padding:0;margin:6px 0 0 !important;gap:5px;} .fu-sc .fu-pill{padding:3px 11px;font-size:12px;}
   .fu-sc .fu-stats{margin-top:6px;gap:6px;} .fu-sc .fu-stat{padding:2px 9px;font-size:11px;display:flex;gap:6px;align-items:baseline;border-radius:8px;} .fu-sc .fu-stat b{display:inline;font-size:13px;}
   .fu-sc .fu-ckbar{margin-top:6px !important;padding-top:6px !important;}
+  /* the card is three short rows: name + buttons, people chips, counts + Claude's check (the counts and the check sit side by side) */
+  .fu-sc{display:flex;flex-wrap:wrap;align-items:center;column-gap:14px;row-gap:0;} .fu-sc > .fu-head,.fu-sc > .fu-pills,.fu-sc > .fu-cklist,.fu-sc > details{flex:1 1 100%;min-width:0;}
+  .fu-sc > .fu-stats{flex:0 0 auto;margin-top:6px;} .fu-sc > .fu-ckbar{flex:1 1 320px;border-top:0 !important;margin-top:6px !important;padding-top:0 !important;}
+  /* 📐 owner 5 Dec: when the sidebar is folded the sheet fills the whole width: the columns stretch (they had a 210–300px ceiling, so the right side stayed empty) */
+  .fu-t.side th.tp,.fu-t.side td.c,.fu-t td.c{max-width:none !important;}
   /* ✍ type straight into a day of a "many lines" topic (no box to open) */
   .fu-ia{display:flex;gap:4px;margin-top:4px;} .fu-ia input{flex:1;min-width:0;border:1px dashed #9db4e8;border-radius:8px;padding:5px 8px;font:inherit;font-size:12px;background:#f5f8ff;color:#14161a;} .fu-ia input:focus{outline:2px solid #1d4ed8;background:#fff;border-style:solid;}
   .fu-ia button{border:0;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:800;font-size:12px;padding:0 9px;cursor:pointer;} .fu-ia button:disabled,.fu-ia input:disabled{opacity:.5;}
