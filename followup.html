@@ -561,7 +561,14 @@ guardPage(); renderSidebar('followup');
     const keys = Object.keys(g).sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
     return '<div class="fu-pills" style="margin:10px 0 2px"><button class="fu-pill' + (GRP === '' ? ' on' : '') + '" data-grp="">All <small style="opacity:.7">' + all.length + '</small></button>' + keys.map((k) => '<button class="fu-pill' + (GRP === k ? ' on' : '') + '" data-grp="' + esc(k) + '">🛒 ' + esc(k) + ' <small style="opacity:.7">' + g[k] + '</small></button>').join('') + '</div>';
   }
+  // keep the place: after every save the sheet is drawn again, but the person stays on the same row and column (scroll of the page and of the sheet is put back)
   function render() {
+    const wr = document.querySelector('.fu-wrap'), keep = { l: wr ? wr.scrollLeft : 0, t: wr ? wr.scrollTop : 0, x: window.scrollX, y: window.scrollY }, de = document.scrollingElement, dl = de ? de.scrollLeft : 0, dt = de ? de.scrollTop : 0;
+    render0();
+    const put = () => { const w2 = document.querySelector('.fu-wrap'); if (w2) { w2.scrollLeft = keep.l; w2.scrollTop = keep.t; } if (de) { de.scrollLeft = dl; de.scrollTop = dt; } window.scrollTo(keep.x, keep.y); };
+    put(); requestAnimationFrame(put); setTimeout(put, 60);
+  }
+  function render0() {
     if (D.allTopics) D.topics = D.allTopics.filter((t) => (PERS === '' || (t.assignee_emp > 0 ? String(t.assignee_emp) : 'none') === PERS) && (GRP === '' || grpOf(t) === GRP));   // the chips of people inside one section
     const s = sec(), OV = D.overview || { late: [], empty: [], by_section: {} }; OWN_NOW = !!(s && s.own);
     XLM = !!(s && SIDE && /shower gel/i.test(s.name) && /3rd party/i.test(s.name));
