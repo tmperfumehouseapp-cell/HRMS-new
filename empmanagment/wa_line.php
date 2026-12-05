@@ -555,7 +555,9 @@ function wln_send(PDO $pdo, array $c, array $step): array
     $nid = 0;
     if (empty($ctx['nums'])) return [false, 'No number can send this message now (' . (function_exists('wd_why_none') ? wd_why_none($pdo, $t) : 'none available') . ')'];
     $pref = (int)($c['last_number_id'] ?? 0);   // owner 21 Nov: the message goes back from the number he wrote to (where his reply came in); another number only if that one cannot send this message
-    if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
+    if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else { [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
+        /* owner 5 Dec 2026: the rescue / Lineup sends must spread EQUALLY over all numbers (number 11 alone took half of the day's sends: the burst mode ignores the used / left counters, so the same 'freest' number won every time). Unless the owner set shares (ctx w): the number is taken from the good numbers by the customer's phone, evenly and always the same for him. */
+        if ($nid && empty($ctx['w']) && count($ctx['nums']) > 1) { $__el = array_filter($ctx['nums'], function ($n) { return in_array(($n['q'] ?? ''), ['GREEN', 'YELLOW'], true); }); if (count($__el) < 2) $__el = $ctx['nums']; $__ids = array_map('intval', array_keys($__el)); sort($__ids); $nid = (int)$__ids[abs(crc32((string)$c['phone'])) % count($__ids)]; } }
     if (!$nid && $why === 'ignored every number') { $el = $ctx['nums']; uasort($el, function ($a, $b) { return ($a['used'] / max(1, $a['cap'])) <=> ($b['used'] / max(1, $b['cap'])); }); $nid = (int)(reset($el)['id'] ?? 0); }   // about THIS customer, not about the numbers: the freest number takes him
     if (!$nid || !isset($ctx['nums'][$nid])) return [false, 'No number can send this message now (' . $why . ').'];
     $__nm = function_exists('wd_name') ? wd_name($c) : 'ji';
