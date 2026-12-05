@@ -2772,6 +2772,22 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
             json_response(['ok' => true, 'lines' => $lines, 'message' => $lines[$i]['n'] !== '' ? 'Comment saved.' : 'Comment removed.']);
         }
+        case 'fup.cell_colors': {   // 🎨 the colours painted on the cells of one section's sheet (Excel look): { "topicId|day": "#hex" }
+            $sid = (int)($_GET['section'] ?? 0); $sec = $secRow($sid); $m = json_decode((string)setting_get($pdo, 'fup_xl_colors_' . $sid, ''), true);
+            json_response(['ok' => true, 'colors' => is_array($m) ? $m : (object)[]]);
+        }
+        case 'fup.cell_color': {   // 🎨 paint (or clear) one cell. The boss of the section, Admin / HR, or the person a topic is given to.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $sid = (int)($in['section_id'] ?? 0); $sec = $secRow($sid);
+            $key = (string)($in['key'] ?? ''); if (!preg_match('/^\d+\|\d{4}-\d{2}-\d{2}$/', $key)) json_response(['error' => 'Bad cell.'], 422);
+            $t = $topicRow((int)explode('|', $key)[0]); if ((int)$t['section_id'] !== $sid) json_response(['error' => 'That cell is not in this section.'], 422);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
+            $col = (string)($in['color'] ?? ''); if ($col !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $col)) json_response(['error' => 'Bad colour.'], 422);
+            $m = json_decode((string)setting_get($pdo, 'fup_xl_colors_' . $sid, ''), true); if (!is_array($m)) $m = [];
+            if ($col === '') unset($m[$key]); else $m[$key] = $col;
+            setting_set($pdo, 'fup_xl_colors_' . $sid, json_encode($m, JSON_UNESCAPED_UNICODE));
+            json_response(['ok' => true]);
+        }
         case 'fup.line_edit': {   // ✎ / 🗑 change the text of one planned line, or remove it (delete = 1 or empty text). The boss of the section, Admin / HR, or the person the topic is given to.
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
