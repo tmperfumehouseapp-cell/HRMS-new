@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,9 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "probeon") {
+            $put("wa_probe_state", "{}"); $put("wa_probe_after", (string)(time() + 3600)); $put("wa_probe_on", "1"); echo "probe reset: state cleared, starts after " . date("H:i", time() + 3600) . " (one hour wait), ladder 20, 50, 100, 150 every 20 minutes\n";
+            foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n"; exit; }
           if ($mode === "requeue2") {
             $d->exec("CREATE TABLE IF NOT EXISTS wa_arsc_bak_requeue LIKE wa_arsc"); $mi = (int)$d->query("SELECT MAX(id) - 500000 FROM wa_messages")->fetchColumn();
             $ids = $d->query("SELECT DISTINCT a.item_id FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.why LIKE 'probe%' AND a.at >= NOW() - INTERVAL 4 HOUR AND m.id > $mi AND m.status = 'failed' AND m.err_code = 131048 AND NOT EXISTS (SELECT 1 FROM wa_arsc b WHERE b.phone = a.phone AND b.ok = 1 AND b.why NOT LIKE 'probe%')")->fetchAll(PDO::FETCH_COLUMN); echo "probe messages that failed with spam rate limit (to re-queue): " . count($ids) . "\n"; $del = 0;
@@ -125,6 +128,9 @@ jobs:
             foreach ($d->query("SELECT m.number_id, m.err_code, LEFT(m.err, 70) e, COUNT(*) n FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 60 MINUTE AND m.id > $mi2 AND m.status = 'failed' GROUP BY m.number_id, m.err_code, e ORDER BY n DESC LIMIT 8")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "RESCUE_FAIL_60m " . json_encode($x) . "\n";
             foreach ($d->query("SELECT why, COUNT(*) n FROM wa_arsc WHERE at >= NOW() - INTERVAL 90 MINUTE AND ok = 1 AND why LIKE 'probe%' GROUP BY why")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "PROBE_ROWS " . json_encode($x) . "\n";
             foreach ($d->query("SELECT m.number_id, COUNT(*) n FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.why NOT LIKE 'probe%' AND a.at >= NOW() - INTERVAL 60 MINUTE AND m.id > $mi2 GROUP BY m.number_id")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NONPROBE_BY_NUM " . json_encode($x) . "\n";
+            foreach ($d->query("SELECT phone, GROUP_CONCAT(CONCAT(DATE_FORMAT(at, '%d %H:%i'), ' ', kind, ' ', pct, '%') ORDER BY at SEPARATOR ' | ') seq FROM wa_offer WHERE ok = 1 AND pct > 0 AND at >= NOW() - INTERVAL 72 HOUR GROUP BY phone HAVING COUNT(*) >= 2 ORDER BY MAX(at) DESC LIMIT 25")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "PRICE_SEQ " . substr($x["phone"], -4) . " " . $x["seq"] . "\n";
+            echo "PRICE_PEOPLE_72h " . $d->query("SELECT COUNT(DISTINCT phone) FROM wa_offer WHERE ok = 1 AND pct > 0 AND at >= NOW() - INTERVAL 72 HOUR")->fetchColumn() . " with_2plus " . $d->query("SELECT COUNT(*) FROM (SELECT phone FROM wa_offer WHERE ok = 1 AND pct > 0 AND at >= NOW() - INTERVAL 72 HOUR GROUP BY phone HAVING COUNT(*) >= 2) z")->fetchColumn() . "\n";
+            foreach ($d->query("SELECT phone, GROUP_CONCAT(pct ORDER BY at SEPARATOR ',') ps FROM wa_offer WHERE ok = 1 AND pct > 0 AND at >= NOW() - INTERVAL 72 HOUR GROUP BY phone HAVING COUNT(*) >= 2 LIMIT 5000")->fetchAll(PDO::FETCH_ASSOC) as $x) { $a = array_map("floatval", explode(",", $x["ps"])); $__st72 = $__st72 ?? ["people" => 0, "lower" => 0, "same" => 0, "higher" => 0]; $__st72["people"]++; for ($i = 1; $i < count($a); $i++) { if ($a[$i] < $a[$i - 1] - 0.01) $__st72["lower"]++; elseif ($a[$i] > $a[$i - 1] + 0.01) $__st72["higher"]++; else $__st72["same"]++; } } echo "PRICE_STEPS_72h " . json_encode($__st72 ?? []) . "\n";
             echo "PAUSEMAP " . $get("wa_ru_tpl_pause") . " (now " . time() . ")\n";
             foreach ($d->query("SELECT setting_key k, setting_value v FROM hrms_settings WHERE setting_key LIKE 'wa_lock_wlresc%' OR setting_key LIKE 'wa_lock_woflk%'")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "LOCK " . $x["k"] . " " . $x["v"] . " (now " . time() . ")\n"; exit; }
           if ($mode === "slow") { foreach (["wa_arsc_held_hr" => "5000", "wa_arsc_level" => "4000"] as $k => $v) { $o = $get($k); $put($k, $v); echo "  " . $k . ": " . var_export($o, true) . " -> " . $v . "\n"; } exit; }
