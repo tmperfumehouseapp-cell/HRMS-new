@@ -589,9 +589,9 @@ function fup_seed_third_ig_plan(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_third_ig_plan_v1', '') === '1') return;
-        $q = $pdo->query("SELECT t.section_id FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.active = 1 AND s.active = 1 AND LOWER(t.title) LIKE '3rd party orders%' ORDER BY t.id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
         if ($sid <= 0) return;
-        $title = '7 stories or posts in 7 days'; $hdr = 'TM 3rd Party Instagram Account'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
+        $title = '7 stories or posts in 7 days'; $hdr = 'Third Party'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
         $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? ORDER BY id LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
         if ($tid <= 0) {
             $q = $pdo->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = ? AND active = 1"); $q->execute([$sid]); $n = (int)$q->fetchColumn() + 1; $q->closeCursor();
@@ -655,6 +655,20 @@ function fup_seed_store_meta_ads(PDO $pdo): void
         }
         setting_set($pdo, 'fup_store_meta_ads_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_store_meta_ads: ' . $e->getMessage()); }
+}
+
+/** Once (owner 5 Dec): the 7-day story/post plan goes INTO the existing "Third Party" group of Instagram Planning (it was first put in the Shower Gel · 3rd Party section under its own heading). Same topic id, so what was written stays. */
+function fup_move_third_ig_plan(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_third_ig_move_v1', '') === '1') return;
+        if ((string)setting_get($pdo, 'fup_third_ig_plan_v1', '') !== '1') return;   // not made yet: nothing to move (it is made in the right place)
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+        $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig . " AND active = 1")->fetchColumn();
+        $q = $pdo->query("SELECT id FROM fu_topics WHERE title = '7 stories or posts in 7 days' AND hdr = 'TM 3rd Party Instagram Account' AND section_id <> " . $ig); $ids = $q->fetchAll(PDO::FETCH_COLUMN); $q->closeCursor();
+        foreach ($ids as $tid) { $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Third Party', sort_no = ? WHERE id = ?")->execute([$ig, ++$n, (int)$tid]); try { $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ? AND section_id = ?")->execute([(int)$tid, $ig]); } catch (Throwable $e) { } }
+        setting_set($pdo, 'fup_third_ig_move_v1', '1');
+    } catch (Throwable $e) { error_log('fup_move_third_ig_plan: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
@@ -2269,6 +2283,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_third_party($pdo);
     fup_seed_amazon_aplus($pdo);
     fup_seed_third_ig_plan($pdo);
+    fup_move_third_ig_plan($pdo);
     fup_seed_store_ads($pdo);
     fup_seed_store_shout($pdo);
     fup_seed_store_meta_ads($pdo);
