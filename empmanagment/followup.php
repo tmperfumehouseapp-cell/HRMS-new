@@ -1818,8 +1818,8 @@ function fup_fval_set($v): bool { if (is_array($v) && array_key_exists('lines', 
 /** 📅 How many days ahead a topic can be planned: its own "Plan ahead", and a deadline that repeats every N days can be planned N days ahead (the plan is written on its next due day). */
 function fup_eff_ahead(array $t): int
 {
-    $a = max(0, min(14, (int)($t['ahead'] ?? 0)));
-    if ((string)($t['kind'] ?? '') === 'deadline' && (int)($t['repeat_days'] ?? 0) > 0) $a = max($a, min(14, (int)$t['repeat_days']));
+    $a = max(0, min(30, (int)($t['ahead'] ?? 0)));
+    if ((string)($t['kind'] ?? '') === 'deadline' && (int)($t['repeat_days'] ?? 0) > 0) $a = max($a, min(30, (int)$t['repeat_days']));
     return $a;
 }
 /** 📝 A "Many lines (+)" box: the person adds as many lines as needed (3 videos, 2 stories …); the checker answers Yes on each line.
@@ -2318,7 +2318,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $mx = ''; if (isset($in['metrics']) && is_array($in['metrics'])) { $ks = fup_topic_metrics(['source' => '', 'metrics' => implode(',', array_map('strval', $in['metrics']))]); $source = $ks ? $ks[0] : ''; $mx = implode(',', array_slice($ks, 1, 30)); }   // the first ticked number is the main one
             $unit = $source !== '' ? '' : trim(mb_substr((string)($in['unit'] ?? ''), 0, 12));
             $needText = !empty($in['need_text']) ? 1 : 0; $fieldsIn = array_key_exists('fields', $in) ? $in['fields'] : null; $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 1000)); $lag = !empty($in['lag']) ? 1 : 0;
-            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0))); $ahead = max(0, min(14, (int)($in['ahead'] ?? 0)));
+            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0))); $ahead = max(0, min(30, (int)($in['ahead'] ?? 0)));
             if ($id > 0) { $t = $topicRow($id); $was = (int)$t['assignee_emp']; $pdo->prepare("UPDATE fu_topics SET title = ?, kind = ?, due_date = ?, assignee_emp = ?, source = ?, note = ?, unit = ?, `lag` = ?, metrics = ?, need_text = ? WHERE id = ?")->execute([$title, $kind, $due, $emp, $source, $note, $unit, $lag, $mx, $needText, $id]); $sid = (int)$t['section_id'];
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn, fup_fields($t)), JSON_UNESCAPED_UNICODE), $id]); }
             else {
@@ -2357,6 +2357,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 120));
             $pid = penalty_create($pdo, $e, null, 'Follow-up: ' . mb_substr((string)$t['title'], 0, 100), $day, (float)$amt, 'manual', 'Follow-up · ' . $sec['name'] . ' · ' . $t['title'] . ' · ' . $day . ($note !== '' ? ' · ' . $note : ''), (string)$w['name'], null, true);
             json_response(['ok' => true, 'id' => $pid, 'message' => '₹' . $amt . ' penalty added for ' . (string)$e['full_name'] . '.']);
+        }
+        case 'fup.topic_ahead': {   // 📅 the person who writes a plan-ahead topic can open more days to plan (up to 30 days from today); it never makes the window smaller
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
+            if (fup_eff_ahead($t) < 1) json_response(['error' => 'This topic is not planned ahead.'], 422);
+            $ahead = max(0, min(30, (int)($in['ahead'] ?? 0))); $cur = fup_eff_ahead($t);
+            if ($ahead > $cur) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, (int)$t['id']]); } catch (Throwable $e) { json_response(['error' => 'Could not open more days.'], 500); } }
+            json_response(['ok' => true, 'ahead' => max($ahead, $cur), 'message' => $ahead > $cur ? 'Opened ' . $ahead . ' days to plan.' : 'Those days are already open.']);
         }
         case 'fup.repeat_done': {   // 🔁 "Done" on a topic that repeats: the next last date = today + N days; the topic stays open
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
