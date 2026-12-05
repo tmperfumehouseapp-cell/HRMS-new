@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,12 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "health") {
+            echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
+            foreach (array_slice($pl, 0, 12) as $x) echo "  PL time=" . $x["Time"] . " state=" . $x["State"] . " " . substr(preg_replace('/\s+/', ' ', (string)$x["Info"]), 0, 170) . "\n";
+            echo "THREADS " . json_encode($d->query("SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_running','Threads_connected','Slow_queries','Max_used_connections')")->fetchAll(PDO::FETCH_KEY_PAIR)) . "\n"; echo "MAXCONN " . $d->query("SELECT @@max_connections")->fetchColumn() . "\n";
+            $t0 = microtime(true); $d->query("SELECT COUNT(*) FROM wa_contacts WHERE phone = '1'")->fetchColumn(); echo "SIMPLE QUERY ms " . round((microtime(true) - $t0) * 1000) . "\n";
+            echo shell_exec("uptime 2>&1; free -m 2>&1 | head -3; ps aux --sort=-%cpu 2>/dev/null | head -8 | cut -c1-200"); exit; }
           if ($mode === "requeue") {
             $d->exec("CREATE TABLE IF NOT EXISTS wa_arsc_bak_requeue LIKE wa_arsc");
             $sql = "FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 0 AND a.at >= '" . date("Y-m-d") . " 00:00:00' AND (a.why LIKE 'no utility message could go%' OR a.why LIKE 'no utility message left%') AND a.why NOT LIKE '%Bot messages are paused%' AND a.why NOT LIKE '%Order completed%' AND i.sent_at >= NOW() - INTERVAL 11 HOUR AND NOT EXISTS (SELECT 1 FROM wa_arsc b WHERE b.phone = a.phone AND b.ok = 1)";
