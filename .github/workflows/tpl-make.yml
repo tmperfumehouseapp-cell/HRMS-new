@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,10 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "hold") {
+            foreach (["wa_ru_on" => "0", "wa_rc_on" => "0", "wa_aft_on" => "0", "wa_rec_on" => "0", "wcd_mode" => "off"] as $k => $v) { $o = $get($k); if ($o !== $v) $put($k, $v); echo "  " . $k . ": " . var_export($o, true) . " -> " . $v . "\n"; }
+            foreach (["wa_arsc", "wa_dq_on", "wa_mkt_pause_until", "wa_flag_pause_until", "wa_dq_hold_until"] as $k) echo "  (left alone) " . $k . " = " . var_export($get($k), true) . "\n"; exit;
+          }
           if ($mode === "unpause") {
             $u = (int)$get("wa_flag_pause_until"); echo "flag pause until " . ($u ? date("H:i:s", $u) : "-") . " (now " . date("H:i:s") . ")\n";
             foreach (["wa_flag_pause_until", "wa_dq_hold_until", "wa_ru_pause_until", "wa_rc_pause_until"] as $k) { $v = (int)$get($k); if ($v > time() && ($k === "wa_flag_pause_until" || abs($v - $u) < 5)) { $put($k, "0"); echo "  cleared " . $k . " (was " . date("H:i:s", $v) . ")\n"; } else echo "  kept " . $k . " = " . $get($k) . "\n"; }
