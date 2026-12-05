@@ -236,10 +236,10 @@ function po_handle(PDO $pdo, string $action): void
     }
 
     // ---------- the office: Admin and HR see, only the Admin pays ----------
-    $auth = require_auth(); $role = strtolower((string)($auth['role'] ?? '')); $admin = $role === 'admin';
+    $auth = require_auth(); $role = strtolower((string)($auth['role'] ?? '')); $admin = $role === 'admin' || $role === 'finance';      // owner 5 Dec: the Finance person does the salary work here too (bank file, upload the bank result, mark paid, cash)
     // owner 5 Dec: a role that has the Commission permission (it opens all of Budgeting: Total Budgeting, Commission, Leaders, Day sheet), e.g. the Finance person, can OPEN Payout too and see everything; only the Admin pays / changes things
     $viewOnly = false;
-    if (!in_array($role, ['admin', 'hr'], true)) {
+    if (!in_array($role, ['admin', 'hr', 'finance'], true)) {
         try { $viewOnly = function_exists('role_permissions') && in_array('commission', role_permissions($pdo, (string)($auth['role'] ?? '')), true); } catch (Throwable $e) { $viewOnly = false; }
         if (!$viewOnly) json_response(['error' => 'Only the Admin, HR and people with the Commission permission can open Payout.'], 403);
     }

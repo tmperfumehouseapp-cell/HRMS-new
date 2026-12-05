@@ -157,11 +157,11 @@ if ($__bg === 'budget.get') {
     }
     $duty = []; try { if (function_exists('ensure_st_tables')) ensure_st_tables($pdo); $duty = array_map('intval', $pdo->query("SELECT emp_id FROM st_duty")->fetchAll(PDO::FETCH_COLUMN)); } catch (Throwable $e) {}
     $gl = []; foreach (['sales', 'leader', 'helper', 'retail', 'store', 'other'] as $gk) $gl[$gk] = (float)(($m['goals'] ?? [])[$gk] ?? 0);
-    json_response(['month' => $month, 'target' => (float)($m['target'] ?? 0), 'lump' => (float)($m['lump'] ?? 0), 'goals' => $gl, 'retail' => $c['retail'], 'people' => (object)$c['people'], 'leader_map' => (object)$c['leader_map'], 'settled' => (object)$c['settled'], 'days' => (object)$c['days'], 'closed' => (object)$c['closed'], 'engine_live' => function_exists('cm_is_live') ? cm_is_live($pdo) : false, 'duty' => $duty, 'expenses' => $c['expenses'], 'can_edit' => convo_is_admin($auth)]);
+    json_response(['month' => $month, 'target' => (float)($m['target'] ?? 0), 'lump' => (float)($m['lump'] ?? 0), 'goals' => $gl, 'retail' => $c['retail'], 'people' => (object)$c['people'], 'leader_map' => (object)$c['leader_map'], 'settled' => (object)$c['settled'], 'days' => (object)$c['days'], 'closed' => (object)$c['closed'], 'engine_live' => function_exists('cm_is_live') ? cm_is_live($pdo) : false, 'duty' => $duty, 'expenses' => $c['expenses'], 'can_edit' => (convo_is_admin($auth) || fin_operator($auth))]);
 }
 if ($__bg === 'budget.save') {
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can change the budget.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can change the budget.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input();
     $month = trim((string)($in['month'] ?? ''));
@@ -280,7 +280,7 @@ if ($__bg === 'budget.store_bills') {
 if ($__bg === 'budget.bill_assign') {
     // Change who a store bill belongs to. The commission of that bill moves to the new person at once (it is worked out from the bill).
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can change who billed.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can change who billed.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $bid = (int)($in['bill_id'] ?? 0); $eid = (int)($in['employee_id'] ?? 0);
     $e = $pdo->prepare("SELECT full_name FROM employees WHERE employee_id = ? AND status != 'ex'"); $e->execute([$eid]); $nm = $e->fetchColumn();
@@ -305,7 +305,7 @@ if ($__bg === 'budget.bill_assign') {
 if ($__bg === 'budget.store_alias') {
     // Link a name written by hand in the old POS (for example "Krish Champaneri", not matched to anybody) to an employee: all its bills pay that person. employee_id 0 = unlink. Admin only, logged.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can link a name to an employee.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can link a name to an employee.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     if (!function_exists('st_name_alias')) require_once __DIR__ . '/store_lib.php';
     $in = json_input(); $name = trim((string)($in['name'] ?? '')); $eid = (int)($in['employee_id'] ?? 0); $key = st_name_key($name);
@@ -320,7 +320,7 @@ if ($__bg === 'budget.store_alias') {
 if ($__bg === 'budget.engine_set') {
     // Which commission engine pays: the NEW one (live, reads the one Price Chart) or the old one. Admin only, logged. Switching back is one click.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can switch the commission engine.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can switch the commission engine.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $live = !empty($in['live']);
     budget_lock($pdo); setting_set($pdo, 'cm_live', $live ? '1' : '0');
@@ -330,7 +330,7 @@ if ($__bg === 'budget.engine_set') {
 if ($__bg === 'budget.close_month' || $__bg === 'budget.open_month') {
     // Close a finished month: its pay setups, day moves, bills and goals can no longer change, and a snapshot of its totals is kept. Open it again (Admin, logged) to correct something.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can close or open a month.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can close or open a month.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $month = trim((string)($in['month'] ?? ''));
     if (!preg_match('/^\d{4}-\d{2}$/', $month)) json_response(['error' => 'month must be YYYY-MM.'], 422);
@@ -409,7 +409,7 @@ if ($__bg === 'budget.timing') {
 if ($__bg === 'budget.day_assign') {
     // Move a person from online to the store (or retail) for ONE day. That day: no online commission and no target, store commission counts, and in the store POS they can bill. The next day they are back. Admin only.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can move somebody to the store for a day.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can move somebody to the store for a day.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $eid = (int)($in['employee_id'] ?? 0); $day = (string)($in['day'] ?? ''); $g = (string)($in['grp'] ?? '');
     if (!$eid) json_response(['error' => 'Choose an employee.'], 422);
@@ -425,7 +425,7 @@ if ($__bg === 'budget.day_assign') {
 if ($__bg === 'budget.reset_review') {
     // Fresh start: everybody goes back to red (not checked). Their pay setup stays as the suggestion; each person is confirmed again one by one. Admin only.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can restart the review.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can restart the review.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     budget_lock($pdo); $c = budget_cfg($pdo); $n = 0;
     foreach ($c['people'] as $pid => &$pp) { if (!empty($pp['ok'])) { $pp['ok'] = 0; $pp['ok_by'] = ''; $pp['ok_at'] = ''; $n++; } } unset($pp);
@@ -436,7 +436,7 @@ if ($__bg === 'budget.reset_review') {
 if ($__bg === 'budget.settle') {
     // Pending salary of an ex-employee: mark it settled (paid) or pending again. Admin only. The amount is what the page showed when you pressed it.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can settle a pending salary.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can settle a pending salary.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $id = (int)($in['employee_id'] ?? 0); if (!$id) json_response(['error' => 'Choose an employee.'], 422);
     budget_lock($pdo); $c = budget_cfg($pdo);
@@ -449,7 +449,7 @@ if ($__bg === 'budget.leader_link') {
     // Tell the budget which employee a leader name on the Leaders rule is ("Ayaz Bhai" = Ayaz Ansari). employee_id 0 removes the link. A linked person is a leader only:
     // no fixed salary, no salesperson commission; they are paid by the leader commission. Admin only.
     $auth = require_auth();
-    if (!convo_is_admin($auth)) json_response(['error' => 'Only Admin can link a leader.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth))) json_response(['error' => 'Only Admin can link a leader.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $name = mb_substr(trim((string)($in['name'] ?? '')), 0, 60); $eid = (int)($in['employee_id'] ?? 0);
     if ($name === '') json_response(['error' => 'Which leader?'], 422);
@@ -464,7 +464,7 @@ if ($__bg === 'budget.person_save') {
     // One person's pay setup: which pay group (online sales / retail wholesale / store / other), their own retail % of collections, store commission on or off,
     // and whether they appear in the store POS "Billed by" list (st_duty). Only Admin.
     $auth = require_auth();
-    if (!convo_is_admin($auth) && !(function_exists('user_can') && user_can($auth, 'commission'))) json_response(['error' => 'Only Admin, HR or a role with the Commission tick (Sales Head) can change the pay setup.'], 403);
+    if (!(convo_is_admin($auth) || fin_operator($auth)) && !(function_exists('user_can') && user_can($auth, 'commission'))) json_response(['error' => 'Only Admin, HR or a role with the Commission tick (Sales Head) can change the pay setup.'], 403);
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_response(['error' => 'Method not allowed.'], 405);
     $in = json_input(); $id = (int)($in['employee_id'] ?? 0);
     $ex = $pdo->prepare("SELECT COUNT(*) FROM employees WHERE employee_id = ?"); $ex->execute([$id]);

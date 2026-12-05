@@ -9154,6 +9154,11 @@ function ensure_convo_tables(PDO $pdo): bool
         return $done = true;
     } catch (PDOException $e) { return $done = false; }
 }
+/** owner 5 Dec: the Finance person (role "Finance") runs the salary work in Budgeting: he does everything there that the Admin does (Payout: bank file, upload the bank result, mark paid, cash; Total Budgeting changes). Nothing else is opened by this. */
+function fin_operator(array $auth): bool
+{
+    return strtolower(trim((string)($auth['role'] ?? ''))) === 'finance';
+}
 function convo_is_admin(array $auth): bool
 {
     return in_array((string)($auth['role'] ?? ''), ['Admin', 'HR'], true) || orders_page_controls($auth);
