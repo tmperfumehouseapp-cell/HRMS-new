@@ -9,7 +9,7 @@ if (!function_exists('wa_arescue_tick')) {
     function wa_flag_isolate(PDO $pdo, array $counts, int $min, string $why): int
     {
         try { foreach ($counts as $nid => $n) { $nid = (int)$nid; if ($nid <= 0 || (int)$n < $min) continue;
-                $r = $pdo->prepare("SELECT camp_ok, retired, `hold`, label FROM wa_numbers WHERE id = ?"); $r->execute([$nid]); $x = $r->fetch(PDO::FETCH_ASSOC);
+                $r = $pdo->prepare("SELECT * FROM wa_numbers WHERE id = ?"); $r->execute([$nid]); $x = $r->fetch(PDO::FETCH_ASSOC);
                 if (!$x || (int)$x['camp_ok'] !== 1 || !empty($x['retired'])) continue;
                 $pdo->prepare("UPDATE wa_numbers SET camp_ok = 0 WHERE id = ?")->execute([$nid]); setting_set($pdo, 'wa_num_flag_off_' . $nid, (string)(time() + 86400));
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG: number ' . $nid . ' (' . (string)$x['label'] . ') got ' . (int)$n . ' spam flags (131048) ' . $why . ': it is switched off for campaigns for 24 hours; the other numbers go on at once'); }
@@ -87,7 +87,8 @@ if (!function_exists('wa_arescue_tick')) {
             if ($done) { $__tm['send'] += microtime(true) - $__a; continue; }
             $tw = wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']); $__tm['twins'] += microtime(true) - $__a; if (!$tw) { $f(0, 0, '', 'no utility message left'); continue; }
             $__a = microtime(true); $__tr = []; foreach ($tw as [$tid, $key]) { $__tm['tries']++; $__tr[] = $tid; $res = wln_send_any($pdo, $c, $tid); if ($res[0]) { $f(1, $tid, (string)($res[3] ?? ''), 'rescued'); $n++; if (!empty($r['held'])) $hn++; else $nF++; $done = true; break; } }
-            $__tm['send'] += microtime(true) - $__a; if (!$done) $f(0, 0, '', 'no utility message could go' . (isset($res[1]) && (string)$res[1] !== '' ? ': ' . mb_substr(preg_replace('/\d{10,}/', '#', (string)$res[1]), 0, 70) : '') . ' [' . count($__tr) . ' tried: ' . implode(',', array_slice($__tr, 0, 8)) . ']');   /* 5 Dec 00:45: the reason of the last try is kept (1,182 in an hour, reason unknown) */
+            $__tm['send'] += microtime(true) - $__a; if (!$done) $f(0, 0, '', 'no utility message could go' . (isset($res[1]) && (string)$res[1] !== '' ? ': ' . mb_substr(preg_replace('/\d{10,}/', '#', (string)$res[1]), 0, 70) : ''));
+            if (!$done) { try { $__dg = json_decode((string)setting_get($pdo, 'wa_arsc_dbg', ''), true); $__dg = is_array($__dg) ? $__dg : []; $__dg[] = date('H:i:s') . ' ' . $ph . ' n' . count($__tr) . ' [' . implode(',', array_slice($__tr, 0, 12)) . '] ' . mb_substr((string)($res[1] ?? ''), 0, 90); setting_set($pdo, 'wa_arsc_dbg', json_encode(array_slice($__dg, -25))); } catch (Throwable $e) { } }   /* 5 Dec 00:45: the reason of the last try is kept (1,182 in an hour, reason unknown) */
         }
         try { foreach (['claim', 'chk', 'twins', 'send'] as $__k) $__tm[$__k] = round($__tm[$__k], 2); setting_set($pdo, 'wa_arsc_tm', json_encode(['at' => date('H:i:s'), 'n' => $n, 'total' => round(microtime(true) - $t0, 2)] + $__tm)); } catch (Throwable $e) { }
         setting_set($pdo, 'wa_arsc_note', date('H:i') . ' rescued ' . $n . ' · level ' . $lvl . ' · used this hour ' . ($used + $n) . ($hl ? ' · Lineup people ' . $hn . ' now, ' . ($hUsed + $hn) . ' this hour (medium ' . $hHr . '/h)' : ''));

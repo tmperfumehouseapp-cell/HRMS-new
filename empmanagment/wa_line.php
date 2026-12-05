@@ -550,11 +550,15 @@ function wln_send(PDO $pdo, array $c, array $step): array
     // the message and the numbers' health are looked up ONCE per message and 45 seconds, not for every customer (that took 5-10 s each: 6 messages a minute); burst mode ignores the used / left counters anyway
     static $cache = []; $tid = (int)$step['tpl_id']; $ck = $tid . '|' . intdiv(time(), 45); if (count($cache) > 60) $cache = [];
     if (!isset($cache[$ck])) { $t0 = function_exists('wa_camp_tpl') ? wa_camp_tpl($pdo, $tid, true, 0) : null; $cache[$ck] = $t0 ? [$t0, wa_camp_ctx($pdo, $t0, 2, [], 1000000)] : [null, null]; }
-    [$t, $ctx] = $cache[$ck]; if (!$t) return [false, 'The message is not approved by Meta (or its photo is missing).'];
+    [$t, $ctx] = [$cache[$ck][0], $cache[$ck][1]]; if (!$t) return [false, 'The message is not approved by Meta (or its photo is missing).'];
+    if (!empty($ctx['nums']) && empty($cache[$ck]['dbg'])) { $cache[$ck]['dbg'] = 1; try { $__d2 = json_decode((string)setting_get($pdo, 'wa_ctx_dbg', ''), true); $__d2 = is_array($__d2) ? $__d2 : []; $__x = []; foreach ($ctx['nums'] as $__i => $__n) $__x[] = $__i . ':' . ($__n['q'] ?? '?') . ':' . ($__n['used'] ?? '?') . '/' . ($__n['cap'] ?? '?'); $__d2[] = date('H:i:s') . ' tpl ' . $tid . ' nums ' . implode(' ', $__x) . ' w=' . (empty($ctx['w']) ? 0 : 1); setting_set($pdo, 'wa_ctx_dbg', json_encode(array_slice($__d2, -20))); } catch (Throwable $e) { } }
+
     $nv = (int)($t['nvars'] ?? 0); $v2 = (string)($step['v2'] ?? ''); if ($nv > 2 || ($nv === 2 && $v2 === '')) return [false, 'This message has ' . $nv . ' blanks.'];
     $nid = 0;
     if (empty($ctx['nums'])) return [false, 'No number can send this message now (' . (function_exists('wd_why_none') ? wd_why_none($pdo, $t) : 'none available') . ')'];
     $pref = (int)($c['last_number_id'] ?? 0);   // owner 21 Nov: the message goes back from the number he wrote to (where his reply came in); another number only if that one cannot send this message
+    /* owner 5 Dec 2026 ('the spread is very bad'): most customers' last number is number 8, so 92% of the rescue went from it. The customer's own number is kept only when he wrote in the last 3 days (a live chat); everybody else is spread EQUALLY over the good numbers. Setting wln_pref_days = 0: always spread; large: the old behaviour. */
+    $__pd = (int)setting_get($pdo, 'wln_pref_days', '3'); if ($pref > 0 && (empty($c['last_in_at']) || (int)strtotime((string)$c['last_in_at']) < time() - $__pd * 86400)) $pref = 0;
     if ($pref > 0 && isset($ctx['nums'][$pref])) { $nid = $pref; $why = ''; } else { [$nid, $why] = wa_pick_number($pdo, $c, $ctx);
         /* owner 5 Dec 2026: the rescue / Lineup sends must spread EQUALLY over all numbers (number 11 alone took half of the day's sends: the burst mode ignores the used / left counters, so the same 'freest' number won every time). Unless the owner set shares (ctx w): the number is taken from the good numbers by the customer's phone, evenly and always the same for him. */
         if ($nid && empty($ctx['w']) && count($ctx['nums']) > 1) { $__el = array_filter($ctx['nums'], function ($n) { return in_array(($n['q'] ?? ''), ['GREEN', 'YELLOW'], true); }); if (count($__el) < 2) $__el = $ctx['nums']; $__ids = array_map('intval', array_keys($__el)); sort($__ids); $nid = (int)$__ids[abs(crc32((string)$c['phone'])) % count($__ids)]; } }
@@ -563,8 +567,17 @@ function wln_send(PDO $pdo, array $c, array $step): array
     $__nm = function_exists('wd_name') ? wd_name($c) : 'ji';
     /* report 4 Dec 2026 20:13: no name on record gave "Hi ji ji 😊" / "Namaste ji ji 🙏" (the message itself says "{{1}} ji") - then {{1}} is "Sir/Ma'am" ("Namaste Sir/Ma'am ji") */
     if ($__nm === 'ji' && preg_match('/\{\{1\}\}\s*ji\b/iu', (string)($t['body'] ?? ''))) $__nm = "Sir/Ma'am";
-    [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $nv ? array_slice([$__nm, $v2], 0, $nv) : [], 'followup');
-    return $ok ? [true, '', $nid, (string)$res] : [false, (string)$res, $nid];
+    /* owner 5 Dec 2026 (diagnosis 21:41): Meta pauses a message (132015) PER ACCOUNT - #18909 went from number 8 (735) but failed for the customers whose number belonged to the other accounts, and the rescue then moved on to the next message instead of the next NUMBER. Now: a number whose account has the message paused is remembered for 10 minutes (static) and the message is tried from the other numbers that can send it. */
+    static $__bad = []; $__args = $nv ? array_slice([$__nm, $v2], 0, $nv) : []; $__tried = [];
+    if (!empty($__bad[$tid . '|' . $nid]) && $__bad[$tid . '|' . $nid] > time()) { foreach ($ctx['nums'] as $__i => $__n) if ((int)$__i !== $nid && empty($__bad[$tid . '|' . $__i]) ) { $nid = (int)$__i; break; } }
+    for ($__k = 0; $__k < 3; $__k++) {
+        $__tried[$nid] = 1; [$ok, $res] = wa_send_tpl_one($pdo, $c, $t, $ctx['nums'][$nid], $__args, 'followup');
+        if ($ok) return [true, '', $nid, (string)$res];
+        if (!preg_match('/\b132015\b|low quality|temporarily unavailable/i', (string)$res) || preg_match('/bot messages are paused/i', (string)$res)) break;
+        $__bad[$tid . '|' . $nid] = time() + 600; $nx = 0; foreach ($ctx['nums'] as $__i => $__n) if (empty($__tried[(int)$__i]) && (empty($__bad[$tid . '|' . $__i]) || $__bad[$tid . '|' . $__i] < time())) { $nx = (int)$__i; break; }
+        if (!$nx) break; $nid = $nx;
+    }
+    return [false, (string)$res, $nid];
 }
 /** One time, after the 10:00-20:00 window was removed: the steps still waiting for their first message go back to their natural time (his first message + N x 24 h). Only customers who have not been sent anything yet; harmless to repeat. */
 function wln_unwindow(PDO $pdo): int
