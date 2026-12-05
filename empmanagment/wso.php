@@ -128,6 +128,8 @@ if ($__wso === 'wso.preview' || $__wso === 'wso.create') {
     $url = (string)($d['url'] ?? ''); $tok = (string)($d['token'] ?? ''); $total = (float)($d['total'] ?? 0);
     try { $pdo->prepare("INSERT INTO wso_order (phone, emp_id, ref, number, total, link, created_at) VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE number = VALUES(number), link = VALUES(link)")->execute([$phone, $me, $ref, $tok, $total, mb_substr($url, 0, 255), date('Y-m-d H:i:s')]); } catch (Throwable $ex) { error_log('wso save: ' . $ex->getMessage()); }
     $text = (string)($d['whatsapp']['text'] ?? ''); if ($text === '' && $url !== '') $text = 'Hello ' . $name . ", your order from TM Perfume House is ready.\n\nTap to checkout:\n" . $url;
+    // owner 5 Dec 2026: the website writes "This link works till <date>." as the last line; the message says the link is valid for only 2 hours (the link itself still works as the website decides)
+    $text = (string)preg_replace('/This link works till[^\r\n]*/i', 'This link is valid for only 2 hours.', $text);
     $sent = false; $why = '';
     $was = 0; try { $q = $pdo->prepare("SELECT sent FROM wso_order WHERE ref = ?"); $q->execute([$ref]); $was = (int)$q->fetchColumn(); } catch (Throwable $ex) { }
     if ($was === 1) { $sent = true; $in['send'] = 0; }      // the same press came twice (double tap / retry): the link is in the chat already, it is not sent again
