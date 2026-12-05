@@ -53,6 +53,9 @@ jobs:
           $k10 = function ($x) { return substr(preg_replace("/\D+/", "", (string)$x), -10); };
           $up = []; foreach ($d->query("SELECT a.phone, MIN(a.at) at FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE a.ok = 1 AND i.camp_id IN ($in) GROUP BY a.phone")->fetchAll(PDO::FETCH_ASSOC) as $r) $up[$k10($r["phone"])] = (string)$r["at"];
           $lo = []; try { foreach ($d->query("SELECT phone, MAX(order_date) od FROM manual_orders WHERE order_date >= DATE_SUB(NOW(), INTERVAL 40 DAY) GROUP BY phone")->fetchAll(PDO::FETCH_ASSOC) as $r) { $k = $k10($r["phone"]); if (isset($up[$k])) $lo[$k] = (string)$r["od"]; } } catch (Throwable $e) { echo "orders: " . substr($e->getMessage(), 0, 100) . "\n"; }
+          try { foreach ($d->query("SELECT phone, MAX(created_at) od FROM shop_orders WHERE created_at >= DATE_SUB(NOW(), INTERVAL 40 DAY) GROUP BY phone")->fetchAll(PDO::FETCH_ASSOC) as $r) { $k = $k10($r["phone"]); if (isset($up[$k]) && (!isset($lo[$k]) || (string)$r["od"] > $lo[$k])) $lo[$k] = (string)$r["od"]; } } catch (Throwable $e) { echo "shop: " . substr($e->getMessage(), 0, 100) . "\n"; }
+          echo "orderers found in shop_orders+manual_orders: " . count($lo) . "\n";
+          $ans = []; foreach ($ph as $x) { $k = $k10($x["phone"]); if (isset($lo[$k])) $ans[] = substr($lo[$k], 0, 10); } echo "answerers with an order in last 40 days: " . count($ans) . " " . json_encode($ans) . "\n";
           $b = ["ordered 0-2 days before the utility" => 0, "3-15 days before" => 0, "16-40 days before" => 0]; foreach ($lo as $k => $od) { $dd = (strtotime($up[$k]) - strtotime($od)) / 86400; if ($dd < 0) continue; if ($dd <= 2) $b["ordered 0-2 days before the utility"]++; elseif ($dd <= 15) $b["3-15 days before"]++; else $b["16-40 days before"]++; }
           echo "RECENT ORDERERS among the " . count($up) . " people who got utility (manual_orders) " . json_encode($b) . "\n";
           PHP
