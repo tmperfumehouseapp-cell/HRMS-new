@@ -1,6 +1,7 @@
 # Deploy to the LIVE site on the VPS (fourpirates.space). By hand only: GitHub -> Actions -> "Deploy to live (VPS)" -> Run workflow.
 # Same SSH login as the staging deploy (STAGING_HOST / STAGING_USER / STAGING_SSH_KEY), but the files go to the LIVE folder, repository secret LIVE_PATH
 # (the web folder of fourpirates.space on the VPS, with a trailing slash, e.g. /home/xxx/htdocs/fourpirates.space/).
+# CloudPanel gives every site its own user: if the live site has a different Site User than staging, add the secret LIVE_USER (that user's name) and add the same public key to that user (SSH/FTP tab).
 # Like staging it copies only the files that differ (by content), never deletes anything on the server and never touches config.php, uploads, backups or data folders.
 # "dry_run" (the default) only LISTS what would be sent: run it first, look at the list, then run it again with dry_run off.
 name: Deploy to live (VPS)
@@ -44,7 +45,7 @@ jobs:
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
           STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_USER: ${{ secrets.LIVE_USER || secrets.STAGING_USER }}
           LIVE_PATH: ${{ secrets.LIVE_PATH }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -59,7 +60,7 @@ jobs:
       - name: Send the changed files (rsync over SSH, compared by content)
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_USER: ${{ secrets.LIVE_USER || secrets.STAGING_USER }}
           LIVE_PATH: ${{ secrets.LIVE_PATH }}
           DRY: ${{ inputs.dry_run }}
         run: |
@@ -76,7 +77,7 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_USER: ${{ secrets.LIVE_USER || secrets.STAGING_USER }}
           LIVE_PATH: ${{ secrets.LIVE_PATH }}
         run: |
           bad=0
