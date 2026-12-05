@@ -63,12 +63,12 @@
     document.head.appendChild(s);
   }
 
-  // 📅 owner 5 Dec 2026: under the board — every salesperson's collection, ratio and ticket for the last 4 days (the 3 closed days from the server + today from the page) and the 4-day average; full rupees, no k / L
+  // 📅 owner 5 Dec 2026: under the board — every salesperson's collection, ratio and ticket for the last 4 days (today first, then the 3 closed days from the server) and the 4-day average; full rupees, no k / L
   const dLab = (d) => { const t = new Date(d + 'T00:00:00Z'); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][t.getUTCDay()] + ' ' + t.getUTCDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][t.getUTCMonth()]; };
   const rCls = (r, tr) => (r == null ? 'x' : !(tr > 0) ? 'g2' : r >= tr * 1.25 ? 'g1' : r >= tr ? 'g2' : r >= tr * 0.8 ? 'y' : r >= tr * 0.5 ? 'o' : 'dk');
   function last4(all) {
     const L = A && A.last; if (!L || !L.days || !L.days.length || !T) return '';
-    const cols = L.days.slice().reverse().concat([T.day]), R = L.rows || {}, N = cols.length, teamC = cols.map(() => [0, 0, 0]);
+    const cols = [T.day].concat(L.days), R = L.rows || {}, N = cols.length, teamC = cols.map(() => [0, 0, 0]);
     const rows = []; all.forEach((o) => {
       if (o.why === 'off' && !(o.n > 0)) return; const id = o.e.id, per = cols.map((d) => { if (d === T.day) { const s = Number(o.e.sales) || 0; return (o.n > 0 || o.q > 0 || s > 0) ? [s, o.n, o.q] : null; } const x = (R[id] || {})[d]; return x ? [Number(x[0]) || 0, Number(x[1]) || 0, Number(x[2]) || 0] : null; });
       let S = 0, Nn = 0, Q = 0, dn = 0; per.forEach((x, i) => { if (!x) return; S += x[0]; Nn += x[1]; Q += x[2]; dn++; teamC[i][0] += x[0]; teamC[i][1] += x[1]; teamC[i][2] += x[2]; }); if (!dn) return;
