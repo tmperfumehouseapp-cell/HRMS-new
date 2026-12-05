@@ -43,6 +43,13 @@ function po_deducts(PDO $pdo, int $empId, string $month, float $salEarned, float
 {
     try { require_once __DIR__ . '/salary_deduct.php'; return round(array_sum(array_column(sd_items($pdo, $empId, $month, $salEarned, $monthly), 'amount')), 2); } catch (Throwable $e) { error_log('po_deducts: ' . $e->getMessage()); return 0.0; }
 }
+/** 👋 the Ex-employees of one month, typed by hand: [['id','name','post','amount','phone'], ...] (setting po_ex_YYYY-MM). */
+function po_ex_list(PDO $pdo, string $month): array
+{
+    $j = json_decode((string)setting_get($pdo, 'po_ex_' . $month, '[]'), true); $out = [];
+    foreach ((array)$j as $x) { if (!is_array($x) || empty($x['id'])) continue; $out[] = ['id' => (string)$x['id'], 'name' => (string)($x['name'] ?? ''), 'post' => (string)($x['post'] ?? ''), 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => (string)($x['phone'] ?? '')]; }
+    return $out;
+}
 /** ➖ only the Professional Tax (PT) of one person's month: ₹ (the PT card of the Payout page). */
 function po_pt(PDO $pdo, int $empId, string $month, float $salEarned, float $monthly = 0.0): float
 {
@@ -52,6 +59,10 @@ function po_pt(PDO $pdo, int $empId, string $month, float $salEarned, float $mon
 function po_rows(PDO $pdo, string $month, string $kind): array
 {
     $rows = [];
+    if ($kind === 'ex') {      // owner 5 Dec: people who left; typed here by hand for the month they worked, only to show their salary in Payout (not in Total Budgeting, not in HRMS)
+        foreach (po_ex_list($pdo, $month) as $x) $rows[] = ['pkey' => 'z:' . $x['id'], 'name' => $x['name'], 'group' => $x['post'] !== '' ? $x['post'] : 'Ex-employee', 'amount' => $x['amount'], 'phone' => $x['phone'], 'out' => '', 'ex_id' => $x['id']];
+        return $rows;
+    }
     if ($kind === 'salary') {
         // ✅ owner 1 Dec: the month of each person comes from TOTAL BUDGETING (salary + every commission + leader / helper − penalties), so both totals are the same
         $tb = json_decode((string)setting_get($pdo, 'po_tb_' . $month, ''), true);
@@ -220,7 +231,7 @@ function po_handle(PDO $pdo, string $action): void
     if (!in_array($role, ['admin', 'hr'], true)) json_response(['error' => 'Only the Admin and HR can open Payout.'], 403);
     $by = (string)($auth['full_name'] ?? $auth['username'] ?? '');
     $month = (string)($_GET['month'] ?? (json_input()['month'] ?? date('Y-m'))); if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = date('Y-m');
-    $kind = (string)($_GET['kind'] ?? (json_input()['kind'] ?? 'salary')) === 'expense' ? 'expense' : 'salary';
+    $kind = (string)($_GET['kind'] ?? (json_input()['kind'] ?? 'salary')); $kind = in_array($kind, ['expense', 'ex'], true) ? $kind : 'salary';      // 'ex' = the Ex-employees typed by hand for one month (only shown in Payout)
     $today = function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d');
     $budLeft = function () use ($pdo, $today) { $b = (float)setting_get($pdo, 'po_budget_' . $today, '0'); $s = $pdo->prepare("SELECT COALESCE(SUM(total), 0) FROM po_batch WHERE day = ?"); $s->execute([$today]); return [$b, (float)$s->fetchColumn()]; };
 
@@ -274,6 +285,24 @@ function po_handle(PDO $pdo, string $action): void
         if (!preg_match('/^\d{6,20}$/', $d)) json_response(['error' => 'The company account number has only digits.'], 422);
         if (!in_array($t, ['NEFT', 'RTGS', 'IFT'], true)) json_response(['error' => 'Type NEFT, RTGS or IFT.'], 422);
         setting_set($pdo, 'po_bank_debit', $d); setting_set($pdo, 'po_bank_txn', $t); json_response(['ok' => true, 'message' => 'Bank file: from A/c ' . $d . ' · ' . $t . '.']);
+    }
+    if ($action === 'po.ex_pool') {      // the people already marked Ex in HRMS (to pick from; nobody is added back to HRMS)
+        $o = []; try { foreach ($pdo->query("SELECT e.full_name, e.designation, e.mobile FROM employees e WHERE e.status = 'ex' ORDER BY e.full_name LIMIT 500")->fetchAll() as $e) $o[] = ['name' => (string)$e['full_name'], 'post' => (string)($e['designation'] ?? ''), 'phone' => (string)($e['mobile'] ?? '')]; } catch (Throwable $x) { }
+        json_response(['pool' => $o]);
+    }
+    if ($action === 'po.ex_save') {      // add / change / remove one Ex-employee of the month (Admin only)
+        if (!$admin) json_response(['error' => 'Only the Admin can change the Ex-employees list.'], 403);
+        $list = po_ex_list($pdo, $month); $op = (string)($in['op'] ?? 'add'); $id = (string)($in['id'] ?? '');
+        if ($op === 'del') {
+            $q = $pdo->prepare("SELECT COUNT(*) FROM po_pay WHERE month = ? AND kind = 'ex' AND pkey = ?"); $q->execute([$month, 'z:' . $id]); if ((int)$q->fetchColumn() > 0) json_response(['error' => 'This person is already in a bank file / paid. Mark it pending first.'], 422);
+            $list = array_values(array_filter($list, fn($x) => $x['id'] !== $id)); setting_set($pdo, 'po_ex_' . $month, json_encode($list, JSON_UNESCAPED_UNICODE)); json_response(['ok' => true, 'message' => 'Removed.']);
+        }
+        $name = trim((string)($in['name'] ?? '')); $amt = round((float)($in['amount'] ?? 0), 2); $post = trim((string)($in['post'] ?? '')); $ph = preg_replace('/\D/', '', (string)($in['phone'] ?? ''));
+        if ($name === '' || mb_strlen($name) > 120) json_response(['error' => 'Type the name.'], 422);
+        if ($amt < 0 || $amt > 10000000) json_response(['error' => 'Type the November salary in rupees.'], 422);
+        if ($op === 'upd') { $f = false; foreach ($list as &$x) if ($x['id'] === $id) { $x['name'] = $name; $x['post'] = mb_substr($post, 0, 80); $x['amount'] = $amt; if ($ph !== '') $x['phone'] = substr($ph, -10); $f = true; } unset($x); if (!$f) json_response(['error' => 'Not found.'], 404); }
+        else { if (count($list) >= 300) json_response(['error' => 'Too many.'], 422); $list[] = ['id' => substr(md5(uniqid((string)mt_rand(), true)), 0, 10), 'name' => $name, 'post' => mb_substr($post, 0, 80), 'amount' => $amt, 'phone' => substr($ph, -10)]; }
+        setting_set($pdo, 'po_ex_' . $month, json_encode($list, JSON_UNESCAPED_UNICODE)); json_response(['ok' => true, 'message' => 'Saved.']);
     }
     if ($action === 'po.budget') { $v = round((float)($in['amount'] ?? 0), 2); if ($v < 0 || $v > 100000000) json_response(['error' => 'Type the budget in rupees.'], 422); setting_set($pdo, 'po_budget_' . $today, (string)$v); json_response(['ok' => true, 'message' => 'Today\'s budget: ₹' . number_format($v, 0) . '.']); }
     if ($action === 'po.batch_make') {      // the bank file for the people picked; their rows wait for the bank ("in bank")

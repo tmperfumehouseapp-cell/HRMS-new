@@ -52,7 +52,9 @@
     </div>
     <div class="content po-wrap">
       <div id="alertBox"></div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="po-pill on" data-kind="salary">👥 Salary</button><button class="po-pill" data-kind="expense">🏢 Fixed expenses</button><span id="secPills" style="display:contents"></span></div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;"><button class="po-pill on" data-kind="salary">👥 Salary</button><button class="po-pill" data-kind="expense">🏢 Fixed expenses</button><button class="po-pill" data-kind="ex">👋 Ex-employees</button><span id="secPills" style="display:contents"></span></div>
+      <div id="grand" style="display:none; background:#fff; border:2px solid #111827; border-radius:16px; padding:14px 16px;"></div>
+      <div id="exBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px;"></div>
       <div class="po-hero" id="cards"></div>
       <div class="po-prog"><div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;"><b id="progT"></b><span id="progP" style="font-weight:800;"></span></div>
         <div class="bar"><i id="bP" style="background:#16945a;width:0"></i><i id="bB" style="background:#f2b544;width:0"></i></div>
@@ -159,11 +161,54 @@
   }
   const val = (r) => amt[r.pkey] != null ? amt[r.pkey] : r.pay_amount;
   const selTotal = () => D.rows.filter((r) => sel.has(r.pkey)).reduce((a, r) => a + val(r), 0);
+  // 👋 Ex-employees of the month: typed here by hand, only to show their salary in Payout (nothing is added to HRMS or Total Budgeting)
+  let EXPOOL = null;
+  function exPanel() {
+    const b = $('exBox'); if (K !== 'ex') { b.style.display = 'none'; return; } b.style.display = '';
+    const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    const items = D.rows.filter((r) => r.ex_id);
+    const inp = 'padding:7px 8px;border:1px solid var(--line);border-radius:8px;min-height:0;width:auto;';
+    let h = '<b>👋 Ex-employees · ' + esc(mName) + '</b> <span style="font-size:12px;color:var(--muted)">— people who worked this month and have left. Only shown here in Payout; they are not added to HRMS or Total Budgeting, and next month they are not counted.</span>';
+    if (D.admin) {
+      h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center">'
+        + '<select id="exPick" style="' + inp + 'max-width:210px"><option value="">— pick from HRMS Ex list —</option>' + ((EXPOOL || []).map((p, i) => '<option value="' + i + '">' + esc(p.name) + '</option>').join('')) + '</select>'
+        + '<input id="exName" placeholder="Name" style="' + inp + '"><input id="exPost" placeholder="Post / department" style="' + inp + '"><input id="exAmt" type="number" min="0" step="1" placeholder="' + esc(mName.split(' ')[0]) + ' salary ₹" style="' + inp + 'width:150px"><input id="exPh" placeholder="Mobile (optional)" style="' + inp + 'width:140px">'
+        + '<button type="button" class="btn" id="exAdd">+ Add</button></div>';
+    }
+    h += items.length ? '<div style="font-size:13px">' + items.map((r) => '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid #f1f5f9"><b style="flex:1">' + esc(r.name) + ' <span style="font-weight:400;color:var(--muted)">' + esc(r.group) + '</span></b><span>' + inr(r.amount) + '</span>' + (D.admin ? '<a href="#" data-exedit="' + esc(r.ex_id) + '">✎ change</a> <a href="#" data-exdel="' + esc(r.ex_id) + '" style="color:#b42318">🗑 remove</a>' : '') + '</div>').join('') + '</div>' : '<div style="color:var(--muted);font-size:13px;margin-top:8px">Nobody added for this month yet.</div>';
+    b.innerHTML = h;
+    if (D.admin && EXPOOL === null) { EXPOOL = []; api.get('po.ex_pool', {}).then((x) => { EXPOOL = (x && x.pool) || []; exPanel(); }).catch(() => {}); }
+  }
+  document.addEventListener('change', (e) => { if (e.target.id !== 'exPick') return; const p = (EXPOOL || [])[Number(e.target.value)]; if (!p) return; $('exName').value = p.name; $('exPost').value = p.post || ''; $('exPh').value = p.phone || ''; });
+  document.addEventListener('click', async (e) => {
+    const m = $('monthPick').value;
+    if (e.target.id === 'exAdd') { const name = $('exName').value.trim(); if (!name) { say('Type the name.', 'error'); return; } if ($('exAmt').value === '') { say('Type the salary.', 'error'); return; }
+      try { await api.post('po.ex_save', { month: m, op: 'add', name, post: $('exPost').value.trim(), amount: Number($('exAmt').value), phone: $('exPh').value.trim() }); say('✓ ' + name + ' added.'); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
+    const ed = e.target.closest('[data-exedit]'), dl = e.target.closest('[data-exdel]');
+    if (ed) { e.preventDefault(); const r = D.rows.find((q) => q.ex_id === ed.dataset.exedit); if (!r) return; const a = prompt('Salary for ' + r.name + ' (₹):', r.amount); if (a === null) return; const nm = prompt('Name:', r.name); if (nm === null) return;
+      try { await api.post('po.ex_save', { month: m, op: 'upd', id: r.ex_id, name: nm, post: r.group === 'Ex-employee' ? '' : r.group, amount: Number(a) }); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
+    if (dl) { e.preventDefault(); if (!confirm('Remove this person from the Ex-employees list of this month?')) return;
+      try { await api.post('po.ex_save', { month: m, op: 'del', id: dl.dataset.exdel }); GR = null; load(); } catch (x) { say(x.message, 'error'); } }
+  });
+  // 🏢 GRAND TOTAL of the month: salary (without Ex) + Ex-employees + fixed expenses, and how much of it is paid / left
+  let GR = null, grKey = '';
+  async function grandDraw() {
+    const g = $('grand'), m = $('monthPick').value; if (!D) return; g.style.display = '';
+    const key = m; if (GR === null || grKey !== key) { grKey = key; GR = {}; }
+    const kinds = ['salary', 'expense', 'ex'];
+    await Promise.all(kinds.map(async (k) => { if (k === K) { GR[k] = D; return; } try { GR[k] = await api.get('po.list', { month: m, kind: k }); } catch (x) { GR[k] = GR[k] || null; } }));
+    if ($('monthPick').value !== m) return;
+    const S = GR.salary, X = GR.expense, E = GR.ex; if (!S || !X || !E) { g.innerHTML = '<span style="color:var(--muted);font-size:13px">Grand total: could not read every list.</span>'; return; }
+    const tot = S.total + X.total + E.total, paid = S.paid + X.paid + E.paid, left = tot - paid, pc = tot > 0 ? Math.round(paid * 100 / tot) : 0;
+    const c = (t, v, em, col) => '<div style="min-width:150px"><small style="display:block;color:var(--muted);font-size:12px;font-weight:600">' + t + '</small><b style="font-size:20px' + (col ? ';color:' + col : '') + '">' + inr(v) + '</b>' + (em ? '<em style="display:block;font-style:normal;font-size:11.5px;color:var(--muted)">' + em + '</em>' : '') + '</div>';
+    g.innerHTML = '<div style="font-weight:800;margin-bottom:8px">🏢 Grand total · ' + esc(new Date(m + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })) + '</div>'
+      + '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-end">' + c('Salary (without Ex)', S.total, S.n + ' people') + '<span style="font-size:20px">+</span>' + c('Ex-employees', E.total, E.n + ' people') + '<span style="font-size:20px">+</span>' + c('Fixed expenses', X.total, X.n + ' payments') + '<span style="font-size:20px">=</span>' + c('Total', tot, 'everything this month') + c('Paid', paid, pc + '%', '#0f7a41') + c('Left to pay', left, (100 - pc) + '%', '#b45309') + '</div>';
+  }
   function draw() {
-    const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), w = K === 'salary' ? 'salary' : 'fixed expenses', left = Math.max(0, D.budget - D.budget_used);
+    const mName = new Date($('monthPick').value + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }), w = K === 'salary' ? 'salary' : K === 'ex' ? 'Ex-employees salary' : 'fixed expenses', left = Math.max(0, D.budget - D.budget_used);
     const kc = (f, ic, inner) => '<button type="button" class="po-k' + (F === f ? ' on' : '') + '" data-f="' + f + '" title="Click to see who"><div class="ic ' + ic + '">' + inner + '</button>';
     const nLeft = D.rows.filter((r) => r.status === 'pending' || r.status === 'in_bank').length;
-    $('cards').innerHTML = kc('all', 't', '🧾</div><div><small>Total ' + w + ' · ' + esc(mName) + '</small><b>' + inr(D.total) + '</b><em>' + D.n + (K === 'salary' ? ' people on salary' : ' payments') + '</em></div><span class="go">See all ›</span>')
+    $('cards').innerHTML = kc('all', 't', '🧾</div><div><small>Total ' + w + ' · ' + esc(mName) + '</small><b>' + inr(D.total) + '</b><em>' + D.n + (K === 'salary' ? ' people on salary' : K === 'ex' ? ' Ex-employees' : ' payments') + '</em></div><span class="go">See all ›</span>')
       + kc('paid', 'g', '✅</div><div><small>Paid</small><b style="color:#0f7a41">' + inr(D.paid) + '</b><em>' + D.n_paid + ' of ' + D.n + ' done' + (D.cash_total ? ' · 💵 ' + inr(D.cash_total) + ' cash' : '') + '</em></div><span class="go">Who ›</span>')
       + kc('left', 'o', '⏳</div><div><small>Left to pay</small><b style="color:#b45309">' + inr(D.left) + '</b><em>' + nLeft + ' people' + (D.in_bank ? ' · ' + inr(D.in_bank) + ' in the bank' : '') + '</em></div><span class="go">Who ›</span>')
       + kc('nobank', 'r', '🏦</div><div><small>Bank details missing</small><b style="color:' + (D.no_bank ? '#b42318' : '#0f7a41') + '">' + D.no_bank + '</b><em>' + (D.no_bank ? 'send them the link' : 'everyone has given them') + '</em></div><span class="go">Who ›</span>')
@@ -179,7 +224,7 @@
     $('adminBar').style.display = D.admin ? '' : 'none'; if (D.admin && document.activeElement !== $('bud')) $('bud').value = D.budget || '';
     document.querySelectorAll('[data-kind]').forEach((b) => b.classList.toggle('on', b.dataset.kind === K));
     document.querySelectorAll('[data-f]').forEach((b) => b.classList.toggle('on', b.dataset.f === F));
-    rows(); selDraw(); pickFill();
+    rows(); selDraw(); pickFill(); exPanel(); grandDraw();
     const outs = D.rows.filter((r) => r.status === 'out');
     $('outBox').style.display = outs.length ? '' : 'none'; $('outSum').textContent = 'Not counted here (' + outs.length + ' · ' + inr(outs.reduce((a, r) => a + r.pay_amount, 0)) + '): leaders, Leaders Helper and “no pay” people — Total Budgeting pays them another way';
     $('outList').innerHTML = outs.map((r) => '<div class="po-row"><span></span><div class="po-who"><div class="po-av">' + esc(ini(r.name)) + '</div><div><b>' + esc(r.name) + '</b><small>' + esc(r.group) + '</small></div></div><div>' + inr(r.pay_amount) + '</div><div class="c4" style="font-size:12px;color:var(--muted)">' + esc(r.out) + '</div><div class="c5"></div></div>').join('');
