@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,10 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "lock") {
+            foreach ([9, 10, 12] as $__i) $d->prepare("UPDATE wa_numbers SET camp_ok = 0, `hold` = 1 WHERE id = ?")->execute([$__i]); echo "numbers 9, 10, 12 locked (camp_ok 0, hold 1)\n";
+            foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n";
+            try { foreach ($d->query("SELECT * FROM wa_log WHERE (msg LIKE '%number 10%' OR msg LIKE '%number 9%' OR msg LIKE '%PROBE%' OR msg LIKE '%FLAG%') ORDER BY id DESC LIMIT 12")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "LOG " . substr(json_encode($x, JSON_UNESCAPED_UNICODE), 0, 260) . "\n"; } catch (Throwable $e) { echo "log: " . substr($e->getMessage(), 0, 80) . "\n"; } exit; }
           if ($mode === "probeon") {
             $put("wa_probe_state", "{}"); $put("wa_probe_after", (string)(time() + 3600)); $put("wa_probe_on", "1"); echo "probe reset: state cleared, starts after " . date("H:i", time() + 3600) . " (one hour wait), ladder 20, 50, 100, 150 every 20 minutes\n";
             foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n"; exit; }
