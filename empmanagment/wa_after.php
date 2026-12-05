@@ -304,6 +304,7 @@ if (!function_exists('wa_aft_days')) {
     /** The minute job: enrol (every 30 min) and send what is due (daily cap, 03:00-09:00 quiet). */
     function wa_aft_tick(PDO $pdo, int $budget = 40): array
     {
+        return ['entered' => 0, 'sent' => 0, 'waiting' => 0, 'off' => 'After-Order deleted (owner, 5 Dec 2026)'];   /* owner 5 Dec 2026: After-Order plan removed */
         $o = ['entered' => 0, 'sent' => 0, 'waiting' => 0]; if (wa_aft_set($pdo, 'wa_aft_on', '1') === '0' || !wa_aft_tables($pdo)) return $o;
         if (function_exists('wa_quiet_hours') && wa_quiet_hours()) { $o['why'] = 'quiet hours'; return $o; }
         $__ns = max(1, min(4, (int)wa_aft_set($pdo, 'wa_aft_shards', '3'))); $__sh = -1; if (!function_exists('wa_lock')) return $o;   /* owner 30 Nov: After-Order had 15,000 rows due and sent ~700 an hour (one round at a time): up to wa_aft_shards (3) rounds run at once, each takes the customers of its own shard (the last 3 digits of the phone); only shard 0 does the bookkeeping */

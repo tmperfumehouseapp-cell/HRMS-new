@@ -26,6 +26,7 @@ if (!function_exists('wa_rc_tick')) {
     }
     function wa_rc_tick(PDO $pdo): array
     {
+        return ['sent' => 0, 'failed' => 0, 'skipped' => 0, 'looked' => 0, 'note' => 'Module C deleted (owner, 5 Dec 2026)', 'why' => []];   /* owner 5 Dec 2026: Module C removed */
         $res = ['sent' => 0, 'failed' => 0, 'skipped' => 0, 'looked' => 0, 'note' => '', 'why' => []];
         try { if ((string)setting_get($pdo, 'wa_rc_from_0111', '') !== '1') { setting_set($pdo, 'wa_rc_from_0111', '1'); setting_set($pdo, 'wa_rc_from', '2026-11-01 00:00:00'); setting_set($pdo, 'wa_rc_cursor', '0'); setting_set($pdo, 'wa_rc_pending', ''); } } catch (Throwable $e) { }   // owner 24 Nov 2026: everybody pending since 1 Nov, not only since 14 Nov
         try { if ((string)setting_get($pdo, 'wa_style_v1', '') !== '1' || (string)setting_get($pdo, 'wa_style_v2', '') !== '1' || (string)setting_get($pdo, 'wa_style_v3', '') !== '1' || (string)setting_get($pdo, 'wa_style_v4', '') !== '1') { setting_set($pdo, 'wa_style_v4', '1'); setting_set($pdo, 'wa_style_v1', '1'); setting_set($pdo, 'wa_style_v2', '1'); setting_set($pdo, 'wa_style_v3', '1'); if (!function_exists('wa_style_make') && is_file(__DIR__ . '/wa_style.php')) require_once __DIR__ . '/wa_style.php'; if (function_exists('wa_style_make')) wa_style_make($pdo); } } catch (Throwable $e) { }   // the five style messages of the owner (once)

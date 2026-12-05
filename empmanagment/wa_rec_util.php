@@ -489,6 +489,7 @@ function wa_ru_send_cap(PDO $pdo, int $hourly, int $nowTs): int
 /** Owner 23 Nov 2026: "Module A may rest at night, Module B's utility keeps going 24 hours". While Module B's own tick runs, the universal quiet hours (03:00-09:00) do not stop its utility messages (flag read by wa_send_tpl_one); every other module keeps its rest. Switch back: wa_ru_quiet = 1. */
 function wa_ru_tick(PDO $pdo): array
 {
+    return ['off' => 'Module B deleted (owner, 5 Dec 2026)'];   /* owner 5 Dec 2026: Module B removed; only the 7-Day Round runs */
     $GLOBALS['wa_ru_noquiet'] = ((string)setting_get($pdo, 'wa_ru_quiet', '0') !== '1');
     try { return wa_ru_tick_inner($pdo); } finally { $GLOBALS['wa_ru_noquiet'] = false; }
 }
