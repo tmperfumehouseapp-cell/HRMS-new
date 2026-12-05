@@ -2491,6 +2491,23 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             setting_set($pdo, 'fup_jaimin_follower', (string)$id); $GLOBALS['FUP_NOCACHE'] = 1;
             json_response(['ok' => true, 'follower' => fup_jaimin_follower($pdo)]);
         }
+        case 'fup.cum_day_total': {      // 📈 owner 5 Dec: the Store reviews with no Google link: the person types the TOTAL of reviews of today (or yesterday); "+ today" is that total minus the day before
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $tid = (int)($in['topic_id'] ?? 0); $q = $pdo->prepare("SELECT * FROM fu_topics WHERE id = ? AND active = 1"); $q->execute([$tid]); $t = $q->fetch(); if (!$t || (string)$t['source'] !== 'store_reviews') json_response(['error' => 'This topic has no review total.'], 422);
+            $sq = $pdo->prepare("SELECT * FROM fu_sections WHERE id = ?"); $sq->execute([(int)$t['section_id']]); $sec = $sq->fetch() ?: [];
+            if (!($w['manager'] || (int)$t['assignee_emp'] === (int)$w['emp'] || ($sec && fup_owns($sec, $w)))) json_response(['error' => 'This topic is not yours to fill.'], 403);
+            $today = fup_today($pdo); $day = (string)($in['day'] ?? $today); if (!fup_is_day($day) || $day > $today || $day < date('Y-m-d', strtotime($today . ' -2 day'))) json_response(['error' => 'Only today or the last 2 days can be set.'], 422);
+            $n = (int)round((float)($in['total'] ?? -1)); if ($n < 0 || $n > 10000000) json_response(['error' => 'Type the total number of reviews (0 or more).'], 422);
+            $has = false; for ($i = 1; $i < 46 && !$has; $i++) if ((string)setting_get($pdo, 'g_rev_total_' . date('Y-m-d', strtotime($day . ' -' . $i . ' day')), '') !== '') $has = true;
+            if (!$has) {      // the first time: keep what the HRMS shows for the last 35 days as the earlier totals, so the days before stay as they were
+                $sd = []; for ($i = 35; $i >= 1; $i--) $sd[] = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); $c0 = fup_cum($pdo, 'store_reviews', $sd);
+                if ($c0 && empty($c0['google'])) foreach ($c0['days'] as $d0 => $x0) setting_set($pdo, 'g_rev_total_' . $d0, (string)(int)round($x0['total']));
+            }
+            $prev = null; for ($i = 1; $i < 60 && $prev === null; $i++) { $v = (string)setting_get($pdo, 'g_rev_total_' . date('Y-m-d', strtotime($day . ' -' . $i . ' day')), ''); if ($v !== '') $prev = (int)$v; }
+            if ($prev !== null && $n < $prev) json_response(['error' => 'The total (' . $n . ') is less than the earlier total (' . $prev . '). Type the total of all reviews so far.'], 422);
+            setting_set($pdo, 'g_rev_total_' . $day, (string)$n);
+            json_response(['ok' => true, 'message' => 'Saved: total ' . $n . ($prev !== null ? ', +' . ($n - $prev) . ' that day.' : '.')]);
+        }
         case 'fup.cum_base': {      // 📈 the starting number of a running total (members / reviews from before the HRMS) — Admin / HR
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405); if (!$w['manager']) json_response(['error' => 'Only the Admin can set the starting number.'], 403);
             $in = json_input(); $src = (string)($in['source'] ?? ''); if (!isset(fup_cum_sources()[$src])) json_response(['error' => 'This topic has no running total.'], 422);

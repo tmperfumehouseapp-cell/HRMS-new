@@ -271,6 +271,7 @@ guardPage(); renderSidebar('followup');
     return '<div class="fu-cum" style="margin-top:4px;font-size:12px;line-height:1.45;background:#eef7f1;border-radius:8px;padding:5px 7px;color:#14532d">'
       + '<b style="font-size:15px">' + n(c.total) + '</b> total<br>' + n(c.before) + ' till ' + (td ? 'yesterday' : 'the day before') + ' <b style="color:#16945a">+ ' + n(c.added) + (td ? ' today' : ' that day') + '</b>'
       + (t.cum.google ? '<br><small style="color:#6b7280">total from Google itself</small>' : '')
+      + (t.source === 'store_reviews' && t.can_write && (d === D.today || d === D.days[1]) ? ' <a href="#" data-cumday="' + t.id + '|' + d + '|' + c.total + '" style="color:#0f766e;font-size:12px;font-weight:700">✎ type the total</a>' : '')
       + (D.manager && td && !t.cum.google ? ' <a href="#" data-cumbase="' + esc(t.source) + '" data-cumtot="' + c.total + '" style="color:#6b7280;font-size:11px">✎ set total</a>' : '') + '</div>'; };
   const numTxt = (t, u, d) => cumTxt(t, d) + numTxt0(t, u);
   const numTxt0 = (t, u) => { if (!(u && u.val != null)) return extras(u); const so = t.source && srcOf(t.source), many = t.metrics && t.metrics.length > 1;
@@ -815,6 +816,9 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
   // a Save pressed while another one is still going used to do NOTHING (no word): now it says so; a stuck one frees itself after 40 s
   let busyAt = 0;
   // ✎ start no.: the members / reviews there were before the HRMS (Admin) — the running total starts from it
+  document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumday]'); if (!a) return; e.preventDefault(); e.stopPropagation(); const p = a.dataset.cumday.split('|');
+    const v = prompt('Reviews: how many in TOTAL (all reviews so far)?\nFor example yesterday 239, today 245 — type 245. The "+ today" is worked out from it.', p[2] || ''); if (v === null || String(v).trim() === '') return;
+    try { const r = await api.post('fup.cum_day_total', { topic_id: Number(p[0]), day: p[1], total: Number(String(v).replace(/[, ]/g, '')) }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
   document.addEventListener('click', async (e) => { const a = e.target.closest && e.target.closest('[data-cumbase]'); if (!a) return; e.preventDefault(); e.stopPropagation();
     const v = prompt('How many are there IN TOTAL right now (today)?\nFor example: numbers saved in the phone = 375. The days before and after are worked out from it.', a.dataset.cumtot || ''); if (v === null || String(v).trim() === '') return;
     try { const r = await api.post('fup.cum_base', { source: a.dataset.cumbase, total_now: Number(String(v).replace(/[, ]/g, '')) || 0 }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); } }, true);
