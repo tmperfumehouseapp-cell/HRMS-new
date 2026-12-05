@@ -66,6 +66,7 @@
         <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
         <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
         <button class="btn secondary" id="cashBtn">💵 Paid in cash</button>
+        <button class="btn secondary" id="adjBtn" title="Cash was given as per the sheet; set the small difference aside so the person shows Paid">✂ Close difference (ticked)</button>
         <span id="bankCfg" style="width:100%;font-size:12.5px;color:#4b5563"></span>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -266,12 +267,13 @@
     const rowHtml = (r, ix) => {
       const st = r.status, can = D.admin && st === 'pending', tick = tickable(r), cashOnly = st === 'paid' && !r.bank_row;
       const cl = (D.cash_rows || []).filter((c) => c.pkey === r.pkey), cashNote = r.cash > 0 ? '<div style="font-size:11px;color:#0f7a41;margin-top:3px">💵 ' + inr(r.cash) + ' cash' + (cl[0] ? ' · ' + esc(cl[0].paid_on) + ' · by ' + esc(cl[0].given_by) : '') + '</div>' : '';
+      const adjNote = r.adj > 0 ? '<div style="font-size:11px;color:#6b7280;margin-top:3px">✂ ' + inr(r.adj) + ' difference closed' + (D.admin ? ' <a href="#" data-adjundo="' + r.pkey + '" style="color:#2563eb">undo</a>' : '') + '</div>' : '';
       const tb = r.zero ? null : r.tb, part = (v, l) => v ? l + ' ' + inr(v) : '';
       const det = r.zero ? 'No amount computed for this month: type the amount in the box' : tb ? [part(tb.sal, 'Salary'), part(tb.comm, '+ Online'), part(tb.store, '+ Store'), part(tb.retail, '+ Retail'), part(tb.lead, '+ Leader/helper'), tb.pen ? '− Penalty ' + inr(tb.pen) : '', r.extra ? '+ Extra pay ' + inr(r.extra) : '', r.deduct ? '− PT / PF / advance ' + inr(r.deduct) : ''].filter(Boolean).join(' ') : K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
       const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
         : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
       const bankEd = D.admin && st === 'pending' ? '<div><a href="#" data-bed="' + r.pkey + '" style="font-size:11.5px;color:#2563eb;font-weight:600">✎ ' + (r.bank ? 'Change' : 'Type') + ' bank details</a></div>' : '';
-      const stt = cashOnly ? '<span class="po-st paid">✓ Paid in cash</span>' + cashNote : st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>' + cashNote
+      const stt = cashOnly ? '<span class="po-st paid">✓ Paid in cash</span>' + cashNote + adjNote : st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>' + cashNote
         : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' + cashNote : '<span class="po-st pend">Pending</span>' + cashNote;
       return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + (r.zero ? ' zero' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
         + '<div class="po-who"><span class="po-no">' + (ix + 1) + '</span><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + (r.desig ? '<span class="po-ds">' + esc(r.desig) + '</span>' : '') + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
@@ -402,6 +404,13 @@
       catch (x) { $('cfE').textContent = x.message; $('cfS').disabled = false; }
     };
   };
+  $('adjBtn').onclick = async () => {
+    const ppl = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending' && r.cash > 0 && !r.bank_row);
+    if (!ppl.length) { say('Tick the Pending people who already got cash (their rest shows as left).', 'error'); return; }
+    if (!confirm('Close the difference for ' + ppl.length + ' people?\n\n' + ppl.map((r) => r.name + ' — ' + inr(r.pay_amount)).join('\n') + '\n\nThey will show Paid. Total Budgeting and salary pages are not changed.')) return;
+    try { const r = await api.post('po.adj_save', { month: D.month, kind: K, pkeys: ppl.map((x) => x.pkey) }); say(r.message); ppl.forEach((x) => sel.delete(x.pkey)); load(); } catch (x) { say(x.message, 'error'); } };
+  document.addEventListener('click', async (e) => { const c = e.target.closest('[data-adjundo]'); if (!c) return; e.preventDefault(); if (!confirm('Reopen the closed difference?')) return;
+    try { const r = await api.post('po.adj_save', { month: D.month, kind: K, pkeys: [c.dataset.adjundo], undo: true }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } });
   document.addEventListener('click', async (e) => { const c = e.target.closest('[data-cdel]'); if (!c) return; e.preventDefault(); if (!confirm('Remove this cash entry? The amount goes back to “left to pay”.')) return;
     try { const r = await api.post('po.cash_remove', { month: D.month, kind: K, id: Number(c.dataset.cdel) }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } });
   // ---------- ⬇ Export / ⬆ compare with the office's own salary sheet (read only in this browser, never sent to the server) ----------
