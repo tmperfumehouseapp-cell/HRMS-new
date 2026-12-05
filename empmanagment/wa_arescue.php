@@ -9,7 +9,7 @@ if (!function_exists('wa_arescue_tick')) {
     function wa_flag_isolate(PDO $pdo, array $counts, int $min, string $why): int
     {
         try { foreach ($counts as $nid => $n) { $nid = (int)$nid; if ($nid <= 0 || (int)$n < $min) continue;
-                $r = $pdo->prepare("SELECT camp_ok, retired, `hold`, label FROM wa_numbers WHERE id = ?"); $r->execute([$nid]); $x = $r->fetch(PDO::FETCH_ASSOC);
+                $r = $pdo->prepare("SELECT * FROM wa_numbers WHERE id = ?"); $r->execute([$nid]); $x = $r->fetch(PDO::FETCH_ASSOC);
                 if (!$x || (int)$x['camp_ok'] !== 1 || !empty($x['retired'])) continue;
                 $pdo->prepare("UPDATE wa_numbers SET camp_ok = 0 WHERE id = ?")->execute([$nid]); setting_set($pdo, 'wa_num_flag_off_' . $nid, (string)(time() + 86400));
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG: number ' . $nid . ' (' . (string)$x['label'] . ') got ' . (int)$n . ' spam flags (131048) ' . $why . ': it is switched off for campaigns for 24 hours; the other numbers go on at once'); }
