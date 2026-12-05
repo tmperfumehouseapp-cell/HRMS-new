@@ -100,7 +100,7 @@
   .fu-t td,.fu-t td.dy{padding:2px 6px !important;} .fu-t td.c{font-size:12px;} .fu-t td .fu-by,.fu-t td .fu-miss{margin:0;line-height:1.2;} .fu-t td .fu-ln{padding:1px 0 !important;} .fu-t td .fu-yes{padding:0 9px !important;font-size:11px !important;}
   .fu-t th.tp{padding:3px 6px !important;min-width:150px !important;} .fu-t th.tp .fu-tt{font-size:13px;line-height:1.2;} .fu-t th.tp .fu-tags{gap:3px;margin-top:2px;} .fu-t th.tp .fu-tag{font-size:10px;padding:1px 6px;margin:0;line-height:1.3;} .fu-t th.tp .fu-tmore{margin-top:1px;}
   .fu-t thead tr:first-child th{padding:3px 8px !important;} .fu-t thead tr:first-child th[colspan]{font-size:12px !important;}
-  .fu-ia{justify-content:flex-end;margin-top:1px;} .fu-iap{border:1px solid #c7d4f5;background:#f5f8ff;color:#1d4ed8;border-radius:6px;width:24px;height:18px;line-height:1;font-weight:800;font-size:14px;padding:0;cursor:pointer;} .fu-iap:hover{background:#dbe7ff;}
+  .fu-ia{justify-content:flex-start;margin-top:1px;} .fu-iap{border:0;background:transparent;color:#1d4ed8;border-radius:6px;min-width:24px;height:18px;line-height:1;font-weight:800;font-size:12px;padding:0 6px;cursor:pointer;white-space:nowrap;} .fu-cm{flex:none;border:0;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;opacity:.7;} .fu-cm:hover{opacity:1;} .fu-ln-n{font-size:11px;color:#8a5300;background:#fff7e6;border-radius:6px;padding:1px 6px;margin:0 0 2px 18px;text-align:left;white-space:normal;} .fu-iap:hover{background:#dbe7ff;}
   .fu-t th.tp,.fu-t td:first-child{padding:6px 8px;min-width:190px;max-width:230px;} .fu-t td:first-child .fu-tt{font-size:12.5px;} .fu-t td:first-child .fu-tags{margin-top:3px;gap:3px;} .fu-t td:first-child .fu-tag{font-size:10px;padding:1px 6px;}
   .fu-tmore{margin-top:3px;} .fu-tmore>summary{cursor:pointer;font-size:10.5px;font-weight:800;color:#1d4ed8;list-style:none;} .fu-tmore>summary::-webkit-details-marker{display:none;}
   .fu-t td{padding:5px 8px;font-size:12px;} .fu-t td.c{min-width:150px;} .fu-t td .fu-num{font-size:13px;} .fu-t td .fu-cum{font-size:11px !important;padding:3px 6px !important;margin-top:2px !important;} .fu-t td .fu-cum b{font-size:13px !important;}
@@ -246,7 +246,7 @@ guardPage(); renderSidebar('followup');
   // 📝 "Many lines (+)": every line of the box with its Yes / waiting mark; the checker presses Yes (one line, or all of them)
   const linesHtml = (t, d, f, v) => { const L = (v && Array.isArray(v.lines) ? v.lines : []).map((l, i) => Object.assign({ i }, l)).filter((l) => String(l.t || '').trim()); if (!L.length) return '<b style="color:#b45309">nothing yet</b>'; const ck = canCheck() && t.status !== 'done', n = L.filter((l) => l.ok).length;
     const row = (l) => '<div class="fu-ln' + (l.ok ? ' ok' : '') + '"' + (l.ok ? ' style="opacity:.6"' : '') + '><span class="st">' + (l.ok ? '✓' : '○') + '</span><span class="tx"' + (l.ok ? ' style="text-decoration:line-through"' : '') + '>' + esc(l.t) + (l.ok && l.by ? ' <small style="color:#6b7280;font-weight:500">· done · ' + esc(l.by) + '</small>' : '') + '</span>'
-        + (ck ? '<button type="button" class="fu-yes' + (l.ok ? ' on' : '') + '" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '|' + (l.ok ? 0 : 1) + '" title="' + (l.ok ? 'Take the Yes back' : 'Yes = done / uploaded') + '">' + (l.ok ? 'Done ✓' : 'Yes') + '</button>' : '') + '</div>';
+        + (ck ? '<button type="button" class="fu-yes' + (l.ok ? ' on' : '') + '" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '|' + (l.ok ? 0 : 1) + '" title="' + (l.ok ? 'Take the Yes back' : 'Yes = done / uploaded') + '">' + (l.ok ? 'Done ✓' : 'Yes') + '</button>' : '') + (ck && !l.ok ? '<button type="button" class="fu-cm" data-stop="1" data-lnote="' + t.id + '|' + d + '|' + esc(f.k) + '|' + l.i + '" title="Not done? Write a comment">💬</button>' : '') + '</div>' + (l.n ? '<div class="fu-ln-n">💬 ' + esc(l.n) + '</div>' : '');
     // not done yet on top; every line that gets Yes (= done) sinks to the bottom
     return '<span style="grid-column:1 / -1;white-space:normal;text-align:left">' + L.filter((l) => !l.ok).map(row).join('') + L.filter((l) => l.ok).map(row).join('') + (L.length > 1 ? '<div class="fu-by" style="text-align:left;color:' + (n === L.length ? '#16945a' : '#b45309') + '">' + (n === L.length ? '✓ All ' + L.length + ' done' : n + ' of ' + L.length + ' done') + (ck && n < L.length ? ' · <button type="button" class="fu-yesall" data-stop="1" data-lyes="' + t.id + '|' + d + '|' + esc(f.k) + '|-1|1">Yes to all</button>' : '') + '</div>' : '') + '</span>'; };
   const isUp = (ty) => ty === 'file' || ty === 'photo' || ty === 'video';   // fields that take an upload
@@ -400,12 +400,17 @@ guardPage(); renderSidebar('followup');
     try { const r = await api.post('fup.leave_del', { emp_id: +emp, day }); toast(r.message); await load(true); } catch (x) { toast(x.message, true); }
   }, true);
   // ✍ type a line straight into a day (Enter or ＋): saved at once; the Yes button of the boss sits on the line itself
-  const iaPlus = (id, d) => '<button type="button" class="fu-iap" data-iaplus="' + id + '|' + d + '" title="Add a line (type, press Enter)">＋</button>';
+  const iaPlus = (id, d, lab) => '<button type="button" class="fu-iap" data-iaplus="' + id + '|' + d + '" title="Add a line (type, press Enter)">' + esc(lab || '＋') + '</button>';
   document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('[data-iaplus]'); if (!b) return; e.preventDefault(); e.stopPropagation();
-    const box = b.parentNode, key = b.dataset.iaplus, [id, day] = key.split('|');
+    const box = b.parentNode, key = b.dataset.iaplus, [id, day] = key.split('|'), lab = b.textContent;
     box.innerHTML = '<input data-ia="' + key + '" maxlength="400" placeholder="type, press Enter"><button type="button" data-iaok="1">✓</button>';
     const inp = box.querySelector('input'); inp.focus();
-    inp.addEventListener('blur', () => setTimeout(() => { if (!inp.value.trim() && !inp.disabled && inp.isConnected && !box.querySelector('button:hover')) box.innerHTML = iaPlus(id, day); }, 180)); }, true);
+    inp.addEventListener('blur', () => setTimeout(() => { if (!inp.value.trim() && !inp.disabled && inp.isConnected && !box.querySelector('button:hover')) box.innerHTML = iaPlus(id, day, lab); }, 180)); }, true);
+  // 💬 the boss writes why a line was not done
+  document.addEventListener('click', async (e) => { const b = e.target.closest && e.target.closest('[data-lnote]'); if (!b) return; e.preventDefault(); e.stopPropagation();
+    const [id, day, k, i] = b.dataset.lnote.split('|'), t = D.topics.find((x) => String(x.id) === id), v = t && t.updates[day] && t.updates[day].f && t.updates[day].f[k], old = (v && v.lines && v.lines[Number(i)] && v.lines[Number(i)].n) || '';
+    const note = prompt('💬 Why was this not done? Write a comment (leave empty to remove it):', old); if (note === null) return;
+    try { const r = await api.post('fup.line_note', { topic_id: Number(id), day, key: k, i: Number(i), note: note.trim() }); toast(r.message || 'Saved.'); await load(true); } catch (x) { toast((x && x.message) || 'Could not save the comment.', true); } }, true);
   async function iaSave(inp) {
     const v = inp.value.trim(); if (!v) return; const [id, day] = inp.dataset.ia.split('|'), t = D.topics.find((x) => String(x.id) === id), f = t && listField(t); if (!f) return;
     const u = t.updates[day] || {}, old = ((u.f && u.f[f.k] && Array.isArray(u.f[f.k].lines)) ? u.f[f.k].lines : []).map((l) => l.t).filter((x) => String(x || '').trim()), fields = {}; fields[f.k] = old.concat([v]);
@@ -435,7 +440,8 @@ guardPage(); renderSidebar('followup');
     if (d === t.due_day && d >= t.created && t.status !== 'done' && t.need_text && !(u && u.text) && h.indexOf('fu-miss') < 0) h += '<div class="fu-miss">' + (w ? '＋ summary' : 'No summary yet') + '</div>';
     const lf = w ? listField(t) : null;
     if (lf) { h = h.replace('<div class="fu-by" style="color:#1d4ed8;font-weight:700" title="Plan this day">＋</div>', '').replace('<div class="fu-by" title="Add a note">＋</div>', '').replace(/<div class="fu-miss" title="Write the update">＋<\/div>/, '');
-      h += '<div class="fu-ia" data-stop="1">' + iaPlus(t.id, d) + '</div>'; }
+      const nl = (u && u.f && u.f[lf.k] && Array.isArray(u.f[lf.k].lines)) ? u.f[lf.k].lines.length : 0;
+      h += '<div class="fu-ia" data-stop="1">' + iaPlus(t.id, d, nl ? '＋' : (d > D.today ? '＋ plan this day' : '＋ add')) + '</div>'; }
     if (t.source === 'store_pantry_photos') h += '<div class="fu-ph" data-phday="' + d + '"></div>';
     if (mk && !lv && !(u && u.text) && d <= D.today && d >= t.created) h = '<a href="#" data-lvmark="' + t.assignee_emp + '|' + d + '" data-lvname="' + esc(t.assignee || '') + '" title="Mark leave" style="float:right;font-size:11px;color:#8a5300;opacity:.5;text-decoration:none;margin-left:4px">🌴</a>' + h;
     return h;
