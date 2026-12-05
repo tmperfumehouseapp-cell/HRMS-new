@@ -61,7 +61,12 @@ jobs:
           echo "People named '$person' that have a login: " . count($rows) . "\n";
           foreach ($rows as $r) echo "  user #" . $r['user_id'] . " login=" . $r['username'] . " | employee #" . $r['employee_id'] . " | status=" . $r['status'] . " | role NOW = " . $r['role'] . " | " . $r['designation'] . "\n";
           echo "\nRoles that exist:\n"; foreach ($d->query("SELECT role_name, is_system, permissions FROM roles ORDER BY role_name") as $r) echo "  " . $r['role_name'] . " (" . count(json_decode((string)$r['permissions'], true) ?: []) . " permissions)\n";
-          if ($mode === 'check') { echo "\nNothing was changed.\n"; exit; }
+          if ($mode === 'check') {
+            $f = $d->prepare("SELECT permissions FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(?))"); $f->execute([$role]); $fp = $f->fetchColumn();
+            if ($fp !== false) { echo "\nRole '$role' permissions now: " . implode(', ', json_decode((string)$fp, true) ?: []) . "\n";
+              $m = $d->prepare("SELECT u.user_id, u.username, e.full_name, e.status FROM users u LEFT JOIN employees e ON e.employee_id = u.employee_id WHERE LOWER(TRIM(u.role)) = LOWER(TRIM(?))"); $m->execute([$role]);
+              echo "People on the role '$role' (a change to the role applies to ALL of them):\n"; foreach ($m->fetchAll() as $r) echo "  user #" . $r['user_id'] . " " . $r['username'] . " | " . $r['full_name'] . " | " . $r['status'] . "\n"; }
+            echo "\nNothing was changed.\n"; exit; }
           if (count($rows) !== 1) { echo "\nSTOPPED: I need exactly ONE person with a login for this name. Nothing was changed.\n"; exit; }
           $u = $rows[0]; $uid = (int)$u['user_id'];
           if ($mode === 'undo') {
