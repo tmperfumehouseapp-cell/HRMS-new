@@ -2706,6 +2706,16 @@ function wag_cred(PDO $pdo, string $a = 'q'): string
 {
     static $ok = null;
     if ($ok === null) { try { $pdo->query("SELECT cred_emp FROM wa_queries LIMIT 0"); $ok = true; } catch (Throwable $e) { try { $pdo->exec("ALTER TABLE wa_queries ADD COLUMN cred_emp INT NOT NULL DEFAULT 0"); $ok = true; } catch (Throwable $e2) { $ok = false; } } }
+    static $bf = false;
+    if ($ok && !$bf) {   // once: the queries of the last days that already moved from one person to another get their first holder as the count owner (owner, 5 Dec 2026: "look at the last 2 days too")
+        $bf = true;
+        try {
+            if (function_exists('setting_get') && function_exists('setting_set') && (string)setting_get($pdo, 'wa_cred_backfill', '') === '') {
+                $pdo->prepare("UPDATE wa_queries q JOIN (SELECT m.query_id, SUBSTRING_INDEX(GROUP_CONCAT(m.from_emp ORDER BY m.id), ',', 1) f FROM wa_query_moves m WHERE m.from_emp > 0 AND m.to_emp > 0 GROUP BY m.query_id) x ON x.query_id = q.id SET q.cred_emp = x.f WHERE q.cred_emp = 0 AND q.opened_at >= ?")->execute(['2026-12-03 00:00:00']);
+                setting_set($pdo, 'wa_cred_backfill', date('Y-m-d H:i:s'));
+            }
+        } catch (Throwable $e) { }
+    }
     $p = $a === '' ? '' : $a . '.';
     return $ok ? "COALESCE(NULLIF({$p}cred_emp, 0), {$p}emp_id)" : "{$p}emp_id";
 }
