@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,11 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "requeue2") {
+            $d->exec("CREATE TABLE IF NOT EXISTS wa_arsc_bak_requeue LIKE wa_arsc"); $mi = (int)$d->query("SELECT MAX(id) - 500000 FROM wa_messages")->fetchColumn();
+            $ids = $d->query("SELECT DISTINCT a.item_id FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.why LIKE 'probe%' AND a.at >= NOW() - INTERVAL 4 HOUR AND m.id > $mi AND m.status = 'failed' AND m.err_code = 131048 AND NOT EXISTS (SELECT 1 FROM wa_arsc b WHERE b.phone = a.phone AND b.ok = 1 AND b.why NOT LIKE 'probe%')")->fetchAll(PDO::FETCH_COLUMN); echo "probe messages that failed with spam rate limit (to re-queue): " . count($ids) . "\n"; $del = 0;
+            foreach (array_chunk($ids, 2000) as $ch) { $in = implode(",", array_map("intval", $ch)); $d->exec("INSERT IGNORE INTO wa_arsc_bak_requeue SELECT * FROM wa_arsc WHERE item_id IN ($in)"); $del += $d->exec("DELETE FROM wa_arsc WHERE item_id IN ($in)"); }
+            echo "re-queued (backup in wa_arsc_bak_requeue): " . $del . "\n"; exit; }
           if ($mode === "probeoff") {
             $put("wa_probe_on", "0"); echo "wa_probe_on = 0 (probe stopped)\n";
             foreach ([9, 10, 12] as $__i) { $d->prepare("UPDATE wa_numbers SET camp_ok = 0, `hold` = 1 WHERE id = ?")->execute([$__i]); } echo "numbers 9, 10, 12: camp_ok = 0, hold = 1 (locked again)\n";
