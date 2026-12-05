@@ -2674,6 +2674,19 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
             json_response(['ok' => true, 'lines' => $lines, 'message' => $lines[$i]['n'] !== '' ? 'Comment saved.' : 'Comment removed.']);
         }
+        case 'fup.line_edit': {   // ✎ / 🗑 change the text of one planned line, or remove it (delete = 1 or empty text). The boss of the section, Admin / HR, or the person the topic is given to.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
+            $day = (string)($in['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $key = (string)($in['key'] ?? ''); $fd = null; foreach (fup_fields($t) as $x) if ($x['k'] === $key && $x['type'] === 'list') $fd = $x; if (!$fd) json_response(['error' => 'This box is not there.'], 404);
+            $q = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $fv = json_decode((string)$q->fetchColumn(), true); if (!is_array($fv)) $fv = [];
+            $lines = fup_lines($fv[$key] ?? null); $i = (int)($in['i'] ?? -1); if (!isset($lines[$i])) json_response(['error' => 'That line is not there any more.'], 404);
+            $txt = mb_substr(trim((string)($in['text'] ?? '')), 0, 400); $del = !empty($in['delete']) || $txt === '';
+            if ($del) { array_splice($lines, $i, 1); } else { $lines[$i]['t'] = $txt; }
+            $fv[$key] = ['lines' => array_values($lines)]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
+            json_response(['ok' => true, 'lines' => $lines, 'message' => $del ? 'Line deleted.' : 'Line changed.']);
+        }
         case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
