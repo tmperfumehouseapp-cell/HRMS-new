@@ -1784,7 +1784,7 @@ function fup_fval_set($v): bool { if (is_array($v) && array_key_exists('lines', 
 function fup_lines($v): array
 {
     if (!is_array($v) || !is_array($v['lines'] ?? null)) return []; $o = [];
-    foreach ($v['lines'] as $l) { if (!is_array($l)) continue; $t = trim((string)($l['t'] ?? '')); if ($t === '') continue; $o[] = ['t' => $t, 'ok' => !empty($l['ok']) ? 1 : 0, 'by' => (string)($l['by'] ?? ''), 'at' => (string)($l['at'] ?? '')]; }
+    foreach ($v['lines'] as $l) { if (!is_array($l)) continue; $t = trim((string)($l['t'] ?? '')); if ($t === '') continue; $o[] = ['t' => $t, 'ok' => !empty($l['ok']) ? 1 : 0, 'by' => (string)($l['by'] ?? ''), 'at' => (string)($l['at'] ?? ''), 'n' => mb_substr(trim((string)($l['n'] ?? '')), 0, 300)]; }
     return $o;
 }
 /** The lines the person sent (strings, or {t}) against the ones saved: a line whose words did not change keeps its Yes; a changed or new line has none. */
@@ -1794,7 +1794,7 @@ function fup_lines_clean($in, $old): array
     foreach ((array)$in as $x) {
         $t = trim(mb_substr((string)(is_array($x) ? ($x['t'] ?? '') : $x), 0, 400)); if ($t === '' || count($o) >= 30) continue;
         $prev = !empty($keep[$t]) ? array_shift($keep[$t]) : null;
-        $o[] = $prev ?: ['t' => $t, 'ok' => 0, 'by' => '', 'at' => ''];
+        $o[] = $prev ?: ['t' => $t, 'ok' => 0, 'by' => '', 'at' => '', 'n' => ''];
     }
     return $o;
 }
@@ -2580,6 +2580,18 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             json_response(['topic' => ['id' => $tid, 'title' => (string)$t['title']], 'mode' => (string)($t['gmode'] ?? '') === 'plan' ? 'plan' : 'check', 'yes_only' => (string)($t['gmode'] ?? '') === 'checky', 'today' => fup_today($pdo), 'cols' => $cols, 'rows' => $rows, 'can_write' => $mayWrite, 'can_cols' => fup_owns($sec, $w) && (string)($t['gmode'] ?? '') !== 'plan', 'sum' => fup_grid_sum($pdo, $t)]);
         }
 
+        case 'fup.line_note': {   // 💬 the checker writes WHY a line was not done (or changes / clears that comment). Section boss and Admin / HR only.
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w)) json_response(['error' => 'Only the boss of this section or the Admin / HR can write a comment.'], 403);
+            $day = (string)($in['day'] ?? ''); if (!fup_is_day($day)) json_response(['error' => 'Bad day.'], 422);
+            $key = (string)($in['key'] ?? ''); $fd = null; foreach (fup_fields($t) as $x) if ($x['k'] === $key && $x['type'] === 'list') $fd = $x; if (!$fd) json_response(['error' => 'This box is not there.'], 404);
+            $q = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day = ?"); $q->execute([(int)$t['id'], $day]); $fv = json_decode((string)$q->fetchColumn(), true); if (!is_array($fv)) $fv = [];
+            $lines = fup_lines($fv[$key] ?? null); $i = (int)($in['i'] ?? -1); if (!isset($lines[$i])) json_response(['error' => 'That line is not there any more.'], 404);
+            $lines[$i]['n'] = mb_substr(trim((string)($in['note'] ?? '')), 0, 300);
+            $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
+            json_response(['ok' => true, 'lines' => $lines, 'message' => $lines[$i]['n'] !== '' ? 'Comment saved.' : 'Comment removed.']);
+        }
         case 'fup.line_check': {   // ✅ the checker answers "Yes" on one line of a "Many lines" box (i = its number), or on all of them (i = -1); ok = 0 takes the Yes back. Section boss and Admin / HR only.
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
