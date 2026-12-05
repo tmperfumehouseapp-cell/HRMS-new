@@ -583,6 +583,26 @@ function fup_seed_amazon_aplus(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_amazon_aplus: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): "TM 3rd Party Instagram Account" beside the Amazon A+ group: ONE 7-day block with room for 7 plans, each a story OR a post (one line each, the boss presses Yes when posted).
+ *  Same kind as the Amazon A+ block (repeats every 7 days, "Done" starts the next block). Waits for the section; nobody is assigned. */
+function fup_seed_third_ig_plan(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_third_ig_plan_v1', '') === '1') return;
+        $q = $pdo->query("SELECT t.section_id FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.active = 1 AND s.active = 1 AND LOWER(t.title) LIKE '3rd party orders%' ORDER BY t.id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) return;
+        $title = '7 stories or posts in 7 days'; $hdr = 'TM 3rd Party Instagram Account'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
+        $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? ORDER BY id LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($tid <= 0) {
+            $q = $pdo->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = ? AND active = 1"); $q->execute([$sid]); $n = (int)$q->fetchColumn() + 1; $q->closeCursor();
+            $f = json_encode(fup_fields_clean([['label' => 'Plans', 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr, repeat_days) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?, ?, 7)")
+                ->execute([$sid, $title, $due, 'Plan the 3rd party Instagram account for 7 days: one line for every story or post. The boss presses Yes when it is posted. Press Done to start the next 7 days.', $f, $n, fup_now(), $hdr]);
+        }
+        setting_set($pdo, 'fup_third_ig_plan_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_third_ig_plan: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
 function fup_seed_blank_rows(PDO $pdo): void
 {
@@ -2194,6 +2214,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_outerlook_into_wholesale($pdo);
     fup_seed_third_party($pdo);
     fup_seed_amazon_aplus($pdo);
+    fup_seed_third_ig_plan($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
@@ -2523,7 +2544,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 foreach ($defs as $fd) {
                     $k = $fd['k']; if (fup_is_upload((string)$fd['type']) || !is_array($in['fields'] ?? null) || !array_key_exists($k, $in['fields'])) continue;   // a file comes through fup.file_put
                     if ((string)$fd['type'] === 'list') {   // many lines: only the words change here; the checker's Yes of an unchanged line stays
-                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); if (preg_match('/(\d+)\s+videos?\s+in\s+\d+\s+days/i', (string)$t['title'], $mx)) $nl = array_slice($nl, 0, max(1, (int)$mx[1]));   // "5 videos in 7 days": room for 5 lines only
+                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); if (preg_match('/(\d+)\s+(?:videos?|stories or posts)\s+in\s+\d+\s+days/i', (string)$t['title'], $mx)) $nl = array_slice($nl, 0, max(1, (int)$mx[1]));   // "5 videos in 7 days": room for 5 lines only
                         $same = json_encode(fup_lines($fvNow[$k] ?? null)) === json_encode($nl);
                         if (!$same) { if ($nl) $fvNow[$k] = ['lines' => $nl]; else unset($fvNow[$k]); $fvChanged = true; }
                         continue;
