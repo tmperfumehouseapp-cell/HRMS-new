@@ -13,7 +13,7 @@ if (!function_exists('wgate_state')) {
     /** [emp => number of 'back again' queries opened in the current sales day, held now] — they are left out of the lock count. */
     function wgate_again_map(PDO $pdo): array
     {
-        $o = []; try { $t0 = wgate_day_start($pdo); $q = $pdo->prepare("SELECT emp_id e, COUNT(*) n FROM wa_queries WHERE again = 1 AND src NOT IN ('campaign', 'community') AND emp_id > 0 AND opened_at >= ? AND opened_at < ? GROUP BY emp_id"); $q->execute([date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t0 + 86400)]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
+        $o = []; try { $t0 = wgate_day_start($pdo); $cx = function_exists('wag_cred') ? wag_cred($pdo, '') : 'emp_id'; $q = $pdo->prepare("SELECT $cx e, COUNT(*) n FROM wa_queries WHERE again = 1 AND src NOT IN ('campaign', 'community') AND $cx > 0 AND opened_at >= ? AND opened_at < ? GROUP BY e"); $q->execute([date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t0 + 86400)]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
         return $o;
     }
     /** The numbers of the Sales Live cards (what the owner sees: queries = normal + campaign, orders = query orders + campaign orders) are the ONE source (owner 22 Nov: a lock on the top seller while her card said 23% was wrong): the snapshot writes them here;

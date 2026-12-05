@@ -24286,7 +24286,7 @@ switch ($action) {
         $hour = isset($_GET['hour']) && $_GET['hour'] !== '' ? max(0, min(23, (int)$_GET['hour'])) : null; $emp = max(0, (int)($_GET['emp'] ?? 0));
         if (!(function_exists('qa_cut') && ($__cut = qa_cut($pdo)) !== '' && $__cut <= $date)) { json_response(['live' => false, 'date' => $date, 'hours' => [], 'rows' => [], 'count' => 0, 'more' => false]); break; }   // before WhatsApp Sales the counts were typed by hand: there is no customer behind them
         $t0 = function_exists('wq_day_start') ? (int)wq_day_start($pdo, $date) : 0; $t1 = function_exists('wq_day_start') && function_exists('wq_day_add') ? (int)wq_day_start($pdo, wq_day_add($date, 1)) : 0; if (!$t0 || $t1 <= $t0) { $t0 = strtotime($date . ' 10:00:00'); $t1 = $t0 + 86400; }
-        $w = "q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community')" . ($emp > 0 ? ' AND q.emp_id = ' . $emp : ''); $arg = [date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t1)];
+        $w = "q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community')" . ($emp > 0 ? ' AND ' . (function_exists('wag_cred') ? wag_cred($pdo, 'q') : 'q.emp_id') . ' = ' . $emp : '');   // 🧾 the count stays with the first holder $arg = [date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t1)];
         $hn = []; $rows = []; $LIM = 600;
         try {
             $q = $pdo->prepare("SELECT HOUR(q.opened_at) h, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE $w GROUP BY HOUR(q.opened_at)"); $q->execute($arg);
@@ -24334,7 +24334,7 @@ switch ($action) {
         if (function_exists('qa_cut') && ($__cut = qa_cut($pdo)) !== '' && $__cut <= $date) {
             try {
                 $t0 = function_exists('wq_day_start') ? (int)wq_day_start($pdo, $date) : 0; $t1 = function_exists('wq_day_start') && function_exists('wq_day_add') ? (int)wq_day_start($pdo, wq_day_add($date, 1)) : 0; if (!$t0 || $t1 <= $t0) { $t0 = strtotime($date . ' 10:00:00'); $t1 = $t0 + 86400; }
-                $q = $pdo->prepare("SELECT HOUR(q.opened_at) h, q.emp_id, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') GROUP BY HOUR(q.opened_at), q.emp_id"); $q->execute([date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t1)]);   // the Query tab: Meta / new / unclear (campaign and community have their own tab)
+                $cx = function_exists('wag_cred') ? wag_cred($pdo, 'q') : 'q.emp_id'; $q = $pdo->prepare("SELECT HOUR(q.opened_at) h, $cx emp_id, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') GROUP BY HOUR(q.opened_at), emp_id"); $q->execute([date('Y-m-d H:i:s', $t0), date('Y-m-d H:i:s', $t1)]);   // the Query tab: Meta / new / unclear (campaign and community have their own tab)
                 $hours = []; $byEmp = []; $logged = 0;
                 foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $hh = (int)$r['h']; $nn = (int)$r['n']; $hours[$hh] = ($hours[$hh] ?? 0) + $nn; $logged += $nn; if ((int)$r['emp_id'] > 0) $byEmp[(string)$hh][] = ['employee_id' => (int)$r['emp_id'], 'name' => $people[(int)$r['emp_id']] ?? ('#' . (int)$r['emp_id']), 'n' => $nn]; }
                 if ($hour !== null) { $hc = []; foreach (($byEmp[(string)$hour] ?? []) as $x) $hc[(int)$x['employee_id']] = (int)$x['n']; }   // the person counts of the chosen hour
