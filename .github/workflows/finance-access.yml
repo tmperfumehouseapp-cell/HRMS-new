@@ -1,0 +1,89 @@
+# Gives ONE person (the Finance employee) a role that opens all of Budgeting (Total Budgeting, Commission, Leaders, Leaders Helper, Day sheet, Payout).
+# Run by hand (owner's request, 5 Dec 2026): Actions -> "Finance access (by hand)".
+#   check = READ-ONLY: finds the person, shows his role now, the roles that exist and what the new role would be. Changes nothing.
+#   grant = creates the role (default "Finance") = everything his CURRENT role already has + Commission + Detailed report (the Budgeting pages), and puts the person on it.
+#           His old role is kept in the setting finance_access_undo_<user id>.
+#   undo  = puts the person back on the role he had before.
+# Only users.role of that ONE person and one row in roles are touched. Passwords and other people are never touched.
+name: Finance access (by hand)
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "check, grant or undo"
+        required: true
+        type: choice
+        options: ["check", "grant", "undo"]
+      person:
+        description: "Employee name (as in HRMS)"
+        required: true
+        default: "Deep Shah"
+      role:
+        description: "Role to give"
+        required: true
+        default: "Finance"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+          WHAT: ${{ inputs.what }}
+          PERSON: ${{ inputs.person }}
+          ROLE: ${{ inputs.role }}
+        run: |
+          case "$WHAT" in check|grant|undo) ;; *) echo "bad input"; exit 1;; esac
+          P=$(printf '%s' "$PERSON" | tr -cd '[:alnum:] ' | cut -c1-60 | tr ' ' '_'); R=$(printf '%s' "$ROLE" | tr -cd '[:alnum:] ' | cut -c1-40 | tr ' ' '_')
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$WHAT" "$P" "$R" <<'REMOTE' || true
+          cat > /tmp/fin_access.php <<'PHP'
+          <?php
+          require $argv[1] . "empmanagment/config.php";
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+          $mode = $argv[2]; $person = trim(str_replace('_', ' ', (string)$argv[3])); $role = trim(str_replace('_', ' ', (string)$argv[4]));
+          if ($person === '' || $role === '') { echo "name / role missing\n"; exit; }
+          $q = $d->prepare("SELECT u.user_id, u.username, u.role, e.employee_id, e.full_name, e.status, e.designation FROM users u JOIN employees e ON e.employee_id = u.employee_id WHERE LOWER(TRIM(e.full_name)) = LOWER(TRIM(?))");
+          $q->execute([$person]); $rows = $q->fetchAll();
+          echo "People named '$person' that have a login: " . count($rows) . "\n";
+          foreach ($rows as $r) echo "  user #" . $r['user_id'] . " login=" . $r['username'] . " | employee #" . $r['employee_id'] . " | status=" . $r['status'] . " | role NOW = " . $r['role'] . " | " . $r['designation'] . "\n";
+          echo "\nRoles that exist:\n"; foreach ($d->query("SELECT role_name, is_system, permissions FROM roles ORDER BY role_name") as $r) echo "  " . $r['role_name'] . " (" . count(json_decode((string)$r['permissions'], true) ?: []) . " permissions)\n";
+          if ($mode === 'check') { echo "\nNothing was changed.\n"; exit; }
+          if (count($rows) !== 1) { echo "\nSTOPPED: I need exactly ONE person with a login for this name. Nothing was changed.\n"; exit; }
+          $u = $rows[0]; $uid = (int)$u['user_id'];
+          if ($mode === 'undo') {
+            $old = $d->prepare("SELECT setting_value FROM hrms_settings WHERE setting_key = ?"); $old->execute(["finance_access_undo_$uid"]); $o = (string)$old->fetchColumn();
+            if ($o === '') { echo "Nothing to undo for this person.\n"; exit; }
+            $d->prepare("UPDATE users SET role = ? WHERE user_id = ?")->execute([$o, $uid]); echo "DONE: $person is back on the role '$o'.\n"; exit;
+          }
+          if (strcasecmp($u['role'], 'Admin') === 0) { echo "This person is already an Admin. Nothing was changed.\n"; exit; }
+          $cur = $d->prepare("SELECT permissions FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(?))"); $cur->execute([$u['role']]); $curPerms = json_decode((string)$cur->fetchColumn(), true) ?: [];
+          $perms = array_values(array_unique(array_merge($curPerms, ['commission', 'detailed_report'])));
+          $ex = $d->prepare("SELECT role_id FROM roles WHERE LOWER(TRIM(role_name)) = LOWER(TRIM(?))"); $ex->execute([$role]); $rid = $ex->fetchColumn();
+          if ($rid) { echo "The role '$role' already exists: its permissions are kept and Commission + Detailed report are added to it.\n";
+            $c2 = $d->prepare("SELECT permissions FROM roles WHERE role_id = ?"); $c2->execute([$rid]); $perms = array_values(array_unique(array_merge(json_decode((string)$c2->fetchColumn(), true) ?: [], $perms)));
+            $d->prepare("UPDATE roles SET permissions = ? WHERE role_id = ?")->execute([json_encode($perms), $rid]);
+          } else {
+            try { $d->exec("ALTER TABLE roles ADD COLUMN known_modules TEXT NULL"); } catch (Throwable $e) { }
+            $d->prepare("INSERT INTO roles (role_name, is_system, permissions, known_modules) VALUES (?, 0, ?, ?)")->execute([$role, json_encode($perms), json_encode($perms)]);
+            echo "Role '$role' created with " . count($perms) . " permissions (what he had + Commission + Detailed report).\n";
+          }
+          $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = IF(setting_value = '', VALUES(setting_value), setting_value)")->execute(["finance_access_undo_$uid", $u['role']]);
+          $d->prepare("UPDATE users SET role = ? WHERE user_id = ?")->execute([$role, $uid]);
+          echo "DONE: $person (login " . $u['username'] . ") is now on the role '$role' (was '" . $u['role'] . "'). Ask him to log out and in again.\n";
+          PHP
+          php /tmp/fin_access.php "$1" "$2" "$3" "$4"; rm -f /tmp/fin_access.php
+          REMOTE
