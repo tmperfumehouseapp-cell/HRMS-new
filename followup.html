@@ -112,6 +112,7 @@
   .fu-t.xl thead th:not([colspan]){background:#f3f3f3 !important;color:#222;} .fu-t.xl thead th{text-align:center;font-weight:700;vertical-align:middle;} .fu-t.xl th .fu-tag:not([data-fumore]),.fu-t.xl th .fu-sub,.fu-t.xl th .fu-bossline{display:none !important;} .fu-t.xl th .fu-tt{font-size:13px;font-weight:700;white-space:normal;}
   .fu-t.xl td.dy,.fu-t.xl th:first-child{background:#f3f3f3 !important;color:#333;font-weight:700;text-align:center;min-width:110px;max-width:130px;}
   .xl-slot{margin:3px 0 4px;font-size:11px;font-weight:600;color:#14532d;text-align:center;} .xl-slot.soon{color:#b45309;} .xl-slot.late{color:#b42318;} .xl-sl1{font-weight:700;} .xl-bar2{height:6px;background:#e5e7eb;border-radius:3px;margin:3px 6px;overflow:hidden;} .xl-bar2 i{display:block;height:100%;background:#16945a;} .xl-slot.soon .xl-bar2 i{background:#f59e0b;} .xl-slot.late .xl-bar2 i{background:#dc2626;} .xl-done{margin-top:3px;border:1px solid #16945a;background:#e8f7ee;color:#0f6b40;border-radius:4px;font-size:11px;font-weight:700;padding:2px 6px;cursor:pointer;}
+  .dbt-tabs{display:flex;gap:6px;margin:0 0 8px;} .dbt-list{display:grid;gap:10px;margin-top:8px;} .dbt-card{background:#fff;border:1px solid #e5e7eb;border-left:4px solid #f59e0b;border-radius:10px;padding:10px 12px;} .dbt-card.cleared{border-left-color:#16945a;} .dbt-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;} .dbt-q{margin:6px 0;font-size:14px;font-weight:600;white-space:pre-wrap;} .dbt-a{width:100%;box-sizing:border-box;margin-top:4px;} .dbt-acts{display:flex;gap:6px;margin-top:6px;} .dbt-ans{background:#e8f7ee;border-radius:8px;padding:6px 10px;font-size:13px;white-space:pre-wrap;}
   .fu-t.xl td.xsel{outline:2px solid #1d7a46;outline-offset:-2px;}
   .fu-t.xl .xl-in{width:100%;border:0;background:transparent;font:inherit;font-size:13px;padding:5px 2px;outline:none;box-sizing:border-box;height:26px;} .fu-t.xl .xl-in:focus{outline:2px solid #1d7a46;outline-offset:-2px;background:#fff;} .fu-t.xl .fu-ia{padding:0;margin:0;}
   .fu-t.xl .fu-ln .st,.fu-t.xl .fu-cm,.fu-t.xl .fu-by,.fu-t.xl .fu-ln-n{display:none !important;} .fu-t.xl .fu-ln{padding:2px 0 !important;} .fu-t.xl .fu-ln .tx{font-size:13px;font-weight:500;}
@@ -262,7 +263,7 @@ guardPage(); renderSidebar('followup');
   try { api.swrAdd('fup.board', 0); } catch (e) { /* older api.js */ }   // the sheet is always asked fresh: an update somebody else just wrote must show at once, never a remembered copy
   let ALL = true, OPEN_D = '', OWN_NOW = false; try { ALL = localStorage.getItem('fup_all') !== '0' && !new URLSearchParams(location.search).get('s'); } catch (e) { ALL = true; }
   let OPEN_U = 0; try { OPEN_U = Number(new URLSearchParams(location.search).get('u')) || 0; } catch (e) { OPEN_U = 0; }
-  let JV = false, JD = null, OPEN_EDIT = 0;   // the Jaimin section (Admin / HR): every section's decision of a day + the final one
+  let JV = false, JD = null, OPEN_EDIT = 0, JT = 'dec', DBT = null, DFIL = 'open';   // JT: the Jaimin section shows the decisions ('dec') or the doubts ('dbt')   // the Jaimin section (Admin / HR): every section's decision of a day + the final one
   let TABS = {}, D = null, PPL = null, SID = 0, DAYS = 7, busy = false, SIDE = true, PERS = '', GRP = '', LASTSEC = -1, CK = '';
   try { CK = localStorage.getItem('fup_ck') || ''; } catch (e) { CK = ''; }
   let PREF = null; try { PREF = localStorage.getItem('fup_side2'); } catch (e) { PREF = null; }   // nothing chosen yet: a section with many topics (like a Dispatch sheet) opens as topics down, days across
@@ -353,7 +354,7 @@ guardPage(); renderSidebar('followup');
       { const sx = D.sections.find((z) => z.id === D.section); if (sx && /shower gel/i.test(sx.name) && /3rd party/i.test(sx.name)) { try { XCOL = (await api.get('fup.cell_colors', { section: D.section })).colors || {}; } catch (e) { XCOL = {}; } } else XCOL = {}; }
       D.allTopics = D.topics; if (D.section !== LASTSEC) { PERS = ''; GRP = ''; LASTSEC = D.section; }
       if (D.jaimin_follow && !D.manager && !D.sections.length) JV = true;   // the follow-up person with no section of his own: the Jaimin section is his page
-      if (JV && (D.manager || D.jaimin_follow)) { try { JD = await api.get('fup.jaimin_board', { days: DAYS }); } catch (e) { JV = false; toast(e.message || 'Could not open the Jaimin section.'); } } else JV = false;
+      if (JV && (D.manager || D.jaimin_follow)) { try { DBT = await api.get('fup.doubts', {}); } catch (e) { DBT = null; } try { JD = await api.get('fup.jaimin_board', { days: DAYS }); } catch (e) { JV = false; toast(e.message || 'Could not open the Jaimin section.'); } } else JV = false;
       render();
       if (OPEN_EDIT) { const te = D.topics.find((x) => x.id === OPEN_EDIT); OPEN_EDIT = 0; if (te && D.manager) topicForm(te); }
       if (OPEN_U) { const tu = D.topics.find((x) => x.id === OPEN_U); OPEN_U = 0; const od = OPEN_D; OPEN_D = ''; if (tu && tu.can_write && tu.status !== 'done') writeUp(tu.id, od || tu.due_day); }
@@ -581,7 +582,7 @@ guardPage(); renderSidebar('followup');
     h += '<div class="fu-card fu-sc"><div class="fu-head"><div><h2>' + esc(s.name) + (D.rahul_checks && D.rahul_checks[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks this whole section himself</span>' : (D.rahul_any && D.rahul_any[s.id] ? ' <span class="fu-tag brn" style="vertical-align:middle">🔍 ' + esc(flName()) + ' checks some topics himself</span>' : '')) + '</h2><div style="margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px">' + (s.owner_emp && person(s.owner_emp) ? '<span class="fu-bossline">Boss: <b>' + esc(person(s.owner_emp).name) + '</b>' + (person(s.owner_emp).title ? ' · ' + esc(person(s.owner_emp).title) : '') + '</span>' + callBtns(s.owner_emp)
       : (s.owner ? '<span class="fu-bossline">' + (s.owner_dept ? 'Given to: ' : 'Boss: ') + '<b>' + esc(s.owner) + '</b></span>' : '<span class="fu-bossline" style="color:#b45309">⚠ Boss: not set</span>' + (D.manager ? '<button class="bd-btn sm" id="secBoss" style="margin-left:8px">Choose the boss</button>' : ''))) + '</div></div><span class="sp"></span>'
       + (D.sections.length > 1 ? '<button class="bd-btn sm" id="allBtn" title="Every section one under the other">☰ All sections</button>' : '') + '<select class="bd-in" id="daysSel" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select>'
-      + (D.topics.some((t) => t.can_write && t.status !== 'done') ? '<button class="bd-btn sm" id="addAny">＋ Add update / number</button>' : '') + (D.manager ? '<button class="bd-btn sm" id="secEdit">Section settings</button><button class="bd-btn sm pri" id="topAdd">＋ Topic</button>' : '') + '</div>'
+      + (D.topics.some((t) => t.can_write && t.status !== 'done') ? '<button class="bd-btn sm" id="addAny">＋ Add update / number</button>' : '') + ((D.manager || D.jaimin_follow) ? '<button class="bd-btn sm" id="dbtBtn" title="Write a doubt on any point of this section">❓ Raise a doubt</button>' : '') + (D.manager ? '<button class="bd-btn sm" id="secEdit">Section settings</button><button class="bd-btn sm pri" id="topAdd">＋ Topic</button>' : '') + '</div>'
       + grpChips() + persChips() + '<div class="fu-stats"><div class="fu-stat"><b>' + open.length + '</b>open topics</div><div class="fu-stat ' + (got === open.length && open.length ? 'g' : '') + '"><b>' + got + ' / ' + open.length + '</b>up to date</div><div class="fu-stat ' + (red ? 'r' : 'g') + '"><b>' + red + '</b>need attention</div></div>';
 
     // Claude's check: only the people chosen above, folded away when it is long (it pushed the sheet far down the page)
@@ -711,6 +712,8 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
       + '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + (JD.open ? '<span class="fu-tag amb" style="margin:0">' + JD.open + ' decision' + (JD.open === 1 ? '' : 's') + ' of the last 7 days without ' + esc(flName()) + '’s update</span>' : '<span class="fu-tag grn" style="margin:0">' + esc(flName()) + ' has updated every decision</span>')
       + (D.manager ? '<span class="fu-sub" style="margin:0">Follow-up by: <b>' + esc(JD.follower && JD.follower.name ? JD.follower.name : 'nobody chosen') + '</b></span><button class="bd-btn sm" id="jFl">Change</button>' : '') + '</div></div><span class="sp"></span>'
       + '<select class="bd-in" id="daysJ" style="width:auto;padding:7px 10px;font-size:13px">' + [7, 14, 31].map((n) => '<option value="' + n + '"' + (n === DAYS ? ' selected' : '') + '>Last ' + n + ' days</option>').join('') + '</select></div></div>';
+    h += '<div class="dbt-tabs"><button type="button" class="bd-btn sm' + (JT === 'dec' ? ' pri' : '') + '" data-jtab="dec">🧭 Decisions</button><button type="button" class="bd-btn sm' + (JT === 'dbt' ? ' pri' : '') + '" data-jtab="dbt">❓ Doubts' + (DBT && DBT.open ? ' (' + DBT.open + ' open)' : '') + '</button></div>';
+    if (JT === 'dbt') return h + dView();
     h += '<div class="fu-wrap"><table class="fu-t side"><thead><tr><th>Day</th><th class="jm fin">✅ My final decision<div class="fu-sub" style="font-weight:600;color:#7c3aed">after every section’s decision</div></th>' + secs.map((x) => '<th class="jm"><a href="#" data-sec="' + x.id + '" style="color:inherit;text-decoration:none">' + esc(x.name) + '</a></th>').join('') + '</tr></thead><tbody>'
       + JD.days.map((d) => '<tr><td class="dy' + (d === JD.today ? ' td' : '') + '">' + esc(dayName(d, JD.today)) + '</td>' + jtd(0, fin, d, true) + secs.map((x) => jtd(x.id, J[String(x.id)] || {}, d)).join('') + '</tr>').join('') + '</tbody></table></div>';
     // phones: one card a day — the final decision on top, the sections that have one under it
@@ -719,6 +722,38 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
         + secs.map((x) => (got.includes(x) || i < 1) ? '<div class="fu-mday"' + (jClick(J[String(x.id)], d) ? ' data-jm="' + x.id + '|' + d + '" style="cursor:pointer"' : '') + '><div class="d">' + esc(x.name) + '</div>' + jcell(J[String(x.id)] || {}, d, x.id) + '</div>' : '').join('') + '</div>'; }).join('') + '</div>';
     return h;
   }
+  // ❓ doubts: ' + flName() + ' (or Jaimin) writes a doubt on any point of any section; Jaimin discusses it and writes the answer; the answers make the decisions
+  function dView() {
+    const L = (DBT && DBT.doubts) || [], can = !!(DBT && DBT.can_answer), shown = L.filter((x) => DFIL === 'all' || x.status === DFIL), nOpen = L.filter((x) => x.status === 'open').length;
+    let h = '<div class="fu-card"><div class="fu-head"><div><h2>❓ Doubts clearing</h2><div class="fu-sub">Every doubt written in any section, in one place. Discuss it, write the answer here — the answers become the decisions.</div></div><span class="sp"></span>'
+      + ['open', 'cleared', 'all'].map((f) => '<button type="button" class="bd-btn sm' + (DFIL === f ? ' pri' : '') + '" data-dfil="' + f + '">' + (f === 'open' ? 'Open (' + nOpen + ')' : f === 'cleared' ? 'Cleared (' + (L.length - nOpen) + ')' : 'All (' + L.length + ')') + '</button>').join('') + '</div></div>';
+    if (!shown.length) return h + '<div class="bd-empty"><b>' + (DFIL === 'open' ? 'No open doubts' : 'Nothing here') + '</b>Use “❓ Raise a doubt” on any section.</div>';
+    return h + '<div class="dbt-list">' + shown.map((x) => '<div class="dbt-card ' + x.status + '"><div class="dbt-top"><b>' + esc(x.section || 'Section') + '</b>' + (x.topic ? ' › ' + esc(x.topic) : '') + (x.day ? ' · ' + esc(dayName(x.day, D.today)) : '') + '<span class="sp"></span><span class="fu-by" style="margin:0">' + esc(x.by) + ' · ' + esc(String(x.at || '').slice(0, 16)) + '</span>' + (can || x.by ? '<button type="button" class="fu-ed" style="display:inline-block" data-ddel="' + x.id + '" title="Delete this doubt">🗑</button>' : '') + '</div>'
+      + '<div class="dbt-q">❓ ' + esc(x.text) + '</div>'
+      + (can ? '<textarea class="bd-in dbt-a" data-dtx="' + x.id + '" rows="2" maxlength="4000" placeholder="The answer after the discussion…">' + esc(x.answer) + '</textarea><div class="dbt-acts"><button type="button" class="bd-btn sm go" data-dans="' + x.id + '">' + (x.status === 'cleared' ? '✓ Change the answer' : '✓ Save answer · clear the doubt') + '</button>' + (x.status === 'cleared' ? '<button type="button" class="bd-btn sm" data-dopen="' + x.id + '">Open again</button>' : '') + '</div>'
+        : (x.answer ? '<div class="dbt-ans">✅ ' + esc(x.answer) + '<div class="fu-by">' + esc(x.answered_by) + '</div></div>' : '<div class="fu-by">Waiting for the answer.</div>')) + '</div>').join('') + '</div>';
+  }
+  const dReload = async (msg) => { if (msg) toast(msg); await load(true); };
+  document.addEventListener('click', async (e) => {
+    const t = e.target.closest && e.target.closest('[data-jtab],[data-dfil],[data-dans],[data-dopen],[data-ddel],#dbtBtn'); if (!t) return; e.preventDefault(); e.stopPropagation();
+    try {
+      if (t.dataset.jtab) { JT = t.dataset.jtab; render(); return; }
+      if (t.dataset.dfil) { DFIL = t.dataset.dfil; render(); return; }
+      if (t.dataset.dans) { const ta = document.querySelector('[data-dtx="' + t.dataset.dans + '"]'); const v = ta ? ta.value.trim() : ''; if (!v) { toast('Write the answer first.', true); return; } t.disabled = true; const r = await api.post('fup.doubt_answer', { id: Number(t.dataset.dans), answer: v }); await dReload(r.message); return; }
+      if (t.dataset.dopen) { const r = await api.post('fup.doubt_answer', { id: Number(t.dataset.dopen), answer: '' }); await dReload(r.message); return; }
+      if (t.dataset.ddel) { if (!confirm('Delete this doubt?')) return; const r = await api.post('fup.doubt_delete', { id: Number(t.dataset.ddel) }); await dReload(r.message); return; }
+      if (t.id === 'dbtBtn') doubtForm();
+    } catch (x) { if (t.disabled) t.disabled = false; toast((x && x.message) || 'Could not do that.', true); } }, true);
+  function doubtForm() {
+    const tops = (D.allTopics || D.topics || []).filter((x) => x.status !== 'done');
+    const m = BD.modal('<h3>❓ Raise a doubt · ' + esc((sec() || {}).name || '') + '</h3><div class="bd-sub" style="margin-bottom:8px">Write the doubt on one point. It goes to the Jaimin section → Doubts, where it is discussed and answered.</div>'
+      + '<div class="bd-f"><label>Which point?</label><select class="bd-in" id="dbT"><option value="0">The whole section</option>' + tops.map((x) => '<option value="' + x.id + '">' + esc(x.title) + '</option>').join('') + '</select></div>'
+      + '<div class="bd-f"><label>Which day? (optional)</label><input class="bd-in" id="dbD" type="date" value="' + esc(D.today) + '"></div>'
+      + '<div class="bd-f"><label>The doubt</label><textarea class="bd-in" id="dbX" rows="4" maxlength="2000" placeholder="What is not clear or looks wrong?"></textarea></div><div id="dbE" class="hint" style="color:#b42318"></div>'
+      + '<div class="acts"><button class="bd-btn" id="dbC">Cancel</button><button class="bd-btn go" id="dbOk">Save doubt</button></div>', { sticky: true });
+    const q = (i) => m.querySelector(i); q('#dbX').focus(); q('#dbC').onclick = () => BD.close(m);
+    q('#dbOk').onclick = async () => { const v = q('#dbX').value.trim(); if (!v) { q('#dbE').textContent = 'Write the doubt.'; return; } q('#dbOk').disabled = true;
+      try { const r = await api.post('fup.doubt_add', { section_id: D.section, topic_id: Number(q('#dbT').value), day: q('#dbD').value || '', text: v }); BD.close(m); toast(r.message || 'Saved.'); } catch (x) { q('#dbOk').disabled = false; q('#dbE').textContent = (x && x.message) || 'Could not save.'; } }; }
   function jaiminForm(sid, day, asRahul) {
     const name = sid === 0 ? 'My final decision' : (((JD && JD.sections) || []).concat(D.sections).find((x) => x.id === sid) || {}).name || 'Section';
     const cur = sid === 0 ? (JD && JD.jaimin['0'] || {})[day] : (JD && JV ? (JD.jaimin[String(sid)] || {})[day] : (sid === D.section && D.jaimin ? D.jaimin[day] : ((D.all || []).find((a) => a.id === sid) || {}).jaimin?.[day]));
