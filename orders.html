@@ -1854,7 +1854,8 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   const pctTxt = (x) => String(Math.round(x * 1000) / 1000);
   function roasTargetsHtml(spend, coll) {
     const G = roasGoals();
-    const one = !!(teamData && teamData.single && teamData.from), sun = one && new Date(teamData.from + 'T12:00:00').getDay() === 0;
+    const one = !!(teamData && teamData.single && teamData.from && String(teamData.from) >= '2026-12-01'),   // owner 5 Dec 2026: the commission rule counts from 1 Dec 2026 on; an earlier day shows no commission box
+       sun = one && new Date(teamData.from + 'T12:00:00').getDay() === 0;
     const rNow = spend > 0 ? coll / spend : 0, pNow = one ? roasPct(rNow, sun) : null;
     const cmBox = (m, tgt, coll, pNow, sun) => { const pt = roasPct(m, sun); return `<div class="rt-cm"><div class="r"><span>💰 Now</span><b>${pNow == null ? '—' : ptInr(coll * pNow / 100)}</b></div>` + (pt == null ? '<div class="r na"><span>🎯 At target</span><span>— (below 2.95×)</span></div>' : `<div class="r"><span>🎯 At target · ${pctTxt(pt)}%</span><b class="gg">${ptInr(tgt * pt / 100)}</b></div>`) + '</div>'; };
     const cols = G.map((m, n) => {
