@@ -20,6 +20,8 @@ function po_tables(PDO $pdo): bool
         $pdo->exec("CREATE TABLE IF NOT EXISTS po_cash (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, pkey VARCHAR(80) NOT NULL, name VARCHAR(160) NOT NULL DEFAULT '',
             amount DECIMAL(12,2) NOT NULL, paid_on DATE NOT NULL, given_by VARCHAR(120) NOT NULL DEFAULT '', note VARCHAR(200) NOT NULL DEFAULT '', by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL,
             removed_at DATETIME NULL, removed_by VARCHAR(120) NOT NULL DEFAULT '', KEY k_pc (month, kind, pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // ✂ "close the difference": the sheet says this person is fully paid (by cash) though the app's total is higher; the gap is set aside for this page only
+        $pdo->exec("CREATE TABLE IF NOT EXISTS po_adj (month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, pkey VARCHAR(80) NOT NULL, amount DECIMAL(12,2) NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '', created_at DATETIME NOT NULL, PRIMARY KEY (month, kind, pkey)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         // ☑ the ticks (and typed amounts) the Admin has made, kept so a refresh does not lose them
         $pdo->exec("CREATE TABLE IF NOT EXISTS po_sel (month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, data MEDIUMTEXT NOT NULL, by_name VARCHAR(120) NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (month, kind)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS po_batch (id INT AUTO_INCREMENT PRIMARY KEY, month CHAR(7) NOT NULL, kind VARCHAR(10) NOT NULL, total DECIMAL(12,2) NOT NULL, n INT NOT NULL, csv MEDIUMTEXT NOT NULL,
@@ -229,7 +231,12 @@ function po_handle(PDO $pdo, string $action): void
 
     // ---------- the office: Admin and HR see, only the Admin pays ----------
     $auth = require_auth(); $role = strtolower((string)($auth['role'] ?? '')); $admin = $role === 'admin';
-    if (!in_array($role, ['admin', 'hr'], true)) json_response(['error' => 'Only the Admin and HR can open Payout.'], 403);
+    // owner 5 Dec: a role that has the Commission permission (it opens all of Budgeting: Total Budgeting, Commission, Leaders, Day sheet), e.g. the Finance person, can OPEN Payout too and see everything; only the Admin pays / changes things
+    $viewOnly = false;
+    if (!in_array($role, ['admin', 'hr'], true)) {
+        try { $viewOnly = function_exists('role_permissions') && in_array('commission', role_permissions($pdo, (string)($auth['role'] ?? '')), true); } catch (Throwable $e) { $viewOnly = false; }
+        if (!$viewOnly) json_response(['error' => 'Only the Admin, HR and people with the Commission permission can open Payout.'], 403);
+    }
     $by = (string)($auth['full_name'] ?? $auth['username'] ?? '');
     $month = (string)($_GET['month'] ?? (json_input()['month'] ?? date('Y-m'))); if (!preg_match('/^\d{4}-\d{2}$/', $month)) $month = date('Y-m');
     $kind = (string)($_GET['kind'] ?? (json_input()['kind'] ?? 'salary')); $kind = in_array($kind, ['expense', 'ex'], true) ? $kind : 'salary';      // 'ex' = the Ex-employees typed by hand for one month (only shown in Payout)
@@ -242,14 +249,15 @@ function po_handle(PDO $pdo, string $action): void
         $pay = []; $q = $pdo->prepare("SELECT * FROM po_pay WHERE month = ? AND kind = ?"); $q->execute([$month, $kind]); foreach ($q->fetchAll() as $p) $pay[(string)$p['pkey']] = $p;
         $links = []; foreach ($pdo->query("SELECT pkey, MAX(created_at) AS at FROM po_link GROUP BY pkey")->fetchAll() as $l) $links[(string)$l['pkey']] = (string)$l['at'];
         [$cashBy, $cashRows] = po_cash_load($pdo, $month, $kind);
+        $adjBy = []; $aq = $pdo->prepare("SELECT pkey, amount FROM po_adj WHERE month = ? AND kind = ?"); $aq->execute([$month, $kind]); foreach ($aq->fetchAll() as $x) $adjBy[(string)$x['pkey']] = (float)$x['amount'];
         $out = []; $tot = 0; $paid = 0; $inb = 0; $nPaid = 0; $noBank = 0; $cashTot = 0.0;
         foreach ($rows as $r) {
             $b = $bank[$r['pkey']] ?? null; $p = $pay[$r['pkey']] ?? null; $cash = (float)($cashBy[$r['pkey']] ?? 0);
-            [$amt, $st] = po_split((float)$r['amount'], $cash, $p ? (float)$p['amount'] : null, $p ? (string)$p['status'] : '');
+            $adj = (float)($adjBy[$r['pkey']] ?? 0); [$amt, $st] = po_split((float)$r['amount'] - $adj, $cash, $p ? (float)$p['amount'] : null, $p ? (string)$p['status'] : '');
             if (!empty($r['out']) && !$p && $cash <= 0) { $out[] = $r + ['bank' => null, 'status' => 'out', 'pay_amount' => $amt, 'utr' => '', 'paid_on' => '', 'batch_id' => 0, 'link_sent' => '', 'cash' => 0, 'bank_row' => 0]; continue; }
             $tot += $amt + $cash; $paid += $cash; $cashTot += $cash; if ($st === 'paid') { $paid += $amt; $nPaid++; } elseif ($st === 'in_bank') $inb += $amt; if (!$b && !($st === 'paid' && !$p)) $noBank++;
             $out[] = $r + ['bank' => $b ? ['bank' => (string)$b['bank_name'], 'end' => po_mask((string)$b['account']), 'ifsc' => (string)$b['ifsc'], 'holder' => (string)$b['holder'], 'upi' => (string)$b['upi']] : null,
-                'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? '', 'cash' => round($cash, 2), 'bank_row' => $p ? 1 : 0];
+                'status' => $st, 'pay_amount' => $amt, 'utr' => $p ? (string)$p['utr'] : '', 'paid_on' => $p ? (string)$p['paid_on'] : '', 'batch_id' => $p ? (int)$p['batch_id'] : 0, 'link_sent' => $links[$r['pkey']] ?? '', 'cash' => round($cash, 2), 'adj' => round($adj, 2), 'bank_row' => $p ? 1 : 0];
         }
         $groups = []; foreach ($out as $o) { if ($o['status'] === 'out') continue; $g = $o['group'] !== '' ? $o['group'] : 'Other'; $groups[$g] = ($groups[$g] ?? ['n' => 0, 'amount' => 0.0, 'paid' => 0.0]); $groups[$g]['n']++; $groups[$g]['amount'] += $o['pay_amount'] + $o['cash']; $groups[$g]['paid'] += $o['cash']; if ($o['status'] === 'paid') $groups[$g]['paid'] += $o['pay_amount']; }
         uasort($groups, fn($a, $b) => $b['amount'] <=> $a['amount']);
@@ -286,6 +294,33 @@ function po_handle(PDO $pdo, string $action): void
         if (!preg_match('/^\d{6,20}$/', $d)) json_response(['error' => 'The company account number has only digits.'], 422);
         if (!in_array($t, ['NEFT', 'RTGS', 'IFT'], true)) json_response(['error' => 'Type NEFT, RTGS or IFT.'], 422);
         setting_set($pdo, 'po_bank_debit', $d); setting_set($pdo, 'po_bank_txn', $t); json_response(['ok' => true, 'message' => 'Bank file: from A/c ' . $d . ' · ' . $t . '.']);
+    }
+    if ($action === 'po.bank_preview') {      // owner 5 Dec: the bank's result file (Excel) -> who got paid (UTR), who failed. Matched by ACCOUNT NUMBER + AMOUNT; nothing is changed here.
+        if (!$admin) json_response(['error' => 'Only the Admin can read the bank file.'], 403);
+        $fr = (array)($in['rows'] ?? []); if (count($fr) > 3000) json_response(['error' => 'The file is too big (3000 lines at most).'], 422);
+        $by_acc = []; $q = $pdo->query("SELECT p.id, p.month, p.kind, p.pkey, p.name, p.amount, p.status, p.utr, b.account FROM po_pay p LEFT JOIN po_bank b ON b.pkey = p.pkey WHERE p.status IN ('in_bank', 'paid')");
+        foreach ($q->fetchAll() as $r) { $a = preg_replace('/\D/', '', (string)$r['account']); if ($a === '') continue; $by_acc[$a][] = $r; }
+        $used = []; $paid = []; $failed = []; $review = []; $already = 0; $wait = 0;
+        foreach ($fr as $f) {
+            $acc = preg_replace('/\D/', '', (string)($f['acc'] ?? '')); $amt = round((float)($f['amount'] ?? 0), 2); $st = (string)($f['st'] ?? ''); $utr = trim(mb_substr((string)($f['utr'] ?? ''), 0, 60)); $dt = (string)($f['date'] ?? ''); $nm = mb_substr((string)($f['name'] ?? ''), 0, 80);
+            $cand = $acc !== '' ? ($by_acc[$acc] ?? []) : []; $hit = null; $anyAmt = null;
+            foreach ($cand as $c) { if (isset($used[$c['id']])) continue; if (abs((float)$c['amount'] - $amt) < 0.51) { $hit = $c; break; } $anyAmt = $anyAmt ?? $c; }
+            $row = ['name' => $nm, 'acc4' => $acc !== '' ? substr($acc, -4) : '', 'amount' => $amt, 'utr' => $utr, 'date' => $dt, 'bank_status' => mb_substr((string)($f['status_text'] ?? ''), 0, 60)];
+            if (!$hit) { $row['why'] = $anyAmt ? 'amount differs: Payout has ₹' . number_format((float)$anyAmt['amount'], 2) . ' for ' . $anyAmt['name'] : ($acc === '' ? 'no account number in this line' : 'this account is not in a Payout bank file'); $row['payout_name'] = $anyAmt ? (string)$anyAmt['name'] : ''; $review[] = $row; continue; }
+            $used[$hit['id']] = 1; $row += ['id' => (int)$hit['id'], 'payout_name' => (string)$hit['name'], 'kind' => (string)$hit['kind'], 'month' => (string)$hit['month']];
+            if ((string)$hit['status'] === 'paid') { $already++; continue; }
+            if ($st === 'ok') $paid[] = $row; elseif ($st === 'fail') $failed[] = $row; else { $row['why'] = 'status not clear: ' . $row['bank_status']; $review[] = $row; $wait++; }
+        }
+        json_response(['paid' => $paid, 'failed' => $failed, 'review' => $review, 'already' => $already]);
+    }
+    if ($action === 'po.bank_apply') {      // after the preview: Admin confirms -> paid (UTR, date) or back to pending (the bank refused)
+        if (!$admin) json_response(['error' => 'Only the Admin can do this.'], 403);
+        $np = 0; $nb = 0;
+        $u = $pdo->prepare("UPDATE po_pay SET status = 'paid', utr = ?, paid_on = ?, by_name = ? WHERE id = ? AND status = 'in_bank'");
+        foreach ((array)($in['paid'] ?? []) as $x) { $on = (string)($x['date'] ?? ''); if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $on)) $on = $today; $u->execute([trim(mb_substr((string)($x['utr'] ?? ''), 0, 60)), $on, $by, (int)($x['id'] ?? 0)]); $np += $u->rowCount(); }
+        $d = $pdo->prepare("DELETE FROM po_pay WHERE id = ? AND status = 'in_bank'");
+        foreach ((array)($in['back'] ?? []) as $id) { $d->execute([(int)$id]); $nb += $d->rowCount(); }
+        json_response(['ok' => true, 'message' => $np . ' marked paid' . ($nb ? ', ' . $nb . ' back to pending' : '') . '.']);
     }
     if ($action === 'po.ex_pool') {      // every person known in HRMS (the Ex ones first), so typing a name fills the department and mobile by itself; nobody is added back to HRMS
         $o = []; try { foreach ($pdo->query("SELECT e.full_name, e.designation, e.mobile, e.status, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id ORDER BY (e.status = 'ex') DESC, e.full_name LIMIT 1500")->fetchAll() as $e) $o[] = ['name' => trim((string)$e['full_name']), 'post' => trim((string)($e['department_name'] ?? '')) !== '' ? trim((string)$e['department_name']) : trim((string)($e['designation'] ?? '')), 'phone' => (string)($e['mobile'] ?? ''), 'ex' => (string)$e['status'] === 'ex' ? 1 : 0]; } catch (Throwable $x) { }
@@ -364,6 +399,22 @@ function po_handle(PDO $pdo, string $action): void
             foreach ($list as [$pk, $nm, $amt]) $ins->execute([$month, $kind, $pk, $nm, $amt, $on, $giver, $note, $by, date('Y-m-d H:i:s')]); $pdo->commit(); }
         catch (Throwable $e) { $pdo->rollBack(); json_response(['error' => 'Could not save the cash: ' . $e->getMessage()], 500); }
         json_response(['ok' => true, 'message' => '💵 Cash saved: ' . count($list) . ' ' . (count($list) === 1 ? 'person' : 'people') . ' · ₹' . number_format($tot, 0) . ' (given by ' . $giver . ').']);
+    }
+    if ($action === 'po.adj_save') {      // ✂ close / reopen the difference left after cash (Admin only; changes only this page, never the salary pages)
+        $undo = !empty($in['undo']); $pks = array_values(array_unique(array_map('strval', (array)($in['pkeys'] ?? [])))); if (!$pks || count($pks) > 300) json_response(['error' => 'Tick who to close.'], 422);
+        $rows = []; foreach (po_rows($pdo, $month, $kind) as $r) $rows[$r['pkey']] = $r;
+        [$cashBy] = po_cash_load($pdo, $month, $kind);
+        $pp = $pdo->prepare("SELECT COUNT(*) FROM po_pay WHERE month = ? AND kind = ? AND pkey = ?"); $n = 0; $sum = 0.0;
+        foreach ($pks as $pk) {
+            if (!isset($rows[$pk])) json_response(['error' => 'Someone is not in this month any more. Reload.'], 409);
+            if ($undo) { $d = $pdo->prepare("DELETE FROM po_adj WHERE month = ? AND kind = ? AND pkey = ?"); $d->execute([$month, $kind, $pk]); $n += $d->rowCount(); continue; }
+            $cash = (float)($cashBy[$pk] ?? 0); $pp->execute([$month, $kind, $pk]);
+            if ($cash <= 0) json_response(['error' => $rows[$pk]['name'] . ': no cash is recorded. Record the cash first.'], 422);
+            if ((int)$pp->fetchColumn() > 0) json_response(['error' => $rows[$pk]['name'] . ' is in a bank file; close is only for cash-paid people.'], 422);
+            $adj = round((float)$rows[$pk]['amount'] - $cash, 2); if ($adj < 0.5) continue;      // nothing left to close
+            $pdo->prepare("REPLACE INTO po_adj (month, kind, pkey, amount, by_name, created_at) VALUES (?, ?, ?, ?, ?, ?)")->execute([$month, $kind, $pk, $adj, $by, date('Y-m-d H:i:s')]); $n++; $sum += $adj;
+        }
+        json_response(['ok' => true, 'message' => $undo ? ('Reopened: ' . $n) : ('✂ Closed ' . $n . ' · ₹' . number_format($sum, 0) . ' difference set aside (shown as Paid).')]);
     }
     if ($action === 'po.cash_remove') {      // a wrong cash line: taken off, but kept with who removed it and when
         $u = $pdo->prepare("UPDATE po_cash SET removed_at = ?, removed_by = ? WHERE id = ? AND removed_at IS NULL"); $u->execute([date('Y-m-d H:i:s'), $by, (int)($in['id'] ?? 0)]);

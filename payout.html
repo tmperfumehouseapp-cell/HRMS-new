@@ -66,14 +66,17 @@
         <button class="btn" id="makeFile">📄 Make bank file for the ticked</button>
         <button class="btn secondary" id="markPaid">✓ Mark the ticked paid</button>
         <button class="btn secondary" id="cashBtn">💵 Paid in cash</button>
+        <button class="btn secondary" id="adjBtn" title="Cash was given as per the sheet; set the small difference aside so the person shows Paid">✂ Close difference (ticked)</button>
         <span id="bankCfg" style="width:100%;font-size:12.5px;color:#4b5563"></span>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="po-pill" id="exBtn">⬇ Export salary sheet (Excel)</button>
         <button class="po-pill" id="cmpBtn">⬆ Compare with my sheet</button>
+        <button class="po-pill" id="bkResBtn">🏦 Upload bank result file</button><input type="file" id="bkResFile" accept=".xlsx,.xls,.csv" style="display:none">
         <button class="po-pill" id="recount">🔄 Count again from Total Budgeting</button>
         <input type="file" id="cmpFile" accept=".xlsx,.xls,.csv" style="display:none">
       </div>
+      <div id="bkBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px;"></div>
       <div id="cmpBox" style="display:none; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px;"></div>
       <div class="po-admin" id="pickBar" style="display:none; border-style:solid; border-color:#c7d2fe; background:#f5f7ff;">
         <b>✨ Auto-pick</b>
@@ -264,12 +267,13 @@
     const rowHtml = (r, ix) => {
       const st = r.status, can = D.admin && st === 'pending', tick = tickable(r), cashOnly = st === 'paid' && !r.bank_row;
       const cl = (D.cash_rows || []).filter((c) => c.pkey === r.pkey), cashNote = r.cash > 0 ? '<div style="font-size:11px;color:#0f7a41;margin-top:3px">💵 ' + inr(r.cash) + ' cash' + (cl[0] ? ' · ' + esc(cl[0].paid_on) + ' · by ' + esc(cl[0].given_by) : '') + '</div>' : '';
+      const adjNote = r.adj > 0 ? '<div style="font-size:11px;color:#6b7280;margin-top:3px">✂ ' + inr(r.adj) + ' difference closed' + (D.admin ? ' <a href="#" data-adjundo="' + r.pkey + '" style="color:#2563eb">undo</a>' : '') + '</div>' : '';
       const tb = r.zero ? null : r.tb, part = (v, l) => v ? l + ' ' + inr(v) : '';
       const det = r.zero ? 'No amount computed for this month: type the amount in the box' : tb ? [part(tb.sal, 'Salary'), part(tb.comm, '+ Online'), part(tb.store, '+ Store'), part(tb.retail, '+ Retail'), part(tb.lead, '+ Leader/helper'), tb.pen ? '− Penalty ' + inr(tb.pen) : '', r.extra ? '+ Extra pay ' + inr(r.extra) : '', r.deduct ? '− PT / PF / advance ' + inr(r.deduct) : ''].filter(Boolean).join(' ') : K === 'salary' && r.monthly ? inr(r.monthly) + '/month' + (r.pay_days ? ' · ' + r.pay_days + ' paid days' : '') + (r.penalty ? ' · −' + inr(r.penalty) + ' penalty' : '') : esc(r.group);
       const bank = r.bank ? '<div class="po-bk">' + esc(r.bank.bank || 'Bank') + ' ' + esc(r.bank.end) + '<small>' + esc(r.bank.ifsc) + (r.bank.upi ? ' · ' + esc(r.bank.upi) : '') + '</small></div>'
         : (D.admin ? '<a href="#" class="po-miss" data-ask="' + r.pkey + '">✗ No bank · send link' + (r.link_sent ? ' again' : '') + '</a>' : '<span class="po-miss">✗ No bank details</span>');
       const bankEd = D.admin && st === 'pending' ? '<div><a href="#" data-bed="' + r.pkey + '" style="font-size:11.5px;color:#2563eb;font-weight:600">✎ ' + (r.bank ? 'Change' : 'Type') + ' bank details</a></div>' : '';
-      const stt = cashOnly ? '<span class="po-st paid">✓ Paid in cash</span>' + cashNote : st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>' + cashNote
+      const stt = cashOnly ? '<span class="po-st paid">✓ Paid in cash</span>' + cashNote + adjNote : st === 'paid' ? '<span class="po-st paid">✓ Paid</span><div style="font-size:11px;color:#0f7a41;margin-top:3px">' + esc(r.paid_on || '') + (r.utr ? ' · UTR ' + esc(r.utr) : '') + '</div>' + cashNote
         : st === 'in_bank' ? '<span class="po-st inb">⏳ In the bank file</span>' + cashNote : '<span class="po-st pend">Pending</span>' + cashNote;
       return '<div class="po-row ' + (st === 'paid' ? 'paid' : st === 'in_bank' ? 'inb' : '') + (r.zero ? ' zero' : '') + '"><span>' + (tick ? '<input type="checkbox" data-sel="' + r.pkey + '"' + (sel.has(r.pkey) ? ' checked' : '') + ' style="width:18px;height:18px;min-height:0" aria-label="Pick ' + esc(r.name) + '">' : '') + '</span>'
         + '<div class="po-who"><span class="po-no">' + (ix + 1) + '</span><div class="po-av">' + (st === 'paid' ? '✓' : esc(ini(r.name))) + '</div><div style="min-width:0"><b>' + esc(r.name) + (r.desig ? '<span class="po-ds">' + esc(r.desig) + '</span>' : '') + '</b><small>' + (K === 'salary' ? esc(r.group) + ' · ' : '') + det + '</small></div></div>'
@@ -400,6 +404,13 @@
       catch (x) { $('cfE').textContent = x.message; $('cfS').disabled = false; }
     };
   };
+  $('adjBtn').onclick = async () => {
+    const ppl = D.rows.filter((r) => sel.has(r.pkey) && r.status === 'pending' && r.cash > 0 && !r.bank_row);
+    if (!ppl.length) { say('Tick the Pending people who already got cash (their rest shows as left).', 'error'); return; }
+    if (!confirm('Close the difference for ' + ppl.length + ' people?\n\n' + ppl.map((r) => r.name + ' — ' + inr(r.pay_amount)).join('\n') + '\n\nThey will show Paid. Total Budgeting and salary pages are not changed.')) return;
+    try { const r = await api.post('po.adj_save', { month: D.month, kind: K, pkeys: ppl.map((x) => x.pkey) }); say(r.message); ppl.forEach((x) => sel.delete(x.pkey)); load(); } catch (x) { say(x.message, 'error'); } };
+  document.addEventListener('click', async (e) => { const c = e.target.closest('[data-adjundo]'); if (!c) return; e.preventDefault(); if (!confirm('Reopen the closed difference?')) return;
+    try { const r = await api.post('po.adj_save', { month: D.month, kind: K, pkeys: [c.dataset.adjundo], undo: true }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } });
   document.addEventListener('click', async (e) => { const c = e.target.closest('[data-cdel]'); if (!c) return; e.preventDefault(); if (!confirm('Remove this cash entry? The amount goes back to “left to pay”.')) return;
     try { const r = await api.post('po.cash_remove', { month: D.month, kind: K, id: Number(c.dataset.cdel) }); say(r.message); load(); } catch (x) { say(x.message, 'error'); } });
   // ---------- ⬇ Export / ⬆ compare with the office's own salary sheet (read only in this browser, never sent to the server) ----------
@@ -414,6 +425,56 @@
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head].concat(body)), K === 'salary' ? 'Salary' : 'Expenses');
     XLSX.writeFile(wb, (K === 'salary' ? 'salary_' : 'expenses_') + $('monthPick').value + '.xlsx');
   };
+  // 🏦 the bank's result file: who got paid (UTR), who failed. Read here, matched on the server by account number + amount, nothing changes until Confirm.
+  $('bkResBtn').onclick = () => { if (!D || !D.admin) { say('Only the Admin can do this.', 'error'); return; } $('bkResFile').click(); };
+  const bkNorm = (v) => String(v == null ? '' : v).trim();
+  const bkDate = (v) => { if (v == null || v === '') return ''; if (typeof v === 'number' && v > 30000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 86400000)); return d.toISOString().slice(0, 10); } const t = String(v).trim(); let m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/); if (m) return (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'); m = t.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : ''; };
+  const bkStat = (t) => { t = String(t || '').toLowerCase(); if (/fail|reject|return|invalid|declin|unsuccess|error|cancel|not credited|bounced|expired/.test(t)) return 'fail'; if (/success|processed|credited|complete|paid|executed|settled|done/.test(t)) return 'ok'; return ''; };
+  function bkParse(aoa) {
+    const rx = { acc: /account|a\/c|acct|a\.c/i, amt: /amount|amt/i, st: /status|result|response/i, utr: /utr|reference|ref\.? ?no|rrn|txn ?id|transaction ?(id|ref)/i, dt: /date/i, nm: /name|beneficiary/i };
+    let hi = aoa.findIndex((r) => { const c = r.map((x) => bkNorm(x)); return c.filter((x) => x).length >= 3 && c.some((x) => rx.amt.test(x) && isNaN(Number(x.replace(/,/g, '')))) && c.some((x) => rx.acc.test(x) || rx.utr.test(x) || rx.st.test(x)); });
+    const col = {}; if (hi >= 0) aoa[hi].forEach((h, i) => { h = bkNorm(h); if (!h) return;
+      if (rx.utr.test(h) && col.utr == null) col.utr = i; else if (rx.acc.test(h) && !/debit|from|remit|payer|company|sender|ifsc|bank name/i.test(h) && col.acc == null) col.acc = i;
+      else if (rx.amt.test(h) && !/charge|fee|gst|tax/i.test(h) && col.amt == null) col.amt = i; else if (rx.st.test(h) && col.st == null) col.st = i;
+      else if (rx.dt.test(h) && col.dt == null) col.dt = i; else if (rx.nm.test(h) && !/bank|ifsc|account/i.test(h) && col.nm == null) col.nm = i; });
+    const out = [];
+    aoa.slice(hi + 1).forEach((r) => { if (!r || r.filter((x) => bkNorm(x)).length < 3) return;
+      const cells = r.map((x) => bkNorm(x));
+      let acc = col.acc != null ? cells[col.acc] : '', amt = col.amt != null ? Number(String(r[col.amt]).replace(/[,₹\s]/g, '')) : NaN, stt = col.st != null ? cells[col.st] : '', utr = col.utr != null ? cells[col.utr] : '', dt = col.dt != null ? bkDate(r[col.dt]) : '', nm = col.nm != null ? cells[col.nm] : '';
+      if (!acc) acc = (cells.find((c) => /^\d{9,18}$/.test(c.replace(/\s/g, ''))) || '').replace(/\s/g, '');
+      if (!stt) stt = cells.find((c) => bkStat(c)) || '';
+      if (!utr) utr = cells.find((c) => /^[A-Za-z0-9]{12,25}$/.test(c) && /[A-Za-z]/.test(c) && /\d/.test(c)) || '';
+      if (isNaN(amt)) { const n = cells.map((c) => Number(c.replace(/,/g, ''))).filter((v) => !isNaN(v) && v > 0 && v < 1e8 && !/^\d{9,}$/.test(String(v))); amt = n.length ? n[0] : 0; }
+      if (!acc && !utr && !amt) return;
+      out.push({ acc, amount: amt, st: bkStat(stt), status_text: stt, utr, date: dt, name: nm }); });
+    return out;
+  }
+  $('bkResFile').onchange = async () => {
+    const f = $('bkResFile').files[0]; $('bkResFile').value = ''; if (!f) return;
+    try { await loadXLSX(); } catch (x) { say(x.message, 'error'); return; }
+    let rowsF; try { const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: false }); const sh = wb.Sheets[wb.SheetNames[0]]; rowsF = bkParse(XLSX.utils.sheet_to_json(sh, { header: 1, raw: true, defval: '' })); } catch (x) { say('Could not read this file: ' + x.message, 'error'); return; }
+    if (!rowsF.length) { say('No payment lines found in this file. Send me a sample so I can read its columns.', 'error'); return; }
+    let r; try { r = await api.post('po.bank_preview', { month: $('monthPick').value, rows: rowsF }); } catch (x) { say(x.message, 'error'); return; }
+    bkDraw(r, f.name, rowsF.length);
+  };
+  function bkDraw(r, fname, nLines) {
+    const b = $('bkBox'); b.style.display = '';
+    const tbl = (list, cls, last) => list.length ? '<table style="width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0 10px"><tr style="color:var(--muted);text-align:left"><th>Person</th><th>A/c</th><th>Amount</th><th>Bank says</th><th>UTR</th>' + (last ? '<th>Why</th>' : '') + '</tr>' + list.map((x) => '<tr style="border-top:1px solid #f1f5f9"><td>' + esc(x.payout_name || x.name || '—') + '</td><td>' + (x.acc4 ? '••' + esc(x.acc4) : '') + '</td><td>' + inr(x.amount) + '</td><td class="' + cls + '">' + esc(x.bank_status || '') + '</td><td>' + esc(x.utr || '') + '</td>' + (last ? '<td>' + esc(x.why || '') + '</td>' : '') + '</tr>').join('') + '</table>' : '';
+    const sum = (l) => l.reduce((a, x) => a + x.amount, 0);
+    b.innerHTML = '<div style="display:flex;justify-content:space-between;gap:10px"><b>🏦 Bank file read: ' + esc(fname) + ' <span style="font-weight:400;color:var(--muted)">(' + nLines + ' lines) — nothing is changed yet</span></b><a href="#" id="bkX" style="font-size:20px;text-decoration:none">×</a></div>'
+      + '<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0">'
+      + '<div style="background:#e7f7ee;border-radius:12px;padding:8px 14px"><small>✅ Will be Paid</small><br><b style="font-size:20px">' + r.paid.length + '</b> <small>' + inr(sum(r.paid)) + '</small></div>'
+      + '<div style="background:#fdecec;border-radius:12px;padding:8px 14px"><small>❌ Bank refused</small><br><b style="font-size:20px">' + r.failed.length + '</b> <small>' + inr(sum(r.failed)) + '</small></div>'
+      + '<div style="background:#fff4e0;border-radius:12px;padding:8px 14px"><small>❓ Not matched · check</small><br><b style="font-size:20px">' + r.review.length + '</b></div>'
+      + (r.already ? '<div style="background:#f1f5f9;border-radius:12px;padding:8px 14px"><small>Already Paid</small><br><b style="font-size:20px">' + r.already + '</b></div>' : '') + '</div>'
+      + (r.paid.length ? '<b>✅ Will be marked Paid</b>' + tbl(r.paid, 'ok', false) : '') + (r.failed.length ? '<b>❌ The bank refused (they stay in the bank file; you can send them back to pending)</b>' + tbl(r.failed, 'bad', false) : '') + (r.review.length ? '<b>❓ Not matched (nothing is done with these)</b>' + tbl(r.review, 'warn', true) : '')
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap">' + (r.paid.length ? '<button type="button" class="btn" id="bkGo">✓ Confirm: mark ' + r.paid.length + ' Paid</button>' : '') + (r.failed.length ? '<button type="button" class="btn secondary" id="bkBack">↩ Send the ' + r.failed.length + ' refused back to pending</button>' : '') + '<button type="button" class="btn secondary" id="bkNo">Close</button></div>';
+    const done = async (body, msg) => { try { const x = await api.post('po.bank_apply', body); say(x.message); b.style.display = 'none'; GR = null; load(); } catch (e) { say(e.message, 'error'); } };
+    $('bkX').onclick = $('bkNo').onclick = (e) => { e.preventDefault(); b.style.display = 'none'; };
+    if ($('bkGo')) $('bkGo').onclick = () => done({ paid: r.paid.map((x) => ({ id: x.id, utr: x.utr, date: x.date })) });
+    if ($('bkBack')) $('bkBack').onclick = () => { if (confirm('Send these ' + r.failed.length + ' back to pending (they can be put in a new bank file)?')) done({ back: r.failed.map((x) => x.id) }); };
+    b.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   $('cmpBtn').onclick = () => $('cmpFile').click();
   $('recount').onclick = () => { if (K !== 'salary') { K = 'salary'; load(); return; } autoCount(true); };
   const nk = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9\u0900-\u0aff ]/g, ' ').replace(/\s+/g, ' ').trim();
