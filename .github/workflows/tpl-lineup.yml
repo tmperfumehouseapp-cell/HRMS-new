@@ -1,0 +1,49 @@
+name: 7-Day Lineup spam to utility to offer (read-only)
+
+on:
+  push:
+    branches: [claude/tpl-lineup-1]
+
+concurrency:
+  group: tpl-lineup
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Connect
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+
+      - name: Do it
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" <<'REMOTE' || true
+          P="$1"
+          cat > /tmp/tpl_lineup.php <<'PHP'
+          <?php
+          $f = $argv[1] . "empmanagment/config.php"; require $f;
+          $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+          date_default_timezone_set("Asia/Kolkata"); $d->exec("SET time_zone = '+05:30'"); try { $d->exec("SET SESSION MAX_EXECUTION_TIME=40000"); } catch (Throwable $e) {}
+          $biz = date("Y-m-d"); echo "now " . date("H:i") . " day " . $biz . "\n";
+          $camps = $d->query("SELECT id, name FROM wa_campaigns WHERE created_at >= '$biz 00:00:00' AND name LIKE '%Lineup%'")->fetchAll(PDO::FETCH_ASSOC); $ids = array_map(function ($c) { return (int)$c["id"]; }, $camps); echo "lineup campaigns today: " . count($ids) . "\n"; if (!$ids) exit; $in = implode(",", $ids);
+          $st = []; foreach ($d->query("SELECT status, COUNT(*) n FROM wa_camp_items WHERE camp_id IN ($in) GROUP BY status")->fetchAll(PDO::FETCH_ASSOC) as $r) $st[$r["status"]] = (int)$r["n"]; echo "ITEMS " . json_encode($st) . "\n";
+          foreach ($d->query("SELECT LEFT(err, 60) e, COUNT(*) n FROM wa_camp_items WHERE camp_id IN ($in) AND status IN ('skipped','failed') GROUP BY e ORDER BY n DESC LIMIT 8")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  NOT-SENT " . $r["n"] . " - " . preg_replace("/\d{10,}/", "#", $r["e"]) . "\n";
+          $q = $d->query("SELECT COUNT(*) total, SUM(a.ok = 1) rescued, SUM(a.ok = 0) rescue_failed FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id WHERE i.camp_id IN ($in)")->fetch(PDO::FETCH_ASSOC); echo "UTILITY (rescue) " . json_encode($q) . "\n";
+          $q = $d->query("SELECT COUNT(DISTINCT a.phone) people, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL THEN a.phone END) got_offer_10min FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id LEFT JOIN wa_offer o ON o.phone = a.phone AND o.ok = 1 AND o.at >= a.at AND o.at <= a.at + INTERVAL 10 MINUTE WHERE a.ok = 1 AND i.camp_id IN ($in)")->fetch(PDO::FETCH_ASSOC); echo "OFFER within 10 min of the utility " . json_encode($q) . "\n";
+          $q = $d->query("SELECT COUNT(DISTINCT a.phone) people, COUNT(DISTINCT CASE WHEN o.id IS NOT NULL THEN a.phone END) got_offer_any FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id LEFT JOIN wa_offer o ON o.phone = a.phone AND o.ok = 1 AND o.at >= a.at WHERE a.ok = 1 AND i.camp_id IN ($in)")->fetch(PDO::FETCH_ASSOC); echo "OFFER any time after the utility " . json_encode($q) . "\n";
+          $q = $d->query("SELECT COUNT(DISTINCT a.phone) FROM wa_arsc a JOIN wa_camp_items i ON i.id = a.item_id JOIN wa_messages m ON m.phone = a.phone COLLATE utf8mb4_unicode_ci AND m.dir = 'in' AND m.ts >= a.at WHERE a.ok = 1 AND i.camp_id IN ($in) AND m.id > (SELECT MAX(id) - 150000 FROM wa_messages)")->fetchColumn(); echo "ANSWERED the utility (wrote after it) " . $q . "\n";
+          PHP
+          php /tmp/tpl_lineup.php "$P"; rm -f /tmp/tpl_lineup.php
+          REMOTE
