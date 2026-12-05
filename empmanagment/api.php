@@ -12130,7 +12130,7 @@ function must3_push_tick(PDO $pdo): int
         $seen = $pdo->prepare("SELECT 1 FROM must3_push WHERE order_name = ?"); $ins = $pdo->prepare("INSERT IGNORE INTO must3_push (order_name, employee_id, missing, at) VALUES (?, ?, ?, ?)");
         foreach ((array)($r['people'] ?? []) as $p) foreach ((array)($p['orders'] ?? []) as $o) {
             if (!empty($o['nochat'])) continue; $miss = [];
-            if (empty($o['a'])) $miss[] = 'Address re-check'; if (empty($o['c'])) $miss[] = 'Chain'; if (empty($o['p'])) $miss[] = 'Prepaid (tell: COD par Rs 100 extra, full prepaid kar do)'; if (empty($o['k'])) $miss[] = 'Code message (save our number 9909238261 + screenshot)'; if (($o['d'] ?? null) === null) $miss[] = 'Add-on offer';
+            if (empty($o['c'])) $miss[] = 'Chain'; if (empty($o['k'])) $miss[] = 'Code message (save our number 9909238261 + screenshot)';   // owner 5 Dec 2026: only Chain and Code message are checked
             if (!$miss) continue; $seen->execute([(string)$o['order']]); if ($seen->fetchColumn()) continue;
             $ins->execute([(string)$o['order'], (int)$p['id'], mb_substr(implode(', ', array_map(function ($x) { return preg_replace('/ \(.*$/', '', $x); }, $miss)), 0, 80), date('Y-m-d H:i:s')]); if ($ins->rowCount() < 1) continue;
             ct_push($pdo, [(int)$p['id']], '⚠ ' . (string)$o['order'] . ': ' . count($miss) . ' thing' . (count($miss) === 1 ? '' : 's') . ' not done', trim((string)$o['customer']) . ' — ' . implode(', ', $miss) . '. Open the chat and send now.', '/my_app.html', 'must3-' . preg_replace('/\D+/', '', (string)$o['order'])); $n++;
