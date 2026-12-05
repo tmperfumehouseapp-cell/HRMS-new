@@ -2863,7 +2863,12 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             foreach ($lines as $j => $l) { if ($i >= 0 && $j !== $i) continue; $lines[$j]['ok'] = $ok; $lines[$j]['by'] = $ok ? mb_substr($w['name'], 0, 120) : ''; $lines[$j]['at'] = $ok ? fup_now() : ''; $n++; }
             if ($i >= 0 && !$n) json_response(['error' => 'That line is not there any more.'], 404);
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
-            json_response(['ok' => true, 'lines' => $lines, 'message' => $ok ? ($n > 1 ? 'Yes on ' . $n . ' lines.' : 'Yes.') : 'Yes taken back.']);
+            $slotMsg = '';
+            if ($ok && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['kind'] === 'deadline') {   // a topic with a slot (every 7 / 10 days): ONE Yes inside the slot = the slot is done, the next slot starts
+                $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . (int)$t['repeat_days'] . ' day')); $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
+                $slotMsg = ' Done for this slot — next date ' . date('j M', strtotime($nx)) . '.';
+            }
+            json_response(['ok' => true, 'lines' => $lines, 'message' => ($ok ? ($n > 1 ? 'Yes on ' . $n . ' lines.' : 'Yes.') : 'Yes taken back.') . $slotMsg]);
         }
 
         case 'fup.file_put': {   // one file for one field of one day's row (multipart: topic_id, day, key, file)
