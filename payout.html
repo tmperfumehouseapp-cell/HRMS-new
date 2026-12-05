@@ -174,6 +174,9 @@
         + '<input id="exName" list="exNames" placeholder="Name (type; department and mobile come by themselves)" autocomplete="off" style="' + inp + 'width:300px"><datalist id="exNames">' + ((EXPOOL || []).map((p) => '<option value="' + esc(p.name) + '">' + (p.ex ? 'Ex · ' : '') + esc(p.post) + '</option>').join('')) + '</datalist>'
         + '<input id="exAmt" type="number" min="0" step="1" placeholder="' + esc(mName.split(' ')[0]) + ' salary ₹" style="' + inp + 'width:150px">'
         + '<span id="exAuto" style="font-size:12px;color:var(--muted)"></span>'
+        + '<details style="width:100%;margin-top:6px"><summary style="cursor:pointer;font-weight:700;font-size:13px">📋 Paste a whole list (one person a line: name, then the salary)</summary>'
+        + '<textarea id="exBulk" rows="6" placeholder="Taslim Khan  1000&#10;Rudra Patel  7134&#10;Aditya Vadlekar  5172" style="width:100%;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;font:inherit"></textarea>'
+        + '<button type="button" class="btn" id="exBulkGo" style="margin-top:6px">+ Add all</button> <span id="exBulkMsg" style="font-size:12.5px;color:var(--muted)"></span></details>'
         + '<button type="button" class="btn" id="exAdd">+ Add</button></div>';
     }
     h += items.length ? '<div style="font-size:13px">' + items.map((r) => '<div style="display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid #f1f5f9"><b style="flex:1">' + esc(r.name) + ' <span style="font-weight:400;color:var(--muted)">' + esc(r.group) + '</span></b><span>' + inr(r.amount) + '</span>' + (D.admin ? '<a href="#" data-exedit="' + esc(r.ex_id) + '">✎ change</a> <a href="#" data-exdel="' + esc(r.ex_id) + '" style="color:#b42318">🗑 remove</a>' : '') + '</div>').join('') + '</div>' : '<div style="color:var(--muted);font-size:13px;margin-top:8px">Nobody added for this month yet.</div>';
@@ -186,6 +189,14 @@
     const m = $('monthPick').value;
     if (e.target.id === 'exAdd') { const name = $('exName').value.trim(); if (!name) { say('Type the name.', 'error'); return; } if ($('exAmt').value === '') { say('Type the salary.', 'error'); return; }
       try { await api.post('po.ex_save', { month: m, op: 'add', name, post: (exFind(name) || {}).post || '', amount: Number($('exAmt').value), phone: (exFind(name) || {}).phone || '' }); say('✓ ' + name + ' added.'); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
+    if (e.target.id === 'exBulkGo') {
+      const have = new Set(D.rows.map((r) => String(r.name).trim().toLowerCase())), ok = [], skip = [], bad = [];
+      String($('exBulk').value).split(/\r?\n/).forEach((ln) => { ln = ln.replace(/₹/g, ' ').trim(); if (!ln) return; const mt = ln.match(/^(.*?)[\s,;\t|]+([\d][\d,]*(?:\.\d+)?)\s*$/); if (!mt || !mt[1].trim()) { bad.push(ln); return; }
+        const nm = mt[1].trim().replace(/[,;|]+$/, '').trim(), am = Number(mt[2].replace(/,/g, '')); if (have.has(nm.toLowerCase())) { skip.push(nm); return; } have.add(nm.toLowerCase()); ok.push([nm, am]); });
+      if (!ok.length) { $('exBulkMsg').textContent = 'Nothing to add' + (skip.length ? ' (already there: ' + skip.join(', ') + ')' : '') + (bad.length ? ' · not understood: ' + bad.join(' | ') : ''); return; }
+      if (!confirm('Add ' + ok.length + ' people to the Ex-employees of this month?\n\n' + ok.map((x) => x[0] + ' — ₹' + x[1]).join('\n'))) return;
+      let n = 0, fail = []; for (const [nm, am] of ok) { try { await api.post('po.ex_save', { month: m, op: 'add', name: nm, post: (exFind(nm) || {}).post || '', amount: am, phone: (exFind(nm) || {}).phone || '' }); n++; } catch (x) { fail.push(nm); } }
+      say('✓ ' + n + ' added' + (skip.length ? ' · already there: ' + skip.length : '') + (bad.length ? ' · not understood: ' + bad.length : '') + (fail.length ? ' · failed: ' + fail.join(', ') : ''), fail.length ? 'error' : 'success'); GR = null; load(); return; }
     const ed = e.target.closest('[data-exedit]'), dl = e.target.closest('[data-exdel]');
     if (ed) { e.preventDefault(); const r = D.rows.find((q) => q.ex_id === ed.dataset.exedit); if (!r) return; const a = prompt('Salary for ' + r.name + ' (₹):', r.amount); if (a === null) return; const nm = prompt('Name:', r.name); if (nm === null) return;
       try { await api.post('po.ex_save', { month: m, op: 'upd', id: r.ex_id, name: nm, post: r.group === 'Ex-employee' ? '' : r.group, amount: Number(a) }); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
