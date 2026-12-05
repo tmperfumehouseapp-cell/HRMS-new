@@ -87,7 +87,7 @@ if ($__wso === 'wso.products') {   // the website catalogue: perfumes matching t
     if (!empty($d['error'])) { if (function_exists('hrms_memo_drop')) hrms_memo_drop('wso_p:' . strtolower($q)); json_response(['error' => stripos((string)$d['error'], 'refused') !== false ? 'The website key may not read products yet. Admin: on the website, Settings > API keys > the HRMS key: tick "read_products" and "create_orders".' : $d['error']], 422); }
     $out = [];
     foreach ((array)($d['items'] ?? []) as $p) {
-        $vs = []; foreach ((array)($p['variants'] ?? []) as $v) { if ((float)($v['price'] ?? 0) <= 0) continue; $vs[] = ['id' => (int)$v['id'], 'title' => (string)($v['option1'] ?: $v['title']), 'price' => (float)$v['price'], 'mrp' => (float)($v['compare_at_price'] ?? 0),
+        $vs = []; foreach ((array)($p['variants'] ?? []) as $v) { if ((float)($v['price'] ?? 0) <= 0) continue; $vs[] = ['id' => (int)$v['id'], 'title' => (function ($v) { $o = []; foreach (['option1', 'option2', 'option3'] as $f) { $x = trim((string)($v[$f] ?? '')); if ($x !== '' && strcasecmp($x, 'Default Title') !== 0) $o[] = $x; } return $o ? implode(' · ', $o) : (string)($v['title'] ?? ''); })($v), 'price' => (float)$v['price'], 'mrp' => (float)($v['compare_at_price'] ?? 0),
             'out' => !empty($v['track_inventory']) && ($v['inventory_policy'] ?? '') === 'deny' && (int)($v['inventory_qty'] ?? 0) < 1]; }
         if ($vs) $out[] = ['id' => (int)$p['id'], 'title' => (string)$p['title'], 'image' => (string)($p['image'] ?? ''), 'variants' => $vs];
     }
