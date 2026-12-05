@@ -1,0 +1,89 @@
+# Deploy to the LIVE site on the VPS (fourpirates.space). By hand only: GitHub -> Actions -> "Deploy to live (VPS)" -> Run workflow.
+# Same SSH login as the staging deploy (STAGING_HOST / STAGING_USER / STAGING_SSH_KEY), but the files go to the LIVE folder, repository secret LIVE_PATH
+# (the web folder of fourpirates.space on the VPS, with a trailing slash, e.g. /home/xxx/htdocs/fourpirates.space/).
+# Like staging it copies only the files that differ (by content), never deletes anything on the server and never touches config.php, uploads, backups or data folders.
+# "dry_run" (the default) only LISTS what would be sent: run it first, look at the list, then run it again with dry_run off.
+name: Deploy to live (VPS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only list the files that would be sent (nothing changes). Turn OFF to really deploy."
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check PHP and scripts parse (a broken file must never go live)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq php-cli >/dev/null
+          bad=0
+          while IFS= read -r f; do php -l "$f" >/dev/null 2>&1 || { echo "::error file=$f::PHP syntax error"; bad=1; }; done < <(find . -name '*.php' -not -path './.git/*')
+          for f in assets/js/*.js sw.js; do node --check "$f" >/dev/null 2>&1 || { echo "::error file=$f::JavaScript syntax error"; bad=1; }; done
+          exit $bad
+
+      - name: Check the live folder secret
+        env:
+          LIVE_PATH: ${{ secrets.LIVE_PATH }}
+          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+        run: |
+          [ -n "$LIVE_PATH" ] || { echo "::error::Add the repository secret LIVE_PATH (the live web folder on the VPS, with a trailing slash)."; exit 1; }
+          case "$LIVE_PATH" in /*/) ;; *) echo "::error::LIVE_PATH must start and end with / (example /home/xxx/htdocs/fourpirates.space/)"; exit 1;; esac
+          [ "$LIVE_PATH" != "$STAGING_PATH" ] || echo "::notice::LIVE_PATH is the same folder as STAGING_PATH."
+
+      - name: Connect (key + host fingerprint)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          LIVE_PATH: ${{ secrets.LIVE_PATH }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/staging_key && chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -T 15 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          test -s ~/.ssh/known_hosts || { echo "::error::Cannot reach $STAGING_HOST on port 22 (firewall?)"; exit 1; }
+          printf 'Host *\n  IdentityFile ~/.ssh/staging_key\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 20\n' > ~/.ssh/config
+          ssh "$STAGING_USER@$STAGING_HOST" 'echo "login ok as $(whoami)"' || { echo "::error::SSH login failed"; exit 1; }
+          ssh "$STAGING_USER@$STAGING_HOST" "test -d '$LIVE_PATH' && test -w '$LIVE_PATH'" || { echo "::error::The live folder does not exist or this SSH user cannot write in it: $LIVE_PATH"; exit 1; }
+          ssh "$STAGING_USER@$STAGING_HOST" "test -f '${LIVE_PATH}index.html'" || { echo "::error::No index.html in $LIVE_PATH - this does not look like the HRMS folder."; exit 1; }
+
+      - name: Send the changed files (rsync over SSH, compared by content)
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          LIVE_PATH: ${{ secrets.LIVE_PATH }}
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          n=""; [ "$DRY" = "true" ] && n="--dry-run" && echo "DRY RUN: nothing is changed, this only lists what would be sent."
+          rsync -rlcz $n --no-perms --no-owner --no-group --omit-dir-times --itemize-changes \
+            --exclude='.git*' --exclude='.github/' --exclude='config.php' --exclude='config.js' --exclude='uploads/' \
+            --exclude='help_data/' --exclude='learn_backups/' --exclude='backups/' --exclude='analytics/data/' \
+            --exclude='docs/' --exclude='ctwa-roas/' --exclude='DEPLOY_NOTES.md' --exclude='README_TMPH.md' --exclude='gitignore' \
+            ./ "$STAGING_USER@$STAGING_HOST:$LIVE_PATH" | tee /tmp/rsync.log
+          echo "files that $([ "$DRY" = "true" ] && echo would be sent || echo were sent): $(grep -c '^>f' /tmp/rsync.log || true)"
+
+      - name: Check the files really arrived (checksum on the server vs here)
+        if: ${{ !inputs.dry_run }}
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+          STAGING_USER: ${{ secrets.STAGING_USER }}
+          LIVE_PATH: ${{ secrets.LIVE_PATH }}
+        run: |
+          bad=0
+          for f in payout.html index.html empmanagment/api.php empmanagment/payout.php assets/js/layout.js; do
+            [ -f "$f" ] || continue
+            here=$(sha256sum "$f" | cut -d' ' -f1)
+            there=$(ssh "$STAGING_USER@$STAGING_HOST" "sha256sum '${LIVE_PATH}${f}' 2>/dev/null" | cut -d' ' -f1)
+            if [ "$here" = "$there" ]; then echo "MATCH      $f"; else echo "DIFFERENT  $f"; bad=1; fi
+          done
+          exit $bad
