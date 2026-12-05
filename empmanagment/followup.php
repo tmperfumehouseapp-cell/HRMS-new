@@ -557,6 +557,26 @@ function fup_seed_groups(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): "Amazon A+ Video" beside the 3rd Party group of the Shop Wholesale · Shower Gel · 3rd Party section: 5 videos are planned inside 7 days (one line a video, planned up to 7 days ahead, the boss presses Yes when it is posted).
+ *  Waits until that section exists; a topic with the same title and heading is not made twice. Nobody is assigned. */
+function fup_seed_amazon_aplus(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_amazon_aplus_v1', '') === '1') return;
+        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'shop wholesale · shower gel · 3rd party' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $title = '5 videos in 7 days'; $hdr = 'Amazon A+ Video';
+        $q = $pdo->prepare("SELECT COUNT(*) FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ?"); $q->execute([$sid, $title, $hdr]); $have = (int)$q->fetchColumn(); $q->closeCursor();
+        if (!$have) {
+            $q = $pdo->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = ? AND active = 1 AND (LOWER(hdr) IN ('3rd party', 'third party') OR LOWER(title) LIKE '3rd party%')"); $q->execute([$sid]); $n = (int)$q->fetchColumn(); $q->closeCursor();
+            if ($n <= 0) $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+            $f = json_encode(fup_fields_clean([['label' => 'Videos', 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr) VALUES (?, ?, 'progress', NULL, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?, ?)")
+                ->execute([$sid, $title, 'Plan 5 Amazon A+ videos inside the next 7 days: one line for every video. The boss presses Yes when it is posted.', $f, $n, fup_now(), $hdr]);
+        }
+        setting_set($pdo, 'fup_amazon_aplus_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_amazon_aplus: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
 function fup_seed_blank_rows(PDO $pdo): void
 {
@@ -2167,6 +2187,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_restore_pirates($pdo);
     fup_outerlook_into_wholesale($pdo);
     fup_seed_third_party($pdo);
+    fup_seed_amazon_aplus($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
