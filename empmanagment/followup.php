@@ -2503,6 +2503,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
             json_response(['ok' => true, 'message' => 'Done. Next date: ' . date('j M', strtotime($nx)) . '.', 'due_date' => $nx]);
         }
+        case 'fup.repeat_undo': {   // ↩ a slot marked done by mistake: it is not done again, the slot counts from today
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $sec = $secRow((int)$t['section_id']); $rp = (int)($t['repeat_days'] ?? 0);
+            if (!(fup_owns($sec, $w) || ($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp']))) json_response(['error' => 'This topic is not given to you.'], 403);
+            if ($rp <= 0 || (string)$t['kind'] !== 'deadline') json_response(['error' => 'This topic does not repeat.'], 422);
+            $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . $rp . ' day'));
+            $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = NULL, status = 'open' WHERE id = ?")->execute([$nx, (int)$t['id']]);
+            json_response(['ok' => true, 'message' => 'Not done again. Slot: today to ' . date('j M', strtotime($nx . ' -1 day')) . '.', 'due_date' => $nx]);
+        }
         case 'fup.topic_done': {
             $needMgr(); $in = json_input(); $t = $topicRow((int)($in['id'] ?? 0)); $on = !empty($in['done']);
             $pdo->prepare("UPDATE fu_topics SET status = ?, done_at = ? WHERE id = ?")->execute([$on ? 'done' : 'open', $on ? fup_now() : null, (int)$t['id']]); json_response(['ok' => true]);
