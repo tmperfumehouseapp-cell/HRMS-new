@@ -9,7 +9,7 @@ if (!function_exists('wa_arescue_tick')) {
     function wa_flag_watch(PDO $pdo): bool
     {
         if ((int)setting_get($pdo, 'wa_flag_chk_at', '0') > time() - 120) return wa_flag_paused($pdo); setting_set($pdo, 'wa_flag_chk_at', (string)time());
-        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE id > (SELECT MAX(id) - 60000 FROM wa_messages) AND dir = 'out' AND status = 'failed' AND err_code = 131048 AND ts >= ?"); $q->execute([date('Y-m-d H:i:s', time() - 1800)]); $n = (int)$q->fetchColumn();
+        try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE id > (SELECT MAX(id) - 60000 FROM wa_messages) AND dir = 'out' AND status = 'failed' AND err_code = 131048 AND COALESCE(who, '') <> 'emp' AND ts >= ?"); $q->execute([date('Y-m-d H:i:s', time() - 1800)]); $n = (int)$q->fetchColumn();   /* owner 5 Dec 2026: employee chat messages (who = emp) do not count for the flag watch */
             if ($n >= 5 && !wa_flag_paused($pdo)) { $u = time() + 50 * 60;   /* owner 5 Dec 2026: a spam flag stops things for 50 minutes at most */ setting_set($pdo, 'wa_flag_pause_until', (string)$u); setting_set($pdo, 'wa_dq_hold_until', (string)max((int)setting_get($pdo, 'wa_dq_hold_until', '0'), $u)); setting_set($pdo, 'wa_ru_pause_until', (string)max((int)setting_get($pdo, 'wa_ru_pause_until', '0'), $u)); setting_set($pdo, 'wa_rc_pause_until', (string)max((int)setting_get($pdo, 'wa_rc_pause_until', '0'), $u)); setting_set($pdo, 'wa_arsc_level', '1000');
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG WATCH: ' . $n . ' spam-flag receipts (131048) in 30 minutes: Module A, B, C, the rescue and Cold stop for 2 hours (owner rule)'); } } catch (Throwable $e) { }
         return wa_flag_paused($pdo);
