@@ -680,6 +680,21 @@ function fup_move_third_ig_plan(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_move_third_ig_plan: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): "Change website banners" is changed ONCE inside a 10-day slot (like Change website UI): every 10 days instead of every 7. Its next date is at most 10 days from today. */
+function fup_banners_ten_days(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_banners_10d_v1', '') === '1') return;
+        $q = $pdo->query("SELECT id, due_date FROM fu_topics WHERE active = 1 AND kind = 'deadline' AND LOWER(title) LIKE 'change website banner%'"); $rows = $q->fetchAll(); $q->closeCursor();
+        $max = date('Y-m-d', strtotime(fup_today($pdo) . ' +10 day'));
+        foreach ($rows as $r) {
+            $due = (string)($r['due_date'] ?? ''); if ($due === '' || $due > $max) $due = $max;
+            $pdo->prepare("UPDATE fu_topics SET repeat_days = 10, due_date = ?, note = ? WHERE id = ?")->execute([$due, 'The website banners are changed once inside every 10 days: change them any day in the slot and press “Changed today — next in 10 days”. The days left are counted for you.', (int)$r['id']]);
+        }
+        setting_set($pdo, 'fup_banners_10d_v1', '1');
+    } catch (Throwable $e) { error_log('fup_banners_ten_days: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
 function fup_seed_blank_rows(PDO $pdo): void
 {
@@ -2298,6 +2313,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_store_ads($pdo);
     fup_seed_store_shout($pdo);
     fup_seed_store_meta_ads($pdo);
+    fup_banners_ten_days($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
