@@ -557,6 +557,32 @@ function fup_seed_groups(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_groups: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): "Amazon A+ Video" beside the 3rd Party group of the Shop Wholesale · Shower Gel · 3rd Party section: ONE block of 7 days with room for 5 videos.
+ *  It is a deadline topic that repeats every 7 days (due day = the block's last day, where the lines are kept; "Done — next week" starts the next block). One line a video, the boss presses Yes when it is posted.
+ *  A topic made by the first version of this seed (same title and heading) is turned into this kind. Waits for the section; nobody is assigned. */
+function fup_seed_amazon_aplus(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_amazon_aplus_v2', '') === '1') return;
+        // the section the owner looks at: the one that holds the 3rd party topics (found by them, so a different spelling of the name does not matter); the name is the fallback
+        $q = $pdo->query("SELECT t.section_id FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.active = 1 AND s.active = 1 AND LOWER(t.title) LIKE '3rd party orders%' ORDER BY t.id LIMIT 1"); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($sid <= 0) { $q = $pdo->prepare("SELECT id FROM fu_sections WHERE active = 1 AND LOWER(name) LIKE '%shower gel%' AND LOWER(name) LIKE '%3rd party%' ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); }
+        if ($sid <= 0) return;
+        $title = '5 videos in 7 days'; $hdr = 'Amazon A+ Video'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
+        $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? ORDER BY id LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
+        if ($tid > 0) {
+            $pdo->prepare("UPDATE fu_topics SET kind = 'deadline', due_date = ?, repeat_days = 7, ahead = 7 WHERE id = ?")->execute([$due, $tid]);
+        } else {
+            $q = $pdo->prepare("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = ? AND active = 1 AND (LOWER(hdr) IN ('3rd party', 'third party') OR LOWER(title) LIKE '3rd party%')"); $q->execute([$sid]); $n = (int)$q->fetchColumn(); $q->closeCursor();
+            if ($n <= 0) $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $sid)->fetchColumn();
+            $f = json_encode(fup_fields_clean([['label' => 'Videos', 'type' => 'list', 'req' => 0]]), JSON_UNESCAPED_UNICODE);
+            $pdo->prepare("INSERT INTO fu_topics (section_id, title, kind, due_date, assignee_emp, source, note, unit, `lag`, metrics, need_text, `fields`, gcols, ahead, status, sort_no, active, created_by, created_at, hdr, repeat_days) VALUES (?, ?, 'deadline', ?, 0, '', ?, '', 0, '', 0, ?, '', 7, 'open', ?, 1, 0, ?, ?, 7)")
+                ->execute([$sid, $title, $due, 'Plan 5 Amazon A+ videos inside 7 days: one line for every video. The boss presses Yes when it is posted. Press Done to start the next 7 days.', $f, $n, fup_now(), $hdr]);
+        }
+        setting_set($pdo, 'fup_amazon_aplus_v2', '1');
+    } catch (Throwable $e) { error_log('fup_seed_amazon_aplus: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): the three listing sheets that are still empty get 7 empty rows to start typing in. */
 function fup_seed_blank_rows(PDO $pdo): void
 {
@@ -587,6 +613,22 @@ function fup_seed_listing_styles(PDO $pdo): void
         }
         setting_set($pdo, 'fup_styles_v1', '1');
     } catch (Throwable $e) { error_log('fup_seed_listing_styles: ' . $e->getMessage()); }
+}
+
+/** Once (owner 5 Dec): on every Listings sheet the "What was updated" column is words (what was changed), not Yes / No. Nothing else is touched. */
+function fup_seed_listing_updtext(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_updtext_v1', '') === '1') return;
+        $up = $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?");
+        foreach ($pdo->query("SELECT * FROM fu_topics WHERE hdr = 'Listings' AND active = 1")->fetchAll() as $t) {
+            $cols = fup_gcols($t); $ch = false;
+            foreach ($cols as &$c) if (preg_match('/what was upd/i', (string)$c['label']) && ($c['yn'] ?? 1) != 0) { $c['yn'] = 0; $ch = true; }
+            unset($c);
+            if ($ch) $up->execute([json_encode(array_values($cols), JSON_UNESCAPED_UNICODE), (int)$t['id']]);
+        }
+        setting_set($pdo, 'fup_updtext_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_listing_updtext: ' . $e->getMessage()); }
 }
 
 /** Once (owner 4 Dec): Google rating of the 3 businesses, inside Instagram Planning: for each one a daily topic (5-star reviews got today, 1-star reviews came today,
@@ -1779,6 +1821,13 @@ function fup_file_list($v): array
 }
 /** Is a field's value there? */
 function fup_fval_set($v): bool { if (is_array($v) && array_key_exists('lines', $v)) return count(fup_lines($v)) > 0; return is_array($v) ? !empty($v['f']) : trim((string)$v) !== ''; }
+/** 📅 How many days ahead a topic can be planned: its own "Plan ahead", and a deadline that repeats every N days can be planned N days ahead (the plan is written on its next due day). */
+function fup_eff_ahead(array $t): int
+{
+    $a = max(0, min(30, (int)($t['ahead'] ?? 0)));
+    if ((string)($t['kind'] ?? '') === 'deadline' && (int)($t['repeat_days'] ?? 0) > 0) $a = max($a, min(30, (int)$t['repeat_days']));
+    return $a;
+}
 /** 📝 A "Many lines (+)" box: the person adds as many lines as needed (3 videos, 2 stories …); the checker answers Yes on each line.
  *  Stored in fu_updates.fvals[key] as {lines: [{t: words, ok: 0|1, by: who said yes, at: when}]}. */
 function fup_lines($v): array
@@ -2136,6 +2185,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_blank_rows($pdo);
     fup_seed_listing_comment($pdo);
     fup_seed_listing_styles($pdo);
+    fup_seed_listing_updtext($pdo);
     fup_seed_website_in_instagram($pdo);
     fup_seed_google_rating($pdo);
     fup_fix_parrots($pdo);
@@ -2143,6 +2193,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_restore_pirates($pdo);
     fup_outerlook_into_wholesale($pdo);
     fup_seed_third_party($pdo);
+    fup_seed_amazon_aplus($pdo);
     fup_third_party_into_instagram($pdo);
     fup_merge_marketplaces($pdo);
     fup_merge_parth_stores($pdo);
@@ -2220,7 +2271,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $sheet = function (array $sec) use ($pdo, $w, $today, $out) {
                 $tOut = []; $cOut = [];
                 $topics = fup_topics($pdo, $sec, $w, true); fup_autofetch($pdo, $topics, $today); $homeOwn = [];
-                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, min(14, (int)($t0['ahead'] ?? 0)));
+                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, fup_eff_ahead($t0));
                 if ($maxA > 0) { $upsF = fup_updates($pdo, array_column($topics, 'id'), date('Y-m-d', strtotime($today . ' +1 day')), date('Y-m-d', strtotime($today . ' +' . $maxA . ' day'))); }   // 📅 the planned days after today (never counted in the checks)
                 $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
                 $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
@@ -2231,7 +2282,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'repeat' => (int)($t['repeat_days'] ?? 0), 'last_done' => (string)($t['done_at'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'repeat' => (int)($t['repeat_days'] ?? 0), 'last_done' => (string)($t['done_at'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => fup_eff_ahead($t), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']) && !$lk, 'can_check' => $homeO, 'linked' => $lk, 'links' => $w['manager'] ? fup_topic_links($pdo, $id) : [], 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -2273,7 +2324,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $mx = ''; if (isset($in['metrics']) && is_array($in['metrics'])) { $ks = fup_topic_metrics(['source' => '', 'metrics' => implode(',', array_map('strval', $in['metrics']))]); $source = $ks ? $ks[0] : ''; $mx = implode(',', array_slice($ks, 1, 30)); }   // the first ticked number is the main one
             $unit = $source !== '' ? '' : trim(mb_substr((string)($in['unit'] ?? ''), 0, 12));
             $needText = !empty($in['need_text']) ? 1 : 0; $fieldsIn = array_key_exists('fields', $in) ? $in['fields'] : null; $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 1000)); $lag = !empty($in['lag']) ? 1 : 0;
-            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0))); $ahead = max(0, min(14, (int)($in['ahead'] ?? 0)));
+            $was = 0; $minW = max(0, min(500, (int)($in['min_words'] ?? 0))); $ahead = max(0, min(30, (int)($in['ahead'] ?? 0)));
             if ($id > 0) { $t = $topicRow($id); $was = (int)$t['assignee_emp']; $pdo->prepare("UPDATE fu_topics SET title = ?, kind = ?, due_date = ?, assignee_emp = ?, source = ?, note = ?, unit = ?, `lag` = ?, metrics = ?, need_text = ? WHERE id = ?")->execute([$title, $kind, $due, $emp, $source, $note, $unit, $lag, $mx, $needText, $id]); $sid = (int)$t['section_id'];
                 if ($fieldsIn !== null) $pdo->prepare("UPDATE fu_topics SET `fields` = ? WHERE id = ?")->execute([json_encode(fup_fields_clean($fieldsIn, fup_fields($t)), JSON_UNESCAPED_UNICODE), $id]); }
             else {
@@ -2312,6 +2363,15 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $note = trim(mb_substr((string)($in['note'] ?? ''), 0, 120));
             $pid = penalty_create($pdo, $e, null, 'Follow-up: ' . mb_substr((string)$t['title'], 0, 100), $day, (float)$amt, 'manual', 'Follow-up · ' . $sec['name'] . ' · ' . $t['title'] . ' · ' . $day . ($note !== '' ? ' · ' . $note : ''), (string)$w['name'], null, true);
             json_response(['ok' => true, 'id' => $pid, 'message' => '₹' . $amt . ' penalty added for ' . (string)$e['full_name'] . '.']);
+        }
+        case 'fup.topic_ahead': {   // 📅 the person who writes a plan-ahead topic can open more days to plan (up to 30 days from today); it never makes the window smaller
+            if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
+            if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
+            if (fup_eff_ahead($t) < 1) json_response(['error' => 'This topic is not planned ahead.'], 422);
+            $ahead = max(0, min(30, (int)($in['ahead'] ?? 0))); $cur = fup_eff_ahead($t);
+            if ($ahead > $cur) { try { $pdo->prepare("UPDATE fu_topics SET ahead = ? WHERE id = ?")->execute([$ahead, (int)$t['id']]); } catch (Throwable $e) { json_response(['error' => 'Could not open more days.'], 500); } }
+            json_response(['ok' => true, 'ahead' => max($ahead, $cur), 'message' => $ahead > $cur ? 'Opened ' . $ahead . ' days to plan.' : 'Those days are already open.']);
         }
         case 'fup.repeat_done': {   // 🔁 "Done" on a topic that repeats: the next last date = today + N days; the topic stays open
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
@@ -2451,7 +2511,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
             if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
             $today = fup_today($pdo); $day = (string)($in['day'] ?? $today); if (!fup_is_day($day)) $day = $today;
-            $ahead = max(0, min(14, (int)($t['ahead'] ?? 0)));   // a "plan ahead" topic takes lines for the next days too
+            $ahead = fup_eff_ahead($t);   // a "plan ahead" topic (or one that repeats every N days) takes lines for the next days too
             if ($day > date('Y-m-d', strtotime($today . ' +' . $ahead . ' day'))) json_response(['error' => $ahead > 0 ? 'This topic can be planned only ' . $ahead . ' day(s) ahead.' : 'You cannot write an update for a day that has not come yet.'], 422);
             if (!$w['manager'] && $day < date('Y-m-d', strtotime($today . (!empty($t['lag']) ? ' -2 day' : ' -1 day')))) json_response(['error' => 'Only today and yesterday can be written. Ask the Admin to change an older day.'], 422);
             $text = trim(mb_substr((string)($in['text'] ?? ''), 0, 2000)); $f = ['txt' => $text, 'emp_id' => $w['emp'], 'emp_name' => mb_substr($w['name'], 0, 120), 'updated_at' => fup_now()];
@@ -2463,7 +2523,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                 foreach ($defs as $fd) {
                     $k = $fd['k']; if (fup_is_upload((string)$fd['type']) || !is_array($in['fields'] ?? null) || !array_key_exists($k, $in['fields'])) continue;   // a file comes through fup.file_put
                     if ((string)$fd['type'] === 'list') {   // many lines: only the words change here; the checker's Yes of an unchanged line stays
-                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); $same = json_encode(fup_lines($fvNow[$k] ?? null)) === json_encode($nl);
+                        $nl = fup_lines_clean($in['fields'][$k], $fvNow[$k] ?? null); if (preg_match('/(\d+)\s+videos?\s+in\s+\d+\s+days/i', (string)$t['title'], $mx)) $nl = array_slice($nl, 0, max(1, (int)$mx[1]));   // "5 videos in 7 days": room for 5 lines only
+                        $same = json_encode(fup_lines($fvNow[$k] ?? null)) === json_encode($nl);
                         if (!$same) { if ($nl) $fvNow[$k] = ['lines' => $nl]; else unset($fvNow[$k]); $fvChanged = true; }
                         continue;
                     }
