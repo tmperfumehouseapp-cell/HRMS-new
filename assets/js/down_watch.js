@@ -258,7 +258,7 @@
       + '<button type="button" class="dw-t" data-dwt="1">' + (HIDE ? 'Show' : 'Hide') + '</button>';
     const open = OPEN ? all.find((o) => Number(o.e.id) === OPEN) : null;
     put('<div class="card dw"><div class="dw-h"><h2>🚦 આજે ટીમ સામે</h2>'
-      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · 📊 <u>ટીમ એવરેજ (રેશિયો)</u> <b>' + (tToday != null ? p1(tToday * (1 + BUF / 100)) + '%' : '–') + '</b> · 🎫 <u>ટીમ ટિકિટ સાઇઝ અત્યારે</u> <b>' + (NOW.tk ? inr(NOW.tk) : '–') + '</b>' + (bOrd > 0 ? ' · ટીમ સુધી <b>+' + bOrd + ' ઓર્ડર</b>' : '') + '</span>'
+      + '<span class="dw-team">💰 Total collection <b>₹' + Math.round(sSum).toLocaleString('en-IN') + '</b> · 📊 <u>ટીમ રેશિયો (સાચો)</u> <b>' + (tToday != null ? p1(tToday) + '%' : '–') + '</b> <small title="team orders ÷ counted queries of the people on this board">(' + tn + '/' + tq + ')</small> · 🎯 <u>લક્ષ્ય (+' + BUF + '%)</u> <b>' + (tToday != null ? p1(tToday * (1 + BUF / 100)) + '%' : '–') + '</b> · 🎫 <u>ટીમ ટિકિટ સાઇઝ અત્યારે</u> <b>' + (NOW.tk ? inr(NOW.tk) : '–') + '</b>' + (bOrd > 0 ? ' · ટીમ સુધી <b>+' + bOrd + ' ઓર્ડર</b>' : '') + '</span>'
       + '<div class="dw-sum">' + sum + '</div></div>'
       + ladder()
       + (HIDE ? '' : (ranked.length ? '<div class="dw-g">🏅 Today\'s rank <small>· 1 = best ratio today · 👀 = watch list (lowest 20 of the last 30 days) · no number = under ' + MINQ + ' queries so far</small></div><div class="dw-grid">' + ranked.map(chip).join('') + '</div>' : '')
