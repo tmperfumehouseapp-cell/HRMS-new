@@ -36,7 +36,7 @@ jobs:
           $f = $argv[1] . "empmanagment/config.php"; require $f;
           $d = new PDO("mysql:host=" . (defined("DB_HOST") ? DB_HOST : "127.0.0.1") . ";dbname=" . DB_NAME . ";charset=utf8mb4", DB_USER, DB_PASS, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
           date_default_timezone_set("Asia/Kolkata"); $d->exec("SET time_zone = '+05:30'"); try { $d->exec("SET SESSION MAX_EXECUTION_TIME=40000"); } catch (Throwable $e) {}
-          $biz = date("Y-m-d"); echo "now " . date("H:i") . " day " . $biz . "\n";
+          $biz = date("Y-m-d", time() - 3 * 3600); echo "now " . date("H:i") . " day " . $biz . "\n";
           $camps = $d->query("SELECT id, name FROM wa_campaigns WHERE created_at >= '$biz 00:00:00' AND name LIKE '%Lineup%'")->fetchAll(PDO::FETCH_ASSOC); $ids = array_map(function ($c) { return (int)$c["id"]; }, $camps); echo "lineup campaigns today: " . count($ids) . "\n"; if (!$ids) exit; $in = implode(",", $ids);
           $st = []; foreach ($d->query("SELECT status, COUNT(*) n FROM wa_camp_items WHERE camp_id IN ($in) GROUP BY status")->fetchAll(PDO::FETCH_ASSOC) as $r) $st[$r["status"]] = (int)$r["n"]; echo "ITEMS " . json_encode($st) . "\n";
           foreach ($d->query("SELECT LEFT(err, 60) e, COUNT(*) n FROM wa_camp_items WHERE camp_id IN ($in) AND status IN ('skipped','failed') GROUP BY e ORDER BY n DESC LIMIT 8")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  NOT-SENT " . $r["n"] . " - " . preg_replace("/\d{10,}/", "#", $r["e"]) . "\n";
