@@ -192,17 +192,18 @@
     if (e.target.id === 'exAdd') { const name = $('exName').value.trim(); if (!name) { say('Type the name.', 'error'); return; } if ($('exAmt').value === '') { say('Type the salary.', 'error'); return; }
       try { await api.post('po.ex_save', { month: m, op: 'add', name, post: (exFind(name) || {}).post || '', amount: Number($('exAmt').value), phone: (exFind(name) || {}).phone || '' }); say('✓ ' + name + ' added.'); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
     if (e.target.id === 'exBulkGo') {
-      const have = new Set(D.rows.map((r) => String(r.name).trim().toLowerCase())), ok = [], skip = [], bad = [];
+      const have = new Set(D.rows.map((r) => String(r.name).trim().toLowerCase())), idOf = {}, ok = [], skip = [], bad = [], upd = []; D.rows.forEach((r) => { if (r.ex_id) idOf[String(r.name).trim().toLowerCase()] = r.ex_id; });
       String($('exBulk').value).split(/\r?\n/).forEach((ln) => { ln = ln.replace(/₹/g, ' ').trim(); if (!ln) return;
         let nm, o;
         if (ln.indexOf('|') >= 0) { const f = ln.split('|').map((z) => z.trim()), nn = (i) => Number(String(f[i] || '0').replace(/,/g, '')) || 0; nm = f[0]; if (!nm || f[2] === undefined || f[2] === '' || isNaN(Number(String(f[2]).replace(/,/g, '')))) { bad.push(ln); return; }
           o = { name: nm, post: f[1] || '', amount: nn(2), leave: nn(3), pen: nn(4), pt: nn(5), pf: nn(6), adv: nn(7) }; }
         else { const mt = ln.match(/^(.*?)[\s,;\t]+([\d][\d,]*(?:\.\d+)?)\s*$/); if (!mt || !mt[1].trim()) { bad.push(ln); return; } nm = mt[1].trim().replace(/[,;]+$/, '').trim(); o = { name: nm, post: '', amount: Number(mt[2].replace(/,/g, '')) }; }
-        if (have.has(nm.toLowerCase())) { skip.push(nm); return; } have.add(nm.toLowerCase()); ok.push(o); });
-      if (!ok.length) { $('exBulkMsg').textContent = 'Nothing to add' + (skip.length ? ' (already there: ' + skip.join(', ') + ')' : '') + (bad.length ? ' · not understood: ' + bad.join(' | ') : ''); return; }
-      if (!confirm('Add ' + ok.length + ' people to the Ex-employees of this month?\n\n' + ok.map((x) => x.name + ' — ₹' + x.amount).join('\n'))) return;
+        const lk = nm.toLowerCase(); if (have.has(lk)) { if (idOf[lk] && ln.indexOf('|') >= 0) { upd.push(Object.assign({ id: idOf[lk] }, o)); } else skip.push(nm); return; } have.add(lk); ok.push(o); });
+      if (!ok.length && !upd.length) { $('exBulkMsg').textContent = 'Nothing to add' + (skip.length ? ' (already there: ' + skip.join(', ') + ')' : '') + (bad.length ? ' · not understood: ' + bad.join(' | ') : ''); return; }
+      if (!confirm('Add ' + ok.length + ' new people' + (upd.length ? ' and update ' + upd.length + ' already there (' + upd.map((x) => x.name).join(', ') + ')' : '') + ' in the Ex-employees of this month?\n\n' + ok.map((x) => x.name + ' — ₹' + x.amount).join('\n'))) return;
       let n = 0, fail = []; for (const o of ok) { try { await api.post('po.ex_save', Object.assign({ month: m, op: 'add', phone: (exFind(o.name) || {}).phone || '' }, o, { post: o.post || (exFind(o.name) || {}).post || '' })); n++; } catch (x) { fail.push(o.name); } }
-      say('✓ ' + n + ' added' + (skip.length ? ' · already there: ' + skip.length : '') + (bad.length ? ' · not understood: ' + bad.length : '') + (fail.length ? ' · failed: ' + fail.join(', ') : ''), fail.length ? 'error' : 'success'); GR = null; load(); return; }
+      let nu = 0; for (const o of upd) { try { await api.post('po.ex_save', Object.assign({ month: m, op: 'upd' }, o)); nu++; } catch (x) { fail.push(o.name); } }
+      say('✓ ' + n + ' added' + (nu ? ' · ' + nu + ' updated' : '') + (skip.length ? ' · already there: ' + skip.length : '') + (bad.length ? ' · not understood: ' + bad.length : '') + (fail.length ? ' · failed: ' + fail.join(', ') : ''), fail.length ? 'error' : 'success'); GR = null; load(); return; }
     const ed = e.target.closest('[data-exedit]'), dl = e.target.closest('[data-exdel]');
     if (ed) { e.preventDefault(); const r = D.rows.find((q) => q.ex_id === ed.dataset.exedit); if (!r) return; const a = prompt('Salary for ' + r.name + ' (₹):', r.amount); if (a === null) return; const nm = prompt('Name:', r.name); if (nm === null) return;
       try { await api.post('po.ex_save', { month: m, op: 'upd', id: r.ex_id, name: nm, post: r.group === 'Ex-employee' ? '' : r.group, amount: Number(a) }); GR = null; load(); } catch (x) { say(x.message, 'error'); } return; }
