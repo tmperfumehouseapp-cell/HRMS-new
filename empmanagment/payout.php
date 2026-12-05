@@ -43,6 +43,11 @@ function po_deducts(PDO $pdo, int $empId, string $month, float $salEarned, float
 {
     try { require_once __DIR__ . '/salary_deduct.php'; return round(array_sum(array_column(sd_items($pdo, $empId, $month, $salEarned, $monthly), 'amount')), 2); } catch (Throwable $e) { error_log('po_deducts: ' . $e->getMessage()); return 0.0; }
 }
+/** ➖ only the Professional Tax (PT) of one person's month: ₹ (the PT card of the Payout page). */
+function po_pt(PDO $pdo, int $empId, string $month, float $salEarned, float $monthly = 0.0): float
+{
+    try { require_once __DIR__ . '/salary_deduct.php'; $t = 0.0; foreach (sd_items($pdo, $empId, $month, $salEarned, $monthly) as $it) if (($it['kind'] ?? '') === 'pt') $t += (float)$it['amount']; return round($t, 2); } catch (Throwable $e) { return 0.0; }
+}
 /** The month's list: salaries (Salary page's final pay) or fixed expenses (Total Budgeting). */
 function po_rows(PDO $pdo, string $month, string $kind): array
 {
@@ -58,7 +63,7 @@ function po_rows(PDO $pdo, string $month, string $kind): array
             $xtra = po_extras($pdo, $month);
             foreach ((array)$tb['people'] as $p) { $id = (int)($p['id'] ?? 0); if ($id <= 0) continue; $e = $info[$id] ?? []; $seen[$id] = 1;
                 $ex = (float)($xtra[$id] ?? 0); $dd = po_deducts($pdo, $id, $month, max((float)($p['sal'] ?? 0), (float)($p['total'] ?? 0)), (float)($e['monthly_salary'] ?? 0));      // owner 3 Dec: PT is cut from everybody the month pays, the commission-only sales people too
-                $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)($p['name'] ?? ''), 'group' => (string)(($e['department_name'] ?? '') ?: ($p['dept'] ?? '')), 'amount' => max(0, round((float)($p['total'] ?? 0) + $ex - $dd, 2)), 'extra' => round($ex, 2), 'deduct' => round($dd, 2), 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
+                $rows[] = ['pkey' => 'e:' . $id, 'name' => (string)($p['name'] ?? ''), 'group' => (string)(($e['department_name'] ?? '') ?: ($p['dept'] ?? '')), 'amount' => max(0, round((float)($p['total'] ?? 0) + $ex - $dd, 2)), 'extra' => round($ex, 2), 'deduct' => round($dd, 2), 'pt' => po_pt($pdo, $id, $month, max((float)($p['sal'] ?? 0), (float)($p['total'] ?? 0)), (float)($e['monthly_salary'] ?? 0)), 'phone' => (string)($e['mobile'] ?? ''), 'code' => (string)($e['employee_code'] ?? ''),
                     'tb' => ['sal' => (float)($p['sal'] ?? 0), 'comm' => (float)($p['comm'] ?? 0), 'store' => (float)($p['store'] ?? 0), 'retail' => (float)($p['retail'] ?? 0), 'lead' => (float)($p['lead'] ?? 0), 'pen' => (float)($p['pen'] ?? 0)], 'out' => '',
                     'desig' => (string)($e['designation'] ?? ''), 'rank' => po_rank((string)($e['designation'] ?? ''), (string)($e['department_name'] ?? ''))];
             }
