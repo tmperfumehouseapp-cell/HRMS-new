@@ -1795,6 +1795,13 @@ function fup_file_list($v): array
 }
 /** Is a field's value there? */
 function fup_fval_set($v): bool { if (is_array($v) && array_key_exists('lines', $v)) return count(fup_lines($v)) > 0; return is_array($v) ? !empty($v['f']) : trim((string)$v) !== ''; }
+/** 📅 How many days ahead a topic can be planned: its own "Plan ahead", and a deadline that repeats every N days can be planned N days ahead (the plan is written on its next due day). */
+function fup_eff_ahead(array $t): int
+{
+    $a = max(0, min(14, (int)($t['ahead'] ?? 0)));
+    if ((string)($t['kind'] ?? '') === 'deadline' && (int)($t['repeat_days'] ?? 0) > 0) $a = max($a, min(14, (int)$t['repeat_days']));
+    return $a;
+}
 /** 📝 A "Many lines (+)" box: the person adds as many lines as needed (3 videos, 2 stories …); the checker answers Yes on each line.
  *  Stored in fu_updates.fvals[key] as {lines: [{t: words, ok: 0|1, by: who said yes, at: when}]}. */
 function fup_lines($v): array
@@ -2237,7 +2244,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $sheet = function (array $sec) use ($pdo, $w, $today, $out) {
                 $tOut = []; $cOut = [];
                 $topics = fup_topics($pdo, $sec, $w, true); fup_autofetch($pdo, $topics, $today); $homeOwn = [];
-                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, min(14, (int)($t0['ahead'] ?? 0)));
+                $days = $out['days']; $ups = fup_updates($pdo, array_column($topics, 'id'), end($days), $today); $upsF = []; $maxA = 0; foreach ($topics as $t0) $maxA = max($maxA, fup_eff_ahead($t0));
                 if ($maxA > 0) { $upsF = fup_updates($pdo, array_column($topics, 'id'), date('Y-m-d', strtotime($today . ' +1 day')), date('Y-m-d', strtotime($today . ' +' . $maxA . ' day'))); }   // 📅 the planned days after today (never counted in the checks)
                 $names = fup_names($pdo, array_column($topics, 'assignee_emp')); $src = fup_sources();
                 $lv = fup_leave_load($pdo, array_column($topics, 'assignee_emp'), min(end($days), $days[0]), max(end($days), $days[0]));
@@ -2248,7 +2255,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
                     $tOut[] = ['id' => $id, 'section_id' => (int)$t['section_id'], 'title' => (string)$t['title'], 'kind' => (string)$t['kind'], 'due_date' => $t['due_date'] ? (string)$t['due_date'] : null,
                         'days_left' => ((string)$t['kind'] === 'deadline' && fup_is_day((string)$t['due_date'])) ? (int)round((strtotime((string)$t['due_date']) - strtotime($today)) / 86400) : null,
                         'assignee_emp' => (int)$t['assignee_emp'], 'assignee' => (int)$t['assignee_emp'] > 0 ? ($names[(int)$t['assignee_emp']] ?? '') : '', 'source' => (string)$t['source'], 'unit' => fup_unit($t), 'own_unit' => (string)($t['unit'] ?? ''), 'lag' => !empty($t['lag']), 'need_text' => !empty($t['need_text']), 'min_words' => (int)($t['min_words'] ?? 0), 'fields' => fup_fields($t), 'metrics' => fup_topic_metrics($t), 'due_day' => fup_due_day($t, $today), 'created' => fup_start_day($t),
-                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'repeat' => (int)($t['repeat_days'] ?? 0), 'last_done' => (string)($t['done_at'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => max(0, min(14, (int)($t['ahead'] ?? 0))), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
+                        'note' => (string)$t['note'], 'status' => (string)$t['status'], 'can_write' => $can, 'hdr' => (string)($t['hdr'] ?? ''), 'repeat' => (int)($t['repeat_days'] ?? 0), 'last_done' => (string)($t['done_at'] ?? ''), 'gcols' => fup_gcols($t), 'gmode' => (string)($t['gmode'] ?? ''), 'gsum' => fup_grid_sum($pdo, $t), 'ahead' => fup_eff_ahead($t), 'updates' => (object)(($ups[$id] ?? []) + ($upsF[$id] ?? [])),
                         'cum' => fup_cum($pdo, (string)$t['source'], $days), 'leave' => (object)($lv[(int)$t['assignee_emp']] ?? []),
                         'viewer' => !$can && fup_is_viewer($t, $w), 'can_manage' => !empty($sec['own']) && !$lk, 'can_check' => $homeO, 'linked' => $lk, 'links' => $w['manager'] ? fup_topic_links($pdo, $id) : [], 'viewers' => array_map(fn($i) => ['id' => $i, 'name' => fup_names($pdo, [$i])[$i] ?? ('#' . $i)], fup_viewer_ids($t)),
                         'summary' => (string)($t['summary'] ?? ''), 'summary_by' => (string)($t['summary_by'] ?? ''), 'summary_at' => (string)($t['summary_at'] ?? '')];
@@ -2468,7 +2475,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             $in = json_input(); $t = $topicRow((int)($in['topic_id'] ?? 0)); $sec = $secRow((int)$t['section_id']);
             if (!fup_owns($sec, $w) && !($w['emp'] > 0 && (int)$t['assignee_emp'] === $w['emp'])) json_response(['error' => 'This topic is not given to you.'], 403);
             $today = fup_today($pdo); $day = (string)($in['day'] ?? $today); if (!fup_is_day($day)) $day = $today;
-            $ahead = max(0, min(14, (int)($t['ahead'] ?? 0)));   // a "plan ahead" topic takes lines for the next days too
+            $ahead = fup_eff_ahead($t);   // a "plan ahead" topic (or one that repeats every N days) takes lines for the next days too
             if ($day > date('Y-m-d', strtotime($today . ' +' . $ahead . ' day'))) json_response(['error' => $ahead > 0 ? 'This topic can be planned only ' . $ahead . ' day(s) ahead.' : 'You cannot write an update for a day that has not come yet.'], 422);
             if (!$w['manager'] && $day < date('Y-m-d', strtotime($today . (!empty($t['lag']) ? ' -2 day' : ' -1 day')))) json_response(['error' => 'Only today and yesterday can be written. Ask the Admin to change an older day.'], 422);
             $text = trim(mb_substr((string)($in['text'] ?? ''), 0, 2000)); $f = ['txt' => $text, 'emp_id' => $w['emp'], 'emp_name' => mb_substr($w['name'], 0, 120), 'updated_at' => fup_now()];
