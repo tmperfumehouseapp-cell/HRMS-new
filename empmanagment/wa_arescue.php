@@ -5,11 +5,32 @@
  *  Table wa_arsc (item_id). Off: wa_arsc = 0. The 7-Day Lineup's "To utility:" people go at a medium pace of their own: wa_arsc_held_hr an hour (default 8,000 since 4 Dec 2026 19:10, 6,000 since 15:00 (owner: "the day's utility must be done the same day"), at most a 60th of it a minute).
  *  wa_flag_watch: 5 or more receipts of Meta's spam flag (131048) in 30 minutes, anywhere, stop Module A, B, C, the rescue and the Cold funnel for 2 hours (setting wa_flag_pause_until; it uses the native holds of A / B / C). */
 if (!function_exists('wa_arescue_tick')) {
+    /** owner 5 Dec 2026: a number that gets the spam flag (131048) is taken out of the campaigns for 24 hours (camp_ok = 0, setting wa_num_flag_off_<id> = reopen time) and everything goes on at once from the other numbers; the all-stop only comes when no number is left. Returns the number of usable numbers left. */
+    function wa_flag_isolate(PDO $pdo, array $counts, int $min, string $why): int
+    {
+        try { foreach ($counts as $nid => $n) { $nid = (int)$nid; if ($nid <= 0 || (int)$n < $min) continue;
+                $r = $pdo->prepare("SELECT camp_ok, retired, `hold`, label FROM wa_numbers WHERE id = ?"); $r->execute([$nid]); $x = $r->fetch(PDO::FETCH_ASSOC);
+                if (!$x || (int)$x['camp_ok'] !== 1 || !empty($x['retired'])) continue;
+                $pdo->prepare("UPDATE wa_numbers SET camp_ok = 0 WHERE id = ?")->execute([$nid]); setting_set($pdo, 'wa_num_flag_off_' . $nid, (string)(time() + 86400));
+                if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG: number ' . $nid . ' (' . (string)$x['label'] . ') got ' . (int)$n . ' spam flags (131048) ' . $why . ': it is switched off for campaigns for 24 hours; the other numbers go on at once'); }
+            return (int)$pdo->query("SELECT COUNT(*) FROM wa_numbers WHERE camp_ok = 1 AND retired = 0 AND `hold` = 0")->fetchColumn();
+        } catch (Throwable $e) { return 1; }
+    }
+    /** the 24 hours are over: the number is switched on again */
+    function wa_flag_reopen(PDO $pdo): void
+    {
+        try { foreach ($pdo->query("SELECT setting_key, setting_value FROM hrms_settings WHERE setting_key LIKE 'wa_num_flag_off%'")->fetchAll(PDO::FETCH_NUM) as $r) { $t = (int)$r[1]; if ($t > 0 && $t <= time()) { $nid = (int)substr((string)$r[0], strlen('wa_num_flag_off_')); if ($nid > 0) { $pdo->prepare("UPDATE wa_numbers SET camp_ok = 1 WHERE id = ?")->execute([$nid]); setting_set($pdo, (string)$r[0], '0'); if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, 'FLAG: number ' . $nid . ' is switched on again for campaigns (24 hours over)'); } } }
+        } catch (Throwable $e) { }
+    }
     function wa_flag_paused(PDO $pdo): bool { try { return (int)setting_get($pdo, 'wa_flag_pause_until', '0') > time(); } catch (Throwable $e) { return false; } }
     function wa_flag_watch(PDO $pdo): bool
     {
+        if (function_exists('wa_flag_reopen')) wa_flag_reopen($pdo);
         if ((int)setting_get($pdo, 'wa_flag_chk_at', '0') > time() - 120) return wa_flag_paused($pdo); setting_set($pdo, 'wa_flag_chk_at', (string)time());
         try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_messages WHERE id > (SELECT MAX(id) - 60000 FROM wa_messages) AND dir = 'out' AND status = 'failed' AND err_code = 131048 AND COALESCE(who, '') <> 'emp' AND ts >= ?"); $q->execute([date('Y-m-d H:i:s', time() - 1800)]); $n = (int)$q->fetchColumn();   /* owner 5 Dec 2026: employee chat messages (who = emp) do not count for the flag watch */
+            /* owner 5 Dec 2026: the NUMBER that gets the flags is switched off for 24 hours and the others go on at once; the all-stop only comes when no number is left, or when the flags are spread thin over the numbers (20 or more) */
+            if ($n >= 5) { $q3 = $pdo->prepare("SELECT number_id, COUNT(*) FROM wa_messages WHERE id > (SELECT MAX(id) - 60000 FROM wa_messages) AND dir = 'out' AND status = 'failed' AND err_code = 131048 AND COALESCE(who, '') <> 'emp' AND ts >= ? GROUP BY number_id"); $q3->execute([date('Y-m-d H:i:s', time() - 1800)]); $per = []; foreach ($q3->fetchAll(PDO::FETCH_NUM) as $r3) $per[(int)$r3[0]] = (int)$r3[1];
+                if ($per && max($per) >= 5) { if (wa_flag_isolate($pdo, $per, 5, 'in 30 minutes') > 0) $n = 0; } elseif ($n < 20) $n = 0; }
             if ($n >= 5 && !wa_flag_paused($pdo)) { $u = time() + 50 * 60;   /* owner 5 Dec 2026: a spam flag stops things for 50 minutes at most */ setting_set($pdo, 'wa_flag_pause_until', (string)$u); setting_set($pdo, 'wa_dq_hold_until', (string)max((int)setting_get($pdo, 'wa_dq_hold_until', '0'), $u)); setting_set($pdo, 'wa_ru_pause_until', (string)max((int)setting_get($pdo, 'wa_ru_pause_until', '0'), $u)); setting_set($pdo, 'wa_rc_pause_until', (string)max((int)setting_get($pdo, 'wa_rc_pause_until', '0'), $u)); setting_set($pdo, 'wa_arsc_level', '1000');
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG WATCH: ' . $n . ' spam-flag receipts (131048) in 30 minutes: Module A, B, C, the rescue and Cold stop for 2 hours (owner rule)'); } } catch (Throwable $e) { }
         return wa_flag_paused($pdo);
