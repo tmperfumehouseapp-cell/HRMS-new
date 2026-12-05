@@ -127,7 +127,7 @@
     const tk = o.why === 'off' ? null : tkOf(o), tb = o.why === 'off' ? '' : '<var class="dw-tk-' + tkBand(tk) + '" title="Ticket today (₹ per order)">🎫' + tkS(tk) + '</var>';
     return '<button type="button" class="dw-c dw-' + o.lv + (o.belowT ? ' dw-bt' : '') + (OPEN === Number(o.e.id) ? ' on' : '') + (MINE && ME === Number(o.e.id) ? ' me' : '') + '" data-dw="' + Number(o.e.id) + '" title="' + esc(o.e.name) + ': ' + esc(say) + '" aria-label="' + esc(o.e.name) + ': ' + esc(say) + '">'
       + '<b>' + (o.rank ? '<em class="dw-rk' + (o.rank <= 3 ? ' dw-rk' + o.rank : '') + '">' + o.rank + '</em>' : '') + (o.a && o.a.watch > 0 ? '<span class="dw-w" title="On the watch list (lowest 20 of the last 30 days)">👀</span>' : '') + '<s>' + esc(nick(o.e.name)) + '</s></b><span><i>' + main + '</i>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>'
-      + '<u>' + third + '</u>' + tb + (o.why === 'off' ? '' : '<var class="dw-col" style="display:block;font-style:normal;font-size:11px;font-weight:800;margin-top:2px" title="Collection today">💰' + kk(Number(o.e.sales) || 0) + '</var>') + '</button>';   // owner 2 Dec 2026: the collection of each person on his chip
+      + '<u>' + third + '</u>' + (o.why === 'off' ? '' : '<var class="dw-qn" style="display:block;font-style:normal;font-size:11px;font-weight:800;margin-top:1px" title="Queries given today / orders from them">📥' + Number(o.q || 0) + ' · 📦' + Number(o.n || 0) + '</var>') + tb + (o.why === 'off' ? '' : '<var class="dw-col" style="display:block;font-style:normal;font-size:11px;font-weight:800;margin-top:2px" title="Collection today">💰' + kk(Number(o.e.sales) || 0) + '</var>') + '</button>';   // owner 2 Dec 2026: the collection of each person on his chip
   }
 
   function detail(o) {
