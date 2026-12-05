@@ -47,7 +47,8 @@ function po_deducts(PDO $pdo, int $empId, string $month, float $salEarned, float
 function po_ex_list(PDO $pdo, string $month): array
 {
     $j = json_decode((string)setting_get($pdo, 'po_ex_' . $month, '[]'), true); $out = [];
-    foreach ((array)$j as $x) { if (!is_array($x) || empty($x['id'])) continue; $out[] = ['id' => (string)$x['id'], 'name' => (string)($x['name'] ?? ''), 'post' => (string)($x['post'] ?? ''), 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => (string)($x['phone'] ?? '')]; }
+    foreach ((array)$j as $x) { if (!is_array($x) || empty($x['id'])) continue; $out[] = ['id' => (string)$x['id'], 'name' => (string)($x['name'] ?? ''), 'post' => (string)($x['post'] ?? ''), 'amount' => round((float)($x['amount'] ?? 0), 2), 'phone' => (string)($x['phone'] ?? ''),
+        'leave' => round((float)($x['leave'] ?? 0), 2), 'leave_cut' => round((float)($x['leave_cut'] ?? 0), 2), 'pen' => round((float)($x['pen'] ?? 0), 2), 'pt' => round((float)($x['pt'] ?? 0), 2), 'pf' => round((float)($x['pf'] ?? 0), 2), 'adv' => round((float)($x['adv'] ?? 0), 2)]; }
     return $out;
 }
 /** ➖ only the Professional Tax (PT) of one person's month: ₹ (the PT card of the Payout page). */
@@ -60,7 +61,7 @@ function po_rows(PDO $pdo, string $month, string $kind): array
 {
     $rows = [];
     if ($kind === 'ex') {      // owner 5 Dec: people who left; typed here by hand for the month they worked, only to show their salary in Payout (not in Total Budgeting, not in HRMS)
-        foreach (po_ex_list($pdo, $month) as $x) $rows[] = ['pkey' => 'z:' . $x['id'], 'name' => $x['name'], 'group' => $x['post'] !== '' ? $x['post'] : 'Ex-employee', 'amount' => $x['amount'], 'phone' => $x['phone'], 'out' => '', 'ex_id' => $x['id']];
+        foreach (po_ex_list($pdo, $month) as $x) $rows[] = ['pkey' => 'z:' . $x['id'], 'name' => $x['name'], 'group' => $x['post'] !== '' ? $x['post'] : 'Ex-employee', 'amount' => $x['amount'], 'phone' => $x['phone'], 'out' => '', 'ex_id' => $x['id'], 'ex' => ['leave' => $x['leave'], 'leave_cut' => $x['leave_cut'], 'pen' => $x['pen'], 'pt' => $x['pt'], 'pf' => $x['pf'], 'adv' => $x['adv']]];
         return $rows;
     }
     if ($kind === 'salary') {
@@ -302,8 +303,9 @@ function po_handle(PDO $pdo, string $action): void
         if ($post === '' || $ph === '') { try { $q = $pdo->prepare("SELECT e.designation, e.mobile, d.department_name FROM employees e LEFT JOIN departments d ON d.department_id = e.department_id WHERE LOWER(TRIM(e.full_name)) = ? ORDER BY (e.status = 'ex') DESC LIMIT 1"); $q->execute([mb_strtolower($name)]); $f = $q->fetch();
             if ($f) { if ($post === '') $post = trim((string)($f['department_name'] ?? '')) !== '' ? trim((string)$f['department_name']) : trim((string)($f['designation'] ?? '')); if ($ph === '') $ph = preg_replace('/\\D/', '', (string)($f['mobile'] ?? '')); } } catch (Throwable $x) { } }
         if ($amt < 0 || $amt > 10000000) json_response(['error' => 'Type the November salary in rupees.'], 422);
-        if ($op === 'upd') { $f = false; foreach ($list as &$x) if ($x['id'] === $id) { $x['name'] = $name; $x['post'] = mb_substr($post, 0, 80); $x['amount'] = $amt; if ($ph !== '') $x['phone'] = substr($ph, -10); $f = true; } unset($x); if (!$f) json_response(['error' => 'Not found.'], 404); }
-        else { if (count($list) >= 300) json_response(['error' => 'Too many.'], 422); $list[] = ['id' => substr(md5(uniqid((string)mt_rand(), true)), 0, 10), 'name' => $name, 'post' => mb_substr($post, 0, 80), 'amount' => $amt, 'phone' => substr($ph, -10)]; }
+        $nums = []; foreach (['leave', 'leave_cut', 'pen', 'pt', 'pf', 'adv'] as $k) { $v = round((float)($in[$k] ?? 0), 2); if ($v < 0 || $v > 10000000) json_response(['error' => 'Check the numbers.'], 422); $nums[$k] = $v; }
+        if ($op === 'upd') { $f = false; foreach ($list as &$x) if ($x['id'] === $id) { $x['name'] = $name; $x['post'] = mb_substr($post, 0, 80); $x['amount'] = $amt; if ($ph !== '') $x['phone'] = substr($ph, -10); foreach ($nums as $k => $v) if (array_key_exists($k, $in)) $x[$k] = $v; $f = true; } unset($x); if (!$f) json_response(['error' => 'Not found.'], 404); }
+        else { if (count($list) >= 300) json_response(['error' => 'Too many.'], 422); $list[] = ['id' => substr(md5(uniqid((string)mt_rand(), true)), 0, 10), 'name' => $name, 'post' => mb_substr($post, 0, 80), 'amount' => $amt, 'phone' => substr($ph, -10)] + $nums; }
         setting_set($pdo, 'po_ex_' . $month, json_encode($list, JSON_UNESCAPED_UNICODE)); json_response(['ok' => true, 'message' => 'Saved.']);
     }
     if ($action === 'po.budget') { $v = round((float)($in['amount'] ?? 0), 2); if ($v < 0 || $v > 100000000) json_response(['error' => 'Type the budget in rupees.'], 422); setting_set($pdo, 'po_budget_' . $today, (string)$v); json_response(['ok' => true, 'message' => 'Today\'s budget: ₹' . number_format($v, 0) . '.']); }
