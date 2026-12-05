@@ -2254,6 +2254,8 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_merge_sections($pdo, 'fup_rent_maintenance_merge_v1', ['rent', 'maintenance'], 'Rent · Maintenance', 'rent');
     fup_merge_sections($pdo, 'fup_wholesale_shower_3p_merge_v1', ['shop wholesale', 'shower gel', '3rd party'], 'Shop Wholesale · Shower Gel · 3rd Party', 'shop wholesale');
     fup_merge_sections($pdo, 'fup_parth_hardik_merge_v1', ['parth follow up', 'hardik website'], 'Parth follow up · Hardik Website', 'parth follow up');
+    // owner 5 Dec: Feedback also goes into the Parth / Hardik Website section (its topics keep the heading "Feedback"; Parth stays the boss, Sanjana keeps her topics)
+    fup_merge_sections($pdo, 'fup_parth_hw_feedback_v1', ['parth follow up · hardik website', 'feedback'], 'Parth follow up · Hardik Website · Feedback', 'parth follow up · hardik website');
     fup_seed($pdo);
     fup_seed_store_topics($pdo);
     fup_seed_store_topics2($pdo);
