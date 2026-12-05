@@ -205,6 +205,20 @@
     .bd-modal .bd-in{font-size:16px;padding:13px 14px;border-radius:13px;border-width:2px;} .bd-modal .bd-f label,.bd-modal .bd-f > b{font-size:14px;font-weight:800;}
     .fu-seg{display:flex;gap:10px;} .fu-seg button{flex:1;min-height:50px;border-radius:13px;border:2px solid #d6dde2;background:#fff;font:inherit;font-weight:800;font-size:16px;color:#374151;cursor:pointer;} .fu-seg button.on.y{background:#dcfce7;border-color:#16a34a;color:#166534;} .fu-seg button.on.n{background:#fee2e2;border-color:#dc2626;color:#991b1b;}
   }
+  @media (max-width:820px){
+    /* head: three equal number tiles, calmer buttons */
+    .fu-sc .fu-stats,.fu-card .fu-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;} .fu-stat{display:flex !important;flex-direction:column;align-items:center;text-align:center;padding:8px 4px !important;background:#fff;border:1px solid #e5e9ec;border-radius:12px;font-size:11.5px !important;line-height:1.25;} .fu-stat b{font-size:20px !important;display:block !important;}
+    .fu-mc{box-shadow:0 1px 4px rgba(17,24,39,.06);} .fu-mc .fu-tag{font-size:11px;background:#f3f4f6;color:#6b7280;border-radius:99px;padding:3px 9px;font-weight:600;}
+    .fu-mc .fu-mday{border-top:0;padding:6px 0 2px;} .fu-mc .fu-mday .d{font-size:12px;color:#0f766e;}
+    .fu-mc > div[style*="flex"] .bd-btn:not(.pri){flex:1 1 auto;min-height:38px;border:0;background:transparent;color:#0f766e;text-decoration:underline;font-size:13px;font-weight:700;}
+    .fu-mc.fu-ok > div[style*="flex"] .bd-btn.pri{background:#e6f4f1;color:#0f766e;border-color:#b7ddd6;}
+    #root,.fu-sec,.fu-wrapall{padding-bottom:96px;}
+    /* the form: a clear title, big Yes / No, Save big and always reachable */
+    .bd-modal h3{font-size:18px;font-weight:800;} .bd-modal .fu-seg button{min-height:54px !important;font-size:17px !important;border:2px solid #d6dde2 !important;border-radius:14px !important;background:#fff !important;color:#374151 !important;}
+    .bd-modal .fu-seg button.on.y{background:#dcfce7 !important;border-color:#16a34a !important;color:#166534 !important;} .bd-modal .fu-seg button.on.n{background:#fee2e2 !important;border-color:#dc2626 !important;color:#991b1b !important;}
+    .bd-modal .acts{display:flex;gap:10px;} .bd-modal .acts .bd-btn{flex:1;min-height:52px;font-size:16px;font-weight:800;border-radius:14px;} .bd-modal .acts .bd-btn.go,.bd-modal .acts .bd-btn.pri{flex:2;background:#0f766e;border-color:#0f766e;color:#fff;}
+    .bd-modal textarea.bd-in{min-height:110px;} .bd-modal .bd-f{margin-bottom:14px;}
+  }
   @media (max-width:640px){
     .bd-modal.gsm .gs,.bd-modal.gsm .gs tbody{display:block;width:100%;} .bd-modal.gsm .gs thead{display:none;}
     .bd-modal.gsm .gs tr{display:flex;flex-wrap:wrap;gap:7px;background:#fff;border:1px solid #e5e9ec;border-radius:14px;padding:10px;margin:8px 0;}
