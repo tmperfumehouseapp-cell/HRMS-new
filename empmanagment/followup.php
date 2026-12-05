@@ -583,13 +583,22 @@ function fup_seed_amazon_aplus(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_amazon_aplus: ' . $e->getMessage()); }
 }
 
+/** The Instagram planning section, found by the topics it holds (Store Videos / Store Community / Instagram Video), so it still works when the owner has renamed the section; the name "Instagram Planning" is only the fallback. 0 = not there. */
+function fup_ig_section_id(PDO $pdo): int
+{
+    try {
+        $q = $pdo->query("SELECT t.section_id FROM fu_topics t JOIN fu_sections s ON s.id = t.section_id WHERE t.active = 1 AND s.active = 1 AND ((t.hdr = 'Store' AND t.title IN ('Store Videos', 'Store Community')) OR (t.hdr IN ('TM Perfume House', 'TM for You') AND t.title IN ('Instagram Video', 'Instagram Story', 'Instagram Highlight'))) ORDER BY t.id LIMIT 1"); $id = (int)$q->fetchColumn(); $q->closeCursor(); if ($id > 0) return $id;
+        $q = $pdo->query("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $id = (int)$q->fetchColumn(); $q->closeCursor(); return $id;
+    } catch (Throwable $e) { return 0; }
+}
+
 /** Once (owner 5 Dec): "TM 3rd Party Instagram Account" beside the Amazon A+ group: ONE 7-day block with room for 7 plans, each a story OR a post (one line each, the boss presses Yes when posted).
  *  Same kind as the Amazon A+ block (repeats every 7 days, "Done" starts the next block). Waits for the section; nobody is assigned. */
 function fup_seed_third_ig_plan(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_third_ig_plan_v1', '') === '1') return;
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor();
+        $sid = fup_ig_section_id($pdo);
         if ($sid <= 0) return;
         $title = '7 stories or posts in 7 days'; $hdr = 'Third Party'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
         $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? ORDER BY id LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
@@ -608,7 +617,7 @@ function fup_seed_store_ads(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_store_ads_v1', '') === '1') return;
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $sid = fup_ig_section_id($pdo); if ($sid <= 0) return;
         $title = '1 ad in 7 days'; $hdr = 'Store'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
         $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
         if ($tid <= 0) {
@@ -626,7 +635,7 @@ function fup_seed_store_shout(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_store_shout_v1', '') === '1') return;
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $sid = fup_ig_section_id($pdo); if ($sid <= 0) return;
         $title = '1 shout in 7 days'; $hdr = 'Store'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
         $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
         if ($tid <= 0) {
@@ -644,7 +653,7 @@ function fup_seed_store_meta_ads(PDO $pdo): void
 {
     try {
         if ((string)setting_get($pdo, 'fup_store_meta_ads_v1', '') === '1') return;
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $sid = (int)$q->fetchColumn(); $q->closeCursor(); if ($sid <= 0) return;
+        $sid = fup_ig_section_id($pdo); if ($sid <= 0) return;
         $title = '1 meta ad in 7 days'; $hdr = 'Store'; $due = date('Y-m-d', strtotime(fup_today($pdo) . ' +7 day'));
         $q = $pdo->prepare("SELECT id FROM fu_topics WHERE section_id = ? AND active = 1 AND title = ? AND hdr = ? LIMIT 1"); $q->execute([$sid, $title, $hdr]); $tid = (int)$q->fetchColumn(); $q->closeCursor();
         if ($tid <= 0) {
@@ -663,7 +672,7 @@ function fup_move_third_ig_plan(PDO $pdo): void
     try {
         if ((string)setting_get($pdo, 'fup_third_ig_move_v1', '') === '1') return;
         if ((string)setting_get($pdo, 'fup_third_ig_plan_v1', '') !== '1') return;   // not made yet: nothing to move (it is made in the right place)
-        $q = $pdo->prepare("SELECT id FROM fu_sections WHERE LOWER(TRIM(name)) = 'instagram planning' AND active = 1 ORDER BY id LIMIT 1"); $q->execute(); $ig = (int)$q->fetchColumn(); $q->closeCursor(); if ($ig <= 0) return;
+        $ig = fup_ig_section_id($pdo); if ($ig <= 0) return;
         $n = (int)$pdo->query("SELECT COALESCE(MAX(sort_no), 0) FROM fu_topics WHERE section_id = " . $ig . " AND active = 1")->fetchColumn();
         $q = $pdo->query("SELECT id FROM fu_topics WHERE title = '7 stories or posts in 7 days' AND hdr = 'TM 3rd Party Instagram Account' AND section_id <> " . $ig); $ids = $q->fetchAll(PDO::FETCH_COLUMN); $q->closeCursor();
         foreach ($ids as $tid) { $pdo->prepare("UPDATE fu_topics SET section_id = ?, hdr = 'Third Party', sort_no = ? WHERE id = ?")->execute([$ig, ++$n, (int)$tid]); try { $pdo->prepare("DELETE FROM fu_topic_links WHERE topic_id = ? AND section_id = ?")->execute([(int)$tid, $ig]); } catch (Throwable $e) { } }
