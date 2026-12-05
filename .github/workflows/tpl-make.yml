@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -49,6 +49,14 @@ jobs:
           $put = function ($k, $v) use ($d) { $d->prepare("INSERT INTO hrms_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$k, $v]); };
           echo "mode " . $mode . " · now " . date("Y-m-d H:i:s") . "\n";
           $KEY = "wa_tpl_util_off_wabas"; $BAK = "wa_tpl_util_off_wabas_bak_0512"; $ACTIVE = ["1163092816071689", "29716648784615015", "3059322737742478"];
+          if ($mode === "num11off") { $r = $d->query("SELECT id, label, display, camp_ok, `hold` FROM wa_numbers WHERE id = 11")->fetch(PDO::FETCH_ASSOC); echo "number 11 before: " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n"; if ($r) { $d->exec("UPDATE wa_numbers SET camp_ok = 0 WHERE id = 11"); $put("wa_num11_off_0512", date("Y-m-d H:i:s")); echo "number 11: camp_ok -> 0 (Meta payment error 131042; undo: camp_ok = 1)\n"; }
+            echo "waiting 150 s, then the sending numbers of the last 3 minutes ...\n"; sleep(150);
+            foreach ($d->query("SELECT m.number_id, COUNT(*) n, SUM(m.err_code = 131042) f FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= NOW() - INTERVAL 3 MINUTE GROUP BY m.number_id")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "  last 3 min: number " . $x["number_id"] . " sent " . $x["n"] . " failed131042 " . $x["f"] . "\n"; echo "arsc note: " . $get("wa_arsc_note") . "\n"; exit; }
+          if ($mode === "retry11") {
+            $d->exec("CREATE TABLE IF NOT EXISTS wa_arsc_bak_0512 LIKE wa_arsc"); $mi = (int)$d->query("SELECT MAX(id) - 250000 FROM wa_messages")->fetchColumn();
+            $ids = $d->query("SELECT a.item_id FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= '" . date("Y-m-d") . " 12:00:00' AND m.id > $mi AND m.err_code = 131042 AND m.number_id = 11")->fetchAll(PDO::FETCH_COLUMN); echo "people whose utility failed with 131042 on number 11: " . count($ids) . "\n"; $done = 0;
+            foreach (array_chunk($ids, 500) as $ch) { $in = implode(",", array_map("intval", $ch)); $d->exec("INSERT IGNORE INTO wa_arsc_bak_0512 SELECT * FROM wa_arsc WHERE item_id IN ($in)"); $done += (int)$d->exec("DELETE FROM wa_arsc WHERE item_id IN ($in)"); }
+            echo "rows taken out of wa_arsc (saved in wa_arsc_bak_0512, so the rescue sends them again from the other numbers): " . $done . "\n"; exit; }
           if ($mode === "slow") { foreach (["wa_arsc_held_hr" => "5000", "wa_arsc_level" => "4000"] as $k => $v) { $o = $get($k); $put($k, $v); echo "  " . $k . ": " . var_export($o, true) . " -> " . $v . "\n"; } exit; }
           if ($mode === "level") { $o = $get("wa_arsc_level"); $put("wa_arsc_level", "4000"); $put("wa_arsc_step_at", (string)time()); echo "wa_arsc_level: " . $o . " -> 4000\n"; exit; }
           if ($mode === "hold") {
