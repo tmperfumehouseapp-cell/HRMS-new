@@ -200,6 +200,21 @@ function dw_avg(PDO $pdo, string $day, string $today, string $cut = '', int $spa
     return [$out, $from, $to, $read];
 }
 
+/** 📅 owner 5 Dec 2026: the last closed days (3) of everybody — [collection, orders, queries that count] per person per day — for the "last 4 days" block under the board (today is added by the page itself). Same day rows and the same real-campaign-query rule as dw_avg. */
+function dw_last_days(PDO $pdo, string $day, string $today, string $cut, int $n = 3): array
+{
+    $days = []; $rows = []; $budget = 3;
+    for ($i = 1; count($days) < $n && $i <= 10; $i++) {
+        $d = date('Y-m-d', strtotime($day . ' -' . $i . ' day')); if ($d >= $today) continue;
+        $r = dw_day_rows($pdo, $d, $today, $budget); if (!$r) continue;
+        $rc = null; if ($cut !== '' && $d >= $cut) { [$wa, $wb] = dw_day_window($pdo, $d); $rc = dw_real_counts($pdo, $wa, $wb); }
+        $days[] = $d;
+        foreach ($r as $e => $x) { $nn = (int)($x['n'] ?? 0); $q = (int)($x['q'] ?? 0); $s = (int)($x['s'] ?? 0); $a = $q + ($rc !== null ? (int)($rc[(int)$e][1] ?? 0) : (int)($x['cq'] ?? 0));
+            if (!empty($x['off']) || ($nn <= 0 && $a <= 0 && $s <= 0)) continue; $rows[(int)$e][$d] = [$s, $nn, $a]; }
+    }
+    return ['days' => $days, 'rows' => (object)$rows];
+}
+
 /** The team's own two conversions, from the people who are shown (so a helper holding thousands of campaign queries does not pull the team line down). Takes 'raw' off. */
 function dw_team(array &$people): array
 {
@@ -295,15 +310,16 @@ function dw_board_payload(PDO $pdo, string $day, string $today): array
         if ($team && function_exists('sales_role_kind')) $team = array_filter($team, function ($x) { return !is_array($x) || sales_role_kind((string)($x['department_name'] ?? ''), (string)($x['designation'] ?? '')) === 'executive'; });   // sales executives only: a head or a helper has no selling average
         if ($team) $people = array_intersect_key($people, $team);
         $teamC = dw_team($people); $best = array_merge(dw_best($people), dw_best_sales($people)); $people = dw_watch($people); $wn = 0; foreach ($people as $p) if ($p['watch'] > 0) $wn++;
-        return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'best' => $best, 'people' => $people, 'watch_n' => $wn];
+        $last = null; try { $last = dw_last_days($pdo, $day, $today, $cut); } catch (Throwable $e) { $last = null; }
+        return ['window' => [$from, $to], 'days' => $read, 'team' => $teamC, 'best' => $best, 'people' => $people, 'watch_n' => $wn, 'last' => $last];
     };
-    $a = function_exists('hrms_memo') ? hrms_memo('dw_avg6_' . $day, $pending > 0 ? 120 : 1800, $build) : $build();      // while older chats are still being read the lines are worked out again every 2 minutes
+    $a = function_exists('hrms_memo') ? hrms_memo('dw_avg7_' . $day, $pending > 0 ? 120 : 1800, $build) : $build();      // while older chats are still being read the lines are worked out again every 2 minutes
     $tr = null; if (is_array($todayReal)) { $tr = []; foreach ($todayReal as $e => $v) $tr[$e] = ['cq' => $v[0], 'real' => $v[1]]; }
     // 🪜 Rank ladder: is it switched on, is it running right now, and why not (shown in the strip's header)
     $lad = null; try { if (!function_exists('wql_state') && is_file(__DIR__ . '/wq_ladder.php')) require_once __DIR__ . '/wq_ladder.php';
         if (function_exists('wql_state')) { $ls = wql_state($pdo); $tiers = [0, 0, 0, 0]; foreach ((array)$ls['wait'] as $w) $tiers[min(3, (int)((int)$w / max(1, wql_step())))]++;
             $lad = ['on' => wql_setting_on($pdo), 'active' => !empty($ls['active']), 'why' => (string)$ls['why'], 'ranked' => (int)$ls['ranked'], 'working' => (int)$ls['working'], 'tiers' => $tiers, 'mode' => function_exists('wa_query_mode') ? wa_query_mode($pdo) : '']; } } catch (Throwable $e) { $lad = null; }
-    return ['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'],
+    return ['day' => $day, 'today' => $today, 'window' => $a['window'], 'days' => $a['days'], 'team' => $a['team'], 'best' => $a['best'] ?? null, 'people' => (object)$a['people'], 'watch_n' => $a['watch_n'], 'last' => $a['last'] ?? null,
         'real' => $tr === null ? null : ['today' => (object)$tr, 'pending' => $pending], 'ladder' => $lad];
 }
 
