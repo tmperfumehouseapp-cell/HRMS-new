@@ -589,6 +589,22 @@ function fup_seed_listing_styles(PDO $pdo): void
     } catch (Throwable $e) { error_log('fup_seed_listing_styles: ' . $e->getMessage()); }
 }
 
+/** Once (owner 5 Dec): on every Listings sheet the "What was updated" column is words (what was changed), not Yes / No. Nothing else is touched. */
+function fup_seed_listing_updtext(PDO $pdo): void
+{
+    try {
+        if ((string)setting_get($pdo, 'fup_updtext_v1', '') === '1') return;
+        $up = $pdo->prepare("UPDATE fu_topics SET gcols = ? WHERE id = ?");
+        foreach ($pdo->query("SELECT * FROM fu_topics WHERE hdr = 'Listings' AND active = 1")->fetchAll() as $t) {
+            $cols = fup_gcols($t); $ch = false;
+            foreach ($cols as &$c) if (preg_match('/what was upd/i', (string)$c['label']) && ($c['yn'] ?? 1) != 0) { $c['yn'] = 0; $ch = true; }
+            unset($c);
+            if ($ch) $up->execute([json_encode(array_values($cols), JSON_UNESCAPED_UNICODE), (int)$t['id']]);
+        }
+        setting_set($pdo, 'fup_updtext_v1', '1');
+    } catch (Throwable $e) { error_log('fup_seed_listing_updtext: ' . $e->getMessage()); }
+}
+
 /** Once (owner 4 Dec): Google rating of the 3 businesses, inside Instagram Planning: for each one a daily topic (5-star reviews got today, 1-star reviews came today,
  *  1-star reviews removed today, total rating) and a "Google photos update" every 7 days. Each business is one heading ("Google · name"). */
 function fup_seed_google_rating(PDO $pdo): void
@@ -2136,6 +2152,7 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
     fup_seed_blank_rows($pdo);
     fup_seed_listing_comment($pdo);
     fup_seed_listing_styles($pdo);
+    fup_seed_listing_updtext($pdo);
     fup_seed_website_in_instagram($pdo);
     fup_seed_google_rating($pdo);
     fup_fix_parrots($pdo);
