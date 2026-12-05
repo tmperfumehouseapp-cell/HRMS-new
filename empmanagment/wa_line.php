@@ -550,7 +550,9 @@ function wln_send(PDO $pdo, array $c, array $step): array
     // the message and the numbers' health are looked up ONCE per message and 45 seconds, not for every customer (that took 5-10 s each: 6 messages a minute); burst mode ignores the used / left counters anyway
     static $cache = []; $tid = (int)$step['tpl_id']; $ck = $tid . '|' . intdiv(time(), 45); if (count($cache) > 60) $cache = [];
     if (!isset($cache[$ck])) { $t0 = function_exists('wa_camp_tpl') ? wa_camp_tpl($pdo, $tid, true, 0) : null; $cache[$ck] = $t0 ? [$t0, wa_camp_ctx($pdo, $t0, 2, [], 1000000)] : [null, null]; }
-    [$t, $ctx] = $cache[$ck]; if (!$t) return [false, 'The message is not approved by Meta (or its photo is missing).'];
+    [$t, $ctx] = [$cache[$ck][0], $cache[$ck][1]]; if (!$t) return [false, 'The message is not approved by Meta (or its photo is missing).'];
+    if (!empty($ctx['nums']) && empty($cache[$ck]['dbg'])) { $cache[$ck]['dbg'] = 1; try { $__d2 = json_decode((string)setting_get($pdo, 'wa_ctx_dbg', ''), true); $__d2 = is_array($__d2) ? $__d2 : []; $__x = []; foreach ($ctx['nums'] as $__i => $__n) $__x[] = $__i . ':' . ($__n['q'] ?? '?') . ':' . ($__n['used'] ?? '?') . '/' . ($__n['cap'] ?? '?'); $__d2[] = date('H:i:s') . ' tpl ' . $tid . ' nums ' . implode(' ', $__x) . ' w=' . (empty($ctx['w']) ? 0 : 1); setting_set($pdo, 'wa_ctx_dbg', json_encode(array_slice($__d2, -20))); } catch (Throwable $e) { } }
+
     $nv = (int)($t['nvars'] ?? 0); $v2 = (string)($step['v2'] ?? ''); if ($nv > 2 || ($nv === 2 && $v2 === '')) return [false, 'This message has ' . $nv . ' blanks.'];
     $nid = 0;
     if (empty($ctx['nums'])) return [false, 'No number can send this message now (' . (function_exists('wd_why_none') ? wd_why_none($pdo, $t) : 'none available') . ')'];
