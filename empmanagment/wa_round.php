@@ -1057,7 +1057,7 @@ function wr7_overview(PDO $pdo): array
     $fu[] = ['name' => 'Meta-held people (Round + Lineup) → utility (' . number_format(max(0, (int)setting_get($pdo, 'wa_arsc_held_hr', '8000'))) . ' an hour)', 'on' => (string)setting_get($pdo, 'wa_arsc', '1') !== '0' && (string)setting_get($pdo, 'wr7_held_util', '1') !== '0'];   // owner 4 Dec 2026: medium pace
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'imp_from' => (string)($cn['imp_from'] ?? ''), 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
-        'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? '')]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
+        'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? ''), 'part' => (int)($e['part'] ?? 0), 'keys' => array_values(array_map('strval', (array)($e['keys'] ?? [])))]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
         'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'roff' => (int)setting_get($pdo, 'wa_r7_roff', '0'), 'rates' => wr7_rates($pdo), 'today' => wr7_today($pdo, $biz), 'hours' => wr7_hours($pdo, $biz), 'hours_ln' => (object)wr7_hours_ln($pdo, $biz), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
 /** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
@@ -1156,7 +1156,7 @@ function wr7_oldmods_set(PDO $pdo, array $keys, bool $on, string $who): array
 
 // ------------------------------------------------------------------------------------------------------------------ router
 $__wr7 = (string)($action ?? ($_GET['action'] ?? ''));
-if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_ln_plan', 'wa.r7_np_preview', 'wa.r7_msg', 'wa.oldmods', 'wa.oldmods_set', 'wa.r7_roff'], true)) {
+if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', 'wa.r7_mode', 'wa.r7_plan_del', 'wa.r7_plan_now', 'wa.r7_plan_at', 'wa.r7_ln_plan', 'wa.r7_np_preview', 'wa.r7_msg', 'wa.oldmods', 'wa.oldmods_set', 'wa.r7_roff'], true)) {
     $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'; $auth = require_auth();
     if (!function_exists('wa_tables') || !wa_tables($pdo)) json_response(['error' => 'Storage is not available.'], 500);
     if (function_exists('wa_more_tables')) { try { wa_more_tables($pdo); } catch (Throwable $e) { } }
@@ -1196,6 +1196,24 @@ if (in_array($__wr7, ['wa.r7_get', 'wa.r7_save', 'wa.r7_count', 'wa.r7_start', '
         $id = (string)($in['id'] ?? ''); $ok = false; foreach (wr7_plan($pdo) as $e) if ((string)($e['id'] ?? '') === $id && (string)($e['st'] ?? '') === 'wait') $ok = true;
         if (!$ok) json_response(['error' => 'This timed start is not waiting any more (it started, or was taken back).'], 409);
         wr7_plan_drop($pdo, $id); json_response(['ok' => true] + wr7_overview($pdo));
+    }
+    if ($__wr7 === 'wa.r7_plan_now') {   // ▶ start a waiting timed start AT ONCE (the people of this moment), whatever its time was
+        $id = (string)($in['id'] ?? ''); $now = time(); $plan = wr7_plan($pdo); $hit = -1;
+        foreach ($plan as $i => $e) if ((string)($e['id'] ?? '') === $id && (string)($e['st'] ?? '') === 'wait') $hit = $i;
+        if ($hit < 0) json_response(['error' => 'This timed start is not waiting any more (it started, or was taken back).'], 409);
+        $held = wr7_held($pdo); if ($held !== '' && empty($in['force'])) json_response(['error' => $held, 'need' => 'force'], 409);
+        $plan[$hit]['at'] = $now; if ($held !== '') $plan[$hit]['force'] = 1; wr7_plan_save($pdo, $plan);
+        $ran = []; try { $ran = wr7_plan_run($pdo, $now, 40); } catch (Throwable $e) { }
+        $st = ''; foreach ($ran as $r) if ((string)$r[0] === $id) $st = (string)$r[1];
+        json_response(['ok' => true, 'ran' => $st] + wr7_overview($pdo));
+    }
+    if ($__wr7 === 'wa.r7_plan_at') {   // 🕒 change the time of a waiting timed start
+        $id = (string)($in['id'] ?? ''); $atS = trim((string)($in['at'] ?? '')); $now = time();
+        if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $atS) || !($atTs = (int)strtotime($atS . ':00'))) json_response(['error' => 'The start time is not readable.'], 422);
+        if ($atTs <= $now + 90 || $atTs > $now + 4 * 86400) json_response(['error' => 'Choose a time between a few minutes and 4 days ahead.'], 422);
+        $plan = wr7_plan($pdo); $hit = -1; foreach ($plan as $i => $e) if ((string)($e['id'] ?? '') === $id && (string)($e['st'] ?? '') === 'wait') $hit = $i;
+        if ($hit < 0) json_response(['error' => 'This timed start is not waiting any more (it started, or was taken back).'], 409);
+        $plan[$hit]['at'] = $atTs; wr7_plan_save($pdo, $plan); json_response(['ok' => true] + wr7_overview($pdo));
     }
     if ($__wr7 === 'wa.r7_save') {
         $old = json_decode((string)setting_get($pdo, 'wa_r7_cfg', ''), true); if (!is_array($old)) $old = [];
