@@ -262,7 +262,7 @@ function wag_tables(PDO $pdo): bool
             category VARCHAR(10) NOT NULL DEFAULT 'UTILITY', tpl_id INT NOT NULL DEFAULT 0, status VARCHAR(8) NOT NULL DEFAULT 'draft', approved_by INT NOT NULL DEFAULT 0, approved_at DATETIME NULL, created_at DATETIME NULL, KEY k_p (purpose, status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS wa_exports (id INT AUTO_INCREMENT PRIMARY KEY, emp_id INT NOT NULL DEFAULT 0, kind VARCHAR(12) NOT NULL, filt VARCHAR(300) NOT NULL DEFAULT '', rows_n INT NOT NULL DEFAULT 0, at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS wa_queries (id INT AUTO_INCREMENT PRIMARY KEY, phone VARCHAR(12) NOT NULL, opened_at DATETIME NOT NULL, last_in_at DATETIME NULL, src VARCHAR(10) NOT NULL DEFAULT '', again TINYINT NOT NULL DEFAULT 0,
-            emp_id INT NOT NULL DEFAULT 0, first_emp INT NOT NULL DEFAULT 0, KEY k_phone (phone, id), KEY k_emp (emp_id, opened_at), KEY k_open (opened_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            emp_id INT NOT NULL DEFAULT 0, first_emp INT NOT NULL DEFAULT 0, cred_emp INT NOT NULL DEFAULT 0, KEY k_phone (phone, id), KEY k_emp (emp_id, opened_at), KEY k_open (opened_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $pdo->exec("CREATE TABLE IF NOT EXISTS wa_query_moves (id INT AUTO_INCREMENT PRIMARY KEY, query_id INT NOT NULL, from_emp INT NOT NULL DEFAULT 0, to_emp INT NOT NULL DEFAULT 0, late TINYINT NOT NULL DEFAULT 0, at DATETIME NOT NULL, KEY k_at (at), KEY k_q (query_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         foreach (['ad_id' => "VARCHAR(40) NOT NULL DEFAULT ''", 'ad_head' => "VARCHAR(200) NOT NULL DEFAULT ''", 'unans_at' => 'DATETIME NULL', 'ctag_at' => 'DATETIME NULL'] as $col => $def) {
             try { $pdo->query("SELECT $col FROM wa_contacts LIMIT 0"); } catch (PDOException $e) { $pdo->exec("ALTER TABLE wa_contacts ADD COLUMN $col $def"); }
@@ -1197,8 +1197,11 @@ function wag_real_queries_calc(PDO $pdo, int $days, bool $withCampaign = false):
     $out = [];
     try { if ((!function_exists('wq_period') || !function_exists('wq_dt')) && is_file(__DIR__ . '/wq.php')) { try { require_once __DIR__ . '/wq.php'; } catch (Throwable $e) { } }   // the market screen route does not load the query ledger by itself (the banner showed 0 while the gate showed 4)
         if (!function_exists('wq_period') || !function_exists('wq_dt')) return $out; [$f, $t] = wq_period($pdo, $days);
-        $q = $pdo->prepare("SELECT q.emp_id, COUNT(*) n, SUM(CASE WHEN COALESCE(s.orders, 0) > 0 THEN 1 ELSE 0 END) o FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 AND COALESCE(t.type, 'unclear') NOT IN (" . ($withCampaign ? "'community'" : "'campaign', 'community'") . ") GROUP BY q.emp_id");
-        $q->execute([wq_dt($f), wq_dt($t)]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int)$r['emp_id']] = [(int)$r['n'], (int)$r['o']];
+        $cx = wag_cred($pdo, 'q'); $ty = " AND COALESCE(t.type, 'unclear') NOT IN (" . ($withCampaign ? "'community'" : "'campaign', 'community'") . ")";
+        $q = $pdo->prepare("SELECT $cx e, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND $cx > 0" . $ty . " GROUP BY e");
+        $q->execute([wq_dt($f), wq_dt($t)]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int)$r['e']] = [(int)$r['n'], 0];
+        $q = $pdo->prepare("SELECT q.emp_id e, SUM(CASE WHEN COALESCE(s.orders, 0) > 0 THEN 1 ELSE 0 END) o FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0" . $ty . " GROUP BY q.emp_id");
+        $q->execute([wq_dt($f), wq_dt($t)]); foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $e = (int)$r['e']; if (!isset($out[$e])) $out[$e] = [0, 0]; $out[$e][1] = (int)$r['o']; }
     } catch (Throwable $e) { }
     return $out;
 }
@@ -2696,6 +2699,16 @@ function wag_q_touch(PDO $pdo, string $key, bool $adRef): void
     $again = $r ? 1 : 0; if (!$again) { try { $om = wa_order_map($pdo)[$key] ?? null; if ($om && (int)$om['n'] > 0) $again = 1; } catch (Throwable $e) { } }
     $pdo->prepare("INSERT INTO wa_queries (phone, opened_at, last_in_at, src, again, emp_id, first_emp) VALUES (?, ?, ?, ?, ?, ?, ?)")->execute([$key, $now, $now, $src, $again, (int)$c['assigned_emp'], (int)$c['assigned_emp']]);
 }
+/** 🧾 owner 5 Dec 2026: "Aditya did not answer, Irfan took the query: the QUERY COUNT stays with Aditya; the ORDER, collection and commission go to Irfan who closed it."
+ *  cred_emp = the person the query is COUNTED for: set the first time the query moves from one person to another (to the one who held it), never changed after. 0 = not moved: counted for the holder (emp_id), as before.
+ *  This returns the SQL expression to COUNT queries per person with ($a = the table alias, '' for none). Orders / revenue / reply speed stay with the holder (emp_id): he closes it. */
+function wag_cred(PDO $pdo, string $a = 'q'): string
+{
+    static $ok = null;
+    if ($ok === null) { try { $pdo->query("SELECT cred_emp FROM wa_queries LIMIT 0"); $ok = true; } catch (Throwable $e) { try { $pdo->exec("ALTER TABLE wa_queries ADD COLUMN cred_emp INT NOT NULL DEFAULT 0"); $ok = true; } catch (Throwable $e2) { $ok = false; } } }
+    $p = $a === '' ? '' : $a . '.';
+    return $ok ? "COALESCE(NULLIF({$p}cred_emp, 0), {$p}emp_id)" : "{$p}emp_id";
+}
 /** Called from wa_assign_to: the newest query follows the chat to its new holder. */
 function wag_q_moved(PDO $pdo, string $key, int $from, int $to): void
 {
@@ -2706,6 +2719,7 @@ function wag_q_moved(PDO $pdo, string $key, int $from, int $to): void
             if ($b && (int)$b['id'] > $id && $b['last_in_at'] && strtotime((string)$b['last_in_at']) >= time() - 86400) { $pdo->prepare("UPDATE wa_queries_back SET emp_id = ? WHERE id = ?")->execute([$to, $b['id']]); return; } } catch (Throwable $e) { }
         if ($id <= 0) return;
         $pdo->prepare("UPDATE wa_queries SET emp_id = ? WHERE id = ?")->execute([$to, $id]);
+        if ($from > 0 && $to > 0 && $to !== $from) { wag_cred($pdo); try { $pdo->prepare("UPDATE wa_queries SET cred_emp = ? WHERE id = ? AND cred_emp = 0")->execute([$from, $id]); } catch (Throwable $e) { } }   // person to person: the count stays with the first one
         if ($from > 0 && $to !== $from) {
             $c = wa_contact($pdo, $key); $cfg = wag_cfg($pdo); $late = 0;
             if ($c && $c['last_in_at'] && (!$c['last_out_at'] || $c['last_out_at'] < $c['last_in_at']) && strtotime((string)$c['last_in_at']) <= time() - $cfg['unans_min'] * 60 && strtotime((string)$c['last_in_at']) >= time() - 86400) $late = 1;
@@ -2729,12 +2743,14 @@ function wag_qload(PDO $pdo, string $since): array
 {
     wag_q_backfill($pdo); $names = employee_names_by_id($pdo); $rows = []; $tot = ['query' => 0, 'community' => 0, 'campaign' => 0, 'other' => 0, 'total' => 0, 'again' => 0, 'orders' => 0, 'missed' => 0];
     $blank = fn(int $e) => ['emp_id' => $e, 'name' => $names[$e] ?? ('#' . $e), 'query' => 0, 'community' => 0, 'campaign' => 0, 'other' => 0, 'total' => 0, 'again' => 0, 'orders' => 0, 'rate' => 0, 'moved_in' => 0, 'moved_out' => 0, 'missed' => 0];
-    $st = $pdo->prepare("SELECT q.emp_id, q.src, COUNT(*) n, SUM(q.again) ag, SUM(EXISTS(SELECT 1 FROM wa_outcomes o WHERE o.phone = q.phone AND o.code = 'order' AND o.at >= q.opened_at)) ord
-        FROM wa_queries q WHERE q.emp_id > 0 AND q.opened_at >= ? GROUP BY q.emp_id, q.src"); $st->execute([$since]);
+    $cx = wag_cred($pdo, 'q');   // the count stays with the first person (Aditya) when somebody else took the query; the order goes to the one who closed it (Irfan)
+    $st = $pdo->prepare("SELECT $cx e, q.src, COUNT(*) n, SUM(q.again) ag FROM wa_queries q WHERE $cx > 0 AND q.opened_at >= ? GROUP BY e, q.src"); $st->execute([$since]);
     foreach ($st->fetchAll() as $r) {
-        $e = (int)$r['emp_id']; if (!isset($rows[$e])) $rows[$e] = $blank($e); $s = in_array($r['src'], ['query', 'community', 'campaign'], true) ? $r['src'] : 'other'; $n = (int)$r['n'];
-        $rows[$e][$s] += $n; $rows[$e]['total'] += $n; $rows[$e]['again'] += (int)$r['ag']; $rows[$e]['orders'] += (int)$r['ord']; $tot[$s] += $n; $tot['total'] += $n; $tot['again'] += (int)$r['ag']; $tot['orders'] += (int)$r['ord'];
+        $e = (int)$r['e']; if (!isset($rows[$e])) $rows[$e] = $blank($e); $s = in_array($r['src'], ['query', 'community', 'campaign'], true) ? $r['src'] : 'other'; $n = (int)$r['n'];
+        $rows[$e][$s] += $n; $rows[$e]['total'] += $n; $rows[$e]['again'] += (int)$r['ag']; $tot[$s] += $n; $tot['total'] += $n; $tot['again'] += (int)$r['ag'];
     }
+    $st = $pdo->prepare("SELECT q.emp_id, SUM(EXISTS(SELECT 1 FROM wa_outcomes o WHERE o.phone = q.phone AND o.code = 'order' AND o.at >= q.opened_at)) ord FROM wa_queries q WHERE q.emp_id > 0 AND q.opened_at >= ? GROUP BY q.emp_id"); $st->execute([$since]);
+    foreach ($st->fetchAll() as $r) { $e = (int)$r['emp_id']; if (!isset($rows[$e])) $rows[$e] = $blank($e); $rows[$e]['orders'] += (int)$r['ord']; $tot['orders'] += (int)$r['ord']; }
     $st = $pdo->prepare("SELECT from_emp, to_emp, late FROM wa_query_moves WHERE at >= ?"); $st->execute([$since]);
     foreach ($st->fetchAll() as $r) {
         foreach ([['from_emp', 'moved_out'], ['to_emp', 'moved_in']] as [$c, $f]) { $e = (int)$r[$c]; if ($e <= 0) continue; if (!isset($rows[$e])) $rows[$e] = $blank($e); $rows[$e][$f]++; }

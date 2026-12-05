@@ -867,17 +867,19 @@ function wq_blank_types(): array { $o = []; foreach (wq_types() as $k => $l) $o[
  */
 function wq_people_stats(PDO $pdo, int $fromTs, int $toTs): array
 {
-    $st = $pdo->prepare("SELECT q.id, q.emp_id, q.first_emp, COALESCE(t.type, 'unclear') type, COALESCE(s.answered, 0) answered, s.first_person_min fpm, COALESCE(s.orders, 0) orders, COALESCE(s.revenue, 0) rev
+    $cx = function_exists('wag_cred') ? wag_cred($pdo, 'q') : 'q.emp_id';   // 🧾 the COUNT stays with the first holder; orders / revenue / reply speed go to the holder who closes it
+    $st = $pdo->prepare("SELECT q.id, q.emp_id, $cx cr, q.first_emp, COALESCE(t.type, 'unclear') type, COALESCE(s.answered, 0) answered, s.first_person_min fpm, COALESCE(s.orders, 0) orders, COALESCE(s.revenue, 0) rev
         FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id LEFT JOIN wq_qstat s ON s.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ?");
     $st->execute([wq_dt($fromTs), wq_dt($toTs)]);
     $blank = fn() => ['queries' => 0, 'by_type' => wq_blank_types(), 'replied' => 0, 'unanswered' => 0, 'orders' => 0, 'converted' => 0, 'revenue' => 0.0, 'fpm' => [], 'transferred_in' => 0, 'transferred_out' => 0];
     $rows = []; $tot = $blank(); $holder = []; $unassigned = 0;
-    $add = function (array &$x, array $r, string $t) { $x['queries']++; $x['by_type'][$t]++; if ((int)$r['answered']) $x['replied']++; else $x['unanswered']++;
-        $x['orders'] += (int)$r['orders']; if ((int)$r['orders'] > 0) $x['converted']++; $x['revenue'] += (float)$r['rev']; if ($r['fpm'] !== null) $x['fpm'][] = (float)$r['fpm']; };
+    $add = function (array &$x, array $r, string $t) { $x['queries']++; $x['by_type'][$t]++; if ((int)$r['answered']) $x['replied']++; else $x['unanswered']++; };
+    $addO = function (array &$x, array $r) { $x['orders'] += (int)$r['orders']; if ((int)$r['orders'] > 0) $x['converted']++; $x['revenue'] += (float)$r['rev']; if ($r['fpm'] !== null) $x['fpm'][] = (float)$r['fpm']; };
     foreach ($st->fetchAll() as $r) {
         $e = (int)$r['emp_id']; $holder[(int)$r['id']] = $e; $t = isset($tot['by_type'][$r['type']]) ? $r['type'] : 'unclear';
-        $add($tot, $r, $t);
-        if ($e > 0) { if (!isset($rows[$e])) $rows[$e] = $blank(); $add($rows[$e], $r, $t); } else $unassigned++;
+        $add($tot, $r, $t); $addO($tot, $r); $cr = (int)$r['cr'];
+        if ($cr > 0) { if (!isset($rows[$cr])) $rows[$cr] = $blank(); $add($rows[$cr], $r, $t); } else $unassigned++;
+        if ($e > 0) { if (!isset($rows[$e])) $rows[$e] = $blank(); $addO($rows[$e], $r); }
     }
     $mv = $pdo->prepare("SELECT DISTINCT m.query_id, m.from_emp, m.to_emp FROM wa_query_moves m JOIN wa_queries q ON q.id = m.query_id WHERE m.at >= ? AND q.opened_at >= ? AND q.opened_at < ?"); $mv->execute([wq_dt($fromTs), wq_dt($fromTs), wq_dt($toTs)]);   // a move happens after the query opened: k_at narrows it
     $seenIn = []; $seenOut = [];
@@ -1220,13 +1222,13 @@ function wq_old_days(PDO $pdo, string $from, string $to): array
 /** NEW counts of one business day: [emp => n], holder-based (queries opened inside that business day, counted for who holds them now). */
 function wq_new_day(PDO $pdo, string $day): array
 {
-    $o = []; try { $q = $pdo->prepare("SELECT emp_id e, COUNT(*) n FROM wa_queries WHERE opened_at >= ? AND opened_at < ? AND emp_id > 0 GROUP BY emp_id"); $q->execute([wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
+    $o = []; try { $cx = function_exists('wag_cred') ? wag_cred($pdo, '') : 'emp_id'; $q = $pdo->prepare("SELECT $cx e, COUNT(*) n FROM wa_queries WHERE opened_at >= ? AND opened_at < ? AND $cx > 0 GROUP BY e"); $q->execute([wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
     return $o;
 }
 /** One person's QUERY-card count of a business day (owner, 21 Nov): the queries held by a person that are NOT campaign / community (those belong to the Campaign card) — Meta, new and unclear types. */
 function wq_new_day_fresh(PDO $pdo, string $day): array
 {
-    $o = []; try { $q = $pdo->prepare("SELECT q.emp_id e, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND q.emp_id > 0 AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') GROUP BY q.emp_id"); $q->execute([wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
+    $o = []; try { $cx = function_exists('wag_cred') ? wag_cred($pdo, 'q') : 'q.emp_id'; $q = $pdo->prepare("SELECT $cx e, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.opened_at >= ? AND q.opened_at < ? AND $cx > 0 AND COALESCE(t.type, 'unclear') NOT IN ('campaign', 'community') GROUP BY e"); $q->execute([wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['e']] = (int)$r['n']; } catch (Throwable $e) { }
     return $o;
 }
 /** Same as wq_qcount_days, but the WhatsApp Sales side counts only the Query-card kinds (no campaign / community). */
@@ -1252,7 +1254,7 @@ function wq_qcount_day(PDO $pdo, int $emp, string $day): int { return wq_qcount(
 /** NEW side only, one person, day range (no old counts, no cut-over test). */
 function wq_qcount_new(PDO $pdo, int $emp, string $from, string $to): int
 {
-    try { $q = $pdo->prepare("SELECT COUNT(*) FROM wa_queries WHERE emp_id = ? AND opened_at >= ? AND opened_at < ?"); $q->execute([$emp, wq_dt(wq_day_start($pdo, $from)), wq_dt(wq_day_start($pdo, wq_day_add($to, 1)))]); return (int)$q->fetchColumn(); } catch (Throwable $e) { return 0; }
+    try { $cx = function_exists('wag_cred') ? wag_cred($pdo, '') : 'emp_id'; $q = $pdo->prepare("SELECT COUNT(*) FROM wa_queries WHERE $cx = ? AND opened_at >= ? AND opened_at < ?"); $q->execute([$emp, wq_dt(wq_day_start($pdo, $from)), wq_dt(wq_day_start($pdo, wq_day_add($to, 1)))]); return (int)$q->fetchColumn(); } catch (Throwable $e) { return 0; }
 }
 /** ['fresh','in','new','comm'] of one person-day like employee_queries + campaign_queries (see the API file for the mapping). */
 function wq_qcount_kinds(PDO $pdo, int $emp, string $day): array
@@ -1264,7 +1266,7 @@ function wq_qcount_kinds(PDO $pdo, int $emp, string $day): array
         return $o;
     }
     try {
-        $q = $pdo->prepare("SELECT COALESCE(t.type,'unclear') ty, q.again ag, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE q.emp_id = ? AND q.opened_at >= ? AND q.opened_at < ? GROUP BY ty, ag");
+        $cx = function_exists('wag_cred') ? wag_cred($pdo, 'q') : 'q.emp_id'; $q = $pdo->prepare("SELECT COALESCE(t.type,'unclear') ty, q.again ag, COUNT(*) n FROM wa_queries q LEFT JOIN wq_qtype t ON t.query_id = q.id WHERE $cx = ? AND q.opened_at >= ? AND q.opened_at < ? GROUP BY ty, ag");
         $q->execute([$emp, wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]);
         foreach ($q->fetchAll() as $r) { $k = $r['ty'] === 'campaign' ? ((int)$r['ag'] === 1 ? 'in' : 'new') : ($r['ty'] === 'community' ? 'comm' : 'fresh'); $o[$k] += (int)$r['n']; }
     } catch (Throwable $e) { }
@@ -1274,7 +1276,7 @@ function wq_qcount_kinds(PDO $pdo, int $emp, string $day): array
 function wq_qcount_hour(PDO $pdo, int $emp, string $day): array
 {
     if (!wq_cutover_active($pdo, $day)) return []; $o = [];
-    try { $q = $pdo->prepare("SELECT HOUR(opened_at) h, COUNT(*) n FROM wa_queries WHERE emp_id = ? AND opened_at >= ? AND opened_at < ? GROUP BY h"); $q->execute([$emp, wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['h']] = (int)$r['n']; } catch (Throwable $e) { }
+    try { $cx = function_exists('wag_cred') ? wag_cred($pdo, '') : 'emp_id'; $q = $pdo->prepare("SELECT HOUR(opened_at) h, COUNT(*) n FROM wa_queries WHERE $cx = ? AND opened_at >= ? AND opened_at < ? GROUP BY h"); $q->execute([$emp, wq_dt(wq_day_start($pdo, $day)), wq_dt(wq_day_start($pdo, wq_day_add($day, 1)))]); foreach ($q->fetchAll() as $r) $o[(int)$r['h']] = (int)$r['n']; } catch (Throwable $e) { }
     return $o;
 }
 /** [emp => ['in'=>n,'out'=>n]] transfers of queries opened in the day range (WhatsApp Sales days only). */
