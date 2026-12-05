@@ -459,7 +459,7 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
       // big screens: the Excel sheet. Default = topics side by side (one column a topic), one row a day; the switch turns it (topics down, days across).
       const th = (t) => '<div class="fu-tt">' + esc(t.title) + '</div>' + (t.note ? '<div class="fu-sub fu-clamp" title="' + esc(t.note) + '">' + esc(t.note) + '</div>' : '') + tags(t, true).replace('@@EDIT@@', D.manager ? '<button class="bd-btn sm" data-edit="' + t.id + '" style="padding:2px 8px;font-size:11px">Edit</button>' : '');
       const tdFull = (t, d) => '<td class="c' + (rk(t) ? ' rk' : '') + (d === D.today ? ' td' : '') + (d > D.today ? ' futc' : '') + (d <= D.today && !(t.gcols && t.gcols.length) && t.updates[d] && covered(t, d) ? ' okc' : '') + (t.status === 'done' ? ' dn' : '') + (canDay(t, d) ? ' w" data-up="' + t.id + '" data-day="' + d : '') + '">' + cell(t, d) + '</td>';
-      const td = (t, d) => { if (OPEN[t.id] || d === D.today || d === (D.days || [])[1] || (t.gcols && t.gcols.length)) return tdFull(t, d); const u = t.updates && t.updates[d], has = u && (u.f || u.text || u.val != null || u.vals);
+      const td = (t, d) => { if (OPEN[t.id] || d === D.today || d === (D.days || [])[1] || (t.gcols && t.gcols.length) || (d > D.today && canDay(t, d))) return tdFull(t, d);   // 📅 a day to plan ahead always shows "＋ plan this day" (Video, Story, Highlight alike), not only when the topic is opened const u = t.updates && t.updates[d], has = u && (u.f || u.text || u.val != null || u.vals);
         return tdFull(t, d).replace(/<td([^>]*)>[\s\S]*<\/td>$/, (m0, at) => '<td' + at + ' style="text-align:center;color:' + (has ? '#16945a' : '#c3c7ce') + ';font-weight:800">' + (has ? '✓' : '–') + '</td>'); };
       h += '<div style="display:flex;justify-content:flex-end;margin:0 0 8px" class="fu-sw"><button class="bd-btn sm" id="flip">⇄ ' + (SIDE ? 'Show topics down, days across' : 'Show topics side by side') + '</button></div>';
       const JM = D.jaimin || null;   // Jaimin's layer of this section (null: this person does not see it)
@@ -1099,6 +1099,21 @@ h += '<div class="fu-card" style="padding:10px;margin-bottom:12px"><div class="f
     const m = BD.modal('<h3>' + esc(T.title) + ' · ' + esc(f.label) + '</h3><div class="bd-sub" style="margin-bottom:8px">' + fl.length + ' files on ' + esc(d) + '</div><div style="display:flex;flex-wrap:wrap;gap:6px;max-height:55vh;overflow:auto">' + fl.map((x, i) => '<a class="bd-btn sm" style="text-decoration:none" href="' + esc(fileUrl(T, d, k, i)) + '" target="_blank" rel="noopener">' + upIcon(f.type) + ' ' + (i + 1) + '</a>').join('') + '</div><div class="acts"><button class="bd-btn" id="afX">Close</button></div>');
     m.querySelector('#afX').onclick = () => BD.close(m);
   });
+  // 📌 Excel-style frozen header (owner 5 Dec): the section card scrolls away, but the black heading row (TM PERFUME HOUSE …) and the topic names stay at the top of the screen
+  (function () {
+    function stick() {
+      document.querySelectorAll('.fu-wrap').forEach(function (w) {
+        const th = w.querySelectorAll('table.fu-t > thead th'); if (!th.length) return;
+        const tb = w.querySelector('table.fu-t'), hd = w.querySelector('table.fu-t > thead'); if (!tb || !hd) return;
+        const off = Math.max(0, Math.min(-w.getBoundingClientRect().top, tb.offsetHeight - hd.offsetHeight - 40));
+        th.forEach(function (c) { c.style.transform = off ? 'translateY(' + off + 'px)' : ''; c.style.zIndex = off ? (c.matches(':first-child') ? 6 : 5) : ''; });
+      });
+    }
+    let q = 0; const go = function () { if (q) return; q = requestAnimationFrame(function () { q = 0; stick(); }); };
+    document.addEventListener('scroll', go, true); window.addEventListener('resize', go);
+    const r = document.getElementById('root'); if (r) new MutationObserver(go).observe(r, { childList: true });
+    go();
+  })();
 </script>
 </body>
 </html>
