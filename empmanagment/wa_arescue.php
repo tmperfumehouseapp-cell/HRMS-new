@@ -35,12 +35,43 @@ if (!function_exists('wa_arescue_tick')) {
                 if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'FLAG WATCH: ' . $n . ' spam-flag receipts (131048) in 30 minutes: Module A, B, C, the rescue and Cold stop for 2 hours (owner rule)'); } } catch (Throwable $e) { }
         return wa_flag_paused($pdo);
     }
+    /** 🧪 owner 5 Dec 2026: "from the locked numbers send 5 utility messages every 10 minutes and see whether they land in spam again; if spam comes keep the number locked, otherwise go on; stop at once on spam". The locked numbers (wa_probe_nums, default 6,9,10,12) get 5 rescue people each per 10 minutes; the receipts of the earlier probes are read first - one spam flag (131048) or payment error (131042) stops THAT number for good (state wa_probe_state; the number stays locked). Setting wa_probe_on = 0 stops all. The locked numbers are never opened for anything else. */
+    function wa_probe_tick(PDO $pdo, int $now): void
+    {
+        if ((string)setting_get($pdo, 'wa_probe_on', '1') === '0' || !function_exists('wln_twins') || !function_exists('wa_send_tpl_one') || !function_exists('wa_camp_tpl')) return;
+        $ids = array_values(array_filter(array_map('intval', explode(',', (string)setting_get($pdo, 'wa_probe_nums', '6,9,10,12'))))); if (!$ids) return;
+        $st = json_decode((string)setting_get($pdo, 'wa_probe_state', ''), true); $st = is_array($st) ? $st : []; $mo = implode(',', wln_mkt_codes());
+        foreach ($ids as $id) {
+            $s = $st[$id] ?? ['stop' => 0, 'at' => 0, 'w' => [], 'sent' => 0, 'fail' => 0, 'note' => '']; if (!empty($s['stop'])) continue;
+            try {
+                if (!empty($s['w'])) { $w = array_slice(array_values($s['w']), -60); $q = $pdo->prepare("SELECT err_code, COUNT(*) FROM wa_messages WHERE wamid IN (" . implode(',', array_fill(0, count($w), '?')) . ") AND status = 'failed' GROUP BY err_code"); $q->execute($w); $bad = 0; $why = ''; foreach ($q->fetchAll(PDO::FETCH_NUM) as $r) { if (in_array((int)$r[0], [131048, 131042], true)) { $bad += (int)$r[1]; $why = (int)$r[0] === 131048 ? 'spam flag (131048)' : 'payment error (131042)'; } }
+                    if ($bad > 0) { $s['stop'] = 1; $s['note'] = date('H:i') . ' STOPPED: ' . $why . ' on ' . $bad . ' probe message(s); the number stays locked'; $st[$id] = $s; if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, 'PROBE number ' . $id . ': ' . $s['note']); continue; } }
+                if ($now - (int)$s['at'] < 600) { $st[$id] = $s; continue; }
+                $nr = $pdo->prepare("SELECT * FROM wa_numbers WHERE id = ?"); $nr->execute([$id]); $n = $nr->fetch(PDO::FETCH_ASSOC); if (!$n || trim((string)($n['phone_id'] ?? '')) === '') { $s['note'] = date('H:i') . ' no such number'; $st[$id] = $s; continue; }
+                $s['at'] = $now; $wb = function_exists('wa_waba_of') ? wa_waba_of($n) : ''; $sent = 0; $tries = 0;
+                $q = $pdo->prepare("SELECT i.id, i.phone, c.tpl_id FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.id > (SELECT MAX(id) - 400000 FROM wa_camp_items) AND i.sent_at >= ? AND a.item_id IS NULL AND i.status = 'failed' AND i.err_code IN ($mo) AND COALESCE(i.variant, 'M') <> 'U' ORDER BY RAND() LIMIT 30"); $q->execute([date('Y-m-d H:i:s', $now - 12 * 3600)]);
+                $pp = json_decode((string)setting_get($pdo, 'wa_ru_tpl_pause', ''), true); $pp = is_array($pp) ? $pp : []; $clm = $pdo->prepare("INSERT IGNORE INTO wa_arsc (item_id, phone, at, ok, tpl_id, code, wamid, why) VALUES (?, ?, ?, 0, 0, 0, '', 'probe')");
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    if ($sent >= 5 || $tries >= 25) break; $ph = (string)$r['phone']; $clm->execute([(int)$r['id'], $ph, date('Y-m-d H:i:s')]); if ($clm->rowCount() !== 1) continue; $tries++;
+                    $c = function_exists('wa_contact') ? wa_contact($pdo, $ph) : null; $done = false;
+                    if ($c && empty($c['optout']) && empty($c['camp_optout'])) { foreach (wln_twins($pdo, $ph, 'all', 0, (int)$r['tpl_id']) as [$tid, $key]) { if ((int)($pp[$tid] ?? 0) > $now) continue; $t = wa_camp_tpl($pdo, (int)$tid, true, 0); if (!$t || (int)($t['nvars'] ?? 0) > 1 || !in_array($wb, (array)($t['ok_wabas'] ?? []), true)) continue;
+                        $num = ['id' => $id, 'q' => 'GREEN', 'phone_id' => (string)$n['phone_id'], 'cap' => 1000, 'used' => 0, 'left' => 1000]; if (!empty($t['by_waba'][$wb])) $num['tm'] = $t['by_waba'][$wb];
+                        $nm = function_exists('wd_name') ? wd_name($c) : 'ji'; if ($nm === 'ji' && preg_match('/\{\{1\}\}\s*ji\b/iu', (string)($t['body'] ?? ''))) $nm = "Sir/Ma'am";
+                        $res = wa_send_tpl_one($pdo, $c, $t, $num, (int)($t['nvars'] ?? 0) ? [$nm] : [], 'followup'); if (!empty($res[0])) { $pdo->prepare("UPDATE wa_arsc SET ok = 1, tpl_id = ?, wamid = ?, why = ?, at = ? WHERE item_id = ?")->execute([(int)$tid, (string)($res[1] ?? ''), 'probe number ' . $id, date('Y-m-d H:i:s'), (int)$r['id']]); $s['w'][] = (string)($res[1] ?? ''); $s['sent'] = (int)$s['sent'] + 1; $sent++; $done = true; break; }
+                        $s['fail'] = (int)$s['fail'] + 1; $s['note'] = date('H:i') . ' last refusal: ' . mb_substr((string)($res[1] ?? ''), 0, 90); } }
+                    if (!$done) { try { $pdo->prepare("DELETE FROM wa_arsc WHERE item_id = ? AND why = 'probe'")->execute([(int)$r['id']]); } catch (Throwable $e) { } } }   // not sent: the normal rescue takes him
+                if ($sent > 0) $s['note'] = date('H:i') . ' sent ' . $sent . ' (total ' . $s['sent'] . ')'; $s['w'] = array_slice(array_values($s['w']), -120); $st[$id] = $s;
+            } catch (Throwable $e) { $s['note'] = date('H:i') . ' error ' . mb_substr($e->getMessage(), 0, 80); $st[$id] = $s; }
+        }
+        setting_set($pdo, 'wa_probe_state', json_encode($st));
+    }
     function wa_arescue_tick(PDO $pdo, int $now, int $capMax = 120, int $budget = 12): int
     {
         /* 🔥 owner 4 Dec 2026: the topic utility wordings of the rescue (ln_hot_*: name, season, stock clearance, price down, emojis, order / list / offer buttons) are made and sent to Meta from here (at most once in 5 minutes, before any pause: making a template sends nothing) - the Lineup tick that makes the others returns early while the Lineup is off. Each try is noted in wa_arsc_made */
         if ((string)setting_get($pdo, 'wa_arsc', '1') !== '0' && function_exists('wl_make_templates') && function_exists('wl_tpl_ids') && function_exists('wl_pack') && function_exists('wa_lock') && ($__ti = wl_tpl_ids($pdo)) !== null && count(array_filter(array_keys(wl_pack()), function ($k) use ($__ti) { return strpos($k, 'ln_hot_') === 0 && empty($__ti[$k]); })) > 0 && wa_lock($pdo, 'wlmake', 300)) {
             try { $__mk = wl_make_templates($pdo, 0, 'ln_hot_'); setting_set($pdo, 'wa_arsc_made', date('Y-m-d H:i:s') . ' made ' . (int)$__mk['made'] . ', sent ' . (int)$__mk['sent'] . ($__mk['failed'] ? ' · ' . mb_substr(implode(' | ', $__mk['failed']), 0, 600) : '')); } catch (Throwable $e) { try { setting_set($pdo, 'wa_arsc_made', date('Y-m-d H:i:s') . ' error: ' . mb_substr($e->getMessage(), 0, 300)); } catch (Throwable $e2) { } } }
         if ((string)setting_get($pdo, 'wa_arsc', '1') === '0') return 0; if (wa_flag_watch($pdo)) { setting_set($pdo, 'wa_arsc_note', date('H:i') . ' paused: flag watch'); return 0; }
+        try { if (function_exists('wa_probe_tick')) wa_probe_tick($pdo, $now); } catch (Throwable $e) { }
         if (!function_exists('wln_twins') || !function_exists('wln_send_any') || !function_exists('wln_mkt_codes')) { setting_set($pdo, 'wa_arsc_note', date('H:i') . ' Lineup functions not loaded here'); return 0; }
         try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_arsc (item_id BIGINT NOT NULL PRIMARY KEY, phone VARCHAR(20) NOT NULL, at DATETIME NOT NULL, ok TINYINT NOT NULL DEFAULT 0, tpl_id INT NOT NULL DEFAULT 0, code INT NOT NULL DEFAULT 0, wamid VARCHAR(80) NOT NULL DEFAULT '', why VARCHAR(100) NOT NULL DEFAULT '', KEY k_ph (phone), KEY k_at (at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) { return 0; }
         $lvl = max(4000, min(8000, (int)setting_get($pdo, 'wa_arsc_level', '4000')));   /* owner 5 Dec 2026: the ladder starts at 4,000: 4,000 · 4,500 · 5,500 · 7,000 · 8,000 */ $h1 = date('Y-m-d H:i:s', $now - 3600);
