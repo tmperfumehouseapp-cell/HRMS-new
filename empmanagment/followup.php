@@ -2890,7 +2890,13 @@ if (isset($action, $pdo) && is_string($action) && strpos($action, 'fup.') === 0)
             if ($i >= 0 && !$n) json_response(['error' => 'That line is not there any more.'], 404);
             $fv[$key] = ['lines' => $lines]; fup_put($pdo, (int)$t['id'], $day, ['fvals' => json_encode($fv, JSON_UNESCAPED_UNICODE)]);
             $slotMsg = '';
-            if ($ok && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['kind'] === 'deadline') {   // a topic with a slot (every 7 / 10 days): ONE Yes inside the slot = the slot is done, the next slot starts
+            $slotOk = true;
+            if ($ok && preg_match('/(\d+)\s+(videos?|stories or posts|ads?|shouts?|meta ads?)\s+in\s+(\d+)\s+days/i', (string)$t['title'], $mm) && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['due_date'] !== '') {   // "5 videos in 7 days": the slot is done only when ALL the lines of the slot have Yes
+                $st = date('Y-m-d', strtotime((string)$t['due_date'] . ' -' . (int)$t['repeat_days'] . ' day')); $qq = $pdo->prepare("SELECT fvals FROM fu_updates WHERE topic_id = ? AND day >= ? AND day <= ?"); $qq->execute([(int)$t['id'], $st, (string)$t['due_date']]); $yes = 0;
+                foreach ($qq->fetchAll() as $rr) { $f2 = json_decode((string)$rr['fvals'], true); foreach (fup_lines(is_array($f2) ? ($f2[$key] ?? null) : null) as $l2) if (!empty($l2['ok'])) $yes++; }
+                $slotOk = $yes >= (int)$mm[1]; if (!$slotOk) $slotMsg = ' ' . $yes . ' of ' . (int)$mm[1] . ' Yes in this slot.';
+            }
+            if ($ok && $slotOk && (int)($t['repeat_days'] ?? 0) > 0 && (string)$t['kind'] === 'deadline') {   // a topic with a slot (every 7 / 10 days): ONE Yes inside the slot = the slot is done, the next slot starts (a "N things in 7 days" topic: all N Yes)
                 $nx = date('Y-m-d', strtotime(fup_today($pdo) . ' +' . (int)$t['repeat_days'] . ' day')); $pdo->prepare("UPDATE fu_topics SET due_date = ?, done_at = ?, status = 'open' WHERE id = ?")->execute([$nx, fup_now(), (int)$t['id']]);
                 $slotMsg = ' Done for this slot — next date ' . date('j M', strtotime($nx)) . '.';
             }
