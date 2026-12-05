@@ -57,8 +57,32 @@
       + '.dw-c.me{outline:3px solid #2563eb;outline-offset:1px}'
       + '.dw-my{display:flex;gap:12px;align-items:center;margin:8px 0 4px}.dw-my .dw-c{width:92px;flex:none;cursor:default}.dw-big{font-size:30px;font-weight:900;line-height:1}.dw-big small{font-size:14px;font-weight:700;opacity:.7}.dw-ln{font-size:13px;line-height:1.45}.dw-ln b{font-weight:800}'
       + '.dw-all{font:inherit;font-size:13px;font-weight:800;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;border-radius:10px;padding:8px 12px;cursor:pointer;width:100%;margin:8px 0 2px;min-height:40px}'
+      + '.dw4-w{overflow:auto}.dw4{border-collapse:collapse;width:100%;font-size:12.5px}.dw4 th,.dw4 td{padding:5px 7px;text-align:center;border-bottom:1px solid #eef0f4;white-space:nowrap}.dw4 th{font-size:11px;color:#475569;background:#f6f8fb}.dw4 .dw4-n{text-align:left;font-weight:700}.dw4 .dw4-d{border-left:2px solid #e2e8f0}.dw4-col{font-weight:800}.dw4-tk{color:#667781}.dw4 small{color:#667781;font-size:10.5px}'
+      + '.dw4-r{display:inline-block;min-width:46px;border-radius:7px;padding:1px 6px;font-weight:800;color:#fff;font-size:12px}.dw4-g1{background:#15803d}.dw4-g2{background:#4ade80;color:#064e1d}.dw4-y{background:#fbbf24;color:#5b3a00}.dw4-o{background:#dc2626}.dw4-dk{background:#7f1d1d}.dw4-x{background:#d1d5db;color:#555}.dw4 .dw4-avg{background:#f0f9ff}.dw4 tr.dw4-team td{background:#14213d;color:#fff;font-weight:800;border:0}.dw4-k{font-size:11.5px;color:#667781;margin:4px 0 8px}'
       + '@media (max-width:900px){.dw-grid{grid-template-columns:repeat(5,minmax(0,1fr))}.dw-sum{margin-left:0}.dw-rk{min-width:13px;height:13px;font-size:8.5px;line-height:11px;padding:0 2px}.dw-tb{gap:1px 9px;font-size:12px}.dw-c i{font-size:12px}.dw-c small{font-size:9px;margin-left:2px}.dw-c b{font-size:10px}}';      // the phone rules come last so they win
     document.head.appendChild(s);
+  }
+
+  // 📅 owner 5 Dec 2026: under the board — every salesperson's collection, ratio and ticket for the last 4 days (the 3 closed days from the server + today from the page) and the 4-day average; full rupees, no k / L
+  const dLab = (d) => { const t = new Date(d + 'T00:00:00Z'); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][t.getUTCDay()] + ' ' + t.getUTCDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][t.getUTCMonth()]; };
+  const rCls = (r, tr) => (r == null ? 'x' : !(tr > 0) ? 'g2' : r >= tr * 1.25 ? 'g1' : r >= tr ? 'g2' : r >= tr * 0.8 ? 'y' : r >= tr * 0.5 ? 'o' : 'dk');
+  function last4(all) {
+    const L = A && A.last; if (!L || !L.days || !L.days.length || !T) return '';
+    const cols = L.days.slice().reverse().concat([T.day]), R = L.rows || {}, N = cols.length, teamC = cols.map(() => [0, 0, 0]);
+    const rows = []; all.forEach((o) => {
+      if (o.why === 'off' && !(o.n > 0)) return; const id = o.e.id, per = cols.map((d) => { if (d === T.day) { const s = Number(o.e.sales) || 0; return (o.n > 0 || o.q > 0 || s > 0) ? [s, o.n, o.q] : null; } const x = (R[id] || {})[d]; return x ? [Number(x[0]) || 0, Number(x[1]) || 0, Number(x[2]) || 0] : null; });
+      let S = 0, Nn = 0, Q = 0, dn = 0; per.forEach((x, i) => { if (!x) return; S += x[0]; Nn += x[1]; Q += x[2]; dn++; teamC[i][0] += x[0]; teamC[i][1] += x[1]; teamC[i][2] += x[2]; }); if (!dn) return;
+      rows.push({ name: o.e.name, per: per, avgS: S / dn, avgR: Q > 0 ? Nn / Q * 100 : null, avgT: Nn > 0 ? S / Nn : null });
+    });
+    if (!rows.length) return ''; rows.sort((a, b) => b.avgS - a.avgS);
+    const tR = teamC.map((x) => (x[2] > 0 ? x[1] / x[2] * 100 : null)), tAll = teamC.reduce((a, x) => [a[0] + x[0], a[1] + x[1], a[2] + x[2]], [0, 0, 0]), tDays = teamC.filter((x) => x[0] > 0 || x[1] > 0 || x[2] > 0).length || 1, tAR = tAll[2] > 0 ? tAll[1] / tAll[2] * 100 : null;
+    const chip = (r, tr) => '<span class="dw4-r dw4-' + rCls(r, tr) + '">' + (r == null ? '–' : p1(r) + '%') + '</span>';
+    const cell = (x, tr) => x ? '<td class="dw4-d dw4-col">' + inr(x[0]) + '</td><td>' + chip(x[2] > 0 ? x[1] / x[2] * 100 : null, tr) + '<small> ' + x[1] + '/' + x[2] + '</small></td><td class="dw4-tk">' + (x[1] > 0 ? inr(x[0] / x[1]) : '–') + '</td>' : '<td class="dw4-d dw4-col">–</td><td>–</td><td>–</td>';
+    const head1 = cols.map((d) => '<th colspan="3" class="dw4-d">' + esc(dLab(d)) + (d === T.day ? ' (આજ)' : '') + '</th>').join('') + '<th colspan="3" class="dw4-d dw4-avg">' + N + ' દિવસની સરેરાશ</th>';
+    const head2 = cols.map(() => '<th class="dw4-d">કલેક્શન</th><th>રેશિયો</th><th>ટિકિટ</th>').join('') + '<th class="dw4-d dw4-avg">કલેક્શન / દિવસ</th><th class="dw4-avg">રેશિયો</th><th class="dw4-avg">ટિકિટ</th>';
+    const body = rows.map((r) => '<tr><td class="dw4-n">' + esc(nick(r.name)) + '</td>' + r.per.map((x, i) => cell(x, tR[i])).join('') + '<td class="dw4-d dw4-avg dw4-col">' + inr(r.avgS) + '</td><td class="dw4-avg">' + chip(r.avgR, tAR) + '</td><td class="dw4-avg dw4-tk">' + (r.avgT != null ? inr(r.avgT) : '–') + '</td></tr>').join('');
+    const team = '<tr class="dw4-team"><td class="dw4-n">ટીમ (કુલ / સરેરાશ)</td>' + teamC.map((x) => '<td class="dw4-d">' + inr(x[0]) + '</td><td>' + (x[2] > 0 ? p1(x[1] / x[2] * 100) + '%' : '–') + '</td><td>' + (x[1] > 0 ? inr(x[0] / x[1]) : '–') + '</td>').join('') + '<td class="dw4-d">' + inr(tAll[0] / tDays) + '</td><td>' + (tAR != null ? p1(tAR) + '%' : '–') + '</td><td>' + (tAll[1] > 0 ? inr(tAll[0] / tAll[1]) : '–') + '</td></tr>';
+    return '<div class="card dw"><div class="dw-h"><h2>📅 છેલ્લા ' + N + ' દિવસ · દરેક સેલ્સપર્સન</h2></div><div class="dw4-k">દરેક દિવસે: <b>કલેક્શન ₹</b> · <b>રેશિયો %</b> (ઑર્ડર ÷ ક્વેરી, નાનું = ઑર્ડર/ક્વેરી) · <b>ટિકિટ ₹</b> (કલેક્શન ÷ ઑર્ડર). રંગ = તે દિવસની ટીમ સામે. સરેરાશ = ' + N + ' દિવસનું કુલ કલેક્શન ÷ કામ કરેલા દિવસ; રેશિયો = કુલ ઑર્ડર ÷ કુલ ક્વેરી; ટિકિટ = કુલ કલેક્શન ÷ કુલ ઑર્ડર. રજા/ગેરહાજર દિવસ "–".</div><div class="dw4-w"><table class="dw4"><tr><th rowspan="2" style="text-align:left">સેલ્સપર્સન</th>' + head1 + '</tr><tr>' + head2 + '</tr>' + body + team + '</table></div></div>';
   }
 
   // One person today against the own line (colour) and against the team line (stripes). ratio = today's conversion ÷ own line, in % (null = cannot be judged).
@@ -243,7 +267,7 @@
         + (open ? '<div class="dw-d">' + detail(open) + '</div>' : '')
         + '<div class="dw-k"><b>Big</b> = today: all orders ÷ the queries that count, %. A campaign or community reply counts only when the customer wants to buy, an order came, or it was given by hand (feedback taps, "not now", only "ok / yes", order status are left out; so is an old customer who comes back by himself with no campaign of ours in the 24 hours before). <b>Small</b> = own last 5 working days. <b>Colour</b> = against the own line (green above, red below, dark red under half). <b>Stripes</b> = below the team line. <b>Number in the corner</b> = today\'s rank by ratio (1 = best, the same ratio shares a number). Third line = orders still needed today: <b>+2</b> to reach the own line, <b>A+3</b> to reach today\'s team average, ✓ = already there. <b>🎫</b> = today\'s ticket (₹ per order): green above today\'s team ticket, yellow about the same (±5%), red below. Tap a name.</div>'
         + (outN > 0 || (A.real && A.real.pending > 0) ? '<div class="dw-k">' + (outN > 0 ? '🧹 Today ' + outN + ' campaign repl' + (outN === 1 ? 'y is' : 'ies are') + ' not counted as queries.' : '') + (A.real && A.real.pending > 0 ? ' Still reading ' + A.real.pending + ' older campaign replies — the lines of the last days settle in a few minutes.' : '') + '</div>' : ''))
-      + '</div>');
+      + '</div>' + last4(all));
   }
 
   async function load() {
