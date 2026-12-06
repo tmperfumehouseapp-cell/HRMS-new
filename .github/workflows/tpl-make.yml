@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround|fbwhy|cleandry|cleanrun) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround|fbwhy|cleandry|cleanrun|cleanbg) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -145,8 +145,8 @@ jobs:
             $T("SUBMITTED_TODAY", "SELECT RIGHT(w.waba_id,5) waba, COUNT(*) n FROM wa_tpl_waba w JOIN wa_templates t ON t.id=w.tpl_id WHERE t.id >= 48000 GROUP BY waba");
             $T("KEYS", "SELECT setting_key k, LEFT(setting_value,160) v FROM hrms_settings WHERE setting_key LIKE 'wa\\_tpl\\_wk\\_block\\_%' OR setting_key IN ('wa_tpl_util_off_wabas','wa_tpl_auto','wa_tpl_hour_cap','wa_tpl_day_cap','wa_tpl_total_cap','wa_tpl_tick_max','wa_tpl_autosubmit_last')");
             exit; }
-          if ($mode === "cleandry" || $mode === "cleanrun") {
-            $run = $mode === "cleanrun"; $d30 = date("Y-m-d H:i:s", time() - 30 * 86400); $used = []; $okQ = true;
+          if ($mode === "cleandry" || $mode === "cleanrun" || $mode === "cleanrunlong") {
+            $run = $mode !== "cleandry"; $only = $mode === "cleanrunlong" ? (string)($argv[3] ?? "x") : ""; $d30 = date("Y-m-d H:i:s", time() - 30 * 86400); $used = []; $okQ = true;
             foreach (["SELECT DISTINCT tpl_id FROM wa_cold_log WHERE at >= '$d30'", "SELECT DISTINCT tpl_id FROM wa_ru_log WHERE at >= '$d30'", "SELECT DISTINCT tpl_id FROM wa_line_plan WHERE sent_at >= '$d30'", "SELECT DISTINCT tpl_id FROM wa_aft_plan WHERE sent_at >= '$d30'", "SELECT DISTINCT tpl_id FROM wa_arsc WHERE at >= '$d30'", "SELECT DISTINCT tpl_id FROM wa_campaigns WHERE created_at >= '$d30' OR status IN ('running','draft','scheduled','paused')", "SELECT DISTINCT tpl_used FROM wa_camp_items WHERE id > (SELECT MAX(id) - 3000000 FROM wa_camp_items) AND tpl_used > 0"] as $__q) { try { foreach ($d->query($__q)->fetchAll(PDO::FETCH_COLUMN) as $__t) $used[(int)$__t] = 1; } catch (Throwable $e) { $okQ = false; echo "USEDQ_FAIL " . substr($__q, 0, 60) . " " . substr($e->getMessage(), 0, 80) . "\n"; } }
             $maps = ""; foreach ($d->query("SELECT setting_key k, setting_value v FROM hrms_settings WHERE (setting_key LIKE '%tpl%' OR setting_key LIKE '%map%' OR setting_key LIKE 'wl\\_%' OR setting_key LIKE 'wcd\\_%' OR setting_key LIKE 'wa\\_aft%' OR setting_key LIKE 'wln\\_%' OR setting_key LIKE 'wa\\_ru%' OR setting_key LIKE 'wa\\_rs%') AND setting_key NOT LIKE 'wa\\_r7\\_memo%' AND setting_key NOT LIKE 'wa\\_tpl\\_wk\\_block%'")->fetchAll(PDO::FETCH_ASSOC) as $x) $maps .= ":" . (string)$x["v"];
             echo "USED_IDS " . count($used) . " · okQ " . ($okQ ? 1 : 0) . " · maps bytes " . strlen($maps) . "\n";
@@ -155,7 +155,7 @@ jobs:
             $eng = '/^(tmph_fu_|tmph_new_|tmph_ord_|tmph_style_|util_|ln_|rs[0-9]+_|cd_ask|tmph_rescue_|tmph_enq|tmph_fb_)/';
             $wabas = $d->query("SELECT DISTINCT waba_id FROM wa_tpl_waba WHERE waba_id <> ''")->fetchAll(PDO::FETCH_COLUMN);
             $budget = 230; usort($wabas, function ($a, $b) { $pa = in_array(substr((string)$a, -5), ["71689", "15015"], true) ? 0 : 1; $pb = in_array(substr((string)$b, -5), ["71689", "15015"], true) ? 0 : 1; return $pa <=> $pb; });
-            foreach ($wabas as $wb) { $t0 = time();
+            foreach ($wabas as $wb) { if ($only !== "" && substr((string)$wb, -5) !== $only) continue; if ($only !== "") $budget = 6 * 3600; $t0 = time();
               $q = $d->prepare("SELECT t.id, t.name, t.category, t.star, t.created_at, UPPER(w.status) st FROM wa_templates t JOIN wa_tpl_waba w ON w.tpl_id = t.id AND w.waba_id = ? WHERE UPPER(w.status) IN ('REJECTED','DISABLED','PAUSED','APPROVED','FLAGGED','PENDING_DELETION','IN_APPEAL','LIMIT_EXCEEDED')"); $q->execute([$wb]);
               $cnt = ["total" => 0, "protect_used" => 0, "protect_new" => 0, "protect_star" => 0, "protect_name" => 0, "del_dead" => 0, "del_unused" => 0]; $by = []; $list = [];
               foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $cnt["total"]++; $id = (int)$r["id"]; $nm = (string)$r["name"];
@@ -170,7 +170,7 @@ jobs:
               echo "CLEAN waba …" . substr((string)$wb, -5) . " " . json_encode($cnt) . " " . json_encode($by) . "\n";
               if (!$run || !$tok) continue;
               $ok = 0; $bad = 0; $gone = 0; $first = ""; usort($list, function ($a, $b) { return strcmp($a[2], $b[2]); });
-              foreach ($list as $it) { if (time() - $t0 > $budget || $ok >= 400) break;
+              foreach ($list as $it) { if (time() - $t0 > $budget || ($ok >= 400 && $only === "")) break;
                 $ch = curl_init("https://graph.facebook.com/" . $gv . "/" . $wb . "/message_templates?name=" . rawurlencode($it[1])); curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => "DELETE", CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $tok]]); $b = (string)curl_exec($ch); $hc = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
                 if ($hc >= 200 && $hc < 300) { $ok++; $d->prepare("UPDATE wa_tpl_waba SET status = 'GONE', reason = 'deleted at Meta by the owner clean-up (6 Dec 2026)' WHERE tpl_id = ? AND waba_id = ?")->execute([$it[0], $wb]); }
                 elseif (preg_match('/2593002|does not exist|not found/i', $b)) { $gone++; $d->prepare("UPDATE wa_tpl_waba SET status = 'GONE', reason = 'not at Meta any more (6 Dec check)' WHERE tpl_id = ? AND waba_id = ?")->execute([$it[0], $wb]); }
@@ -378,5 +378,5 @@ jobs:
           echo "off-list at the end: " . $get($KEY) . "\n";
           foreach ($d->query("SELECT at, kind, ok, LEFT(info, 160) i FROM wa_log WHERE kind = 'template' ORDER BY id DESC LIMIT 6")->fetchAll(PDO::FETCH_ASSOC) as $r) echo "  log " . $r["at"] . " [" . ($r["ok"] ? "ok" : "FAIL") . "] " . $r["i"] . "\n";
           PHP
-          php /tmp/tpl_make.php "$P" "$M"; rm -f /tmp/tpl_make.php
+          if [ "$M" = cleanbg ]; then cp /tmp/tpl_make.php /tmp/tpl_clean_bg.php; for W in 71689 15015 86296 55056 16458; do if ! pgrep -f "tpl_clean_bg.php .* cleanrunlong $W" >/dev/null; then setsid nohup php /tmp/tpl_clean_bg.php "$P" cleanrunlong $W >> /tmp/tpl_clean_$W.log 2>&1 < /dev/null & fi; done; sleep 3; echo "background clean-up started"; pgrep -af tpl_clean_bg | cut -c1-100; else php /tmp/tpl_make.php "$P" "$M"; fi; rm -f /tmp/tpl_make.php
           REMOTE
