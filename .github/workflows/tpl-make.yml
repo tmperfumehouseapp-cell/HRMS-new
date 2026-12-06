@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -120,6 +120,13 @@ jobs:
             echo "D_PENDING_HELD " . $d->query("SELECT COUNT(*) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.id > $ci AND i.status = 'skipped' AND i.err LIKE 'To utility:%' AND a.item_id IS NULL")->fetchColumn() . "\n";
             echo "D_PENDING_FAILED_MKT " . $d->query("SELECT COUNT(*) FROM wa_camp_items i LEFT JOIN wa_arsc a ON a.item_id = i.id WHERE i.id > $ci AND i.sent_at >= NOW() - INTERVAL 12 HOUR AND a.item_id IS NULL AND i.status = 'failed' AND i.err_code IN (130472,131049,131050)")->fetchColumn() . "\n";
             foreach ($d->query("SELECT who, status, COUNT(*) n FROM wa_messages WHERE id > $mi AND dir = 'out' AND ts >= '$t0' AND who IN ('followup','offer','bot','emp','flow','auto','order') AND status IN ('delivered','read') GROUP BY who, status")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "D_OTHER_DELIVERED " . $x["who"] . " " . $x["status"] . " " . $x["n"] . "\n";
+            exit; }
+          if ($mode === "n12") {
+            foreach ($d->query("SELECT * FROM wa_numbers WHERE id IN (2, 3, 8, 9, 10, 12) ORDER BY id")->fetchAll(PDO::FETCH_ASSOC) as $n) { $w = (string)($n["waba_id"] ?? ""); $q = $d->prepare("SELECT COUNT(*) FROM wa_tpl_waba w JOIN wa_templates t ON t.id = w.tpl_id WHERE w.waba_id = ? AND w.status = 'APPROVED' AND UPPER(t.category) = 'UTILITY'"); $q->execute([$w]); $a = (int)$q->fetchColumn();
+              $q = $d->prepare("SELECT COUNT(*) FROM wa_tpl_waba w WHERE w.waba_id = ? AND w.status = 'APPROVED' AND w.tpl_id IN (18939,10745,10965,10973,10968,11492,11501,11500,11499,11497,11494,10736,18907,18906,4597,3383)"); $q->execute([$w]); $f = (int)$q->fetchColumn();
+              $q = $d->prepare("SELECT status, COUNT(*) n FROM wa_tpl_waba WHERE waba_id = ? GROUP BY status"); $q->execute([$w]); $st = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $st[] = $r["status"] . "=" . $r["n"];
+              echo "N12DIAG number " . $n["id"] . " waba …" . substr($w, -5) . " (" . ($n["waba_name"] ?? "") . ") utility approved " . $a . " · of the 16 fallback feedback/enquiry templates approved here " . $f . " · all: " . implode(" ", $st) . " · wa_probe_nums=" . $get("wa_probe_nums") . "\n"; }
+            $st = json_decode((string)$get("wa_probe_state"), true); echo "PROBE12 " . json_encode($st[12] ?? null) . "\n";
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
