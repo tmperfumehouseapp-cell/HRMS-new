@@ -154,8 +154,8 @@ jobs:
             $tok = defined("WA_TOKEN") ? trim((string)WA_TOKEN) : ""; $gv = defined("WA_GRAPH") && trim((string)WA_GRAPH) !== "" ? trim((string)WA_GRAPH) : "v21.0";
             $eng = '/^(tmph_fu_|tmph_new_|tmph_ord_|tmph_style_|util_|ln_|rs[0-9]+_|cd_ask|tmph_rescue_|tmph_enq|tmph_fb_)/';
             $wabas = $d->query("SELECT DISTINCT waba_id FROM wa_tpl_waba WHERE waba_id <> ''")->fetchAll(PDO::FETCH_COLUMN);
-            $budget = 450; $t0 = time();
-            foreach ($wabas as $wb) {
+            $budget = 230; usort($wabas, function ($a, $b) { $pa = in_array(substr((string)$a, -5), ["71689", "15015"], true) ? 0 : 1; $pb = in_array(substr((string)$b, -5), ["71689", "15015"], true) ? 0 : 1; return $pa <=> $pb; });
+            foreach ($wabas as $wb) { $t0 = time();
               $q = $d->prepare("SELECT t.id, t.name, t.category, t.star, t.created_at, UPPER(w.status) st FROM wa_templates t JOIN wa_tpl_waba w ON w.tpl_id = t.id AND w.waba_id = ? WHERE UPPER(w.status) IN ('REJECTED','DISABLED','PAUSED','APPROVED','FLAGGED','PENDING_DELETION','IN_APPEAL','LIMIT_EXCEEDED')"); $q->execute([$wb]);
               $cnt = ["total" => 0, "protect_used" => 0, "protect_new" => 0, "protect_star" => 0, "protect_name" => 0, "del_dead" => 0, "del_unused" => 0]; $by = []; $list = [];
               foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { $cnt["total"]++; $id = (int)$r["id"]; $nm = (string)$r["name"];
@@ -170,7 +170,7 @@ jobs:
               echo "CLEAN waba …" . substr((string)$wb, -5) . " " . json_encode($cnt) . " " . json_encode($by) . "\n";
               if (!$run || !$tok) continue;
               $ok = 0; $bad = 0; $gone = 0; $first = ""; usort($list, function ($a, $b) { return strcmp($a[2], $b[2]); });
-              foreach ($list as $it) { if (time() - $t0 > $budget || $ok >= 250) break;
+              foreach ($list as $it) { if (time() - $t0 > $budget || $ok >= 400) break;
                 $ch = curl_init("https://graph.facebook.com/" . $gv . "/" . $wb . "/message_templates?name=" . rawurlencode($it[1])); curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => "DELETE", CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $tok]]); $b = (string)curl_exec($ch); $hc = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
                 if ($hc >= 200 && $hc < 300) { $ok++; $d->prepare("UPDATE wa_tpl_waba SET status = 'GONE', reason = 'deleted at Meta by the owner clean-up (6 Dec 2026)' WHERE tpl_id = ? AND waba_id = ?")->execute([$it[0], $wb]); }
                 elseif (preg_match('/2593002|does not exist|not found/i', $b)) { $gone++; $d->prepare("UPDATE wa_tpl_waba SET status = 'GONE', reason = 'not at Meta any more (6 Dec check)' WHERE tpl_id = ? AND waba_id = ?")->execute([$it[0], $wb]); }
