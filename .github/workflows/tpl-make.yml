@@ -67,7 +67,7 @@ jobs:
             $st = json_decode((string)$get("wa_probe_state"), true); if (is_array($st)) { foreach ([9, 10] as $__i) { if (isset($st[$__i])) { $st[$__i]["stop"] = 1; $st[$__i]["note"] = date("H:i") . " STOPPED by hand: spam rate limit (131048) on probe messages; locked again"; } } $put("wa_probe_state", json_encode($st)); }
             foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n"; exit; }
           if ($mode === "r7time") {
-            try { require_once $argv[1] . "empmanagment/wa_round.php"; } catch (Throwable $e) { echo "load: " . $e->getMessage() . "\n"; }
+            try { require_once $argv[1] . "empmanagment/wa_more.php"; require_once $argv[1] . "empmanagment/wa_round.php"; } catch (Throwable $e) { echo "load: " . $e->getMessage() . "\n"; }
             $d->exec("SET SESSION MAX_EXECUTION_TIME=60000");
             $t = function ($n, $fn) { $a = microtime(true); try { $fn(); echo "R7T " . $n . " " . round(microtime(true) - $a, 2) . "s\n"; } catch (Throwable $e) { echo "R7T " . $n . " ERR " . substr($e->getMessage(), 0, 100) . " after " . round(microtime(true) - $a, 2) . "s\n"; } };
             $now = time(); $biz = wr7_bizdate($d, $now);
