@@ -181,8 +181,8 @@ jobs:
             }
             exit; }
           if ($mode === "fbprio") {
-            $n = $d->exec("UPDATE wa_templates SET used = GREATEST(used, 900000) WHERE name LIKE 'tmph\\_fb\\_0612%'"); echo "FBPRIO templates moved to the front of the submit queue: " . $n . "\n";
-            echo "FBPRIO queued flags: " . json_encode($d->query("SELECT COUNT(*) n, SUM(extra LIKE '%\"queued\":1%') q FROM wa_templates WHERE name LIKE 'tmph\\_fb\\_0612%'")->fetch(PDO::FETCH_ASSOC)) . "\n"; exit; }
+            $n = $d->exec("UPDATE wa_templates SET used = GREATEST(used, 900000) WHERE name LIKE 'tmph_fb_0612%'"); echo "FBPRIO templates moved to the front of the submit queue: " . $n . "\n";
+            echo "FBPRIO queued flags: " . json_encode($d->query("SELECT COUNT(*) n, SUM(extra LIKE '%\"queued\":1%') q FROM wa_templates WHERE name LIKE 'tmph_fb_0612%'")->fetch(PDO::FETCH_ASSOC)) . "\n"; exit; }
           if ($mode === "camps") {
             $ci = (int)$d->query("SELECT MAX(id) - 600000 FROM wa_camp_items")->fetchColumn();
             foreach ([1116, 1117, 1118, 1129, 1130] as $cid) { $c = $d->query("SELECT id, name, status, tpl_id, created_at, started_at, finished_at FROM wa_campaigns WHERE id = $cid")->fetch(PDO::FETCH_ASSOC); echo "CAMP " . json_encode($c, JSON_UNESCAPED_UNICODE) . "\n"; if (!$c) continue;
