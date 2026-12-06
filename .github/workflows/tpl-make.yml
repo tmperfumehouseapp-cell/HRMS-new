@@ -75,6 +75,15 @@ jobs:
             $t("wr7_line_info", function () use ($d, $biz, $now) { wr7_line_info($d, $biz, $now); });
             $t("wr7_ln_plan", function () use ($d) { wr7_ln_plan($d, wr7_tpls($d)); });
             $t("wr7_lad_info", function () use ($d, $biz, $now) { wr7_lad_info($d, $biz, $now); });
+            $t("wr7_held", function () use ($d) { wr7_held($d); });
+            $t("wr7_offer_info", function () use ($d, $biz, $now) { wr7_offer_info($d, $biz, $now); });
+            $t("wr7_rates", function () use ($d) { wr7_rates($d); });
+            $t("wr7_today", function () use ($d, $biz) { wr7_today($d, $biz); });
+            $t("wr7_hours", function () use ($d, $biz) { wr7_hours($d, $biz); });
+            $t("wr7_hours_ln", function () use ($d, $biz) { wr7_hours_ln($d, $biz); });
+            $t("wr7_report", function () use ($d) { $lg = json_decode((string)setting_get($d, "wa_r7_log", ""), true); wr7_report($d, array_slice(is_array($lg) ? $lg : [], 0, 80)); });
+            $t("wr7_plan", function () use ($d) { wr7_plan($d); });
+            $t("camps_query", function () use ($d) { $d->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(); });
             $t("wr7_overview_total", function () use ($d) { wr7_overview($d); });
             exit; }
           if ($mode === "health") {
