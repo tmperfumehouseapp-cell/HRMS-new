@@ -695,6 +695,7 @@ function wa_number_caps(PDO $pdo, array $health): array
         $cap = min($cap, max(1, (int)$ownT));   // owner 20 Nov 2026: the full limit of the number (2,000 = 2,000), no 90% gate of our own
         if (($young || $own11) && $cap > 0) $cap = max(1, intdiv($cap, 2));   // owner 23 Nov 2026: a small NEW number uses only HALF of the limit that opens for it (number 11: 1,000 -> 500; a new number on its slow start / small Meta limit: half)
         // owner (11 Nov 2026): a Medium quality number counts as High (no half speed); only Low stops it
+        try { $hu = (int)setting_get($pdo, 'wa_half_until_' . $id, '0'); if ($hu > time() && $cap > 1) { $cap = max(1, intdiv($cap, 2)); $why = trim($why . ' · 50% of the limit until ' . date('d M H:i', $hu) . ' (24 hours after the unlock)'); } } catch (Throwable $e) { }   // owner 6 Dec 2026: a number opened after the step ladder runs at HALF of its daily limit for 24 hours, then normal
         if ($h['quality'] === 'RED') { $cap = 0; $why = 'quality is Low — stopped'; }
         if ($h['status'] !== '' && $h['status'] !== 'CONNECTED') { $cap = 0; $why = 'not connected'; }
         if (($h['subscribed'] ?? null) === false && !isset($first[$id])) { $cap = 0; $why = 'webhook not connected — replies to its messages would not arrive; connect the app to this WhatsApp account first'; }   // owner 20 Nov 2026: a new number that has not sent anything yet is not used while its webhook is not connected
