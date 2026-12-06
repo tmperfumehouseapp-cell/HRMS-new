@@ -1040,6 +1040,17 @@ function wr7_report(PDO $pdo, array $log): array
     }
     return $out;
 }
+/** owner 6 Dec 2026: the page took 10+ seconds to open ("Loading…"): today 4.4 s + hours 2 s + report 3.9 s of database work on every open and every minute. Each of the three is now remembered for 90 seconds (setting wa_r7_memo_<key>); the page refreshes every minute, so it is at most 1.5 minutes behind. */
+if (!function_exists('wr7_memo')) {
+function wr7_memo(PDO $pdo, string $key, int $ttl, callable $fn)
+{
+    $k = 'wa_r7_memo_' . preg_replace('/[^a-z0-9_]/i', '', $key); $now = time();
+    try { $m = json_decode((string)setting_get($pdo, $k, ''), true); if (is_array($m) && array_key_exists('v', $m) && (int)($m['at'] ?? 0) > $now - $ttl) return $m['v']; } catch (Throwable $e) { }
+    $v = $fn();
+    try { setting_set($pdo, $k, json_encode(['at' => $now, 'v' => $v], JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR)); } catch (Throwable $e) { }
+    return $v;
+}
+}
 function wr7_overview(PDO $pdo): array
 {
     $now = time(); $cfg = wr7_cfg($pdo); $biz = wr7_bizdate($pdo, $now); $cn = json_decode((string)setting_get($pdo, 'wa_r7_counts', ''), true); if (!is_array($cn) || !isset($cn['days'])) $cn = null;
@@ -1058,7 +1069,7 @@ function wr7_overview(PDO $pdo): array
     return ['groups' => wr7_groups(), 'short' => wr7_short_info($pdo), 'line' => wr7_line_info($pdo, $biz, $now), 'quiet_days' => (int)($cn['quiet_days'] ?? 0), 'skip_lineup' => $cfg['skip_lineup'], 'src' => $cfg['src'], 'bizdate' => $biz, 'part' => wr7_part($biz), 'day' => date('l', (int)strtotime($biz . ' 12:00:00')), 'held' => wr7_held($pdo), 'rescue' => $fu, 'segs' => $segs,
         'total' => $cn['total'] ?? null, 'can' => $cn['ok'] ?? null, 'days' => $cn['days'] ?? null, 'sum' => $cn['sum'] ?? null, 'rest' => ['days' => (int)($cn['rest_days'] ?? wr7_rest_days($pdo)), 'by' => $cn['rest'] ?? []], 'ln' => ['days' => (int)($cn['ln_days'] ?? wr7_ln_days($pdo)), 'by' => $cn['ln'] ?? []], 'imp' => $cn['imp'] ?? null, 'imp_from' => (string)($cn['imp_from'] ?? ''), 'lnt' => ['types' => wr7_ln_types(), 'm' => $cn['lnt'] ?? [], 'sort' => json_decode((string)setting_get($pdo, 'wa_r7_ln_sort', ''), true)], 'for' => (string)($cn['for'] ?? ''), 'counted_at' => $cn ? date('Y-m-d H:i', (int)$cn['at']) : '', 'count_wait' => (string)setting_get($pdo, 'wa_r7_count_ask', '') === '1',
         'plan' => array_map(function ($e) { return ['id' => (string)($e['id'] ?? ''), 'at' => date('Y-m-d H:i', (int)($e['at'] ?? 0)), 'st' => (string)($e['st'] ?? ''), 'what' => (string)($e['what'] ?? ''), 'camp' => (int)($e['camp'] ?? 0), 'cname' => (string)($e['cname'] ?? ''), 'kind' => (string)($e['kind'] ?? ''), 'part' => (int)($e['part'] ?? 0), 'keys' => array_values(array_map('strval', (array)($e['keys'] ?? [])))]; }, wr7_plan($pdo)), 'offers' => wr7_offer_info($pdo, $biz, $now),
-        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'roff' => (int)setting_get($pdo, 'wa_r7_roff', '0'), 'rates' => wr7_rates($pdo), 'today' => wr7_today($pdo, $biz), 'hours' => wr7_hours($pdo, $biz), 'hours_ln' => (object)wr7_hours_ln($pdo, $biz), 'report' => wr7_report($pdo, array_slice($log, 0, 80)), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
+        'camps' => $camps, 'tpls' => $tp, 'lnplan' => wr7_ln_plan($pdo, $tp), 'lnsent' => (object)$lnSent, 'lad' => wr7_ln_days($pdo) > 0 ? wr7_lad_info($pdo, $biz, $now) : null, 'np_step' => max(10, min(1000, (int)setting_get($pdo, 'wa_np_step', '100'))), 'roff' => (int)setting_get($pdo, 'wa_r7_roff', '0'), 'rates' => wr7_rates($pdo), 'today' => wr7_memo($pdo, 'today' . $biz, 90, function () use ($pdo, $biz) { return wr7_today($pdo, $biz); }), 'hours' => wr7_memo($pdo, 'hours' . $biz, 90, function () use ($pdo, $biz) { return wr7_hours($pdo, $biz); }), 'hours_ln' => (object)wr7_hours_ln($pdo, $biz), 'report' => wr7_memo($pdo, 'report', 90, function () use ($pdo, $log) { return wr7_report($pdo, array_slice($log, 0, 80)); }), 'err' => (string)setting_get($pdo, 'wa_r7_err', ''), 'tick_at' => (int)setting_get($pdo, 'wa_r7_tick_at', '0'), 'now' => date('Y-m-d H:i', $now)];
 }
 /** 🔁 His campaign message of the Round FAILED (Meta held it, …) and now he writes to us: the answer is the campaign's OWN message - the words, photo and buttons the owner
  *  chose - not the general price offer. null = not such a customer (the usual offer goes). Only campaigns started from the Round, in the last 4 days. */
