@@ -754,7 +754,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
             ->execute([$key, $amt, is_numeric($in['calc'] ?? null) ? round((float)$in['calc'], 2) : null, $day, (int)($in['emp_id'] ?? 0), mb_substr(trim((string)($in['note'] ?? '')), 0, 200), (string)($auth['username'] ?? ''), date('Y-m-d H:i:s')]);
         json_response(['ok' => true, 'key' => $key, 'amount' => $amt]);
     }
-    case 'cm_view': { $adm(); if (function_exists('price_unify_once')) price_unify_once($pdo); $ch = cm_chart($pdo); $off = cm_offers($pdo); $bo = cm_boosts($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d');
+    case 'cm_view': { $adm(); if (function_exists('price_unify_once')) price_unify_once($pdo); $ch = cm_chart($pdo); $off = cm_offers($pdo); $bo = cm_boosts($pdo); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : (function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d'));
         $dr = cm_day($pdo, $day, $ch, $off, $bo); $ppl = []; foreach (cm_emps($pdo) as $id => $e) $ppl[] = ['id' => $id, 'name' => trim((string)$e['full_name'])];
         json_response(['bday' => cm_bday_cfg($pdo), 'addons' => cm_global_addons($pdo, true), 'unified' => (string)setting_get($pdo, 'price_unify_v1', '') === '1', 'day' => $day, 'chart' => $ch, 'offers' => array_values(array_filter($off, function ($o) { return empty($o['hidden']); })), 'boosts' => $bo, 'people' => $ppl, 'result' => $dr, 'needs' => cm_needs($pdo, $ch, $off, $dr)]); }
     case 'cm_code_range': { $adm(); $ok = function ($d) { return is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d); }; $f = $ok($_GET['from'] ?? null) ? (string)$_GET['from'] : date('Y-m-d'); $t = $ok($_GET['to'] ?? null) ? (string)$_GET['to'] : $f; json_response(cm_code_range($pdo, $f, $t)); }
@@ -779,7 +779,7 @@ function cm_action(PDO $pdo, string $name, array $auth, array $in, bool $isPost)
         $T = ['commission' => 0.0, 'cut' => 0.0, 'pays' => 0.0, 'n_cut' => 0, 'n_zero' => 0]; foreach ($ppl as $p) { $T['commission'] += $p['commission']; $T['cut'] += $p['cut']; $T['pays'] += $p['pays']; if ($p['cut'] > 0) $T['n_cut']++; if ($p['pct'] >= 100) $T['n_zero']++; }
         json_response(['ok' => true, 'day' => $day, 'live' => $live, 'cfg' => tc_cfg($pdo), 'rate' => $w['rate'], 'team_ticket' => $w['team_ticket'], 'people' => $ppl, 'total' => array_map(function ($v) { return is_float($v) ? round($v, 2) : $v; }, $T)]);
     }
-    case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : date('Y-m-d'); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
+    case 'cm_compare': { $adm(); $day = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)($_GET['day'] ?? '')) ? (string)$_GET['day'] : (function_exists('biz_today') ? biz_today($pdo) : date('Y-m-d')); json_response(cm_compare($pdo, $day, max(3, min(21, (int)($_GET['days'] ?? 10))))); }
     case 'cm_recount': { $adm(); json_response(cm_recount($pdo, max(1, min(31, (int)($_GET['days'] ?? $in['days'] ?? 10))), (string)($_GET['end'] ?? $in['end'] ?? ''))); }
     case 'cm_chart_save': {   // ONE price chart: prices are edited only in Learn & Setup → Pricing; this saves the commission RULES (and the "I checked" tick)
         $adm(); $post(); $cur = cm_chart($pdo);
