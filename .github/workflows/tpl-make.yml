@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -127,6 +127,14 @@ jobs:
               $q = $d->prepare("SELECT status, COUNT(*) n FROM wa_tpl_waba WHERE waba_id = ? GROUP BY status"); $q->execute([$w]); $st = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $st[] = $r["status"] . "=" . $r["n"];
               echo "N12DIAG number " . $n["id"] . " waba …" . substr($w, -5) . " (" . ($n["waba_name"] ?? "") . ") utility approved " . $a . " · of the 16 fallback feedback/enquiry templates approved here " . $f . " · all: " . implode(" ", $st) . " · wa_probe_nums=" . $get("wa_probe_nums") . "\n"; }
             $st = json_decode((string)$get("wa_probe_state"), true); echo "PROBE12 " . json_encode($st[12] ?? null) . "\n";
+            exit; }
+          if ($mode === "camps") {
+            $ci = (int)$d->query("SELECT MAX(id) - 600000 FROM wa_camp_items")->fetchColumn();
+            foreach ([1116, 1117, 1118, 1129, 1130] as $cid) { $c = $d->query("SELECT id, name, status, tpl_id, created_at, started_at, finished_at FROM wa_campaigns WHERE id = $cid")->fetch(PDO::FETCH_ASSOC); echo "CAMP " . json_encode($c, JSON_UNESCAPED_UNICODE) . "\n"; if (!$c) continue;
+              $o = []; foreach ($d->query("SELECT status, COUNT(*) n FROM wa_camp_items WHERE camp_id = $cid GROUP BY status")->fetchAll(PDO::FETCH_ASSOC) as $x) $o[] = $x["status"] . "=" . $x["n"]; echo "  ITEMS " . implode(" ", $o) . "\n";
+              foreach ($d->query("SELECT DATE_FORMAT(sent_at, '%H') h, COUNT(*) n FROM wa_camp_items WHERE camp_id = $cid AND sent_at >= CURDATE() GROUP BY h ORDER BY h")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "  HOUR " . $x["h"] . ":00 " . $x["n"] . "\n";
+              echo "  ERR " . json_encode($d->query("SELECT status, COALESCE(err_code, 0) c, COUNT(*) n FROM wa_camp_items WHERE camp_id = $cid AND status IN ('failed', 'skipped', 'retry') GROUP BY status, c ORDER BY n DESC LIMIT 5")->fetchAll(PDO::FETCH_ASSOC)) . "\n"; }
+            foreach (["wa_camp_auto_on", "wa_camp_auto_cap", "wa_mkt_pause_until", "wa_flag_pause_until", "wa_arsc_level"] as $k) echo "SET " . $k . " = " . var_export($get($k), true) . "\n";
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
