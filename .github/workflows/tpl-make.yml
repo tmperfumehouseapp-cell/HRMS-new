@@ -84,7 +84,7 @@ jobs:
             $t("wr7_report", function () use ($d) { $lg = json_decode((string)setting_get($d, "wa_r7_log", ""), true); wr7_report($d, array_slice(is_array($lg) ? $lg : [], 0, 80)); });
             $t("wr7_plan", function () use ($d) { wr7_plan($d); });
             $t("camps_query", function () use ($d) { $d->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(); });
-            $t("wr7_overview_total", function () use ($d) { wr7_overview($d); });
+            wr7_overview($d); $t("wr7_overview_total", function () use ($d) { wr7_overview($d); });
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
