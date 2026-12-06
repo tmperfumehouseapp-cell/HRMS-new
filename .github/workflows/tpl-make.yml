@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -85,6 +85,23 @@ jobs:
             $t("wr7_plan", function () use ($d) { wr7_plan($d); });
             $t("camps_query", function () use ($d) { $d->query("SELECT c.id, c.name, c.status, c.created_at, COALESCE(t.name, '') AS tpl FROM wa_campaigns c LEFT JOIN wa_templates t ON t.id = c.tpl_id WHERE c.name NOT LIKE '🔄 %' AND c.status <> 'cancelled' ORDER BY c.id DESC LIMIT 150")->fetchAll(); });
             wr7_overview($d); $t("wr7_overview_total", function () use ($d) { wr7_overview($d); });
+            exit; }
+          if ($mode === "fbmake") {
+            $qr = function ($l) { return array_map(function ($t) { return ["type" => "QUICK_REPLY", "text" => $t]; }, $l); };
+            $G = ["Hello {{1}} ⭐", "Hi {{1}} 🙏", "Namaste {{1}} 🌸", "Hello {{1}} 😊", "Hi {{1}} ✨", "Hello {{1}} 🙏"];
+            $M = ["TM Perfume House ke saath aapke experience par aapka feedback chahiye.", "TM Perfume House ke saath aapka experience kaisa raha, ye feedback humein chahiye.", "TM Perfume House ke liye aapka feedback humare liye zaroori he, experience kaisa raha ?", "Aapke experience par TM Perfume House ko aapka feedback chahiye.", "TM Perfume House ke saath aapka anubhav kaisa raha ? Aapka feedback chahiye.", "Hum TM Perfume House ke experience par aapka feedback lena chahte hain."];
+            $E = ["*Sirf ek line* me likh dijiye 🙏", "Sirf ek line me bata dijiye, hum har jawab padhte hain 😊", "Neeche button dabakar feedback share kijiye 👇", "Ek chhoti si line likhiye, experience kaisa raha ? 🙏"];
+            $B = [["Share feedback", "Not now"], ["Share feedback", "Skip"], ["Give feedback", "Not now"], ["Share experience", "Not now"], ["Share feedback", "Later"], ["Give feedback", "Skip"]];
+            $pack = []; for ($i = 0; $i < 12; $i++) $pack[$i + 1] = ["body" => $G[$i % 6] . "\n\n" . $M[(intdiv($i, 2) + $i) % 6] . "\n\n" . $E[($i * 3 + intdiv($i, 4)) % 4], "buttons" => $qr($B[($i * 5 + intdiv($i, 6)) % 6])];
+            $chk = $d->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'en'");
+            $ins = $d->prepare("INSERT INTO wa_templates (name, language, category, header_format, header_text, header_lib_id, body, footer, buttons, lto, examples, extra, folder, purpose, understood, source, created_by, created_at, family_id, version) VALUES (?, 'en', 'UTILITY', '', '', 0, ?, 'TM Perfume House', ?, NULL, ?, ?, 'utility', ?, ?, 'hrms', 0, ?, 0, 1)");
+            foreach ($pack as $n => $m) { $name = "tmph_fb_0612_" . $n; $chk->execute([$name]); $id = (int)$chk->fetchColumn(); if ($id) { echo "  exists: #" . $id . " " . $name . "\n"; continue; }
+              $x = ["util_pool" => "fb_0612_" . $n, "util_kind" => "open", "daily_new" => "2026-12-06", "queued" => 1];
+              $ins->execute([$name, $m["body"], json_encode($m["buttons"], JSON_UNESCAPED_UNICODE), json_encode(["body" => ["Rahul"], "header" => "", "labels" => ["Name"]], JSON_UNESCAPED_UNICODE), json_encode($x), "Feedback-type utility message (owner, 6 Dec 2026): a pure feedback question with a reply button; the offer goes after the reply.", "Feedback utility message", date("Y-m-d H:i:s")]);
+              $id = (int)$d->lastInsertId(); $d->prepare("UPDATE wa_templates SET family_id = ? WHERE id = ?")->execute([$id, $id]); echo "  saved: #" . $id . " " . $name . " :: " . str_replace("\n", " / ", $m["body"]) . " :: " . implode("|", array_column($m["buttons"], "text")) . "\n"; }
+            echo "waiting 150 s for the app's auto-submit ...\n"; sleep(150);
+            foreach ($pack as $n => $m) { $name = "tmph_fb_0612_" . $n; $chk->execute([$name]); $id = (int)$chk->fetchColumn(); if (!$id) { echo $name . ": not found\n"; continue; }
+              $q = $d->prepare("SELECT status, COUNT(*) n FROM wa_tpl_waba WHERE tpl_id = ? GROUP BY status"); $q->execute([$id]); $o = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[] = $r["status"] . "=" . $r["n"]; echo "FBT #" . $id . " " . $name . " " . implode(" ", $o) . "\n"; }
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
