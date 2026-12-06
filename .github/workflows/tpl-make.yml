@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -103,6 +103,10 @@ jobs:
             foreach ($pack as $n => $m) { $name = "tmph_fb_0612_" . $n; $chk->execute([$name]); $id = (int)$chk->fetchColumn(); if (!$id) { echo $name . ": not found\n"; continue; }
               $q = $d->prepare("SELECT status, COUNT(*) n FROM wa_tpl_waba WHERE tpl_id = ? GROUP BY status"); $q->execute([$id]); $o = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $o[] = $r["status"] . "=" . $r["n"]; echo "FBT #" . $id . " " . $name . " " . implode(" ", $o) . "\n"; }
             exit; }
+          if ($mode === "fixall") {
+            $old = (string)$get("wln_extra_tpls"); $add = "18907,18906,4597,3383,11501,11500,11499,11497,11494,11492,10973,10968,10965,10745,10736,18939"; $all = array_values(array_unique(array_filter(array_map("intval", explode(",", ($old === "" ? "" : $old . ",") . $add))))); $put("wln_extra_tpls", implode(",", $all)); echo "wln_extra_tpls: " . var_export($old, true) . " -> " . implode(",", $all) . "\n";
+            $put("wa_probe_state", "{}"); $put("wa_probe_after", (string)(time() + 240)); $put("wa_probe_on", "1"); echo "probe state cleared, starts " . date("H:i", time() + 240) . "\n";
+            foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n"; exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
             foreach (array_slice($pl, 0, 12) as $x) echo "  PL time=" . $x["Time"] . " state=" . $x["State"] . " " . substr(preg_replace('/\s+/', ' ', (string)$x["Info"]), 0, 170) . "\n";
