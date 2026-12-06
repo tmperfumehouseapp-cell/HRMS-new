@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -66,6 +66,17 @@ jobs:
             foreach ([9, 10, 12] as $__i) { $d->prepare("UPDATE wa_numbers SET camp_ok = 0, `hold` = 1 WHERE id = ?")->execute([$__i]); } echo "numbers 9, 10, 12: camp_ok = 0, hold = 1 (locked again)\n";
             $st = json_decode((string)$get("wa_probe_state"), true); if (is_array($st)) { foreach ([9, 10] as $__i) { if (isset($st[$__i])) { $st[$__i]["stop"] = 1; $st[$__i]["note"] = date("H:i") . " STOPPED by hand: spam rate limit (131048) on probe messages; locked again"; } } $put("wa_probe_state", json_encode($st)); }
             foreach ($d->query("SELECT id, camp_ok, `hold`, retired FROM wa_numbers WHERE id IN (6, 9, 10, 11, 12)")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "NUMROW " . json_encode($x) . "\n"; exit; }
+          if ($mode === "r7time") {
+            try { require_once $argv[1] . "empmanagment/wa_round.php"; } catch (Throwable $e) { echo "load: " . $e->getMessage() . "\n"; }
+            $d->exec("SET SESSION MAX_EXECUTION_TIME=60000");
+            $t = function ($n, $fn) { $a = microtime(true); try { $fn(); echo "R7T " . $n . " " . round(microtime(true) - $a, 2) . "s\n"; } catch (Throwable $e) { echo "R7T " . $n . " ERR " . substr($e->getMessage(), 0, 100) . " after " . round(microtime(true) - $a, 2) . "s\n"; } };
+            $now = time(); $biz = wr7_bizdate($d, $now);
+            foreach (["wr7_cfg", "wr7_tpls", "wr7_short_info", "wr7_rest_days"] as $f) if (function_exists($f)) $t($f, function () use ($f, $d) { $f($d); });
+            $t("wr7_line_info", function () use ($d, $biz, $now) { wr7_line_info($d, $biz, $now); });
+            $t("wr7_ln_plan", function () use ($d) { wr7_ln_plan($d, wr7_tpls($d)); });
+            $t("wr7_lad_info", function () use ($d, $biz, $now) { wr7_lad_info($d, $biz, $now); });
+            $t("wr7_overview_total", function () use ($d) { wr7_overview($d); });
+            exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
             foreach (array_slice($pl, 0, 12) as $x) echo "  PL time=" . $x["Time"] . " state=" . $x["State"] . " " . substr(preg_replace('/\s+/', ' ', (string)$x["Info"]), 0, 170) . "\n";
