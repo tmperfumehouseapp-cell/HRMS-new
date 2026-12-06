@@ -214,7 +214,7 @@ jobs:
               MAX($I AND m.mtype <> 'text' AND m.mtype <> '') media,
               MAX($O AND $B REGEXP '₹|rs\\.? ?[0-9]|[0-9] ?/-') price_told,
               MAX($O AND $B REGEXP 'offer|discount|% off|chhoot|prepaid|coupon|છૂટ|ऑफर|डिस्काउंट') offer_sent
-              FROM wa_messages m JOIN wa_line_cust c ON c.phone = m.phone AND c.status = 'active' WHERE m.id > $mi GROUP BY m.phone";
+              FROM wa_messages m JOIN wa_line_cust c ON (c.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND c.status = 'active' WHERE m.id > $mi GROUP BY m.phone";
             $rows = $d->query($sql)->fetchAll(PDO::FETCH_ASSOC); echo "STAGE facts for " . count($rows) . " customers in " . round(microtime(true) - $t0) . " s\n";
             $fu = []; foreach ($d->query("SELECT p.phone, COUNT(*) n FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone AND c.status = 'active' WHERE p.status = 'sent' GROUP BY p.phone")->fetchAll(PDO::FETCH_ASSOC) as $x) $fu[$x["phone"]] = (int)$x["n"];
             $act = (int)$d->query("SELECT COUNT(*) FROM wa_line_cust WHERE status = 'active'")->fetchColumn(); $seen = []; $out = []; $now = time();
