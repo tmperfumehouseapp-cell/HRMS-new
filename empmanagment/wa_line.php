@@ -826,8 +826,8 @@ function wln_twins_order(PDO $pdo, string $phone, array $o): array
        among them each customer gets his own order (so all ten are used, not the same one for everybody). Setting wln_hot_first = 0: they are ranked like the others */
     $hf = (string)setting_get($pdo, 'wln_hot_first', '1') !== '0'; $ds = date('Ymd');
     $g = []; foreach ($o as $x) { $t = $tx[(int)$x[0]] ?? ''; $isFb = (bool)preg_match($fb, $t); $hot = $hf && strpos((string)$x[1], 'ln_hot_') === 0;
-        if (!$hot && !$buyer && ($isFb || preg_match($re, $t))) continue;   // never ordered: no "how was your experience" and no "order again" message
-        $tier = $buyer ? ($hot ? 1 : (preg_match($re, $t) ? 0 : ($isFb ? 3 : 2))) : ($hot ? 0 : 1); $g[] = [$tier, -(float)($sc[(int)$x[0]] ?? $mid), $x, $hot ? abs(crc32($phone . $ds . $x[0])) : 0]; }
+        if (!$hot && !$buyer && preg_match($re, $t)) continue;   // never ordered: no "order again" message. owner 6 Dec 2026: the feedback-type utility ("Share feedback" + the offer after the reply) is the message Meta keeps as utility: it is allowed for everybody, after the enquiry wordings (6 Dec 14:30: all 6 enquiry wordings were Meta-paused and the rescue fell from 7,000 to 300 an hour)
+        $tier = $buyer ? ($hot ? 1 : (preg_match($re, $t) ? 0 : ($isFb ? 3 : 2))) : ($hot ? 0 : ($isFb ? 2 : 1)); $g[] = [$tier, -(float)($sc[(int)$x[0]] ?? $mid), $x, $hot ? abs(crc32($phone . $ds . $x[0])) : 0]; }
     if (!$g) return $o;   // nothing order-related left: the old list (never no rescue at all)
     /* owner 4 Dec 2026: "a customer who NEVER replied gets our standard best message - the one that brings the most orders". Rank by orders per message delivered first (then the old reply + order score) */
     if (wln_never_replied($pdo, $phone)) { $nn = wln_util_counts($pdo); foreach ($g as &$__y) { $__c = $nn[(int)$__y[2][0]] ?? null; $__y[1] = [$__c ? -((float)$__c[2] / max(1, (int)$__c[0])) : 0.0, $__y[1]]; } unset($__y); }
