@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround|fbwhy) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -136,6 +136,14 @@ jobs:
             $T("PLAN_COLS", "SELECT * FROM wa_line_plan ORDER BY id DESC LIMIT 1");
             $T("CUST_COLS", "SELECT * FROM wa_line_cust ORDER BY id DESC LIMIT 1");
             foreach (["wa_r7_counts", "wa_r7_ln_days", "wa_r7_rest_days", "wl_days", "wl_cfg", "wa_owner_off"] as $k) echo "SET " . $k . " = " . substr(var_export($get($k), true), 0, 600) . "\n";
+            exit; }
+          if ($mode === "fbwhy") {
+            $T = function ($l, $sql) use ($d) { try { echo $l . " " . json_encode($d->query($sql)->fetchAll(PDO::FETCH_ASSOC), JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo $l . " ERR " . $e->getMessage() . "\n"; } };
+            $T("FB_BY_WABA", "SELECT RIGHT(w.waba_id,5) waba, w.status, COUNT(*) n FROM wa_tpl_waba w JOIN wa_templates t ON t.id = w.tpl_id WHERE t.name LIKE 'tmph_fb_0612%' GROUP BY waba, w.status");
+            $T("FB_NOROW", "SELECT COUNT(*) n FROM wa_templates t WHERE t.name LIKE 'tmph_fb_0612%' AND NOT EXISTS (SELECT 1 FROM wa_tpl_waba w WHERE w.tpl_id = t.id AND w.status <> 'REJECTED')");
+            $T("NUMS", "SELECT id, RIGHT(waba_id,5) waba, camp_ok, hold FROM wa_numbers WHERE id IN (2,3,8,9,10,12)");
+            $T("SUBMITTED_TODAY", "SELECT RIGHT(w.waba_id,5) waba, COUNT(*) n FROM wa_tpl_waba w JOIN wa_templates t ON t.id=w.tpl_id WHERE t.id >= 48000 GROUP BY waba");
+            $T("KEYS", "SELECT setting_key k, LEFT(setting_value,160) v FROM hrms_settings WHERE setting_key LIKE 'wa\\_tpl\\_wk\\_block\\_%' OR setting_key IN ('wa_tpl_util_off_wabas','wa_tpl_auto','wa_tpl_hour_cap','wa_tpl_day_cap','wa_tpl_total_cap','wa_tpl_tick_max','wa_tpl_autosubmit_last')");
             exit; }
           if ($mode === "camps") {
             $ci = (int)$d->query("SELECT MAX(id) - 600000 FROM wa_camp_items")->fetchColumn();
