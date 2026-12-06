@@ -79,6 +79,39 @@ if (!function_exists('wa_arescue_tick')) {
             setting_set($pdo, 'wa_probe_state', json_encode($st));
         } finally { try { $rl = $pdo->prepare('SELECT RELEASE_LOCK(?)'); $rl->execute(['wa_probe_run']); $rl->fetchColumn(); } catch (Throwable $e) { } }
     }
+    /** 🐕 owner 6 Dec 2026: "no campaign may ever stay stopped: if a message has trouble, take another message; if a number has trouble, take another number - never stop, always change."
+     *  Every 2 minutes: a campaign that was paused BY META'S ANSWER (template disabled / paused / not found / policy: 132000 132001 132005 132007 132012 132015 132016) gets the best other template
+     *  of the same category (approved on 3+ accounts, nothing paused or disabled, no media, not more blanks than the campaign fills, the one other running campaigns of the day use first) and is started again.
+     *  A payment stop (131042) of ONE number: the number is already left out for 3 hours by the sender, so the campaign is started again on the other numbers. Paused by hand (no Meta note) = left alone.
+     *  At most 6 changes a day per campaign (then the owner is told in the log). Setting wa_cwd_on = 0 turns it off. */
+    function wa_camp_watchdog(PDO $pdo, int $now): void
+    {
+        if ((string)setting_get($pdo, 'wa_cwd_on', '1') === '0' || (int)setting_get($pdo, 'wa_cwd_at', '0') > $now - 120) return;
+        setting_set($pdo, 'wa_cwd_at', (string)$now);
+        $rows = $pdo->query("SELECT id, tpl_id, note, vars, created_at FROM wa_campaigns WHERE status = 'paused' AND finished_at IS NULL AND created_at >= NOW() - INTERVAL 4 DAY AND (note LIKE 'Meta stopped the sending:%' OR note LIKE '%131042%') ORDER BY id DESC LIMIT 6")->fetchAll(PDO::FETCH_ASSOC); if (!$rows) return;
+        $cnt = json_decode((string)setting_get($pdo, 'wa_cwd_count', ''), true); $cnt = is_array($cnt) ? $cnt : []; $day = date('Ymd', $now); $pp = json_decode((string)setting_get($pdo, 'wa_ru_tpl_pause', ''), true); $pp = is_array($pp) ? $pp : [];
+        foreach ($rows as $c) {
+            $id = (int)$c['id']; $k = $id . '_' . $day; if ((int)($cnt[$k] ?? 0) >= 6) { continue; }
+            $note = (string)$c['note']; $pay = strpos($note, '131042') !== false; $new = 0; $nm = '';
+            if (!$pay) {
+                if (!preg_match('/\b(132000|132001|132005|132007|132012|132015|132016)\b/', $note)) continue;   // token / account problems (190, 131031) cannot be fixed by another message
+                $cur = $pdo->prepare("SELECT UPPER(COALESCE(category, '')) FROM wa_templates WHERE id = ?"); $cur->execute([(int)$c['tpl_id']]); $cat = (string)$cur->fetchColumn(); if ($cat === '') $cat = 'MARKETING';
+                $vj = json_decode((string)$c['vars'], true); $nv = is_array($vj) ? count($vj) : 1;
+                $used = []; foreach ($pdo->query("SELECT tpl_id, COUNT(*) n FROM wa_campaigns WHERE status = 'running' AND created_at >= CURDATE() GROUP BY tpl_id")->fetchAll(PDO::FETCH_ASSOC) as $r) $used[(int)$r['tpl_id']] = (int)$r['n'];
+                $q = $pdo->prepare("SELECT t.id, t.name, t.body, SUM(w.status = 'APPROVED') ap, SUM(w.status IN ('PAUSED', 'DISABLED', 'REJECTED')) bad FROM wa_templates t JOIN wa_tpl_waba w ON w.tpl_id = t.id WHERE UPPER(t.category) = ? AND COALESCE(t.header_format, '') IN ('', 'TEXT') AND t.id <> ? AND t.name NOT LIKE 'tmph_fu_%' AND t.name NOT LIKE 'rs%' GROUP BY t.id HAVING ap >= 3 AND bad = 0 LIMIT 300"); $q->execute([$cat, (int)$c['tpl_id']]);
+                $best = null; $bs = -1;
+                foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $t) { $tid = (int)$t['id']; if ((int)($pp[$tid] ?? 0) > $now) continue; preg_match_all('/\{\{(\d+)\}\}/', (string)$t['body'], $m); if (count(array_unique($m[1])) > $nv) continue;
+                    $s24 = $pdo->prepare("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns cc ON cc.id = i.camp_id WHERE cc.tpl_id = ? AND i.sent_at >= NOW() - INTERVAL 24 HOUR AND i.status = 'sent'"); $s24->execute([$tid]); $sc = ((int)($used[$tid] ?? 0)) * 1000000 + (int)$s24->fetchColumn(); if ($sc > $bs) { $bs = $sc; $best = $t; } }
+                if (!$best) { if (function_exists('wa_log')) wa_log($pdo, 'campaign', false, '#' . $id . ' stays paused: no other usable ' . strtolower($cat) . ' message found'); $cnt[$k] = 6; continue; }
+                $new = (int)$best['id']; $nm = (string)$best['name'];
+            }
+            $note2 = date('d M H:i') . ' ' . ($pay ? 'payment problem of one number: started again, the other numbers send' : 'the message was stopped by Meta; changed to #' . $new . ' ' . $nm . ' and started again (automatic)');
+            if ($new > 0) $pdo->prepare("UPDATE wa_campaigns SET tpl_id = ?, status = 'running', note = ?, last_tick = NULL WHERE id = ? AND status = 'paused'")->execute([$new, mb_substr($note2, 0, 200), $id]);
+            else $pdo->prepare("UPDATE wa_campaigns SET status = 'running', note = ?, last_tick = NULL WHERE id = ? AND status = 'paused'")->execute([mb_substr($note2, 0, 200), $id]);
+            $cnt[$k] = (int)($cnt[$k] ?? 0) + 1; if (function_exists('wa_log')) wa_log($pdo, 'campaign', true, '#' . $id . ': ' . $note2);
+        }
+        if (count($cnt) > 60) $cnt = array_slice($cnt, -30, null, true); setting_set($pdo, 'wa_cwd_count', json_encode($cnt));
+    }
     function wa_arescue_tick(PDO $pdo, int $now, int $capMax = 120, int $budget = 12): int
     {
         /* 🔥 owner 4 Dec 2026: the topic utility wordings of the rescue (ln_hot_*: name, season, stock clearance, price down, emojis, order / list / offer buttons) are made and sent to Meta from here (at most once in 5 minutes, before any pause: making a template sends nothing) - the Lineup tick that makes the others returns early while the Lineup is off. Each try is noted in wa_arsc_made */
@@ -86,6 +119,7 @@ if (!function_exists('wa_arescue_tick')) {
             try { $__mk = wl_make_templates($pdo, 0, 'ln_hot_'); setting_set($pdo, 'wa_arsc_made', date('Y-m-d H:i:s') . ' made ' . (int)$__mk['made'] . ', sent ' . (int)$__mk['sent'] . ($__mk['failed'] ? ' · ' . mb_substr(implode(' | ', $__mk['failed']), 0, 600) : '')); } catch (Throwable $e) { try { setting_set($pdo, 'wa_arsc_made', date('Y-m-d H:i:s') . ' error: ' . mb_substr($e->getMessage(), 0, 300)); } catch (Throwable $e2) { } } }
         if ((string)setting_get($pdo, 'wa_arsc', '1') === '0') return 0; if (wa_flag_watch($pdo)) { setting_set($pdo, 'wa_arsc_note', date('H:i') . ' paused: flag watch'); return 0; }
         try { if (function_exists('wa_probe_tick')) wa_probe_tick($pdo, $now); } catch (Throwable $e) { }
+        try { if (function_exists('wa_camp_watchdog')) wa_camp_watchdog($pdo, $now); } catch (Throwable $e) { }
         if (!function_exists('wln_twins') || !function_exists('wln_send_any') || !function_exists('wln_mkt_codes')) { setting_set($pdo, 'wa_arsc_note', date('H:i') . ' Lineup functions not loaded here'); return 0; }
         try { $pdo->exec("CREATE TABLE IF NOT EXISTS wa_arsc (item_id BIGINT NOT NULL PRIMARY KEY, phone VARCHAR(20) NOT NULL, at DATETIME NOT NULL, ok TINYINT NOT NULL DEFAULT 0, tpl_id INT NOT NULL DEFAULT 0, code INT NOT NULL DEFAULT 0, wamid VARCHAR(80) NOT NULL DEFAULT '', why VARCHAR(100) NOT NULL DEFAULT '', KEY k_ph (phone), KEY k_at (at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) { return 0; }
         $lvl = max(4000, min(8000, (int)setting_get($pdo, 'wa_arsc_level', '4000')));   /* owner 5 Dec 2026: the ladder starts at 4,000: 4,000 · 4,500 · 5,500 · 7,000 · 8,000 */ $h1 = date('Y-m-d H:i:s', $now - 3600);
