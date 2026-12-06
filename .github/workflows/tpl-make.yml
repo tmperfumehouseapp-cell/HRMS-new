@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround|fbwhy|cleandry|cleanrun|cleanbg|fbprio|num11on|num11chk) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround|fbwhy|cleandry|cleanrun|cleanbg|fbprio|num11on|num11chk|stagerep) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -197,6 +197,39 @@ jobs:
             echo "NUM11CHK total " . $tot . " · 131042 " . $bad . "\n";
             if ($bad >= 20 && $bad * 2 > $tot) { $d->exec("UPDATE wa_numbers SET camp_ok = 0 WHERE id = 11"); echo "NUM11CHK locked again (camp_ok = 0)\n"; }
             echo "NUM11CHK row " . json_encode($d->query("SELECT id, camp_ok, `hold` FROM wa_numbers WHERE id = 11")->fetch(PDO::FETCH_ASSOC)) . "\n"; exit; }
+          if ($mode === "stagerep") {
+            $d->exec("SET SESSION group_concat_max_len = 1000000"); $t0 = microtime(true);
+            $mi = (int)$d->query("SELECT MAX(id) - 4000000 FROM wa_messages")->fetchColumn();
+            $I = "m.dir = 'in'"; $O = "m.dir = 'out'"; $B = "LOWER(COALESCE(m.body, ''))";
+            $sql = "SELECT m.phone, MAX(CASE WHEN $I THEN m.ts END) last_in, MAX(CASE WHEN $O THEN m.ts END) last_out, SUM($I) n_in, SUM($O) n_out,
+              MAX($I AND $B REGEXP '(^|[^0-9])20 ?ml') s20, MAX($I AND $B REGEXP '(^|[^0-9])(50|30|40) ?ml') s50, MAX($I AND $B REGEXP '(^|[^0-9])(100|60|75|80) ?ml') s100,
+              MAX($I AND $B REGEXP 'price|rate|kimat|kitna|kitne|bhav|cost|charges|ભાવ|કિંમત|કેટલા|रेट|कीमत|कितना|कितने|भाव') ask_price,
+              MAX($I AND $B REGEXP 'original|asli|fake|genuine|review|cod|cash on|proof|trust|ઓરિજિનલ|અસલી|ओरिजिनल|असली') ask_trust,
+              MAX($I AND $B REGEXP 'photo|pic|image|catalog|video|list|ફોટો|फोटो') ask_photo,
+              MAX($I AND $B REGEXP 'delivery|deliver|kab|din me|courier|track|ડિલિવરી|डिलीवरी') ask_deliv,
+              MAX($I AND $B REGEXP 'address|pincode|payment|paid|order|confirm|book|ઓર્ડર|એડ્રેસ|ऑर्डर|एड्रेस') ask_order,
+              MAX($I AND $B REGEXP 'not received|nahi mila|nahi aaya|wrong|damage|broken|complain|refund|return|kharab|ખરાબ|खराब') complaint,
+              MAX($I AND $B REGEXP 'stop|not interested|no thanks|nahi chahiye|dont send|unsubscribe|band kar|mat bhej|नहीं चाहिए|ના જોઈએ') negative,
+              MAX($I AND $B REGEXP '^(hi|hii|hello|hey|namaste|namaskar|jai)[ !.]*$') greet,
+              MAX($I AND m.mtype <> 'text' AND m.mtype <> '') media,
+              MAX($O AND $B REGEXP '₹|rs\\.? ?[0-9]|[0-9] ?/-') price_told,
+              MAX($O AND $B REGEXP 'offer|discount|% off|chhoot|prepaid|coupon|છૂટ|ऑफर|डिस्काउंट') offer_sent
+              FROM wa_messages m JOIN wa_line_cust c ON c.phone = m.phone AND c.status = 'active' WHERE m.id > $mi GROUP BY m.phone";
+            $rows = $d->query($sql)->fetchAll(PDO::FETCH_ASSOC); echo "STAGE facts for " . count($rows) . " customers in " . round(microtime(true) - $t0) . " s\n";
+            $fu = []; foreach ($d->query("SELECT p.phone, COUNT(*) n FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone AND c.status = 'active' WHERE p.status = 'sent' GROUP BY p.phone")->fetchAll(PDO::FETCH_ASSOC) as $x) $fu[$x["phone"]] = (int)$x["n"];
+            $act = (int)$d->query("SELECT COUNT(*) FROM wa_line_cust WHERE status = 'active'")->fetchColumn(); $seen = []; $out = []; $now = time();
+            foreach ($rows as $r) { $seen[$r["phone"]] = 1;
+              if ((int)$r["complaint"]) $st = "01 Complaint / problem"; elseif ((int)$r["negative"]) $st = "02 Said stop / not interested"; elseif ((int)$r["ask_order"]) $st = "03 Order / payment / address talk";
+              elseif ((int)$r["price_told"] && (int)$r["ask_trust"]) $st = "04 Price given, doubts original / COD"; elseif ((int)$r["price_told"] && (int)$r["n_in"] > 1) $st = "05 Price given, customer kept talking"; elseif ((int)$r["price_told"]) $st = "06 Price given, customer silent";
+              elseif ((int)$r["ask_trust"]) $st = "07 Doubt: original / COD / review"; elseif ((int)$r["ask_price"] && ((int)$r["s20"] || (int)$r["s50"] || (int)$r["s100"])) $st = "08 Asked price of a size, no price given"; elseif ((int)$r["ask_price"]) $st = "09 Asked price, no price given";
+              elseif ((int)$r["s20"]) $st = "10 Asked about 20 ml"; elseif ((int)$r["s50"]) $st = "11 Asked about 50 ml"; elseif ((int)$r["s100"]) $st = "12 Asked about 100 ml";
+              elseif ((int)$r["ask_photo"]) $st = "13 Wants photo / catalogue"; elseif ((int)$r["ask_deliv"]) $st = "14 Delivery question"; elseif ((int)$r["media"] && (int)$r["n_in"] <= 2) $st = "15 Sent photo / voice only"; elseif ((int)$r["greet"] && (int)$r["n_in"] <= 2) $st = "16 Only said hi"; elseif ((int)$r["n_in"] === 0) $st = "17 We wrote, customer never wrote"; else $st = "18 Other talk (not matched)";
+              $f = $fu[$r["phone"]] ?? 0; $state = (int)$r["offer_sent"] ? "heavy offer sent" : ($f >= 3 ? "3+ follow-ups sent" : ($f >= 1 ? "1-2 follow-ups sent" : "no follow-up yet"));
+              $li = $r["last_in"] ? floor(($now - strtotime((string)$r["last_in"])) / 86400) : 99; $dk = $li >= 7 ? "7+" : (string)(int)$li; $ball = ($r["last_in"] && (!$r["last_out"] || $r["last_in"] > $r["last_out"])) ? "cust" : "us";
+              $k = $st . " | " . $state; if (!isset($out[$k])) $out[$k] = ["n" => 0, "cust" => 0, "d" => []]; $out[$k]["n"]++; if ($ball === "cust") $out[$k]["cust"]++; $out[$k]["d"][$dk] = ($out[$k]["d"][$dk] ?? 0) + 1; }
+            $nomsg = $act - count($seen); echo "STAGE active lineup customers " . $act . " · with messages in window " . count($seen) . " · no message in window " . $nomsg . "\n";
+            ksort($out); foreach ($out as $k => $v) { ksort($v["d"]); echo "CAT " . $k . " = " . $v["n"] . " (customer wrote last " . $v["cust"] . ") days since customer's last msg " . json_encode($v["d"]) . "\n"; }
+            exit; }
           if ($mode === "camps") {
             $ci = (int)$d->query("SELECT MAX(id) - 600000 FROM wa_camp_items")->fetchColumn();
             foreach ([1116, 1117, 1118, 1129, 1130] as $cid) { $c = $d->query("SELECT id, name, status, tpl_id, created_at, started_at, finished_at FROM wa_campaigns WHERE id = $cid")->fetch(PDO::FETCH_ASSOC); echo "CAMP " . json_encode($c, JSON_UNESCAPED_UNICODE) . "\n"; if (!$c) continue;
