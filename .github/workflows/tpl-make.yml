@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2|rejwhy|lnround) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -127,6 +127,15 @@ jobs:
               $q = $d->prepare("SELECT status, COUNT(*) n FROM wa_tpl_waba WHERE waba_id = ? GROUP BY status"); $q->execute([$w]); $st = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $st[] = $r["status"] . "=" . $r["n"];
               echo "N12DIAG number " . $n["id"] . " waba …" . substr($w, -5) . " (" . ($n["waba_name"] ?? "") . ") utility approved " . $a . " · of the 16 fallback feedback/enquiry templates approved here " . $f . " · all: " . implode(" ", $st) . " · wa_probe_nums=" . $get("wa_probe_nums") . "\n"; }
             $st = json_decode((string)$get("wa_probe_state"), true); echo "PROBE12 " . json_encode($st[12] ?? null) . "\n";
+            exit; }
+          if ($mode === "lnround") {
+            $T = function ($l, $sql) use ($d) { try { echo $l . " " . json_encode($d->query($sql)->fetchAll(PDO::FETCH_ASSOC), JSON_UNESCAPED_UNICODE) . "\n"; } catch (Throwable $e) { echo $l . " ERR " . $e->getMessage() . "\n"; } };
+            $T("CUST_STATUS", "SELECT status, COUNT(*) n, MIN(anchor_at) mn, MAX(anchor_at) mx FROM wa_line_cust GROUP BY status");
+            $T("ACTIVE_BY_DAY", "SELECT DATEDIFF(NOW(), anchor_at) + 1 d, COUNT(*) n FROM wa_line_cust WHERE status = 'active' GROUP BY d ORDER BY d");
+            $T("PLAN_STATUS", "SELECT status, COUNT(*) n FROM wa_line_plan GROUP BY status");
+            $T("PLAN_COLS", "SELECT * FROM wa_line_plan ORDER BY id DESC LIMIT 1");
+            $T("CUST_COLS", "SELECT * FROM wa_line_cust ORDER BY id DESC LIMIT 1");
+            foreach (["wa_r7_counts", "wa_r7_ln_days", "wa_r7_rest_days", "wl_days", "wl_cfg", "wa_owner_off"] as $k) echo "SET " . $k . " = " . substr(var_export($get($k), true), 0, 600) . "\n";
             exit; }
           if ($mode === "camps") {
             $ci = (int)$d->query("SELECT MAX(id) - 600000 FROM wa_camp_items")->fetchColumn();
