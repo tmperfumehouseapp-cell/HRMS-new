@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs|ordstudy|fbmake2) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -169,6 +169,31 @@ jobs:
             usort($rows, function ($a, $b) { return ($b[3] / max(1, $b[1])) <=> ($a[3] / max(1, $a[1])); });
             foreach (array_slice($rows, 0, 40) as $r) { $t = $d->query("SELECT name, category, buttons, body FROM wa_templates WHERE id = " . $r[0])->fetch(PDO::FETCH_ASSOC) ?: ["name" => "-", "category" => "", "buttons" => "", "body" => ""]; $bt = json_decode((string)$t["buttons"], true); $bl = is_array($bt) ? implode("|", array_map(function ($b) { return (string)($b["text"] ?? ""); }, $bt)) : "";
               echo "ORD #" . $r[0] . " " . $t["name"] . " " . $t["category"] . " delivered=" . $r[1] . " answered=" . $r[2] . " (" . round(100 * $r[2] / max(1, $r[1]), 2) . "%) orders=" . $r[3] . " (" . round(100 * $r[3] / max(1, $r[1]), 3) . "%) btn=" . $bl . " :: " . mb_substr(str_replace("\n", " / ", (string)$t["body"]), 0, 200) . "\n"; }
+            exit; }
+          if ($mode === "fbmake2") {
+            $qr = function ($l) { return array_map(function ($t) { return ["type" => "QUICK_REPLY", "text" => $t]; }, $l); };
+            $P = [
+              ["Hello {{1}} ⭐\n\nTM Perfume House ke saath aapka experience 5 me se kitne star ke layak raha ?\n\n*Sirf ek tap* me rating dijiye 👇", ["5 - Bahut achha", "3 - Theek", "1 - Kharab"]],
+              ["Hi {{1}} 🙏\n\nAapko TM Perfume House ki service aur perfume kaisa laga ? Rating dijiye.\n\nNeeche se ek button dabaiye 👇", ["Bahut badhiya", "Theek thaak", "Achha nahi"]],
+              ["Hello {{1}} 😊\n\nTM Perfume House ko aap kitni rating denge ?\n\nAapki rating humare liye khaas he 🙏", ["Excellent", "Good", "Poor"]],
+              ["Hi {{1}} ✨\n\nAapke experience ke hisaab se TM Perfume House ko kitne number milenge ?\n\n*Sirf ek tap* me bataiye 👇", ["5 star", "4 star", "3 ya kam"]],
+              ["નમસ્તે {{1}}! 🙏\n\nTM Perfume House સાથે તમારો અનુભવ કેવો રહ્યો? ⭐\n\nકૃપા કરીને *એક ટેપ* માં રેટિંગ આપો 👇", ["બહુ સરસ", "સારો", "સારો નથી"]],
+              ["હેલો {{1}} 🌸\n\nTM Perfume House ના પરફ્યુમ્સ વિશે તમારો feedback જોઈએ છે.\n\n*એક લીટીમાં* જણાવો, અનુભવ કેવો રહ્યો? 🙏", ["Feedback આપો", "હમણાં નહીં"]],
+              ["Hi {{1}} 😊\n\nTM Perfume House ને તમે 5 માંથી કેટલા સ્ટાર આપશો? ⭐\n\nતમારા રેટિંગની રાહ છે, ફક્ત એક ટેપ 👇", ["5 સ્ટાર", "4 સ્ટાર", "3 કે ઓછા"]],
+              ["नमस्ते {{1}} 🙏\n\nTM Perfume House के साथ आपका अनुभव कैसा रहा? ⭐\n\nकृपया *एक टैप* में रेटिंग दीजिए 👇", ["बहुत बढ़िया", "ठीक-ठाक", "अच्छा नहीं"]],
+              ["हेलो {{1}} 😊\n\nTM Perfume House के परफ्यूम के बारे में आपका फीडबैक चाहिए।\n\n*एक लाइन में* बताइए, अनुभव कैसा रहा? 🙏", ["फीडबैक दें", "अभी नहीं"]],
+              ["Hi {{1}} 🌸\n\nTM Perfume House ke perfume ka aapka experience kaisa raha ?\n\nFeedback ke liye ek tap kijiye 👇", ["Bahut achha", "Theek thaak", "Share feedback"]],
+              ["Hello {{1}} ✨\n\nAapko TM Perfume House ki khushbu kaisi lagi ? Apna feedback share kijiye 🙏\n\n*Sirf ek line* kaafi he.", ["Share feedback", "Not now"]],
+              ["Hi {{1}} 😊\n\nTM Perfume House ke perfumes aapko kaise lage ? ⭐\n\nRating ya feedback, jo aapko pasand ho, ek tap me bataiye 👇", ["5 star", "Feedback dena he", "Not now"]],
+              ["Hello {{1}} 📝\n\nTM Perfume House ke feedback form me aapki pasand bataiye: *kaunsa perfume aapko sabse pasand he ?*\n\nEk line me likh dijiye 🙏", ["Share feedback", "Not now"]],
+              ["Hi {{1}} 🌸\n\nAapka experience kaisa raha aur *kaunsi khushbu aapko pasand aayi ?* ⭐\n\nFeedback ek line me bataiye 👇", ["Share feedback", "Not now"]],
+            ];
+            $chk = $d->prepare("SELECT id FROM wa_templates WHERE name = ? AND language = 'en'");
+            $ins = $d->prepare("INSERT INTO wa_templates (name, language, category, header_format, header_text, header_lib_id, body, footer, buttons, lto, examples, extra, folder, purpose, understood, source, created_by, created_at, family_id, version) VALUES (?, 'en', 'UTILITY', '', '', 0, ?, 'TM Perfume House', ?, NULL, ?, ?, 'utility', ?, ?, 'hrms', 0, ?, 0, 1)");
+            foreach ($P as $i => $m) { $n = $i + 1; $name = "tmph_fb_0612b_" . $n; $chk->execute([$name]); $id = (int)$chk->fetchColumn(); if ($id) { echo "  exists: #" . $id . " " . $name . "\n"; continue; }
+              $x = ["util_pool" => "fb_0612b_" . $n, "util_kind" => "open", "daily_new" => "2026-12-06", "queued" => 1];
+              $ins->execute([$name, $m[0], json_encode($qr($m[1]), JSON_UNESCAPED_UNICODE), json_encode(["body" => ["Rahul"], "header" => "", "labels" => ["Name"]], JSON_UNESCAPED_UNICODE), json_encode($x), "Rating / feedback-type utility message with reply buttons (owner, 6 Dec 2026): the types with the best reply rate; the offer goes after the reply.", "Feedback utility message", date("Y-m-d H:i:s")]);
+              $id = (int)$d->lastInsertId(); $d->prepare("UPDATE wa_templates SET family_id = ? WHERE id = ?")->execute([$id, $id]); echo "  saved: #" . $id . " " . $name . " :: " . implode("|", $qr_t = array_map(function ($b) { return $b; }, $m[1])) . "\n"; }
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
