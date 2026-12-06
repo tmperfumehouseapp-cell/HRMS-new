@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117|probechk|utilmsgs) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -154,6 +154,14 @@ jobs:
               try { $q = $d->prepare("SELECT m.err_code, COUNT(*) FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.why = ? AND a.at >= ? AND m.id > (SELECT MAX(id) - 600000 FROM wa_messages) AND m.status = 'failed' AND m.err_code IN (131048, 131042) GROUP BY m.err_code"); $a0 = microtime(true); $q->execute(["probe number " . $id, date("Y-m-d H:i:s", max($t0, time() - 10800))]); echo "STOPQ " . $id . " " . json_encode($q->fetchAll(PDO::FETCH_NUM)) . " in " . round(microtime(true) - $a0, 2) . "s\n"; } catch (Throwable $e) { echo "STOPQ " . $id . " ERR " . substr($e->getMessage(), 0, 160) . "\n"; }
               foreach ($d->query("SELECT SUBSTR(a.at, 12, 4) m, COUNT(*) n FROM wa_arsc a WHERE a.why LIKE 'probe number $id' AND a.at >= NOW() - INTERVAL 150 MINUTE GROUP BY SUBSTR(a.at, 12, 4) ORDER BY m LIMIT 20")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "  SENT " . $x["m"] . " " . $x["n"] . "\n";
               foreach ($d->query("SELECT SUBSTR(m.ts, 12, 4) h, m.status, COUNT(*) n FROM wa_messages m WHERE m.number_id = $id AND m.dir = 'out' AND m.id > (SELECT MAX(id) - 200000 FROM wa_messages) AND m.ts >= NOW() - INTERVAL 150 MINUTE GROUP BY SUBSTR(m.ts, 12, 4), m.status ORDER BY h LIMIT 60")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "  MSG " . $x["h"] . " " . $x["status"] . " " . $x["n"] . "\n"; }
+            exit; }
+          if ($mode === "utilmsgs") {
+            $mi = (int)$d->query("SELECT MAX(id) - 500000 FROM wa_messages")->fetchColumn(); $t0 = date("Y-m-d") . " 00:00:00";
+            foreach (["today" => $t0, "hour" => date("Y-m-d H:i:s", time() - 3600)] as $lab => $from) {
+              $rows = $d->query("SELECT a.tpl_id, COUNT(*) n, SUM(m.status IN ('delivered','read')) dl, SUM(m.status = 'read') rd, SUM(m.status = 'failed') f, SUM(m.status = 'sent') w FROM wa_arsc a LEFT JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) AND m.id > $mi WHERE a.ok = 1 AND a.at >= '$from' AND a.why NOT LIKE 'probe%' GROUP BY a.tpl_id ORDER BY n DESC LIMIT 22")->fetchAll(PDO::FETCH_ASSOC);
+              foreach ($rows as $x) { $t = $d->query("SELECT name, category, body FROM wa_templates WHERE id = " . (int)$x["tpl_id"])->fetch(PDO::FETCH_ASSOC) ?: ["name" => "-", "category" => "", "body" => ""]; echo "UM " . $lab . " #" . $x["tpl_id"] . " " . $t["name"] . " " . $t["category"] . " sent=" . $x["n"] . " delivered=" . (int)$x["dl"] . " read=" . (int)$x["rd"] . " failed=" . (int)$x["f"] . " waiting=" . (int)$x["w"] . " :: " . mb_substr(str_replace("\n", " / ", (string)$t["body"]), 0, 170) . "\n"; }
+              $tt = $d->query("SELECT COUNT(*) n, SUM(m.status IN ('delivered','read')) dl, SUM(m.status = 'failed') f FROM wa_arsc a LEFT JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) AND m.id > $mi WHERE a.ok = 1 AND a.at >= '$from' AND a.why NOT LIKE 'probe%'")->fetch(PDO::FETCH_ASSOC); echo "UMTOTAL " . $lab . " " . json_encode($tt) . "\n";
+              foreach ($d->query("SELECT m.number_id, COUNT(*) n, SUM(m.status IN ('delivered','read')) dl, SUM(m.status = 'failed') f FROM wa_arsc a JOIN wa_messages m ON (m.wamid COLLATE utf8mb4_unicode_ci) = (a.wamid COLLATE utf8mb4_unicode_ci) WHERE a.ok = 1 AND a.at >= '$from' AND a.why NOT LIKE 'probe%' AND m.id > $mi GROUP BY m.number_id")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "UMNUM " . $lab . " number " . $x["number_id"] . " sent " . $x["n"] . " delivered " . (int)$x["dl"] . " failed " . (int)$x["f"] . "\n"; }
             exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
