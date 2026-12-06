@@ -37,7 +37,7 @@ jobs:
           STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
           MODE=$(tr -d ' \r\n' < .github/tpl-make.mode)
-          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117) ;; *) echo "bad mode"; exit 1;; esac
+          case "$MODE" in make|undo|templates|unpause|hold|level|slow|num11off|retry11|nums|fast|arscdiag|requeue|health|probeoff|requeue2|probeon|lock|r7time|fbmake|fixall|daily|n12|camps|why1117|fix1117) ;; *) echo "bad mode"; exit 1;; esac
           ssh "$STAGING_USER@$STAGING_HOST" 'bash -s' "$STAGING_PATH" "$MODE" <<'REMOTE' || true
           P="$1"; M="$2"
           cat > /tmp/tpl_make.php <<'PHP'
@@ -140,6 +140,14 @@ jobs:
             $c = $d->query("SELECT * FROM wa_campaigns WHERE id = 1117")->fetch(PDO::FETCH_ASSOC); foreach ($c as $k => $v) if (!in_array($k, ["body", "files"], true) && strlen((string)$v) < 200) echo "C1117 " . $k . "=" . $v . "\n";
             try { foreach ($d->query("SELECT * FROM wa_log WHERE (info LIKE '%1117%' OR info LIKE '%paused%' OR info LIKE '%pause%') AND at >= CURDATE() + INTERVAL 12 HOUR ORDER BY id DESC LIMIT 12")->fetchAll(PDO::FETCH_ASSOC) as $x) echo "LOG " . substr(json_encode($x, JSON_UNESCAPED_UNICODE), 0, 300) . "\n"; } catch (Throwable $e) { echo "log: " . substr($e->getMessage(), 0, 100) . "\n"; }
             exit; }
+          if ($mode === "fix1117") {
+            $pm = json_decode((string)$get("wa_ru_tpl_pause"), true); $pm = is_array($pm) ? $pm : []; $best = 0;
+            foreach ([59, 3263, 3, 17, 386] as $tid) { $t = $d->query("SELECT id, name, category FROM wa_templates WHERE id = $tid")->fetch(PDO::FETCH_ASSOC); $q = $d->prepare("SELECT w.waba_id, w.status FROM wa_tpl_waba w WHERE w.tpl_id = ?"); $q->execute([$tid]); $ap = 0; $other = []; foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) { if ($r["status"] === "APPROVED") $ap++; else $other[$r["status"]] = ($other[$r["status"]] ?? 0) + 1; }
+              $sent24 = (int)$d->query("SELECT COUNT(*) FROM wa_camp_items i JOIN wa_campaigns c ON c.id = i.camp_id WHERE c.tpl_id = $tid AND i.sent_at >= NOW() - INTERVAL 24 HOUR AND i.status = 'sent'")->fetchColumn();
+              echo "TPLCHK #" . $tid . " " . ($t["name"] ?? "-") . " " . ($t["category"] ?? "") . " approved on " . $ap . " accounts " . json_encode($other) . " paused_by_us=" . ((int)($pm[$tid] ?? 0) > time() ? "yes" : "no") . " sent24h=" . $sent24 . "\n"; if (!$best && $tid !== 386 && $ap >= 3 && (int)($pm[$tid] ?? 0) < time()) $best = $tid; }
+            if (!$best) { echo "no usable template found, nothing changed\n"; exit; }
+            $d->prepare("UPDATE wa_campaigns SET tpl_id = ?, status = 'running', note = ?, last_tick = NULL WHERE id = 1117 AND status = 'paused'")->execute([$best, "6 Dec 16:05: Meta disabled #386 for good (132016); the campaign now sends template #" . $best . " (owner: change the template and start it now)"]);
+            $r = $d->query("SELECT id, status, tpl_id, note FROM wa_campaigns WHERE id = 1117")->fetch(PDO::FETCH_ASSOC); echo "CAMP1117 " . json_encode($r, JSON_UNESCAPED_UNICODE) . "\n"; exit; }
           if ($mode === "health") {
             echo "LOAD " . json_encode(sys_getloadavg()) . "\n"; $pl = $d->query("SHOW FULL PROCESSLIST")->fetchAll(PDO::FETCH_ASSOC); echo "PROCESSLIST " . count($pl) . "\n"; usort($pl, function ($a, $b) { return (int)$b["Time"] <=> (int)$a["Time"]; });
             foreach (array_slice($pl, 0, 12) as $x) echo "  PL time=" . $x["Time"] . " state=" . $x["State"] . " " . substr(preg_replace('/\s+/', ' ', (string)$x["Info"]), 0, 170) . "\n";
