@@ -212,11 +212,13 @@ jobs:
               MAX($I AND $B REGEXP 'stop|not interested|no thanks|nahi chahiye|dont send|unsubscribe|band kar|mat bhej|नहीं चाहिए|ના જોઈએ') negative,
               MAX($I AND $B REGEXP '^(hi|hii|hello|hey|namaste|namaskar|jai)[ !.]*$') greet,
               MAX($I AND m.mtype <> 'text' AND m.mtype <> '') media,
-              MAX($O AND $B REGEXP '₹|rs\\.? ?[0-9]|[0-9] ?/-') price_told,
-              MAX($O AND $B REGEXP 'offer|discount|% off|chhoot|prepaid|coupon|છૂટ|ऑफर|डिस्काउंट') offer_sent
+              MAX($O AND m.emp_id > 0 AND $B REGEXP '₹|rs\\.? ?[0-9]|[0-9] ?/-') price_told,
+              MAX($O AND m.emp_id > 0 AND $B REGEXP 'offer|discount|% off|chhoot|prepaid|coupon|છૂટ|ऑफर|डिस्काउंट') offer_sent
               FROM wa_messages m JOIN wa_line_cust c ON (c.phone COLLATE utf8mb4_unicode_ci) = (m.phone COLLATE utf8mb4_unicode_ci) AND c.status = 'active' WHERE m.id > $mi GROUP BY m.phone";
             $rows = $d->query($sql)->fetchAll(PDO::FETCH_ASSOC); echo "STAGE facts for " . count($rows) . " customers in " . round(microtime(true) - $t0) . " s\n";
             $fu = []; foreach ($d->query("SELECT p.phone, COUNT(*) n FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone AND c.status = 'active' WHERE p.status = 'sent' GROUP BY p.phone")->fetchAll(PDO::FETCH_ASSOC) as $x) $fu[$x["phone"]] = (int)$x["n"];
+            $px = []; foreach ($d->query("SELECT p.phone, MAX(p.step) ms, SUM(p.tpl_key LIKE 'ln\\_px%' OR p.px <> '') px FROM wa_line_plan p JOIN wa_line_cust c ON c.phone = p.phone AND c.status = 'active' WHERE p.status = 'sent' GROUP BY p.phone")->fetchAll(PDO::FETCH_ASSOC) as $x) $px[$x["phone"]] = [(int)$x["ms"], (int)$x["px"]];
+            $cp = []; $cmi = (int)$d->query("SELECT MAX(id) - 3000000 FROM wa_camp_items")->fetchColumn(); try { foreach ($d->query("SELECT phone, COUNT(*) n FROM wa_camp_items WHERE id > $cmi AND status = 'sent' AND sent_at >= NOW() - INTERVAL 7 DAY GROUP BY phone")->fetchAll(PDO::FETCH_ASSOC) as $x) $cp[substr((string)$x["phone"], -10)] = (int)$x["n"]; } catch (Throwable $e) { echo "STAGE camp query failed: " . substr($e->getMessage(), 0, 100) . "\n"; }
             $act = (int)$d->query("SELECT COUNT(*) FROM wa_line_cust WHERE status = 'active'")->fetchColumn(); $seen = []; $out = []; $now = time();
             foreach ($rows as $r) { $seen[$r["phone"]] = 1;
               if ((int)$r["complaint"]) $st = "01 Complaint / problem"; elseif ((int)$r["negative"]) $st = "02 Said stop / not interested"; elseif ((int)$r["ask_order"]) $st = "03 Order / payment / address talk";
@@ -224,7 +226,8 @@ jobs:
               elseif ((int)$r["ask_trust"]) $st = "07 Doubt: original / COD / review"; elseif ((int)$r["ask_price"] && ((int)$r["s20"] || (int)$r["s50"] || (int)$r["s100"])) $st = "08 Asked price of a size, no price given"; elseif ((int)$r["ask_price"]) $st = "09 Asked price, no price given";
               elseif ((int)$r["s20"]) $st = "10 Asked about 20 ml"; elseif ((int)$r["s50"]) $st = "11 Asked about 50 ml"; elseif ((int)$r["s100"]) $st = "12 Asked about 100 ml";
               elseif ((int)$r["ask_photo"]) $st = "13 Wants photo / catalogue"; elseif ((int)$r["ask_deliv"]) $st = "14 Delivery question"; elseif ((int)$r["media"] && (int)$r["n_in"] <= 2) $st = "15 Sent photo / voice only"; elseif ((int)$r["greet"] && (int)$r["n_in"] <= 2) $st = "16 Only said hi"; elseif ((int)$r["n_in"] === 0) $st = "17 We wrote, customer never wrote"; else $st = "18 Other talk (not matched)";
-              $f = $fu[$r["phone"]] ?? 0; $state = (int)$r["offer_sent"] ? "heavy offer sent" : ($f >= 3 ? "3+ follow-ups sent" : ($f >= 1 ? "1-2 follow-ups sent" : "no follow-up yet"));
+              $f = $fu[$r["phone"]] ?? 0; $ps = $px[$r["phone"]] ?? [0, 0]; $cn = $cp[substr((string)$r["phone"], -10)] ?? 0;
+              $state = "lineup step " . ($ps[0] <= 0 ? "0" : ($ps[0] <= 3 ? "1-3" : ($ps[0] <= 6 ? "4-6" : "7+"))) . ($ps[1] > 0 ? " + price msg" : "") . " · campaign msgs 7d " . ($cn == 0 ? "0" : ($cn <= 2 ? "1-2" : "3+")) . ((int)$r["offer_sent"] ? " · team gave offer" : "");
               $li = $r["last_in"] ? floor(($now - strtotime((string)$r["last_in"])) / 86400) : 99; $dk = $li >= 7 ? "7+" : (string)(int)$li; $ball = ($r["last_in"] && (!$r["last_out"] || $r["last_in"] > $r["last_out"])) ? "cust" : "us";
               $k = $st . " | " . $state; if (!isset($out[$k])) $out[$k] = ["n" => 0, "cust" => 0, "d" => []]; $out[$k]["n"]++; if ($ball === "cust") $out[$k]["cust"]++; $out[$k]["d"][$dk] = ($out[$k]["d"][$dk] ?? 0) + 1; }
             $nomsg = $act - count($seen); echo "STAGE active lineup customers " . $act . " · with messages in window " . count($seen) . " · no message in window " . $nomsg . "\n";
