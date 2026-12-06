@@ -2108,14 +2108,25 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   // ---------- 📈 Orders through the day — today vs yesterday (replaces Team coach / Conversation quality / Team rating in this place) ----------
   // Total orders (or collection) so far at each hour of the business day, today against yesterday. The same orders as the boxes above (allocated, not cancelled, the panel picked);
   // yesterday comes from ydayOrders (one-day view). Hover / tap a point: everything about that hour.
-  const LC = { type: 'all', metric: 'orders', y: true, M: null };
+  const LC = { type: 'all', metric: 'orders', y: true, M: null, cmp: '', cOrders: [], cFor: '', cDay: '', busy: false };
+  // comparison day: '' = the day before (default); or any earlier day the owner picks (e.g. 5 days ago). Picking a day only changes the dashed line - the "Today" line never moves.
+  const lcPrevDay = (df) => { const d = new Date(df + 'T12:00:00'); d.setDate(d.getDate() - 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const lcCmpDay = (df) => (LC.cmp && LC.cmp < df) ? LC.cmp : '';
+  const lcYL = () => { const df = document.getElementById('dateFrom').value, c = lcCmpDay(df); if (!c) return 'Yesterday'; const d = new Date(c + 'T12:00:00'); return d.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' }); };
+  async function lcLoadCmp() {
+    const df = document.getElementById('dateFrom').value, dt = document.getElementById('dateTo').value, c = lcCmpDay(df); if (EMP_VIEW || !c || df !== dt) return;
+    if (LC.cFor === c) return; if (LC.busy) return; LC.busy = true;
+    try { const data = await api.get('shopify.orders', { date_from: c, date_to: c, store: storeVal() });
+      LC.cOrders = (data.orders || []).filter(o => o.store_key !== 'mysales4p' && !o.cancelled && isCounted(o)); LC.cFor = c; } catch (e) { LC.cOrders = []; LC.cFor = ''; }
+    LC.busy = false; LC.M = lcCalc(LC.base || scopedOrders()); const cd = document.getElementById('lcCard'); if (cd) cd.innerHTML = lcBody();
+  }
   function lcCalc(base) {
     const df = document.getElementById('dateFrom').value, dt = document.getElementById('dateTo').value; if (EMP_VIEW || !df || df !== dt) return null;
     ohSetStart(); const S = OH_S, nowD = new Date(), isToday = df === bizDayOf(nowD), nowIdx = isToday ? (nowD.getHours() - S + 24) % 24 : 23, nowFrac = isToday ? nowIdx + nowD.getMinutes() / 60 : 24;
     const idx = (o) => (new Date(o.created_at).getHours() - S + 24) % 24, okT = (o) => LC.type === 'all' || orderTagType(o.tags) === LC.type;
     const mk = (list) => { const a = Array.from({ length: 24 }, () => ({ n: 0, amt: 0, q: 0, c: 0 })); list.filter((o) => !o.cancelled && okT(o)).forEach((o) => { const b = a[idx(o)], t = orderTagType(o.tags); b.n++; b.amt += Number(o.total) || 0; if (t === 'query') b.q++; else if (t === 'campaign') b.c++; }); return a; };
-    const T = mk(ohOrders(base)), hasY = !!(ydayFor && ydayFor === df);
-    const Y = hasY ? mk(ydayOrders.filter((o) => (!urlSalesman || o.salesman === urlSalesman) && (!panelPick || panelOf(o) === panelPick) && (!ohPanel || panelOf(o) === ohPanel))) : null;
+    const T = mk(ohOrders(base)), cd = lcCmpDay(df), hasY = cd ? (LC.cFor === cd) : !!(ydayFor && ydayFor === df);
+    const Y = hasY ? mk((cd ? LC.cOrders : ydayOrders).filter((o) => (!urlSalesman || o.salesman === urlSalesman) && (!panelPick || panelOf(o) === panelPick) && (!ohPanel || panelOf(o) === ohPanel))) : null;
     const cum = (a, upto) => { const r = []; let n = 0, amt = 0, q = 0, c = 0; for (let i = 0; i < 24; i++) { n += a[i].n; amt += a[i].amt; q += a[i].q; c += a[i].c; r.push({ n, amt, q, c, hn: a[i].n, hamt: a[i].amt }); } return r; };
     return { S, isToday, nowIdx, nowFrac, T: cum(T), Y: Y ? cum(Y) : null, hasY };
   }
@@ -2130,10 +2141,10 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
   function lcBody() {
     const M = LC.M; const mt = LC.metric === 'orders' ? 'n' : 'amt', fmt = (v) => LC.metric === 'orders' ? String(Math.round(v)) : fmtMoney(Math.round(v), 'INR');
     const seg = (key, opts) => `<span class="lc-seg">${opts.map(([k, l]) => `<button type="button" data-lc="${key}:${k}" class="${LC[key] === k ? 'on' : ''}">${l}</button>`).join('')}</span>`;
-    let h = `<div class="lc-top"><span class="lc-t">📈 Orders through the day — today vs yesterday</span><span class="lc-sw">${seg('type', [['all', 'All'], ['query', 'Query'], ['campaign', 'Campaign']])}${seg('metric', [['orders', 'Orders'], ['amt', 'Collection ₹']])}<span class="lc-seg"><button type="button" data-lc="y:toggle" class="${LC.y ? 'on' : ''}">${LC.y ? '✓ ' : ''}Yesterday</button></span></span></div>`;
+    let h = `<div class="lc-top"><span class="lc-t">📈 Orders through the day — today vs ${lcYL().toLowerCase() === 'yesterday' ? 'yesterday' : lcYL()}</span><span class="lc-sw">${seg('type', [['all', 'All'], ['query', 'Query'], ['campaign', 'Campaign']])}${seg('metric', [['orders', 'Orders'], ['amt', 'Collection ₹']])}<span class="lc-seg"><button type="button" data-lc="y:toggle" class="${LC.y ? 'on' : ''}">${LC.y ? '✓ ' : ''}${lcYL()}</button></span><span class="lc-seg" title="Compare today with any earlier day"><input type="date" id="lcCmp" value="${lcCmpDay(document.getElementById('dateFrom').value) || lcPrevDay(document.getElementById('dateFrom').value)}" max="${lcPrevDay(document.getElementById('dateFrom').value)}" style="border:0;background:transparent;font:inherit;padding:2px 4px"><button type="button" data-lc="cmpReset:1" title="Back to yesterday">↺</button></span></span></div>`;
     if (!M) return h + '<div class="dtt">Pick one day (From = To) to see the day line.</div>';
     const upI = Math.min(23, M.nowIdx), t = M.T[upI][mt], yv = M.Y ? lcY(M, upI, mt, M.isToday) : null;
-    h += `<div class="lc-kp"><div><small>Today so far${M.isToday ? '' : ' (whole day)'}</small><b>${fmt(t)}</b></div>${M.Y ? `<div><small>Yesterday, same hour</small><b>${fmt(yv)}</b>${lcChip(lcPct(t, yv))}</div><div><small>Ahead / behind</small><b class="${t - yv >= 0 ? 'lc-up' : 'lc-dn'}">${t - yv >= 0 ? '+' : '−'}${fmt(Math.abs(t - yv))}</b></div><div><small>Yesterday's whole day</small><b>${fmt(M.Y[23][mt])}</b></div>` : '<div><small>Yesterday</small><b>—</b></div>'}</div>`;
+    h += `<div class="lc-kp"><div><small>Today so far${M.isToday ? '' : ' (whole day)'}</small><b>${fmt(t)}</b></div>${M.Y ? `<div><small>${lcYL()}, same hour</small><b>${fmt(yv)}</b>${lcChip(lcPct(t, yv))}</div><div><small>Ahead / behind</small><b class="${t - yv >= 0 ? 'lc-up' : 'lc-dn'}">${t - yv >= 0 ? '+' : '−'}${fmt(Math.abs(t - yv))}</b></div><div><small>${lcYL()}'s whole day</small><b>${fmt(M.Y[23][mt])}</b></div>` : '<div><small>' + lcYL() + '</small><b>—</b></div>'}</div>`;
     // chart geometry
     const W = 1000, Hh = 340, L = 54, R = 56, Tp = 14, B = 34, pw = W - L - R, ph = Hh - Tp - B;
     const todayPts = []; for (let i = 0; i < 24; i++) { if (M.isToday && i > M.nowIdx) break; todayPts.push([i + 1, M.T[i][mt]]); }
@@ -2147,16 +2158,18 @@ html.emb .top-row { display: contents !important; } html.emb .top-row > .rs-card
     if (todayPts.length) { g += `<path d="${line([[0, 0]].concat(todayPts))}" fill="none" stroke="#2563eb" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" />`; todayPts.forEach((p, i) => { g += `<circle cx="${X(p[0]).toFixed(1)}" cy="${Yv(p[1]).toFixed(1)}" r="${i === todayPts.length - 1 ? 6.5 : 3.2}" fill="#2563eb" ${i === todayPts.length - 1 ? 'stroke="#fff" stroke-width="2.5"' : ''} />`; }); const lp = todayPts[todayPts.length - 1]; g += `<text x="${X(lp[0]).toFixed(1)}" y="${(Yv(lp[1]) - 13).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="700" fill="#2563eb">${fmt(lp[1])}</text>`; }
     if (yPts.length) { const ly = yPts[yPts.length - 1]; g += `<text x="${X(24) + 6}" y="${Yv(ly[1]) + 4}" font-size="12" font-weight="700" fill="#64748b">${fmt(ly[1])}</text>`; }
     g += '<line id="lcVl" x1="0" x2="0" y1="' + Tp + '" y2="' + (Hh - B) + '" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="3 3" style="display:none" /><circle id="lcDot" r="6" fill="#2563eb" stroke="#fff" stroke-width="2.5" style="display:none" />';
-    h += `<div class="lc-lg"><span>Today</span>${LC.y && M.Y ? '<span class="y">Yesterday</span>' : ''}</div><div class="lc-w" id="lcW"><svg id="lcSvg" viewBox="0 0 ${W} ${Hh}" data-l="${L}" data-pw="${pw}" data-w="${W}" data-mx="${mx}" data-tp="${Tp}" data-ph="${ph}" role="img" aria-label="Orders through the day, today against yesterday">${g}</svg><div class="lc-tip" id="lcTip"></div></div>`;
-    h += `<div class="dtt" style="margin-top:4px">Put the cursor on (or tap) any point of the day: orders and collection so far, this hour alone, ticket size and Query / Campaign — each against yesterday. ${M.Y ? '' : 'Yesterday is still loading… '}Same orders as the Orders by hour box.</div>`;
+    h += `<div class="lc-lg"><span>Today</span>${LC.y && M.Y ? '<span class="y">' + lcYL() + '</span>' : ''}</div><div class="lc-w" id="lcW"><svg id="lcSvg" viewBox="0 0 ${W} ${Hh}" data-l="${L}" data-pw="${pw}" data-w="${W}" data-mx="${mx}" data-tp="${Tp}" data-ph="${ph}" role="img" aria-label="Orders through the day, today against yesterday">${g}</svg><div class="lc-tip" id="lcTip"></div></div>`;
+    h += `<div class="dtt" style="margin-top:4px">Put the cursor on (or tap) any point of the day: orders and collection so far, this hour alone, ticket size and Query / Campaign — each against yesterday. ${M.Y ? '' : lcYL() + ' is still loading… '}Same orders as the Orders by hour box.</div>`;
     return h;
   }
   function lcCardHtml(base) {
     if (EMP_VIEW) return '';
     LC.M = lcCalc(base); LC.base = base;
+    if (lcCmpDay(document.getElementById('dateFrom').value) && LC.cFor !== lcCmpDay(document.getElementById('dateFrom').value)) setTimeout(lcLoadCmp, 0);
     return `<div class="stat-card lc-card" id="lcCard">${lcBody()}</div>`;
   }
-  document.addEventListener('click', (e) => { const b = e.target.closest('[data-lc]'); if (!b) return; const [k, v] = b.dataset.lc.split(':'); if (k === 'y') LC.y = !LC.y; else LC[k] = v; LC.M = lcCalc(LC.base || scopedOrders()); const c = document.getElementById('lcCard'); if (c) c.innerHTML = lcBody(); });
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-lc]'); if (!b) return; const [k, v] = b.dataset.lc.split(':'); if (k === 'y') LC.y = !LC.y; else if (k === 'cmpReset') LC.cmp = ''; else LC[k] = v; LC.M = lcCalc(LC.base || scopedOrders()); const c = document.getElementById('lcCard'); if (c) c.innerHTML = lcBody(); lcLoadCmp(); });
+  document.addEventListener('change', (e) => { if (!e.target || e.target.id !== 'lcCmp') return; const df = document.getElementById('dateFrom').value; LC.cmp = (e.target.value && e.target.value < df) ? e.target.value : ''; LC.y = true; LC.M = lcCalc(LC.base || scopedOrders()); const c = document.getElementById('lcCard'); if (c) c.innerHTML = lcBody(); lcLoadCmp(); });
   function lcMove(e) {
     const svg = e.target.closest && e.target.closest('#lcSvg'); const tip = document.getElementById('lcTip'); if (!tip) return; if (!svg || !LC.M) { tip.style.display = 'none'; const vl = document.getElementById('lcVl'), dt = document.getElementById('lcDot'); if (vl) vl.style.display = 'none'; if (dt) dt.style.display = 'none'; return; }
     const M = LC.M, r = svg.getBoundingClientRect(), W = Number(svg.dataset.w), L = Number(svg.dataset.l), pw = Number(svg.dataset.pw), px = ((e.touches ? e.touches[0].clientX : e.clientX) - r.left) * (W / r.width);
