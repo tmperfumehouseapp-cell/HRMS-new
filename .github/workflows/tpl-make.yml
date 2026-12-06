@@ -185,9 +185,9 @@ jobs:
             echo "FBPRIO queued flags: " . json_encode($d->query("SELECT COUNT(*) n, SUM(extra LIKE '%\"queued\":1%') q FROM wa_templates WHERE name LIKE 'tmph_fb_0612%'")->fetch(PDO::FETCH_ASSOC)) . "\n"; exit; }
           if ($mode === "num11on") {
             echo "NUM11 before: " . json_encode($d->query("SELECT id, display, camp_ok, `hold`, retired FROM wa_numbers WHERE id = 11")->fetch(PDO::FETCH_ASSOC)) . "\n";
-            try { $r = $d->query("SELECT COALESCE(err_code,0) c, status, COUNT(*) n, MAX(created_at) last FROM wa_messages WHERE number_id = 11 AND created_at >= NOW() - INTERVAL 1 HOUR GROUP BY c, status")->fetchAll(PDO::FETCH_ASSOC); echo "NUM11 last hour: " . json_encode($r) . "\n"; $bad = 0; foreach ($r as $x) if ((int)$x["c"] === 131042) $bad += (int)$x["n"]; }
+            try { $r = $d->query("SELECT COALESCE(err_code,0) c, status, COUNT(*) n, MAX(ts) last FROM wa_messages WHERE number_id = 11 AND ts >= NOW() - INTERVAL 1 HOUR GROUP BY c, status")->fetchAll(PDO::FETCH_ASSOC); echo "NUM11 last hour: " . json_encode($r) . "\n"; $bad = 0; foreach ($r as $x) if ((int)$x["c"] === 131042) $bad += (int)$x["n"]; }
             catch (Throwable $e) { echo "NUM11 query failed: " . substr($e->getMessage(), 0, 150) . "\n"; exit; }
-            try { $r2 = $d->query("SELECT COALESCE(err_code,0) c, COUNT(*) n, MAX(created_at) last FROM wa_messages WHERE number_id = 11 AND status = 'failed' AND created_at >= NOW() - INTERVAL 30 HOUR GROUP BY c ORDER BY n DESC LIMIT 5")->fetchAll(PDO::FETCH_ASSOC); echo "NUM11 failures 30h: " . json_encode($r2) . "\n"; } catch (Throwable $e) { }
+            try { $r2 = $d->query("SELECT COALESCE(err_code,0) c, COUNT(*) n, MAX(ts) last FROM wa_messages WHERE number_id = 11 AND status = 'failed' AND ts >= NOW() - INTERVAL 30 HOUR GROUP BY c ORDER BY n DESC LIMIT 5")->fetchAll(PDO::FETCH_ASSOC); echo "NUM11 failures 30h: " . json_encode($r2) . "\n"; } catch (Throwable $e) { }
             if ($bad > 0) { echo "NUM11 NOT opened: payment error 131042 still present (" . $bad . " in the last hour)\n"; exit; }
             $d->exec("UPDATE wa_numbers SET camp_ok = 1 WHERE id = 11"); echo "NUM11 opened: camp_ok = 1\n";
             echo "NUM11 after: " . json_encode($d->query("SELECT id, display, camp_ok, `hold`, retired FROM wa_numbers WHERE id = 11")->fetch(PDO::FETCH_ASSOC)) . "\n"; exit; }
