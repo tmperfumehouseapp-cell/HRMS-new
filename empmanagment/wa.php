@@ -1627,6 +1627,18 @@ if (preg_match('/^(wa|fu|learn|wq|wch|wl|wmo|wso|team)\./', $__wa)) {
             foreach ($phones as $key) { $c = wa_contact($pdo, $key); if (!$c) continue; if ((int)$c['last_number_id'] === $nid) { $same++; continue; } $up->execute([$nid, $key, $nid]); if ($up->rowCount() > 0) { $moved++; try { wa_event($pdo, $key, '📱 Moved to ' . $lab . ' by ' . ($auth['username'] ?? 'Admin') . ' — replies now go from it. The customer has not written to this number yet, so start with a pre-made message.'); } catch (Throwable $e) { } } }
             json_response(['ok' => true, 'moved' => $moved, 'same' => $same, 'number' => $lab]);
         }
+        case 'wa.move_all': {   // 🚚 EVERY chat one person holds → another person (Admin/HR only). dry=1 only counts. History (messages) follows the phone number; the query ledger follows via wa_assign_to. Max 400 per call - the page repeats.
+            wa_guard_admin($pdo, $auth); if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
+            $in = json_input(); $from = (int)($in['from_emp'] ?? 0); $to = (int)($in['to_emp'] ?? 0); $me = (int)($auth['employee_id'] ?? 0);
+            if ($from <= 0 || $to <= 0 || $from === $to) json_response(['error' => 'Pick two different people.'], 422);
+            $nm = employee_names_by_id($pdo);
+            $cq = $pdo->prepare("SELECT COUNT(*) FROM wa_contacts WHERE assigned_emp = ?"); $cq->execute([$from]); $left = (int)$cq->fetchColumn();
+            if (!empty($in['dry'])) json_response(['ok' => true, 'dry' => true, 'chats' => $left, 'from' => $nm[$from] ?? '', 'to' => $nm[$to] ?? '']);
+            $q = $pdo->prepare("SELECT phone FROM wa_contacts WHERE assigned_emp = ? ORDER BY phone LIMIT 400"); $q->execute([$from]); $moved = 0; $skipped = 0;
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $key) { try { wa_assign_to($pdo, (string)$key, $to, $me, 'manual'); $moved++; } catch (Throwable $e) { $skipped++; } }
+            $cq->execute([$from]); $now = (int)$cq->fetchColumn();
+            json_response(['ok' => true, 'moved' => $moved, 'skipped' => $skipped, 'left' => $now, 'from' => $nm[$from] ?? '', 'to' => $nm[$to] ?? '']);
+        }
         case 'wa.bulk_assign': {   // ☑ many chats at once → one person. Admin: any chat. A salesperson: only the chats they hold (same rule as Transfer). Max 1500 per call.
             if (!$isPost) json_response(['error' => 'Method not allowed.'], 405);
             $in = json_input(); $to = (int)($in['emp_id'] ?? 0); $me = (int)($auth['employee_id'] ?? 0); $adm = wa_is_admin($pdo, $auth);

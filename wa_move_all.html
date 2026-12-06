@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Move all chats</title>
+<style>body{font-family:system-ui,sans-serif;background:#f3f6f4;margin:0;padding:16px;color:#1b2430}.c{max-width:560px;margin:auto;background:#fff;border:1px solid #d5e3dc;border-radius:16px;padding:16px}select,button{font:inherit;padding:9px;width:100%;margin:6px 0;border-radius:10px;border:1px solid #cbd5e1}button{background:#0b7a5a;color:#fff;border:0;font-weight:700}#o{margin-top:10px;font-size:14px;white-space:pre-wrap}</style></head>
+<body><div class="c"><h2>🚚 Move all chats to another person</h2>
+<p>Every WhatsApp chat (with its full message history and query count) held by the first person goes to the second. Admin / HR only.</p>
+<label>From</label><select id="f"></select><label>To</label><select id="t"></select>
+<button id="chk">Count chats</button><button id="go" disabled>Move all</button><div id="o"></div></div>
+<script src="assets/js/config.js"></script><script src="assets/js/api.js?v=14"></script>
+<script>
+const $=id=>document.getElementById(id),o=m=>$('o').textContent=m;
+(async()=>{try{const r=await api.get('employees.list',{});const L=(r.employees||r.rows||r||[]).filter(e=>e&&e.employee_id&&e.full_name&&e.status!=='ex').sort((a,b)=>a.full_name.localeCompare(b.full_name));
+const h=L.map(e=>`<option value="${e.employee_id}">${e.full_name}</option>`).join('');$('f').innerHTML=h;$('t').innerHTML=h;
+const pick=(el,re)=>{const e=L.find(x=>re.test(x.full_name));if(e)el.value=e.employee_id};pick($('f'),/prad[ei]{1,2}p.*chau|chau.*prad/i);pick($('t'),/rehan.*vind?h?an|vind?h?an.*rehan/i);}catch(e){o('Could not load people: '+(e.message||e))}})();
+$('chk').onclick=async()=>{try{const r=await api.post('wa.move_all',{from_emp:+$('f').value,to_emp:+$('t').value,dry:1});o(r.from+' has '+r.chats+' chats → '+r.to);$('go').disabled=!r.chats}catch(e){o(e.message||e)}};
+$('go').onclick=async()=>{if(!confirm('Move ALL chats now?'))return;$('go').disabled=true;let tot=0;try{for(let i=0;i<50;i++){const r=await api.post('wa.move_all',{from_emp:+$('f').value,to_emp:+$('t').value});tot+=r.moved;o('Moved '+tot+' · left '+r.left);if(!r.left||!r.moved)break}o($('o').textContent+'\nDone ✅')}catch(e){o('Stopped after '+tot+': '+(e.message||e))}};
+</script></body></html>
