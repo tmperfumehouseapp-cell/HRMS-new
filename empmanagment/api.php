@@ -8745,6 +8745,8 @@ function sales_target_fn(PDO $pdo, array $emps, string $from, string $to, array 
         $mk = $marks[$d . '|' . $id] ?? '';
         if (isset($over[$d . '|' . $id])) return $over[$d . '|' . $id];      // a target typed by hand for the day wins, even on a Leave / off-marked day
         if ($mk === 'leave' || ($zeroOff && $mk === 'off')) return 0.0;
+        // 🎯 owner 6 Dec 2026: "the target shown on the Orders page must be the same everywhere" — the Orders page's day target (ct_day_targets: month target, the automatic rule, the ladder, the profile target) is used here too; the old fallback below only when that page has no row for the person. The flag stops a loop (ct_day_targets reads targets itself).
+        if (empty($GLOBALS['__ct_busy']) && function_exists('ct_day_targets')) { $GLOBALS['__ct_busy'] = 1; try { $ctm = ct_day_targets($pdo, $d); } catch (Throwable $e) { $ctm = []; } $GLOBALS['__ct_busy'] = 0; if (isset($ctm[$id])) return (float)$ctm[$id]; }
         if (isset($monMan[$id . '|' . substr($d, 0, 7)])) return round($monMan[$id . '|' . substr($d, 0, 7)] / (int)date('t', strtotime($d)), 2);
         $t = (float)($emps[$id]['basic_salary'] ?? 0);
         $lad = isset($emps[$id]) ? sales_ladder_for($emps[$id], $d) : null;
